@@ -34,7 +34,7 @@ pytest -q --cov=local_ai_hub --cov-branch --cov-report=term-missing --cov-fail-u
   increment `version` and add a `changelog` entry; CI runs
   `scripts/check_catalog_bump.py` to enforce this.
 - ComfyUI workflow identifiers must be snake_case and no empty-node workflow
-  JSON files are shipped (v7+; commands tell users to supply their own graph). Current catalog is v8.
+  JSON files are shipped (v7+; commands tell users to supply their own graph). Current catalog is v9 (with `family` dedupe metadata).
   `release` fields use `YYYY-MM`.
 - Keep user-facing copy in Chinese and preserve dark-theme contrast.
 

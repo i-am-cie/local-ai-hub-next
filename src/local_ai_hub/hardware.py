@@ -698,20 +698,23 @@ def detect_hardware() -> dict[str, Any]:
         "primary_gpu": primary.get("name") if primary else None,
         "note": backend_note,
     }
-    score = 0
-    if has_cuda:
-        if vram >= 24:
-            score = 4
-        elif vram >= 12:
-            score = 3
-        elif vram >= 6:
-            score = 2
-        elif vram >= 3:
-            score = 1
-    if score == 0 and primary_vendor and not has_cuda:
+    if has_cuda and vram > 0:
+        rounded_vram = int(round(vram))
+        if rounded_vram >= 24:
+            bucket = "旗舰级"
+        elif rounded_vram >= 14:
+            bucket = "高端级"
+        elif rounded_vram >= 10:
+            bucket = "中高端级"
+        elif rounded_vram >= 7:
+            bucket = "主流级"
+        else:
+            bucket = "入门级"
+        profile_label = f"{rounded_vram}GB {bucket}"
+    elif primary_vendor and not has_cuda:
         profile_label = "非 CUDA 显卡 · CPU 模式"
     else:
-        profile_label = {4: "旗舰级", 3: "高性能级", 2: "6–8GB 独显级", 1: "入门级", 0: "CPU 级"}[score]
+        profile_label = "CPU 级"
 
     snapshot = {
         "captured_at": datetime.now(UTC).isoformat(timespec="seconds"),

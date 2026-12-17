@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import sys
 from dataclasses import dataclass
 from functools import lru_cache
@@ -16,12 +17,30 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "Local AI Hub"
-APP_VERSION = "0.3.1"
+APP_VERSION = "0.3.2"
 SCHEMA_VERSION = 1
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 DEFAULT_LOG_LEVEL = "INFO"
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+
+
+class SensitiveQueryFilter(logging.Filter):
+    """Mask token-like query parameters in access/error log records."""
+
+    _pattern = re.compile(
+        r"([?&](?:token|access_token|api_key|key|auth)=)[^&\s\"']+",
+        re.IGNORECASE,
+    )
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(
+                self._pattern.sub(r"\1***", item) if isinstance(item, str) else item for item in record.args
+            )
+        elif isinstance(record.msg, str):
+            record.msg = self._pattern.sub(r"\1***", record.msg)
+        return True
 
 
 def configure_logging(level: str | int | None = None) -> int:
@@ -44,6 +63,10 @@ def configure_logging(level: str | int | None = None) -> int:
     if not logging.getLogger().handlers:
         logging.basicConfig(level=numeric, format=LOG_FORMAT, stream=sys.stderr)
     logging.getLogger("local_ai_hub").setLevel(numeric)
+    for logger_name in ("uvicorn.access", "uvicorn.error"):
+        target = logging.getLogger(logger_name)
+        if not any(isinstance(f, SensitiveQueryFilter) for f in target.filters):
+            target.addFilter(SensitiveQueryFilter())
     return numeric
 
 

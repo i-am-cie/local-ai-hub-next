@@ -540,3 +540,35 @@ def test_default_model_roots_respects_overrides_and_missing_dirs(tmp_path: Path,
     origins = {r["path"]: r["origin"] for r in roots}
     assert origins[str(model_root.resolve())] == "env"
     assert str(tmp_path / "does-not-exist") not in paths
+
+
+def test_atomic_write_retries_permission_errors_and_scan_cache_logs(tmp_path: Path, monkeypatch, caplog) -> None:
+    import logging
+    import os
+
+    from local_ai_hub import fsutil
+
+    target = tmp_path / "data.json"
+    real_replace = os.replace
+    calls = {"count": 0}
+
+    def flaky_replace(src, dst):
+        calls["count"] += 1
+        if calls["count"] < 3:
+            raise PermissionError("antivirus holding file")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(fsutil.os, "replace", flaky_replace)
+    monkeypatch.setattr(fsutil.time, "sleep", lambda _: None)
+    fsutil.atomic_write_json(target, {"ok": True})
+    assert calls["count"] == 3
+    assert target.read_text(encoding="utf-8").strip().startswith("{")
+
+    # A persistent write failure is logged as a warning instead of swallowed.
+    def fail_write(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(scanner, "atomic_write_text", fail_write)
+    with caplog.at_level(logging.WARNING, logger="local_ai_hub.scanner"):
+        scanner.save_scan_cache({"items": []}, tmp_path / "scan_cache.json")
+    assert any("failed to persist scan cache" in record.getMessage() for record in caplog.records)

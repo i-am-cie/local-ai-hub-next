@@ -63,6 +63,15 @@ def _is_string_list(value: Any, *, allow_empty: bool = True) -> bool:
     )
 
 
+def model_family(model: dict[str, Any]) -> str:
+    """Logical model family used to dedupe local/downloadable catalog pairs."""
+
+    family = model.get("family")
+    if isinstance(family, str) and family.strip():
+        return family.strip()
+    return str(model.get("id") or "")
+
+
 def _valid_iso_datetime(value: Any) -> bool:
     if not isinstance(value, str) or not value.strip():
         return False
@@ -111,6 +120,14 @@ def _validate_deploy(label: str, runtime: Any, deploy: Any, issues: list[str]) -
             issues.append(f"{label}: deploy.comfyui.workflow must be a snake_case workflow id")
         if "note" in spec and spec["note"] is not None and not isinstance(spec["note"], str):
             issues.append(f"{label}: deploy.comfyui.note must be a string when provided")
+        download = spec.get("download")
+        if download is not None:
+            if not isinstance(download, dict) or not _is_non_empty_str(download.get("repo")):
+                issues.append(f"{label}: deploy.comfyui.download must be an object with a non-empty repo")
+            else:
+                for field in ("file", "dest"):
+                    if field in download and download[field] is not None and not isinstance(download[field], str):
+                        issues.append(f"{label}: deploy.comfyui.download.{field} must be a string when provided")
     elif runtime == "python":
         if not _is_non_empty_str(spec.get("entry")):
             issues.append(f"{label}: deploy.python.entry must be a non-empty string")
@@ -218,6 +235,11 @@ def validate_catalog(data: Any, *, trusted_sources: bool = False) -> list[str]:
             issues.append(f"{label}: tags must be a list of non-empty strings")
         if "badge" in model and model["badge"] is not None and not _is_non_empty_str(model["badge"]):
             issues.append(f"{label}: badge must be a non-empty string when provided")
+        if "family" in model and model["family"] is not None and not _is_non_empty_str(model["family"]):
+            issues.append(f"{label}: family must be a non-empty string when provided")
+        for score_field in ("quality_score", "speed_score"):
+            if score_field in model and _is_number(model.get(score_field)) and model[score_field] > 10:
+                issues.append(f"{label}: '{score_field}' must be between 0 and 10")
         if (
             "requires_pagefile_gb" in model
             and model["requires_pagefile_gb"] is not None
@@ -365,6 +387,7 @@ class ModelCatalog:
                     for part in (
                         model.get("id"),
                         model.get("name"),
+                        model.get("family"),
                         model.get("vendor"),
                         model.get("description"),
                         model.get("category"),
@@ -406,6 +429,7 @@ class ModelCatalog:
                 by_tier[tier] = by_tier.get(tier, 0) + 1
         local_only = sum(1 for model in models if model.get("local_match"))
         downloadable = len(models) - local_only
+        families = {model_family(model) for model in models}
         return {
             "version": self.version,
             "updated_at": self.updated_at,
@@ -414,6 +438,7 @@ class ModelCatalog:
             "total": len(models),
             "downloadable": downloadable,
             "local_only": local_only,
+            "families": len(families),
             "categories": len(self._data.get("categories", [])),
             "by_category": by_category,
             "by_runtime": by_runtime,

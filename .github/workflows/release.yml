@@ -25,7 +25,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements-dev.txt build twine
+          pip install -r requirements-dev.lock build twine
 
       - name: Check version consistency
         run: python scripts/check_version.py "${GITHUB_REF_NAME}"

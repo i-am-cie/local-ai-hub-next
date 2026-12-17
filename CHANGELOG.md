@@ -4,6 +4,34 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.2] - 2026-12-17
+
+### Added
+
+- Catalog v9: optional `family` metadata on paired local/downloadable entries (`qwen4-35b-a3b`, `faster-whisper-medium`, `realesrgan-x4plus`, `trellis-2`); validation for `family` and 0–10 `quality_score` / `speed_score`; `ModelCatalog.stats()` exposes `families` and search includes `family`.
+- Family-aware dedupe: `new_model_recommendations()` no longer recommends a downloadable model when a sibling of the same family is installed; `local_inventory()` dedupes installed entries by family and exposes `installed_families`; `ModelView` exposes `family` / `family_installed`. `_cutoff_month()` now uses a true inclusive 6-month window (Dec 2026 → Jul 2026).
+- Cross-platform launch commands: `_launch_context()` injects `platform`; placeholders `{PYTHON}` / `{EXE}` / `{BAT}` replace hardcoded `python`, `llama-server.exe` and `.venv\Scripts\python`; POSIX contexts drop `.exe` and Windows-only PowerShell script hints; commands avoid `&&` (PowerShell 5.1 safe) and quote Python paths containing spaces. Command dialog can download a `.ps1` / `.sh` launch script. ComfyUI entries without installed weights now emit a download/source hint (`deploy.comfyui.download={repo,file,dest}` supported) in addition to the self-supplied workflow note.
+- Budget hardening: `vram_cap = max(0, vram - 0.75)` (`VRAM_PLANNING_RESERVE_GB`); RAM reserve floor by OS (Windows 4 GB / macOS 3.5 GB / Linux 3 GB); `summary.disk_budget` sums planned downloads + largest pagefile requirement against target-disk free space and warns when the whole tier does not fit. `ModelFit` exposes `vram_reserved_gb` / `ram_reserved_gb`; `DashboardTierSummary` exposes `disk_budget`.
+- API token safety: frontend reads the token only from the URL fragment `#token=` (never `?token=`) and strips it from the address bar; `SensitiveQueryFilter` masks token-like query parameters (`token=***`) on uvicorn access/error logs.
+- Concurrency and durability: non-blocking scan/sync operation lock returns HTTP 409 on overlapping requests; `save_scan_cache` logs a warning on write failure; `atomic_write_text` fsyncs the POSIX directory after replace and retries Windows `PermissionError` briefly.
+- Accessibility & guidance: dashboard gauges and tier pressure meters expose `role="progressbar"` / `aria-valuenow`; command dialog restores focus to its trigger on close; dashboard explicitly notes Apple Silicon unified-memory GPUs are planned in CPU mode and displays `accelerator.note`.
+- CI/testing: `requirements-dev.lock` (exported from `uv.lock`) pins CI/release dependency versions; regression tests for family dedupe, 6-month cutoff, PowerShell 5.1/POSIX launch safety, disk budget, 55% low-memory warnings, 409 concurrency conflicts, log redaction, fsync/replace retry and log warning paths, clean-machine easy coverage, and profile buckets.
+
+### Changed
+
+- Profile labels now use `round(vram)`: `≤6GB 入门级 / 7–9GB 主流级 / 10–13GB 中高端级 / 14–23GB 高端级 / ≥24GB 旗舰级` (e.g. `6GB 入门级`, `8GB 主流级`, `12GB 中高端级`, `16GB 高端级`, `24GB 旗舰级`).
+- Low free VRAM/RAM warnings trigger below 55% instead of 45%.
+- Docs/README/USAGE/SECURITY/FEEDBACK/CONTRIBUTING synchronized (catalog v9, version 0.3.2, reserve budgets, `#token=`, no `\u300c` escapes, `requirements-dev.lock`); `uv.lock` local package version bumped to 0.3.2.
+
+### Fixed
+
+- Installed local bundles no longer trigger duplicate downloadable「新模型」recommendations for the same model family.
+- Generated commands are pasteable in Windows PowerShell 5.1 and usable on macOS/Linux without hardcoded `.exe` / `.venv\Scripts\python`.
+- API tokens no longer appear in query strings or access logs in plaintext.
+- Whole-tier downloads + pagefile exceeding target disk space now surface a clear warning instead of only per-model checks.
+- Hardware profile labels no longer mislabel 6GB cards as「6–8GB」or 12/16/20GB cards as「旗舰级」.
+- Documentation drift (escaped `\u300c`/`\u300d`, stale catalog example versions, old profile labels, `pip install` wording) corrected.
+
 ## [0.3.1] - 2026-12-17
 
 ### Added

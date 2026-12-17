@@ -7,7 +7,6 @@ patterns so existing local weights can be reused by the tier planner.
 
 from __future__ import annotations
 
-import contextlib
 import json
 import logging
 import os
@@ -701,8 +700,10 @@ def _valid_scan_cache(data: Any) -> bool:
 
 def save_scan_cache(scan_result: dict[str, Any], scan_file: Path | str) -> None:
     payload = {**scan_result, "schema_version": SCAN_CACHE_SCHEMA_VERSION}
-    with contextlib.suppress(OSError):
+    try:
         atomic_write_text(scan_file, json.dumps(payload, ensure_ascii=False, indent=2))
+    except OSError as exc:
+        logger.warning("failed to persist scan cache at %s: %s", scan_file, exc)
 
 
 def load_scan_cache(scan_file: Path | str) -> dict[str, Any] | None:

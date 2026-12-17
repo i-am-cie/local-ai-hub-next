@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .catalog import RUNTIME_IDS, TIER_IDS
 from .config import APP_NAME, APP_VERSION, AppPaths, configure_logging
-from .service import HubService
+from .service import HubService, OperationBusyError
 from .supabase_sync import SupabaseError, validate_supabase_url
 
 API_PREFIX = "/api/v1"
@@ -111,6 +111,8 @@ class ModelFit(ApiModel):
     required_gb: float | None = None
     usable_memory_gb: float | None = None
     vram_cap_gb: float | None = None
+    vram_reserved_gb: float | None = None
+    ram_reserved_gb: float | None = None
     ram_offload_gb: float | None = None
     disk_stream_gb: float | None = None
     needs_offload: bool | None = None
@@ -138,6 +140,8 @@ class ModelView(ApiModel):
     id: str
     name: str
     category: str
+    family: str | None = None
+    family_installed: bool = False
     vendor: str | None = None
     release: str | None = None
     quant: str | None = None
@@ -223,6 +227,7 @@ class DashboardTierSummary(ApiModel):
     pressure_label: str = "档位固有压力"
     pressure_basis: str = "tier_budget"
     has_disk_streaming: bool = False
+    disk_budget: dict[str, Any] = Field(default_factory=dict)
 
 
 class DashboardResponse(ApiModel):
@@ -248,6 +253,7 @@ class CatalogStatsResponse(ApiModel):
     downloadable: int | None = None
     local_only: int | None = None
     categories: int | None = None
+    families: int | None = None
     by_category: dict[str, int] = Field(default_factory=dict)
     by_runtime: dict[str, int] = Field(default_factory=dict)
     by_tier: dict[str, int] = Field(default_factory=dict)
@@ -476,7 +482,10 @@ def create_app(
 
     @app.post(f"{API_PREFIX}/catalog/sync", tags=["catalog"], response_model=SyncResponse)
     def sync_catalog(force: bool = Query(default=False)) -> dict:
-        return get_service().sync_catalog(force=force)
+        try:
+            return get_service().sync_catalog(force=force)
+        except OperationBusyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.get(f"{API_PREFIX}/catalog/status", tags=["catalog"], response_model=SettingsResponse)
     def catalog_status() -> dict:
@@ -559,7 +568,10 @@ def create_app(
                         ),
                     )
         # Partial HTTP scans are previews without overwriting the full cache.
-        return svc.scan_local(roots=roots, persist=not bool(roots))
+        try:
+            return svc.scan_local(roots=roots, persist=not bool(roots))
+        except OperationBusyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.get(f"{API_PREFIX}/recommendations/new", tags=["recommendations"], response_model=RecommendationsResponse)
     def new_recommendations() -> dict:

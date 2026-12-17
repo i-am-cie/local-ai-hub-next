@@ -311,3 +311,34 @@ def test_catalog_data_property_returns_defensive_copy(catalog: ModelCatalog) -> 
     fresh = catalog.data
     fresh["models"][0]["name"] = "Mutated"
     assert catalog.models()[0]["name"] != "Mutated"
+
+
+def test_catalog_families_dedupe_pairs_and_scores_are_bounded(catalog: ModelCatalog) -> None:
+    from local_ai_hub.catalog import model_family
+
+    stats = catalog.stats()
+    assert stats["total"] == 29
+    assert stats["families"] == 25
+    paired = [
+        ("qwen4-35b-a3b", "qwen4-35b-a3b-local"),
+        ("faster-whisper-medium", "faster-whisper-medium-local"),
+        ("realesrgan-x4plus", "realesrgan-x4plus-local"),
+        ("trellis-2", "trellis-2-int8-local"),
+    ]
+    for first_id, second_id in paired:
+        first = catalog.require(first_id)
+        second = catalog.require(second_id)
+        assert model_family(first) == model_family(second) == first_id
+    assert {m["id"] for m in catalog.models(query="qwen4-35b-a3b")} == {
+        "qwen4-35b-a3b",
+        "qwen4-35b-a3b-local",
+    }
+
+    payload = _base_payload(catalog)
+    payload["models"][0]["family"] = ""
+    payload["models"][1]["quality_score"] = 10.5
+    payload["models"][2]["speed_score"] = 11
+    issues = "\n".join(validate_catalog(payload))
+    assert "family must be a non-empty string" in issues
+    assert "quality_score' must be between 0 and 10" in issues
+    assert "speed_score' must be between 0 and 10" in issues

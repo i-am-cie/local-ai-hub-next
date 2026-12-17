@@ -47,7 +47,7 @@ REFERENCE_HARDWARE: dict = {
     "profile": {
         "vram_gb": 8.0,
         "ram_gb": 15.7,
-        "label": "8GB 级笔记本",
+        "label": "8GB 主流级",
         "summary": "RTX 5060 Laptop · 8.0 GB 显存 · 15.7 GB 内存",
     },
 }

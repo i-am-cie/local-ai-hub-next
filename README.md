@@ -36,13 +36,13 @@
 
 | 痛点 | Local AI Hub 的做法 |
 | --- | --- |
-| 电脑里模型越装越多，不知道哪个能跑、要卸载多少层 | 只读扫描 ComfyUI / HuggingFace / Ollama / llama.cpp / AI 工具目录；内置 29 个目录模型（目录 v8，含 15 个可下载 + 14 个本机专属条目），14 个带 `local_match` 特征的本机条目可自动匹配本机权重（也可在 `local_overrides.json` 用自己的文件名覆盖），算出工作集与显存/内存/SSD 预算；干净机器四档位均可覆盖 6 个品类 |
+| 电脑里模型越装越多，不知道哪个能跑、要卸载多少层 | 只读扫描 ComfyUI / HuggingFace / Ollama / llama.cpp / AI 工具目录；内置 29 个目录模型（目录 v9，含 15 个可下载 + 14 个本机专属条目，配对的本地/可下载条目共享 `family`），14 个带 `local_match` 特征的本机条目可自动匹配本机权重（也可在 `local_overrides.json` 用自己的文件名覆盖），算出工作集与显存/内存/SSD 预算；干净的 16GB/32GB 机器四档位均可覆盖 6 个品类（8GB 参考机的轻松档在 0.75GB 显存预留下可能把 6.94GB 的 SDXL 判为不足） |
 | 网上「8GB 显存推荐」互相矛盾，还停留在 2024 年 | 目录更新到 **2026-12-17**：Qwen4-35B-A3B、Qwen3.8-27B、Qwen3.5-9B、Gemma 4、Qwen-Image 2.1、MiniMax H3、SeedVR2、TRELLIS 2、Hunyuan3D 2.1、IndexTTS 2.5、CosyVoice3 |
 | 推荐清单只是「模型名」，落地还要自己查量化、端口、启动参数 | 每个模型带量化体积、许可证、运行时、`source_url` 和可直接复制的启动命令；本机已有模型优先复用 |
 | 新模型两个月一代，客户端发版跟不上 | 目录快照存 Supabase `model_catalog` 表，客户端只读拉取；版本更高才覆盖，旧版本拒绝回滚；自动给「未安装且硬件可跑」的新模型打推荐 |
-| 桌面工具依赖多、安装重 | 单进程 FastAPI + 零构建深色前端，`pip install` 后一条命令启动，SQLite 都不需要 |
+| 桌面工具依赖多、安装重 | 单进程 FastAPI + 零构建深色前端，clone 后 `pip install -r requirements.txt` 即可一条命令启动，SQLite 都不需要 |
 
-核心原则：**默认面向 8GB 显存 / 16GB 内存标定，但显存预算不再是硬上限——`vram_cap` 直接使用检测到的实际显存，16/24GB 卡会自动全量驻留更大的模型；纯 CPU 机器走独立分支（不做虚假的 SSD 流式、限制模型体积上限）。不伪造「能跑」——每档都写清楚卸载、SSD 流式、耗时与 OOM 风险。**
+核心原则：**默认面向 8GB 显存 / 16GB 内存标定，显存规划上限为检测到的实际显存扣除 0.75 GB 桌面/驱动预留，内存规划预留按系统取值（Windows 4 GB / macOS 3.5 GB / Linux 3 GB，且不低于档位配置）；16/24GB 卡会自动全量驻留更大的模型，纯 CPU 机器走独立分支（不做虚假的 SSD 流式、限制模型体积上限）。整档方案还会输出 `disk_budget`，汇总下载体积 + 页面文件与目标盘剩余空间，超出时给出警告。不伪造「能跑」——每档都写清楚卸载、SSD 流式、耗时与 OOM 风险。**
 
 > 已知限制：多 GPU 机器只取显存最大的一张作为 CUDA 加速卡，不合并多卡显存；非 NVIDIA GPU 会保留在硬件列表中，但当前仍以 CPU 方式规划（macOS 上会通过 `sysctl` / `system_profiler` 识别 CPU 与 Apple Silicon 统一内存 GPU，并明确标注仍按 CPU 规划）。
 
@@ -212,7 +212,7 @@ print("本机全资产：", [(r["model"]["name"], r["local_size_gb"]) for r in p
 | POST | `/api/v1/catalog/sync` | 从 Supabase 拉取新版目录 |
 | GET / PUT | `/api/v1/catalog/status`、`/api/v1/settings/supabase`、`/api/v1/settings/roots` | 同步状态、Supabase 配置与模型/工具目录配置（保存 roots 后热重载 `local_overrides.json` 并默认重扫；可传 `rescan:false` 仅保存） |
 
-**本地服务安全边界**：不启用通配 CORS；`TrustedHostMiddleware` 默认仅允许 `127.0.0.1 / localhost / ::1`（并自动补充 `[::1]`；防 DNS rebinding）；绑定非回环 `--host` 时必须配套 `--allow-host`（只接受明确主机名/IP，不支持通配）。**`--allow-host` 不是访问控制**：它只校验请求自带的 `Host` 头，局域网内任意客户端仍可伪造 `Host/Origin`；非回环绑定时建议同时设置 `--token` / `LAH_API_TOKEN`，启用后 `/api/*`（`/api/health` 除外）需携带 `Authorization: Bearer <token>` 或 `X-API-Token` 请求头（不再接受 cookie，避免扩大 CSRF 攻击面），否则返回 401；控制台可用 `?token=<token>` 首次写入 sessionStorage。所有写请求必须携带同源 `Origin/Referer`（netloc 必须与 `Host` 一致且主机名在允许列表），缺失或跨源返回 403；带 `Sec-Fetch-Site: cross-site` 的 `/api/*` 请求（含昂贵 GET，如 `/api/v1/hardware?refresh=true`）直接 403。响应带 `Content-Security-Policy: default-src 'self'` 等安全头，非 `/static/` 响应带 `Cache-Control: no-store`；`POST /local-models/scan` 的自定义 `roots` 必须位于已配置模型根目录之内且不覆盖缓存；`/api/v1/settings/roots` 要求目录真实存在（最多 16 个根），扫描默认最长 20 秒并返回 `timed_out`；`/api/v1/hardware` 与 `/api/v1/dashboard` 不返回主机名。**注意：非回环访问时 GET 仍返回本机模型/工具链绝对路径（可能含用户名），请只在可信局域网内使用并启用 `--token`，不要暴露到公网。** Supabase URL 强制 `https://` 且默认只允许 `*.supabase.co`（自建需 `LAH_ALLOW_CUSTOM_SUPABASE=1`）；配置原子写入，`settings.json` 在 POSIX 权限 `0600`（Windows 不改变 ACL）；损坏配置（顶层非对象或 `supabase` 节点不是对象）按默认值降级并记录 warning，不会阻塞启动。日志级别可用 `LAH_LOG_LEVEL` 调整（默认 INFO），同步状态包含 `last_error`。`LAH_DISABLE_NETWORK=1` 拒绝所有外呼（CI 默认开启）。
+**本地服务安全边界**：不启用通配 CORS；`TrustedHostMiddleware` 默认仅允许 `127.0.0.1 / localhost / ::1`（并自动补充 `[::1]`；防 DNS rebinding）；绑定非回环 `--host` 时必须配套 `--allow-host`（只接受明确主机名/IP，不支持通配）。**`--allow-host` 不是访问控制**：它只校验请求自带的 `Host` 头，局域网内任意客户端仍可伪造 `Host/Origin`；非回环绑定时建议同时设置 `--token` / `LAH_API_TOKEN`，启用后 `/api/*`（`/api/health` 除外）需携带 `Authorization: Bearer <token>` 或 `X-API-Token` 请求头（不再接受 cookie，避免扩大 CSRF 攻击面），否则返回 401；控制台可用 `#token=<token>`（URL fragment，不会进入访问日志；访问日志中的 `token=` 查询参数也会被脱敏为 `***`）首次写入 sessionStorage。所有写请求必须携带同源 `Origin/Referer`（netloc 必须与 `Host` 一致且主机名在允许列表），缺失或跨源返回 403；带 `Sec-Fetch-Site: cross-site` 的 `/api/*` 请求（含昂贵 GET，如 `/api/v1/hardware?refresh=true`）直接 403。响应带 `Content-Security-Policy: default-src 'self'` 等安全头，非 `/static/` 响应带 `Cache-Control: no-store`；`POST /local-models/scan` 的自定义 `roots` 必须位于已配置模型根目录之内且不覆盖缓存；`/api/v1/settings/roots` 要求目录真实存在（最多 16 个根），扫描默认最长 20 秒并返回 `timed_out`；`/api/v1/hardware` 与 `/api/v1/dashboard` 不返回主机名。**注意：非回环访问时 GET 仍返回本机模型/工具链绝对路径（可能含用户名），请只在可信局域网内使用并启用 `--token`，不要暴露到公网。** Supabase URL 强制 `https://` 且默认只允许 `*.supabase.co`（自建需 `LAH_ALLOW_CUSTOM_SUPABASE=1`）；配置原子写入，`settings.json` 在 POSIX 权限 `0600`（Windows 不改变 ACL）；损坏配置（顶层非对象或 `supabase` 节点不是对象）按默认值降级并记录 warning，不会阻塞启动。日志级别可用 `LAH_LOG_LEVEL` 调整（默认 INFO），同步状态包含 `last_error`。`LAH_DISABLE_NETWORK=1` 拒绝所有外呼（CI 默认开启）。
 
 ---
 
@@ -264,7 +264,7 @@ print("本机全资产：", [(r["model"]["name"], r["local_size_gb"]) for r in p
 ```text
 local-ai-hub-next/
 ├── src/local_ai_hub/           # 核心业务源码
-│   ├── data/                   # model_catalog.json（29 模型 / v8，ComfyUI 工作流需自备）、tiers.json（四档位）
+│   ├── data/                   # model_catalog.json（29 模型 / v9，含 family 去重，ComfyUI 工作流需自备）、tiers.json（四档位）
 │   ├── static/                 # 零构建深色控制台（index.html / styles.css / app.js）与 vendor/（自托管 Swagger UI、ReDoc）
 │   ├── py.typed                # 类型标记（随包分发）
 │   ├── api.py                  # FastAPI 路由与静态托管
