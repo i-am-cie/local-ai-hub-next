@@ -38,12 +38,13 @@ from .tiers import (
 
 HARDWARE_TTL = 45.0
 ENV_TTL = 60.0
-_PATH_STR_KEYS = {"path", "root", "model_disk_root", "models_dir"}
-_PATH_LIST_KEYS = {"paths", "files", "matched_files", "local_paths", "matches"}
+_PATH_STR_KEYS = {"path", "root", "mount", "disk_mount", "model_disk_root", "models_dir"}
+_PATH_LIST_KEYS = {"paths", "files", "matched_files", "local_paths", "matches", "roots"}
 _WIN_OR_POSIX_PATH_RE = re.compile(
     r"(?<![\w:/])("
     r"[A-Za-z]:[\\/](?:[^\\/\s\"'<>|,;]+[\\/])*[^\\/\s\"'<>|,;]+"
     r"|/(?:home|Users|root|opt|mnt|media|var|tmp|data|srv|workspace|models|model|Volumes)(?:/[^\s\"'<>|,;]+)+"
+    r"|\\\\[^\\\s\"'<>|,;]+(?:\\[^\\\s\"'<>|,;]+)+"
     r")"
 )
 
@@ -73,6 +74,21 @@ def _redact_value(value: Any, key: str | None = None) -> Any:
 
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _normalize_config_path(raw: str, *, label: str) -> str:
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    if "\x00" in text:
+        raise ValueError(f"{label} 不能包含 NUL 字符")
+    path = Path(text).expanduser()
+    try:
+        if path.exists() and not path.is_dir():
+            raise ValueError(f"{label} 不是目录: {text}")
+    except OSError:
+        pass
+    return str(path.resolve())
 
 
 def _cutoff_month(updated_at: str, months: int = 6) -> str:
@@ -144,6 +160,9 @@ class HubService:
         """Paths used to resolve launch placeholders without hardcoded drives."""
 
         context: dict[str, str] = {}
+        roots = self._configured_root_candidates()
+        if roots:
+            context["model_root"] = str(roots[0])
         env_map = {
             "tools_root": ("LAH_TOOLS_ROOT", "tools_root"),
             "llama_cpp_dir": ("LLAMA_CPP_DIR", "llama_cpp_dir"),
@@ -183,11 +202,6 @@ class HubService:
             and apply_snapshot(self.catalog, self.paths, cache, force=True, persist_cache=False).get("updated")
         ):
             self._invalidate_derived_caches()
-
-    def reload_catalog(self) -> None:
-        self.catalog = ModelCatalog(self.paths.catalog_file)
-        self._invalidate_derived_caches()
-        self._apply_remote_cache()
 
     # -------------------------------------------------------------- hardware
     def _configured_root_candidates(self) -> list[Path]:
@@ -276,6 +290,87 @@ class HubService:
     # ------------------------------------------------------------------ scan
     def configured_roots(self) -> list[str]:
         return [root["path"] for root in default_model_roots(self.overrides)]
+
+    def roots_status(self) -> dict[str, Any]:
+        """Raw configurable roots plus the effective scan roots and env locks."""
+
+        raw_roots = self.overrides.get("model_roots")
+        model_roots = (
+            [str(item) for item in raw_roots if isinstance(item, str) and item.strip()]
+            if isinstance(raw_roots, list)
+            else []
+        )
+        env_locks = []
+        for env_name in ("LAH_MODEL_ROOTS", "COMFYUI_DIR", "LLAMA_CPP_DIR", "LAH_TOOLS_ROOT"):
+            if os.environ.get(env_name):
+                env_locks.append(env_name)
+        return {
+            "model_roots": model_roots,
+            "comfyui_dir": str(self.overrides.get("comfyui_dir") or ""),
+            "llama_cpp_dir": str(self.overrides.get("llama_cpp_dir") or ""),
+            "tools_root": str(self.overrides.get("tools_root") or ""),
+            "effective_roots": self.configured_roots(),
+            "config_file": str(self.paths.local_overrides_file),
+            "env_locks": env_locks,
+        }
+
+    def update_roots_config(
+        self,
+        model_roots: list[str] | None = None,
+        comfyui_dir: str | None = None,
+        llama_cpp_dir: str | None = None,
+        tools_root: str | None = None,
+    ) -> dict[str, Any]:
+        """Persist local_overrides.json, hot-reload it and rescan models."""
+
+        updates: dict[str, Any] = {}
+        if model_roots is not None:
+            cleaned: list[str] = []
+            for raw in model_roots:
+                if not isinstance(raw, str):
+                    raise ValueError("模型根目录必须是字符串列表")
+                normalized = _normalize_config_path(raw, label="模型根目录")
+                if normalized and normalized not in cleaned:
+                    cleaned.append(normalized)
+            updates["model_roots"] = cleaned
+        for key, value, label in (
+            ("comfyui_dir", comfyui_dir, "ComfyUI 目录"),
+            ("llama_cpp_dir", llama_cpp_dir, "llama.cpp 目录"),
+            ("tools_root", tools_root, "工具根目录"),
+        ):
+            if value is not None:
+                updates[key] = _normalize_config_path(value, label=label)
+        with self._lock:
+            data = read_local_overrides(self.paths)
+            for key, value in updates.items():
+                if isinstance(value, str) and not value:
+                    data.pop(key, None)
+                else:
+                    data[key] = value
+            atomic_write_json(self.paths.local_overrides_file, data)
+            self.overrides = data
+            self._env_cache = None
+            self._env_at = 0.0
+            if self._hardware_cache is not None:
+                for key in ("model_disk", "model_disk_source", "model_disk_root", "model_disk_note"):
+                    self._hardware_cache.pop(key, None)
+                self._attach_model_disk(self._hardware_cache)
+            self._invalidate_derived_caches()
+        inventory = self.scan_local()
+        status = self.roots_status()
+        status["scan"] = self._inventory_summary(inventory)
+        return status
+
+    def _inventory_summary(self, inventory: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "scanned_at": inventory.get("scanned_at"),
+            "count": inventory.get("count"),
+            "total_size_gb": inventory.get("total_size_gb"),
+            "installed_models": len(inventory.get("installed_models") or []),
+            "never_scanned": bool(inventory.get("never_scanned")),
+            "truncated": bool(inventory.get("truncated")),
+            "errors": list(inventory.get("errors") or []),
+        }
 
     def _inventory_from_scan(
         self,
@@ -400,7 +495,7 @@ class HubService:
             return copy.deepcopy(plan)
 
     # ----------------------------------------------------------------- models
-    def _model_fit(self, model: dict[str, Any]) -> dict[str, Any]:
+    def _model_fits(self, model: dict[str, Any]) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
         # Traverse every tier tag and report the *best* fit (e.g. a model that
         # only fails the hard-tier budget but runs in extreme must not be shown
         # as unusable), plus a per-tier breakdown.
@@ -423,9 +518,10 @@ class HubService:
                 -TIER_ORDER.index(tid),
             ),
         )
-        best = copy.deepcopy(fit_by_tier[best_tier])
-        best["fit_by_tier"] = fit_by_tier
-        return best
+        return copy.deepcopy(fit_by_tier[best_tier]), fit_by_tier
+
+    def _model_fit(self, model: dict[str, Any]) -> dict[str, Any]:
+        return self._model_fits(model)[0]
 
     def _is_new(self, model: dict[str, Any]) -> bool:
         if model.get("badge") == "new":
@@ -437,7 +533,11 @@ class HubService:
         except ValueError:
             return False
 
-    def model_view(self, model: dict[str, Any]) -> dict[str, Any]:
+    def model_view(
+        self,
+        model: dict[str, Any],
+        launch_context: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         installed = self.installed_map().get(model["id"]) or {"installed": False, "paths": [], "matched_files": []}
         view = dict(model)
         view["installed"] = bool(installed.get("installed"))
@@ -449,10 +549,11 @@ class HubService:
             "matched_files": installed.get("matched_files") or [],
         }
         view["is_new"] = self._is_new(model)
-        fit = self._model_fit(model)
+        fit, fit_by_tier = self._model_fits(model)
         view["fit"] = fit
-        view["fit_by_tier"] = copy.deepcopy(fit.get("fit_by_tier", {}))
-        view["launch"] = launch_for_model(model, installed, context=self._launch_context())
+        view["fit_by_tier"] = copy.deepcopy(fit_by_tier)
+        context = launch_context if launch_context is not None else self._launch_context()
+        view["launch"] = launch_for_model(model, installed, context=context)
         return view
 
     def list_models(
@@ -462,15 +563,24 @@ class HubService:
         runtime: str | None = None,
         tier: str | None = None,
         installed_only: bool = False,
+        limit: int | None = None,
+        offset: int = 0,
     ) -> dict[str, Any]:
         models = self.catalog.models(category=category, query=query, runtime=runtime, tier=tier)
-        views = [self.model_view(m) for m in models]
         if installed_only:
-            views = [v for v in views if v["installed"]]
+            models = [m for m in models if (self.installed_map().get(m["id"]) or {}).get("installed")]
+        total = len(models)
+        start = max(0, int(offset or 0))
+        page = models[start:] if limit is None else models[start : start + max(0, int(limit))]
+        context = self._launch_context()
+        views = [self.model_view(m, launch_context=context) for m in page]
         return {
             "catalog_version": self.catalog.version,
             "catalog_updated_at": self.catalog.updated_at,
             "count": len(views),
+            "total": total,
+            "offset": start,
+            "limit": limit,
             "models": views,
         }
 
@@ -635,7 +745,7 @@ class HubService:
         hw = self.hardware()
         env = self.environment()
         tiers = self.tiers()
-        inventory = self.local_inventory()
+        inventory = self.local_inventory(include_items=False)
         recs = self.new_model_recommendations()
         return {
             "generated_at": _now(),
@@ -685,7 +795,7 @@ class HubService:
             "hardware": self.hardware(),
             "environment": self.environment(),
             "tiers": self.tiers(),
-            "local_inventory": self.local_inventory(),
+            "local_inventory": self.local_inventory(include_items=True),
             "new_recommendations": self.new_model_recommendations(),
             "supabase": self.sync_status(),
         }

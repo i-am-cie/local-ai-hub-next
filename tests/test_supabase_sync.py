@@ -253,6 +253,20 @@ def test_supabase_url_whitelist_enforced_outside_http_api(tmp_paths: AppPaths, m
     assert "https://" in result["message"]
 
 
+def test_supabase_url_rejects_path_query_and_fragment() -> None:
+    from local_ai_hub.supabase_sync import validate_supabase_url
+
+    assert validate_supabase_url("https://demo.supabase.co") is None
+    assert validate_supabase_url("https://demo.supabase.co/") is None
+    for bad in (
+        "https://demo.supabase.co/rest/v1",
+        "https://demo.supabase.co?apikey=x",
+        "https://demo.supabase.co#frag",
+    ):
+        with pytest.raises(SupabaseError, match="base URL"):
+            validate_supabase_url(bad)
+
+
 def test_apply_snapshot_rejects_untrusted_remote_source_url(catalog: ModelCatalog, tmp_paths: AppPaths) -> None:
     payload = _valid_payload(catalog, catalog.version + 1)
     payload["models"][0]["source_url"] = "https://evil.example/model"

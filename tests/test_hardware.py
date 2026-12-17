@@ -359,6 +359,64 @@ def test_linux_gpu_detection_from_drm_sysfs(tmp_path: Path, monkeypatch) -> None
     assert all(g["source"] == "drm_sysfs" for g in gpus)
 
 
+def test_detect_cpu_and_memory_linux_proc_fallbacks(monkeypatch) -> None:
+    monkeypatch.setattr(hw, "psutil", None)
+    monkeypatch.setattr(hw.os, "name", "posix")
+    monkeypatch.setattr(hw.sys, "platform", "linux")
+    monkeypatch.setattr(hw.platform, "processor", lambda: "")
+
+    def fake_read_text(self: Path, *args, **kwargs) -> str:
+        if self.name == "cpuinfo":
+            return "processor\t: 0\nmodel name\t: AMD EPYC Test CPU\n"
+        if self.name == "meminfo":
+            return "MemTotal:       16777216 kB\nMemAvailable:    8388608 kB\n"
+        raise AssertionError(self)
+
+    monkeypatch.setattr(Path, "read_text", fake_read_text)
+    try:
+        cpu = hw._detect_cpu()
+        mem = hw._detect_memory()
+    finally:
+        monkeypatch.undo()
+    assert cpu["model"] == "AMD EPYC Test CPU"
+    assert cpu["logical_cores"] >= 1
+    assert mem["total_gb"] == 16.0
+    assert mem["available_gb"] == 8.0
+    assert mem["used_percent"] == 50.0
+
+
+def test_detect_memory_windows_ctypes_fallback(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    class FakeStructure:
+        pass
+
+    class FakeKernel32:
+        def GlobalMemoryStatusEx(self, ptr) -> int:
+            stat = ptr.value
+            stat.ullTotalPhys = 16 * 1024**3
+            stat.ullAvailPhys = 8 * 1024**3
+            return 1
+
+    fake_ctypes = SimpleNamespace(
+        Structure=FakeStructure,
+        c_ulong=int,
+        c_ulonglong=int,
+        sizeof=lambda _obj: 1,
+        byref=lambda obj: SimpleNamespace(value=obj),
+        windll=SimpleNamespace(kernel32=FakeKernel32()),
+    )
+    monkeypatch.setattr(hw, "psutil", None)
+    monkeypatch.setattr(hw.os, "name", "nt")
+    monkeypatch.setattr(hw.sys, "platform", "win32")
+    monkeypatch.setitem(hw.sys.modules, "ctypes", fake_ctypes)
+    mem = hw._detect_memory()
+    monkeypatch.undo()
+    assert mem["total_gb"] == 16.0
+    assert mem["available_gb"] == 8.0
+    assert mem["used_percent"] == 50.0
+
+
 def test_other_gpus_uses_linux_probe(monkeypatch) -> None:
     import local_ai_hub.hardware as hw
 

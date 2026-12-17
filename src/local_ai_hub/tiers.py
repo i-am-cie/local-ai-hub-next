@@ -33,10 +33,10 @@ DISK_HEADROOM_GB = 8.0
 PRESSURE_BASE = 18
 PRESSURE_RAM_FACTOR = 2.6
 PRESSURE_DISK_FACTOR = 1.0
+REQUIREMENT_TOLERANCE = 0.03
 BUDGET_NUMERIC_KEYS = (
     "reference_vram_gb",
     "reference_ram_gb",
-    "ram_gb",
     "ram_offload_gb",
     "disk_stream_gb",
     "max_model_size_gb",
@@ -169,15 +169,22 @@ def _requirement_diagnostics(
     disk_free = metrics["disk_free_gb"]
     below_min: list[str] = []
     below_recommended: list[str] = []
-    if not cpu_only and requirements["min_vram_gb"] > 0 and vram < requirements["min_vram_gb"]:
+
+    def _below(actual: float, required: float) -> bool:
+        # Hardware probes report GiB (a 16 GB laptop shows 15.72 GiB), while
+        # catalog thresholds use marketed GB. A small tolerance avoids false
+        # "below minimum" warnings on the reference machine.
+        return required > 0 and actual < required * (1.0 - REQUIREMENT_TOLERANCE)
+
+    if not cpu_only and _below(vram, requirements["min_vram_gb"]):
         below_min.append(f"显存 {vram:g} GB < 最低 {requirements['min_vram_gb']:g} GB")
-    if requirements["min_ram_gb"] > 0 and ram < requirements["min_ram_gb"]:
+    if _below(ram, requirements["min_ram_gb"]):
         below_min.append(f"内存 {ram:g} GB < 最低 {requirements['min_ram_gb']:g} GB")
-    if requirements["min_disk_gb"] > 0 and disk_free < requirements["min_disk_gb"]:
+    if _below(disk_free, requirements["min_disk_gb"]):
         below_min.append(f"磁盘剩余 {disk_free:g} GB < 最低 {requirements['min_disk_gb']:g} GB")
-    if not cpu_only and requirements["recommended_vram_gb"] > 0 and vram < requirements["recommended_vram_gb"]:
+    if not cpu_only and _below(vram, requirements["recommended_vram_gb"]):
         below_recommended.append(f"显存建议 {requirements['recommended_vram_gb']:g} GB（当前 {vram:g} GB）")
-    if requirements["recommended_ram_gb"] > 0 and ram < requirements["recommended_ram_gb"]:
+    if _below(ram, requirements["recommended_ram_gb"]):
         below_recommended.append(f"内存建议 {requirements['recommended_ram_gb']:g} GB（当前 {ram:g} GB）")
     return requirements, below_min, below_recommended
 
@@ -452,14 +459,24 @@ def launch_for_model(
 def _placeholder_values(
     installed: dict[str, Any] | None,
     context: dict[str, str] | None = None,
+    model_id: str | None = None,
 ) -> dict[str, str]:
     paths = [str(p) for p in (installed or {}).get("paths") or [] if p]
+    ctx = context or {}
     model_dir: str | None = None
     if paths:
         first = Path(paths[0])
         model_dir = str(first if (not first.suffix or first.is_dir()) else first.parent)
-    model_root = str(Path(model_dir).parent) if model_dir else "<MODEL_ROOT>"
-    ctx = context or {}
+        model_root = str(Path(model_dir).parent)
+    else:
+        ctx_root = str(ctx.get("model_root") or "").strip()
+        target_name = (model_id or "").strip() or "<model-id>"
+        if ctx_root:
+            model_root = ctx_root
+            model_dir = os.path.join(ctx_root, target_name)
+        else:
+            model_root = "<MODEL_ROOT>"
+            model_dir = f"<MODEL_ROOT>/{target_name}"
     comfy_dir = str(ctx.get("comfyui_dir") or os.environ.get("COMFYUI_DIR") or "").strip()
     tools_root = str(ctx.get("tools_root") or os.environ.get("LAH_TOOLS_ROOT") or "").strip()
     if not tools_root:
@@ -467,7 +484,7 @@ def _placeholder_values(
     llama_dir = str(ctx.get("llama_cpp_dir") or os.environ.get("LLAMA_CPP_DIR") or "").strip() or "<LLAMA_CPP_DIR>"
     return {
         "{MODEL_ROOT}": model_root,
-        "{MODEL_DIR}": model_dir or "<MODEL_ROOT>/<model-dir>",
+        "{MODEL_DIR}": model_dir,
         "{TOOLS_ROOT}": tools_root,
         "{LLAMA_CPP_DIR}": llama_dir,
         "{COMFYUI_DIR}": comfy_dir or "<ComfyUI 根目录>",
@@ -489,7 +506,8 @@ def _launch_for_model(
 
     deploy = model.get("deploy") or {}
     runtime = model.get("runtime")
-    placeholders = _placeholder_values(installed, context)
+    placeholders = _placeholder_values(installed, context, model_id=str(model.get("id") or ""))
+    target_dir = placeholders["{MODEL_DIR}"]
     cmds: list[str] = []
     if runtime == "ollama":
         spec = deploy.get("ollama") or {}
@@ -506,7 +524,12 @@ def _launch_for_model(
             cmds.append(f"ollama run {pull}")
     elif runtime == "llama.cpp":
         spec = deploy.get("llama_cpp") or {}
-        model_path = _apply_placeholders(spec.get("model") or "<path-to-model.gguf>", placeholders)
+        file_hint = str(spec.get("file") or "").strip()
+        if spec.get("model"):
+            model_path = _apply_placeholders(str(spec["model"]), placeholders)
+        else:
+            file_name = f"{file_hint}.gguf" if file_hint else "model.gguf"
+            model_path = os.path.join(target_dir, file_name)
         mmproj = spec.get("mmproj")
         local_gguf_used = False
         if installed and installed.get("paths"):
@@ -526,13 +549,14 @@ def _launch_for_model(
         repo = spec.get("repo")
         if not local_gguf_used and repo:
             repo_url = f"https://huggingface.co/{repo}"
-            file_hint = str(spec.get("file") or "").strip()
             include = f' --include "*{file_hint}*"' if file_hint else ""
             quant_note = f"（量化文件：{file_hint}）" if file_hint else ""
             cmds.append(
                 f"# 模型未安装：从 {repo_url} 下载 GGUF{quant_note}"
-                f"（例如 huggingface-cli download {repo}{include} --local-dir <MODEL_DIR>）"
+                f'（例如 huggingface-cli download {repo}{include} --local-dir "{target_dir}"）'
             )
+            if not spec.get("model"):
+                cmds.append(f"# 下载后若实际文件名不同，请把 --model 指向 {target_dir} 下的 .gguf 文件")
         extra = spec.get("args") or ["--n-gpu-layers", "99", "--n-cpu-moe", "24", "-c", "8192", "--port", "8080"]
         exe = _apply_placeholders(str(spec.get("exe") or "llama-server"), placeholders)
         parts = [f'"{exe}"' if " " in exe else exe, "--model", f'"{model_path}"']
@@ -562,13 +586,13 @@ def _launch_for_model(
             extras = []
             template = Path(__file__).parent / "data" / "workflows" / f"{workflow}.json"
             if template.exists():
-                extras.append(f"模板：{template}")
+                extras.append(f"占位说明：{template}（仅元数据，节点图为空，需在 ComfyUI 中补全节点）")
             if note:
                 extras.append(str(note))
             if port:
                 extras.append(f"服务端口 {port}")
             suffix = f"（{'；'.join(extras)}）" if extras else ""
-            cmds.append(f"# 在 ComfyUI 中加载工作流 id：{workflow}{suffix}")
+            cmds.append(f"# 工作流 {workflow}：占位说明，需在 ComfyUI 中按模型说明补全节点后再运行{suffix}")
         if installed and installed.get("paths"):
             main = next((p for p in installed["paths"] if p.lower().endswith((".safetensors", ".gguf", ".ckpt"))), None)
             if main:
@@ -589,7 +613,7 @@ def _launch_for_model(
                 include = f' --include "*{file_hint}*"' if file_hint else ""
                 quant_note = f"（文件：{file_hint}）" if file_hint else ""
                 cmds.append(
-                    f"# 模型未安装：huggingface-cli download {repo}{include} --local-dir <MODEL_DIR>{quant_note}"
+                    f'# 模型未安装：huggingface-cli download {repo}{include} --local-dir "{target_dir}"{quant_note}'
                 )
         if entry:
             cmds.append(_apply_placeholders(str(entry), placeholders))

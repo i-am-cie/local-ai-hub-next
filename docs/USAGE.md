@@ -31,7 +31,7 @@ local-ai-hub serve --port 8765
 - **仪表盘**：显存总量、内存总量、可用磁盘（按模型实际所在盘 `model_disk` 展示，取不到才回退数据盘；上限随本机容量自适应）。
 - **统计卡**：本机已匹配模型数、目录模型数、最高档位覆盖、目录版本。
 - **四档位速览**：轻松 / 中等 / 吃力 / 榨干，点击任一卡片进入方案。
-- **本机模型资产 / 2026 新模型推荐 / 本机工具链**。
+- **本机模型资产 / 新模型推荐 / 本机工具链**。
 
 首次打开若从未扫描过，会自动触发一次只读扫描（约 0.2–0.6 秒）。
 
@@ -56,6 +56,7 @@ local-ai-hub serve --port 8765
 
 ### 2.4 本机扫描
 
+- 顶部「模型与工具目录配置」表单：填写模型根目录（每行一个）、ComfyUI / llama.cpp / 工具根目录，点击「保存并重扫」写入 `local_overrides.json`、热重载配置并立即重新扫描；已由环境变量指定的字段会提示覆盖关系；
 - 显示扫描单元数、总体积、命中目录的模型数、未匹配组件数；结果超过单次 800 项上限时按体积保留最大的 800 项并标注「结果已截断」；
 - 「已命中目录的模型」：模型名、匹配文件路径、体积；
 - 「未匹配的模型文件 / 组件」：列出 LoRA、VAE、文本编码器、旧模型等未归入目录条目的资产；
@@ -111,7 +112,7 @@ local-ai-hub tiers --tier extreme --json
 | `LAH_MODEL_ROOTS` | 空 | 追加扫描根目录，仅按 `os.pathsep` 分隔（Windows `;`，POSIX `:`） |
 | `COMFYUI_DIR` / `COMFYUI_MODELS_DIR` | 自动探测/用户目录 | ComfyUI 根目录 / models 目录 |
 | `LLAMA_CPP_DIR` | 自动探测 | llama.cpp 可执行文件目录，同时用于解析目录里的 `{LLAMA_CPP_DIR}` 占位符 |
-| `LAH_TOOLS_ROOT` | 空 | 解析目录里的 `{TOOLS_ROOT}` 占位符（如启动脚本、TTS/3D 工具目录） |
+| `LAH_TOOLS_ROOT` | 空 | 解析目录里的 `{TOOLS_ROOT}` 占位符（如启动脚本、TTS/3D 工具目录）；未设置时使用 `local_overrides.json` 的 `tools_root` |
 | `SUPABASE_URL` | 空 | Supabase 项目 URL（优先于设置文件） |
 | `SUPABASE_ANON_KEY` | 空 | 只读 anon key（也兼容 `SUPABASE_KEY`） |
 | `SUPABASE_TABLE` | `model_catalog` | 目录表名 |
@@ -119,7 +120,7 @@ local-ai-hub tiers --tier extreme --json
 | `SUPABASE_AUTO_SYNC` | 空 | `true/1/yes` 时应用启动自动同步一次远程目录（失败不阻塞启动） |
 | `LAH_DISABLE_NETWORK` | 空 | `1/true` 时禁止所有 Supabase 外呼（CI 默认开启） |
 
-本机专属路径推荐写到 `~/.local-ai-hub/local_overrides.json`（示例见 [`examples/local_overrides.example.json`](../examples/local_overrides.example.json)），支持 `model_roots`（数组）、`comfyui_dir`、`llama_cpp_dir`，以及可选的 `local_match`（`{"<model-id>": ["my-file.gguf"]}`，整体覆盖该模型的目录匹配 patterns，适配不同文件名/量化版本）；源码与内置目录数据不包含任何作者机器盘符路径。
+本机专属路径推荐写到 `~/.local-ai-hub/local_overrides.json`（示例见 [`examples/local_overrides.example.json`](../examples/local_overrides.example.json)），支持 `model_roots`（数组）、`comfyui_dir`、`llama_cpp_dir`、`tools_root`，以及可选的 `local_match`（`{"<model-id>": ["my-file.gguf"]}`，整体覆盖该模型的目录匹配 patterns，适配不同文件名/量化版本）；也可在控制台「本机扫描 → 模型与工具目录配置」保存并热重载；源码与内置目录数据不包含任何作者机器盘符路径。
 
 示例（PowerShell）：
 
@@ -158,6 +159,11 @@ curl -X POST http://127.0.0.1:8765/api/v1/catalog/sync -H "Origin: http://127.0.
 curl -X PUT http://127.0.0.1:8765/api/v1/settings/supabase \
   -H "Origin: http://127.0.0.1:8765" -H "Content-Type: application/json" \
   -d '{"url":"https://xxxxx.supabase.co","anon_key":"eyJ...","auto_sync":true}'
+
+# 保存模型/工具目录配置并热重载重扫（空字符串清除可选项；省略字段保持原值）
+curl -X PUT http://127.0.0.1:8765/api/v1/settings/roots \
+  -H "Origin: http://127.0.0.1:8765" -H "Content-Type: application/json" \
+  -d '{"model_roots":["D:\\models"],"comfyui_dir":"D:\\ComfyUI","llama_cpp_dir":"D:\\llama.cpp"}'
 ```
 
 PowerShell：
@@ -190,7 +196,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/local-models/sc
 | 现象 | 原因与处理 |
 | --- | --- |
 | 首页显示「无法连接到 Local AI Hub 服务」 | 服务未启动或端口被占用；重新运行 `local-ai-hub serve`，检查 `--port` |
-| 扫描结果为空 | 模型不在默认根目录；在 `local_overrides.json` 配置 `model_roots`，或用 `LAH_MODEL_ROOTS` / `local-ai-hub scan --roots ...` 指定（CLI 会落盘缓存，并在空结果时打印配置提示） |
+| 扫描结果为空 | 模型不在默认根目录；在控制台「本机扫描 → 模型与工具目录配置」保存模型根目录（或手写 `local_overrides.json` 的 `model_roots`），也可用 `LAH_MODEL_ROOTS` / `local-ai-hub scan --roots ...` 指定（CLI 会落盘缓存，并在空结果时打印配置提示） |
 | 某些模型没被识别 | 文件名与 `local_match.patterns` 不一致，或缺少某个配套文件（如 `mmproj`）；运行 `local-ai-hub scan --json` 查看未匹配项 |
 | 本机有 8GB 显存但识别成 8.0GB / 15.7GB 内存 | 正常：显存/MiB 与内存 GiB 换算后的真实值；低配警告阈值已按 7.5GB / 15GB 放宽 |
 | `local-ai-hub sync` 返回 `not_configured` | 未设置 `SUPABASE_URL` 与 `SUPABASE_ANON_KEY`，或设置文件里没有保存 |
@@ -204,7 +210,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/local-models/sc
 | 端口 8080 被占 | Qwen4 条目默认用 8081；ComfyUI 默认 8188 |
 | HTTP 写请求返回 403 | 写请求必须带与请求 `Host` 同源（netloc 一致、主机名在允许列表）的 `Origin/Referer`；不要从其他网页跨域调用。CLI/curl 写接口也需带 `Origin: http://127.0.0.1:8765` |
 | HTTP 扫描返回 403 | `roots` 必须是已配置模型根目录（`local_overrides.json` / `LAH_MODEL_ROOTS`）的子路径；CLI `--roots` 不受此限 |
-| HTTP 返回 400 Invalid host | 通过非回环 Host 访问但该 Host 不在 `--allow-host` 列表，或 `--allow-host` 传了 `*`/通配模式被拒；启动时只填明确的局域网 IP/主机名（可重复 `--allow-host`），或改用 `http://127.0.0.1:8765` |
+| HTTP 返回 400 Invalid host | 通过非回环 Host 访问但该 Host 不在 `--allow-host` 列表，或 `--allow-host` 传了 `*`/通配模式被拒；启动时只填明确的局域网 IP/主机名（可重复 `--allow-host`），或改用 `http://127.0.0.1:8765` 或 `http://[::1]:8765`（IPv6 回环已支持） |
 | 局域网访问时写接口可用但暴露了本机路径 | `--allow-host` 列出的主机同时拥有读写权限，且 GET 返回本机模型/工具链路径；只在可信局域网使用，不要映射到公网 |
 | 总览「可用磁盘」或档位规划盘符不对 | 总览仪表优先显示 `model_disk`（判定盘）；未配置模型目录时先按用户目录所在盘，再退回最大空闲盘，界面与 `planning_basis.disk_note` 会写明。如需固定判定盘，在 `local_overrides.json` 写 `model_roots` 或设 `LAH_MODEL_ROOTS` |
 
@@ -214,5 +220,5 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/local-models/sc
 - 不上传本机扫描结果；`/api/v1/hardware` 与 `/api/v1/dashboard` 不返回主机名；
 - 不启用通配 CORS；写接口强制校验同源 Origin/Referer，防任意网页操控本地服务；`--allow-host` 只接受明确主机名/IP，不接受通配符；非 `/static/` 响应带 `Cache-Control: no-store`；
 - 非回环（`--host` + `--allow-host`）模式下 GET 仍会返回本机绝对路径（可能含系统用户名），请只在可信局域网使用；
-- `export` 默认脱敏（主机名置空、绝对路径替换为 basename，体积与档位信息保留）；不要随意加 `--raw` 分享含本机路径的完整 JSON；
+- `export` 默认脱敏（主机名置空、绝对路径/盘符/POSIX/UNC 路径替换为 basename，`disk_mount/mount` 仅留盘符或共享名，体积与档位信息保留）；不要随意加 `--raw` 分享含本机路径的完整 JSON；
 - 模型许可证以各自模型卡为准，特别是 MiniMax H3（地区限制）与 Gemma 4（以模型卡为准）。

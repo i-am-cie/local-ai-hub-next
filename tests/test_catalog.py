@@ -190,11 +190,30 @@ def test_load_tiers_rejects_non_numeric_budget(tmp_path) -> None:
 
     src = Path(__file__).resolve().parent.parent / "src/local_ai_hub/data/tiers.json"
     data = json.loads(src.read_text(encoding="utf-8"))
-    data["tiers"][0]["budgets"]["ram_gb"] = "12"
+    assert all("ram_gb" not in tier["budgets"] for tier in data["tiers"])
+    data["tiers"][0]["budgets"]["reserve_ram_gb"] = "12"
     bad = tmp_path / "tiers.json"
     bad.write_text(json.dumps(data), encoding="utf-8")
-    with pytest.raises(TierConfigError, match="ram_gb"):
+    with pytest.raises(TierConfigError, match="reserve_ram_gb"):
         load_tiers(bad)
+
+
+def test_workflow_id_must_have_bundled_placeholder_file(catalog: ModelCatalog) -> None:
+    payload = _base_payload(catalog)
+    comfy_model = next(m for m in payload["models"] if m["runtime"] == "comfyui")
+    comfy_model["deploy"]["comfyui"]["workflow"] = "missing_workflow"
+    issues = validate_catalog(payload)
+    assert any("has no placeholder file" in issue for issue in issues)
+
+
+def test_catalog_has_no_dead_fields_or_local_urls(catalog: ModelCatalog) -> None:
+    for model in catalog.models():
+        assert "workbench" not in model
+        assert str(model["source_url"]).startswith("https://")
+    for model in catalog.models():
+        if model.get("local_match"):
+            joined = model["description"] + " " + " ".join(model["highlights"])
+            assert "本机已就绪" not in joined and "本机已有" not in joined
 
 
 def test_remote_snapshot_uses_trusted_https_sources(catalog: ModelCatalog) -> None:

@@ -98,7 +98,7 @@
           </div>
           <div class="card pad">
             <div class="section-head compact">
-              <h3>2026 新模型推荐</h3>
+              <h3>新模型推荐</h3>
               <button class="link-btn" data-goto="sync">规则 →</button>
             </div>
             <div id="dash-recs" class="rec-list"></div>
@@ -144,9 +144,36 @@
         <div class="local-actions card pad">
           <div>
             <h3>本机模型扫描</h3>
-            <p class="muted small">只读扫描 ComfyUI、HuggingFace、Ollama、AI 工具与 LLM 目录；不会移动或删除任何文件。可通过环境变量 <code>LAH_MODEL_ROOTS</code> 追加根目录。</p>
+            <p class="muted small">只读扫描 ComfyUI、HuggingFace、Ollama、AI 工具与 LLM 目录；不会移动或删除任何文件。可在下方配置模型与工具目录，或用环境变量 <code>LAH_MODEL_ROOTS</code> / <code>COMFYUI_DIR</code> / <code>LLAMA_CPP_DIR</code> / <code>LAH_TOOLS_ROOT</code> 覆盖。</p>
           </div>
           <button class="btn primary" id="btn-scan-now">开始扫描</button>
+        </div>
+        <div class="card pad">
+          <div class="section-head compact">
+            <h3>模型与工具目录配置</h3>
+            <span class="muted small" id="roots-config-source"></span>
+          </div>
+          <p class="muted small">保存后写入 <code>local_overrides.json</code>，立即热重载并触发一次全量扫描；模型根目录可填多个（每行一个），ComfyUI / llama.cpp / 工具目录可留空。</p>
+          <form id="roots-form" class="form">
+            <label>模型根目录（每行一个）
+              <textarea class="input" id="roots-model" rows="3" placeholder="D:\models&#10;E:\ComfyUI\models"></textarea>
+            </label>
+            <div class="two-col">
+              <label>ComfyUI 目录
+                <input class="input" id="roots-comfy" placeholder="例如 D:\ComfyUI" autocomplete="off" />
+              </label>
+              <label>llama.cpp 目录
+                <input class="input" id="roots-llama" placeholder="例如 D:\Tools\llama.cpp" autocomplete="off" />
+              </label>
+            </div>
+            <label>工具根目录（{TOOLS_ROOT}，可选）
+              <input class="input" id="roots-tools" placeholder="例如 D:\Tools" autocomplete="off" />
+            </label>
+            <div class="form-actions">
+              <button type="submit" class="btn primary" id="btn-save-roots">保存并重扫</button>
+            </div>
+          </form>
+          <div id="roots-result" class="sync-result"></div>
         </div>
         <div class="stat-grid" id="local-stats"></div>
         <div class="card pad">

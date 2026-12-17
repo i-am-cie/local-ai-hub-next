@@ -5,10 +5,11 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 from typing import Any
 
 from .api import LOCAL_HOSTNAMES, create_app
-from .catalog import TIER_IDS
+from .catalog import CATEGORY_IDS, TIER_IDS
 from .config import APP_NAME, APP_VERSION, AppPaths
 from .service import HubService
 
@@ -61,8 +62,12 @@ def cmd_serve(args: argparse.Namespace) -> int:
     if extra_hosts:
         allowed_hosts = list(dict.fromkeys([*LOCAL_HOSTNAMES, args.host, *extra_hosts]))
     app = create_app(service=svc, allowed_hosts=allowed_hosts)
-    print(f"{APP_NAME} v{APP_VERSION} → http://{args.host}:{args.port}")
-    uvicorn.run(app, host=args.host, port=args.port, log_level=args.log_level)
+    host_display = f"[{args.host}]" if ":" in args.host and not args.host.startswith("[") else args.host
+    print(f"{APP_NAME} v{APP_VERSION} → http://{host_display}:{args.port}")
+    try:
+        uvicorn.run(app, host=args.host, port=args.port, log_level=args.log_level)
+    finally:
+        svc.wait_for_auto_sync(timeout=1.0)
     return 0
 
 
@@ -82,16 +87,28 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
+    roots: list[str] | None = None
+    if args.roots is not None:
+        if not args.roots:
+            raise ValueError("--roots 需要至少一个目录；不传 --roots 才会扫描全部已配置根目录")
+        roots = []
+        for raw in args.roots:
+            path = Path(raw).expanduser()
+            if not path.exists():
+                raise ValueError(f"--roots 目录不存在: {raw}")
+            if not path.is_dir():
+                raise ValueError(f"--roots 不是目录: {raw}")
+            roots.append(str(path.resolve()))
     svc = HubService(paths=AppPaths.resolve(data_dir=args.data_dir) if args.data_dir else None)
-    inv = svc.scan_local(roots=args.roots or None)
+    inv = svc.scan_local(roots=roots)
     if args.json:
         _print_json(inv)
         return 0
     print(f"扫描完成：{inv['count']} 个模型单元 / {inv['total_size_gb']} GB / 用时 {inv.get('duration_ms')} ms")
-    roots = inv.get("roots") or []
+    roots_info = inv.get("roots") or []
     if roots:
         print("扫描根目录:")
-        for root in roots:
+        for root in roots_info:
             label = f"{root.get('path')} [{root.get('origin') or 'default'}]" if isinstance(root, dict) else str(root)
             print(f"  · {label}")
     else:
@@ -230,7 +247,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_tiers)
 
     p = sub.add_parser("models", help="列出模型目录")
-    p.add_argument("--category", default=None)
+    p.add_argument("--category", choices=list(CATEGORY_IDS), default=None)
     p.add_argument("--query", default=None)
     p.add_argument("--tier", choices=list(TIER_IDS), default=None)
     p.add_argument("--installed-only", action="store_true")

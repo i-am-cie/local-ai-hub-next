@@ -83,5 +83,5 @@ no_implicit_optional = true
 # ---- pytest ----
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra"
+addopts = "-ra --import-mode=importlib"
 pythonpath = ["src"]

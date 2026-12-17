@@ -63,6 +63,7 @@ pytest -q --cov=local_ai_hub --cov-report=term-missing --cov-fail-under=85
 - `tests/conftest.py` 的 `_isolate_env` 会清理 `SUPABASE_*`、`LAH_MODEL_ROOTS`、
   `LAH_TOOLS_ROOT`、`COMFYUI_DIR`、`LLAMA_CPP_DIR`、`LAH_DISABLE_NETWORK`、
   `LAH_ALLOW_CUSTOM_SUPABASE` 等环境变量，避免宿主机配置渗入测试；
+- `pyproject.toml` 已设置 `addopts = "-ra --import-mode=importlib"`，即使 `tests/` 没有 `__init__.py`、父目录存在同名测试文件，也能从任意工作目录稳定收集；
 - 用 `httpx.MockTransport` 模拟 Supabase 响应，不请求真实网络；需要构造客户端的测试先清掉 `LAH_DISABLE_NETWORK`，并另写用例验证该开关开启时客户端直接拒绝；
 - 扫描测试在 `tmp_path` 构造合成目录，必要时 monkeypatch `scanner.MIN_WEIGHT_BYTES`，不要依赖某个固定盘符目录是否存在；
 - 本机路径只放 `~/.local-ai-hub/local_overrides.json`（见 `examples/local_overrides.example.json`），不要把作者机器路径写进源码、目录数据或测试默认值。
@@ -84,8 +85,8 @@ CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上
    - 在 `models` 追加完整条目（参考现有模型，22 个必填字段缺一不可）；
    - 选定 `category`、`runtime`、`tier_tags`；社区估算体积标注为估算，官方数据标注来源；
    - 本机已有模型加 `local_match.patterns`（要求每个 pattern 都能命中一个文件/路径；尽量使用独特文件名）；其他用户可在 `local_overrides.json` 的 `local_match` 中用自定义文件名覆盖；
-   - 写 `deploy`（ollama / llama.cpp / comfyui / python）；ComfyUI 条目同时新增/更新 `src/local_ai_hub/data/workflows/<workflow>.json` 最小模板（含 `extra.workflow_id` 与 `extra.model_id`），否则回归测试会失败；
-   - `source_url` 必须可核验，找不到就写 `local://...` 并说明，不要编造。
+   - 写 `deploy`（ollama / llama.cpp / comfyui / python）；ComfyUI 条目同时新增/更新 `src/local_ai_hub/data/workflows/<workflow>.json` **工作流占位说明**（节点图为空，含 `extra.workflow_id` 与 `extra.model_id`，需在 ComfyUI 中补全；`validate_catalog` 会校验该文件存在），否则目录校验/回归测试会失败；
+   - `source_url` 必须可核验的一手官方或托管页面（HTTPS；内置目录已不使用 `local://`，远程快照还要求域名属于受信任列表），找不到可靠来源就不要编造第三方博客链接；
 2. 如需让它在某档位优先，将它加入 `tiers.json` 的 `preferred[category]`（可多个，按顺序）；否则它仍会按 fit + `quality_score` 参与竞争。干净机器可下载条目不足时优先补充可下载模型，而不是把本机专属条目排进首选。
 3. 本地验证：
 
@@ -108,7 +109,7 @@ CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上
 - [ ] `ruff check .`、`ruff format --check .` 与 `mypy` 通过（与 CI 完全一致，不要只跑子目录）
 - [ ] `pytest -q` 全绿；改动核心逻辑时本地跑 `--cov=local_ai_hub --cov-fail-under=85`
 - [ ] 新增/修改接口有对应 API 与安全边界测试（跨源写拒绝、Host 校验、路径白名单）
-- [ ] 新增模型通过 `validate_catalog`，并填写真实 `source_url` 与许可证；`release` 使用 `YYYY-MM`；ComfyUI `workflow` 为 snake_case id 且有对应 `data/workflows/<workflow>.json` 模板
+- [ ] 新增模型通过 `validate_catalog`，并填写真实 `source_url` 与许可证；`release` 使用 `YYYY-MM`；ComfyUI `workflow` 为 snake_case id 且有对应 `data/workflows/<workflow>.json` 占位说明文件
 - [ ] 前端 `node --check src/local_ai_hub/static/app.js` 通过
 - [ ] 不提交任何权重、缓存、`.env`、私钥或真实用户路径
 - [ ] 用户可见文案为中文、深色模式对比度达标
@@ -125,6 +126,6 @@ CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上
 ## 9. 参考实机开发注意
 
 - 版本号只维护两处：`pyproject.toml` 与 `src/local_ai_hub/config.py` 的 `APP_VERSION`（前端版本由 `/api/v1/dashboard` 的 `app.version` 运行时注入，不再硬编码）。
-- 参考实机（Intel i7-13700HX / RTX 5060 Laptop 8GB / 15.72GB 内存 / Windows 11）的路径信息只作为示例放在 `examples/local_overrides.example.json`：`model_roots / comfyui_dir / llama_cpp_dir`（以及可选的 `local_match` 自定义文件名覆盖）写入 `~/.local-ai-hub/local_overrides.json`，工具链占位符通过 `LAH_TOOLS_ROOT` / `LLAMA_CPP_DIR` 环境变量解析。
+- 参考实机（Intel i7-13700HX / RTX 5060 Laptop 8GB / 15.72GB 内存 / Windows 11）的路径信息只作为示例放在 `examples/local_overrides.example.json`：`model_roots / comfyui_dir / llama_cpp_dir / tools_root`（以及可选的 `local_match` 自定义文件名覆盖）写入 `~/.local-ai-hub/local_overrides.json`（控制台「本机扫描」页可直接保存并热重扫），工具链占位符也可通过 `LAH_TOOLS_ROOT` / `LLAMA_CPP_DIR` / `COMFYUI_DIR` 环境变量覆盖（环境变量优先）。
 - Qwen4 的实测调优参数（ncmoe=38、128K ctx、端口 8081）来自参考实机启动脚本注释，已写入目录条目的 deploy/description；修改前先核对脚本注释与基准日志，不要凭感觉降配。
 - 修改扫描根目录时同步更新 `docs/ARCHITECTURE.md` 与测试夹具，避免文档漂移。

@@ -71,15 +71,14 @@ def test_hardware_probed_once_and_reused_by_environment(tmp_path: Path, monkeypa
     assert len(calls["env"]) == 2
 
 
-def test_reload_and_sync_invalidate_installed_cache(tmp_path: Path, monkeypatch) -> None:
+def test_sync_invalidates_installed_cache(tmp_path: Path, monkeypatch) -> None:
     paths = AppPaths.resolve(data_dir=tmp_path)
     svc = HubService(paths=paths)
     svc.local_inventory()
     assert svc._installed_cache == {}
     svc._installed_cache = {"sentinel": {"installed": True}}
-    svc.reload_catalog()
-    assert svc._installed_cache is None
-    assert svc._inventory_cache is None
+    svc._inventory_cache = {"sentinel": True}
+    svc._inventory_cache_key = ("sentinel",)
 
     snapshot = {
         "version": svc.catalog.version + 1,
@@ -314,7 +313,7 @@ def test_local_inventory_without_items_skips_large_item_copy(tmp_path: Path, mon
     assert "items" in full
 
 
-def test_local_inventory_cached_until_catalog_changes(tmp_path: Path) -> None:
+def test_local_inventory_cached_until_cache_invalidated(tmp_path: Path) -> None:
     svc = HubService(paths=AppPaths.resolve(data_dir=tmp_path))
     first = svc.local_inventory()
     key = svc._inventory_cache_key
@@ -326,7 +325,7 @@ def test_local_inventory_cached_until_catalog_changes(tmp_path: Path) -> None:
     svc.scan_local(roots=[str(tmp_path)], persist=False)
     assert svc._inventory_cache_key == key
     assert not svc.paths.scan_cache_file.exists()
-    svc.reload_catalog()
+    svc._invalidate_derived_caches()
     assert svc._inventory_cache_key is None
 
 
@@ -408,7 +407,7 @@ def test_local_overrides_can_add_custom_local_match_patterns(tmp_path: Path) -> 
     assert svc.installed_map()["qwen3.5-4b"]["installed"] is True
 
 
-def test_tiers_cache_returns_deep_copies_and_invalidates_on_reload(tmp_path: Path, monkeypatch) -> None:
+def test_tiers_cache_returns_deep_copies_and_invalidates(tmp_path: Path, monkeypatch) -> None:
     paths = AppPaths.resolve(data_dir=tmp_path)
     monkeypatch.setattr(service_module, "detect_hardware", _sample_hardware)
     svc = HubService(paths=paths)
@@ -425,7 +424,7 @@ def test_tiers_cache_returns_deep_copies_and_invalidates_on_reload(tmp_path: Pat
     assert again["categories"]
     assert svc._tier_cache["extreme"][0] == svc._tiers_cache_key
 
-    svc.reload_catalog()
+    svc._invalidate_derived_caches()
     assert svc._tiers_cache is None
     assert svc._tier_cache == {}
 
@@ -509,10 +508,11 @@ def test_model_card_uses_best_fit_across_all_tier_tags(tmp_path: Path, monkeypat
     view = svc.get_model("qwen-image-edit-2511-local")
     assert view is not None
     assert set(view["fit_by_tier"]) == set(view["tier_tags"])
+    assert "fit_by_tier" not in view["fit"]
     assert view["fit"]["evaluated_in_tier"] in {"hard", "extreme"}
     assert view["fit"]["usable"] is True
     assert view["fit_by_tier"]["extreme"]["usable"] is True
-    assert view["fit"]["fit_by_tier"] == view["fit_by_tier"]
+    assert view["fit_by_tier"]["extreme"]["usable"] is True
 
 
 def test_remote_cache_startup_restore_does_not_rewrite_file(tmp_path: Path, monkeypatch) -> None:
@@ -540,3 +540,124 @@ def test_remote_cache_startup_restore_does_not_rewrite_file(tmp_path: Path, monk
     svc = HubService(paths=paths)
     assert svc.catalog.version == snapshot["version"]
     assert paths.remote_catalog_file.stat().st_mtime_ns == before
+
+
+def test_export_redacts_unc_paths_and_disk_mounts() -> None:
+    assert service_module._redact_paths_in_text(r"\\nas\share\models\x.gguf") == "x.gguf"
+    assert service_module._redact_paths_in_text(r"load \\nas\share\models\x.gguf now") == "load x.gguf now"
+    redacted = service_module._redact_value(
+        {
+            "disk_mount": r"\\nas\share",
+            "model_disk": {"mount": r"\\nas\share", "free_gb": 10.0},
+            "path": r"\\nas\share\models\x.gguf",
+        }
+    )
+    assert redacted["disk_mount"] == "share"
+    assert redacted["model_disk"]["mount"] == "share"
+    assert redacted["path"] == "x.gguf"
+    assert "nas" not in json.dumps(redacted, ensure_ascii=False)
+
+
+def test_dashboard_uses_compact_inventory(tmp_path: Path, monkeypatch) -> None:
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    monkeypatch.setattr(service_module, "detect_hardware", _sample_hardware)
+    monkeypatch.setattr(
+        service_module,
+        "detect_environment",
+        lambda gpu=None, overrides=None: {"accelerator": gpu or {}, "tools": [], "ready_count": 0},
+    )
+    svc = HubService(paths=paths)
+    calls: list[bool] = []
+    original = svc.local_inventory
+
+    def spy(include_items: bool = True):
+        calls.append(include_items)
+        return original(include_items=include_items)
+
+    monkeypatch.setattr(svc, "local_inventory", spy)
+    body = svc.dashboard()
+    assert calls and all(flag is False for flag in calls)
+    assert "items" not in body["local_scan"]
+
+
+def test_update_roots_config_hot_reloads_and_rescans(tmp_path: Path, monkeypatch) -> None:
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    monkeypatch.setattr(service_module, "detect_hardware", _sample_hardware)
+    monkeypatch.setattr(
+        service_module,
+        "detect_environment",
+        lambda gpu=None, overrides=None: {"accelerator": gpu or {}, "tools": [], "ready_count": 0},
+    )
+    scans: list[tuple] = []
+
+    def fake_scan(roots=None, overrides=None):
+        scans.append((roots, overrides))
+        return {
+            "scanned_at": "2026-12-17T00:00:00+00:00",
+            "duration_ms": 1.0,
+            "roots": [{"path": str(tmp_path / "models"), "origin": "override"}],
+            "count": 0,
+            "truncated": False,
+            "total_size_gb": 0.0,
+            "by_category": {},
+            "items": [],
+            "errors": [],
+        }
+
+    monkeypatch.setattr(service_module, "scan_local", fake_scan)
+    svc = HubService(paths=paths)
+    assert svc.local_inventory()["count"] == 0
+    # Prime derived caches to verify a roots update invalidates them.
+    svc._installed_cache = {"sentinel": {"installed": True}}
+    svc._tiers_cache = {"sentinel": True}
+
+    root_dir = tmp_path / "models"
+    root_dir.mkdir()
+    comfy_dir = tmp_path / "ComfyUI"
+    comfy_dir.mkdir()
+    result = svc.update_roots_config(
+        model_roots=[str(root_dir), str(root_dir), "  "],
+        comfyui_dir=str(comfy_dir),
+        llama_cpp_dir="",
+        tools_root=str(tmp_path / "tools"),
+    )
+    saved_root = str(root_dir.resolve())
+    assert result["model_roots"] == [saved_root]
+    assert saved_root in result["effective_roots"]
+    assert str(comfy_dir.resolve()) in result["effective_roots"]
+    assert result["comfyui_dir"] == str(comfy_dir.resolve())
+    assert result["llama_cpp_dir"] == ""
+    assert result["scan"]["count"] == 0
+    assert scans
+    overrides = json.loads(paths.local_overrides_file.read_text(encoding="utf-8"))
+    assert overrides["model_roots"] == [saved_root]
+    assert overrides["comfyui_dir"] == str(comfy_dir.resolve())
+    assert "llama_cpp_dir" not in overrides
+    assert overrides["tools_root"] == str((tmp_path / "tools").resolve())
+    assert saved_root in svc.configured_roots()
+    assert str(comfy_dir.resolve()) in svc.configured_roots()
+    assert svc._installed_cache == {}
+    assert svc._tiers_cache is None
+
+    file_path = tmp_path / "not-a-dir.txt"
+    file_path.write_text("x", encoding="utf-8")
+    with pytest.raises(ValueError, match="不是目录"):
+        svc.update_roots_config(model_roots=[str(file_path)])
+    # Failed validation must leave persisted config untouched.
+    assert json.loads(paths.local_overrides_file.read_text(encoding="utf-8"))["model_roots"] == [saved_root]
+
+
+def test_launch_context_resolves_first_configured_model_root(tmp_path: Path) -> None:
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    root = tmp_path / "models"
+    root.mkdir()
+    paths.local_overrides_file.write_text(json.dumps({"model_roots": [str(root)]}), encoding="utf-8")
+    svc = HubService(paths=paths)
+    ctx = svc._launch_context()
+    assert ctx["model_root"] == str(root)
+    model = svc.catalog.require("qwen3.8-27b")
+    view = svc.model_view(model)
+    joined = "\n".join(view["launch"])
+    target = root / "qwen3.8-27b"
+    assert f'--local-dir "{target}"' in joined
+    assert f'--model "{target / "UD-IQ3_S.gguf"}"' in joined

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -117,7 +118,8 @@ def test_models_list(client: TestClient) -> None:
     body = resp.json()
     assert body["count"] == 29
     assert len(body["models"]) == 29
-    assert body["models"][0]["fit"]["fit_by_tier"]
+    assert body["models"][0]["fit_by_tier"]
+    assert "fit_by_tier" not in body["models"][0]["fit"]
 
 
 def test_models_list_filtered(client: TestClient) -> None:
@@ -130,6 +132,68 @@ def test_models_list_filtered(client: TestClient) -> None:
 def test_models_unknown_tier_or_runtime_rejected(client: TestClient) -> None:
     assert client.get("/api/v1/models", params={"tier": "impossible"}).status_code == 422
     assert client.get("/api/v1/models", params={"runtime": "unknown-runtime"}).status_code == 422
+    assert client.get("/api/v1/models", params={"category": "bogus"}).status_code == 422
+
+
+def test_models_pagination(client: TestClient) -> None:
+    resp = client.get("/api/v1/models", params={"limit": 5, "offset": 2})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["count"] == 5
+    assert body["total"] == 29
+    assert body["offset"] == 2
+    assert body["limit"] == 5
+    assert len(body["models"]) == 5
+
+
+def test_ipv6_loopback_host_is_accepted(
+    tmp_path: Path, reference_hardware: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service_module, "detect_hardware", lambda: reference_hardware)
+    monkeypatch.setattr(service_module, "disk_usage_for_path", lambda path, disks=None: reference_hardware["data_disk"])
+    monkeypatch.setattr(
+        service_module,
+        "detect_environment",
+        lambda gpu=None, overrides=None: {"accelerator": gpu or {}, "tools": [], "ready_count": 0},
+    )
+    svc = HubService(paths=AppPaths.resolve(data_dir=tmp_path))
+    app = create_app(service=svc)
+    with TestClient(app, base_url="http://[::1]:8765", headers={"Origin": "http://[::1]:8765"}) as ipv6_client:
+        assert ipv6_client.get("/api/health").status_code == 200
+        assert ipv6_client.get("/api/v1/tiers").status_code == 200
+
+
+def test_roots_settings_roundtrip_and_validation(client: TestClient, tmp_path: Path) -> None:
+    initial = client.get("/api/v1/settings/roots")
+    assert initial.status_code == 200
+    assert initial.json()["model_roots"] == []
+
+    root_dir = tmp_path / "models"
+    root_dir.mkdir()
+    comfy_dir = tmp_path / "ComfyUI"
+    comfy_dir.mkdir()
+    payload = {
+        "model_roots": [str(root_dir)],
+        "comfyui_dir": str(comfy_dir),
+        "llama_cpp_dir": str(tmp_path / "llama.cpp"),
+        "tools_root": str(tmp_path / "tools"),
+    }
+    saved = client.put("/api/v1/settings/roots", json=payload)
+    assert saved.status_code == 200
+    body = saved.json()
+    assert body["model_roots"] == [str(root_dir.resolve())]
+    assert body["comfyui_dir"] == str(comfy_dir.resolve())
+    assert body["effective_roots"][0] == str(root_dir.resolve())
+    assert body["scan"]["count"] == 0
+
+    overrides = json.loads((tmp_path / "local_overrides.json").read_text(encoding="utf-8"))
+    assert str(root_dir.resolve()) in overrides["model_roots"]
+    assert overrides["comfyui_dir"] == str(comfy_dir.resolve())
+
+    file_path = tmp_path / "not-a-dir.txt"
+    file_path.write_text("x", encoding="utf-8")
+    bad = client.put("/api/v1/settings/roots", json={"model_roots": [str(file_path)]})
+    assert bad.status_code == 422
 
 
 def test_model_detail(client: TestClient) -> None:
@@ -164,6 +228,21 @@ def test_scan_empty_roots_list_rejected(client: TestClient) -> None:
     assert resp.status_code == 422
 
 
+def test_openapi_documents_response_fields(client: TestClient) -> None:
+    schema = client.get("/openapi.json").json()
+    schemas = schema["components"]["schemas"]
+    assert {"RootsSettingsResponse", "RootsSettingsRequest"} <= set(schemas)
+    settings_fields = set(schemas["SettingsResponse"]["properties"])
+    assert {"configured", "url", "auto_sync", "config_error", "last_sync", "cache_present"} <= settings_fields
+    stats_fields = set(schemas["CatalogStatsResponse"]["properties"])
+    assert {"total", "downloadable", "local_only", "by_category", "by_runtime", "by_tier"} <= stats_fields
+    dashboard_fields = set(schemas["DashboardResponse"]["properties"])
+    assert {"generated_at", "local_scan", "supabase", "new_recommendations", "catalog_new_count"} <= dashboard_fields
+    model_fields = set(schemas["ModelView"]["properties"])
+    assert {"installed", "downloadable", "local", "fit", "fit_by_tier", "launch"} <= model_fields
+    assert "fit_by_tier" not in schemas["ModelFit"]["properties"]
+
+
 def test_responses_disable_caching(client: TestClient) -> None:
     resp = client.get("/api/v1/dashboard")
     assert resp.headers["cache-control"] == "no-store"
@@ -174,6 +253,11 @@ def test_responses_disable_caching(client: TestClient) -> None:
 
 
 def test_clear_saved_url_and_conflict_with_new_url(client: TestClient) -> None:
+    bad_path = client.put(
+        "/api/v1/settings/supabase",
+        json={"url": "https://demo.supabase.co/rest/v1", "anon_key": "key-1234567890"},
+    )
+    assert bad_path.status_code == 422
     saved = client.put(
         "/api/v1/settings/supabase",
         json={"url": "https://demo.supabase.co", "anon_key": "key-1234567890"},
