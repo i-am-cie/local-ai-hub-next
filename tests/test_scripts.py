@@ -155,15 +155,19 @@ def test_vendor_manifest_and_license_files_are_valid(tmp_path: Path) -> None:
     assert (module.VENDOR_DIR / "swagger-ui-bundle.js.LICENSE.txt").stat().st_size > 0
     assert (module.VENDOR_DIR / "redoc.standalone.js.LICENSE.txt").stat().st_size > 0
     assert (module.VENDOR_DIR / "VENDORED.md").stat().st_size > 0
-    # A corrupted vendor file must fail the check.
+    # A CRLF working copy (e.g. Windows without .gitattributes applied) is
+    # tolerated via LF-normalized hashing, but a real content edit must fail.
     original = module.VENDOR_DIR
     tampered = tmp_path / "vendor"
     tampered.mkdir()
     for path in original.iterdir():
         (tampered / path.name).write_bytes(path.read_bytes())
-    (tampered / "swagger-ui-bundle.js").write_text("tampered", encoding="utf-8")
+    bundle = tampered / "swagger-ui-bundle.js"
+    bundle.write_bytes(bundle.read_bytes().replace(b"\n", b"\r\n"))
     try:
         module.VENDOR_DIR = tampered
+        assert module.main() == 0
+        bundle.write_text("tampered", encoding="utf-8")
         assert module.main() == 1
     finally:
         module.VENDOR_DIR = original

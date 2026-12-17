@@ -32,9 +32,13 @@ def main() -> int:
         if not path.is_file():
             errors.append(f"{name}: missing file")
             continue
-        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        raw = path.read_bytes()
+        actual = hashlib.sha256(raw).hexdigest()
         expected = str(meta.get("sha256") or "").lower()
-        if actual != expected:
+        # Tolerate CRLF working copies on Windows if .gitattributes was not applied
+        # (e.g. an archive extracted without git), while still rejecting content edits.
+        normalized = hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest()
+        if expected not in {actual, normalized}:
             errors.append(f"{name}: sha256 mismatch (expected {expected[:12]}…, got {actual[:12]}…)")
         license_file = meta.get("license_file")
         if license_file:
