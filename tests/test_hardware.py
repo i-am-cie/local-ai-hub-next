@@ -187,6 +187,7 @@ def test_other_gpus_registry_and_capped_adapter_ram(monkeypatch) -> None:
     import json as _json
 
     monkeypatch.setattr(hw.os, "name", "nt")
+    monkeypatch.setattr(hw.sys, "platform", "win32")
     monkeypatch.setattr(hw.shutil, "which", lambda name: "powershell" if name == "powershell" else None)
     payload = _json.dumps(
         [
