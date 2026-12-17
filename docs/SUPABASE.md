@@ -47,11 +47,12 @@ python scripts/publish_catalog.py
 脚本行为：
 
 - 读取 `model_catalog.json`，用内置 `validate_catalog` 校验；不合法直接退出，不请求网络；
+- 先 `GET /rest/v1/model_catalog?id=eq.<id>&select=version&limit=1` 读取远程版本；远程版本高于本地时默认拒绝并退出（防手滑回滚），确需覆盖必须显式加 `--force`；
 - `POST {SUPABASE_URL}/rest/v1/model_catalog?on_conflict=id`；
 - Headers：`apikey: <service_role>`、`Authorization: Bearer <service_role>`、`Content-Type: application/json`、`Prefer: resolution=merge-duplicates,return=representation`；
 - Body：`{"id": "latest", "version": <catalog.version>, "updated_at": "<updated_at>", "payload": <完整 catalog>}`；
-- 可选参数：`--file` 指定其他目录文件、`--id` 指定其他快照 id、`--table` 指定表名（保持默认即可）；
-- 输出不打印完整 key（仅前 6 后 4 位脱敏）。
+- 可选参数：`--file` 指定其他目录文件、`--id` 指定其他快照 id、`--table` 指定表名、`--force` 强制覆盖更高远程版本（保持默认即可）；
+- 输出不打印完整 key（错误路径仅保留首尾各 2 位脱敏）。
 
 > 手动在 SQL Editor 更新也可以：
 > ```sql
@@ -72,10 +73,10 @@ python scripts/publish_catalog.py
 
 - Project URL：`https://xxxxx.supabase.co`
 - Anon Key：Supabase `anon` public key
-- 勾选「应用启动时自动检查更新」（可选）
+- 勾选「应用启动时自动检查更新」（可选；写入 `auto_sync: true`，之后每次 `HubService` 启动自动同步一次，失败不阻塞启动）
 - 保存配置 → 立即拉取最新目录
 
-保存后写入 `~/.local-ai-hub/settings.json`；再次打开时输入框留空表示保持原 key；GET 接口只返回 `anon_key_masked`。
+保存后以原子写方式写入 `~/.local-ai-hub/settings.json`（POSIX 权限 `0600`）；再次打开时输入框留空表示保持原 key；GET 接口只返回 `anon_key_masked`。API 层的 `PUT /api/v1/settings/supabase` 仅接受同源写请求，且远程 URL 必须是 `https://`（localhost 可例外）。
 
 ### B. 环境变量
 
@@ -122,12 +123,14 @@ Accept: application/json
 
 | status | HTTP 结果 | 含义 | 本地目录 |
 | --- | --- | --- | --- |
-| `updated` | 200 | 远程版本更高且 payload 合法 | 替换并写 `remote_catalog.json` |
+| `updated` | 200 | 远程版本更高且 payload 合法（或同版本 `force=true`） | 替换并原子写 `remote_catalog.json`，清空本机匹配/扫描缓存 |
 | `up_to_date` | 200 | 版本相同（`force=true` 可覆盖） | 不变 |
 | `stale` | 200 | 远程版本更低 | 拒绝回滚，不变 |
-| `invalid` | 200 | payload 校验失败 | 不变 |
+| `invalid` | 200 | payload 校验失败，或行版本与 payload 版本不一致 | 不变 |
 | `not_configured` | — | 缺少 URL 或 anon key | 不变 |
-| `error` | 4xx/5xx/网络/JSON | 见 `message` | 不变 |
+| `error` | 4xx/5xx/网络/JSON/超限/禁用网络 | 见 `message`（含响应超过 2MB 上限或 `LAH_DISABLE_NETWORK=1`） | 不变 |
+
+CLI `local-ai-hub sync` 仅 `updated / up_to_date / stale / not_configured` 退出码为 0；`error / invalid` 退出码为 1，方便脚本与 CI 感知失败。
 
 ## 6. 新模型如何变成推荐
 
@@ -147,7 +150,9 @@ Accept: application/json
 - `anon` key 是公开客户端 key，安全性依赖 RLS：本表只开 `SELECT`。不要为方便给 `anon` 加 `INSERT/UPDATE` 策略。
 - 可用 Supabase 的 `enabled = false` 快速下架某个快照；客户端查询未过滤 `enabled`，如需下架可把行 id 改掉或删除（`service_role` 操作）。
 - v1 尚未做签名；如果目录将托管在公共 Supabase 项目，建议后续在 payload 上加 Ed25519 签名并在客户端离线验签（见 `docs/ARCHITECTURE.md` 扩展点）。
-- 不要将本机绝对路径写进远程 payload 的公开字段之外；`local_match.patterns` 只包含文件名，不含用户名。
+- 不要将本机绝对路径写进远程 payload 的公开字段之外；`local_match.patterns` 只包含文件名，不含用户名；目录命令中使用 `{MODEL_ROOT}` / `{TOOLS_ROOT}` / `{LLAMA_CPP_DIR}` 占位符，不写死作者机器路径。
+- 客户端读取响应体上限 2MB，行 `version` 与 payload `version` 必须一致，否则判 `invalid`。
+- CI 与离线环境可设置 `LAH_DISABLE_NETWORK=1`：客户端构造时直接抛错，不发任何外呼。
 
 ## 8. 排错速查
 
@@ -161,5 +166,7 @@ Accept: application/json
 | `stale` | 忘了提高 `version`；每次发布必须 `version + 1` |
 | 发布脚本 401/403 | 用了 anon key 而不是 service_role，或 key 所在项目 URL 不匹配 |
 | 发布脚本 409 | `on_conflict=id` 或主键冲突；确认 `id` 与 `--id` 一致，或改用 `Prefer: resolution=merge-duplicates`（脚本已带） |
+| 发布脚本「远程版本高于本地」 | 远程已是更高版本；先拉取/合并目录并提高 `version`，确需覆盖才加 `--force` |
+| `error` 「网络访问已禁用」 | 环境变量 `LAH_DISABLE_NETWORK=1` 生效中，取消后重试 |
 | 同步后没看到新模型 | 新模型可能因硬件 fit 不满足或已安装被过滤；看 `/api/v1/models` 与 `tiers --tier extreme` |
 | 客户端重启又变回旧目录 | 检查 `~/.local-ai-hub/remote_catalog.json` 是否写入成功（目录权限） |

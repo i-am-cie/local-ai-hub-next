@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import json
 
 import httpx
 import pytest
@@ -41,6 +40,13 @@ def _make_client(handler: httpx.MockTransport) -> SupabaseCatalogClient:
     return SupabaseCatalogClient(_cfg(), transport=handler)
 
 
+@pytest.fixture(autouse=True)
+def _allow_mock_transport(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mock-transport tests are offline; clear CI's global network kill-switch."""
+
+    monkeypatch.delenv("LAH_DISABLE_NETWORK", raising=False)
+
+
 def _handler(status_code: int, row: dict | None) -> httpx.MockTransport:
     def handle(request: httpx.Request) -> httpx.Response:
         if row is None:
@@ -60,7 +66,17 @@ def test_not_configured_returns_status(tmp_paths: AppPaths) -> None:
 
 def test_fetch_latest_success_and_apply_snapshot(catalog: ModelCatalog, tmp_paths: AppPaths) -> None:
     payload = _valid_payload(catalog, catalog.version + 1)
-    client = _make_client(_handler(200, {"id": "latest", "version": payload["version"], "updated_at": payload["updated_at"], "payload": payload}))
+    client = _make_client(
+        _handler(
+            200,
+            {
+                "id": "latest",
+                "version": payload["version"],
+                "updated_at": payload["updated_at"],
+                "payload": payload,
+            },
+        )
+    )
     snapshot = client.fetch_latest()
     assert snapshot["version"] == payload["version"]
     assert snapshot["payload"]["version"] == payload["version"]
@@ -79,7 +95,17 @@ def test_fetch_latest_success_and_apply_snapshot(catalog: ModelCatalog, tmp_path
 
 def test_up_to_date_when_versions_equal(catalog: ModelCatalog, tmp_paths: AppPaths) -> None:
     payload = _valid_payload(catalog, catalog.version)
-    client = _make_client(_handler(200, {"id": "latest", "version": catalog.version, "updated_at": payload["updated_at"], "payload": payload}))
+    client = _make_client(
+        _handler(
+            200,
+            {
+                "id": "latest",
+                "version": catalog.version,
+                "updated_at": payload["updated_at"],
+                "payload": payload,
+            },
+        )
+    )
     snapshot = client.fetch_latest()
     result = apply_snapshot(catalog, tmp_paths, snapshot)
     assert result["status"] == "up_to_date"
@@ -145,6 +171,52 @@ def test_empty_rowset_raises(catalog: ModelCatalog) -> None:
     client = _make_client(_handler(200, None))
     with pytest.raises(SupabaseError, match="没有"):
         client.fetch_latest()
+
+
+def test_network_kill_switch_blocks_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LAH_DISABLE_NETWORK", "1")
+    with pytest.raises(SupabaseError, match="禁用"):
+        _make_client(_handler(200, None))
+
+
+def test_row_version_payload_version_mismatch_rejected(
+    catalog: ModelCatalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("LAH_DISABLE_NETWORK", raising=False)
+    payload = _valid_payload(catalog, 1)
+    client = _make_client(
+        _handler(200, {"id": "latest", "version": 999, "updated_at": "2026-12-17", "payload": payload})
+    )
+    with pytest.raises(SupabaseError, match="版本不一致"):
+        client.fetch_latest()
+
+
+def test_oversized_response_rejected(catalog: ModelCatalog) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"x" * (3 * 1024 * 1024))
+
+    client = _make_client(httpx.MockTransport(handle))
+    with pytest.raises(SupabaseError, match="上限"):
+        client.fetch_latest()
+
+
+def test_apply_snapshot_force_updates_same_version(
+    catalog: ModelCatalog, tmp_paths: AppPaths
+) -> None:
+    payload = _valid_payload(catalog, catalog.version)
+    payload["changed"] = "forced"
+    snapshot = {"version": catalog.version, "updated_at": payload["updated_at"], "payload": payload}
+    result = apply_snapshot(catalog, tmp_paths, snapshot, force=True)
+    assert result["status"] == "updated"
+    assert result["updated"] is True
+    assert catalog.data.get("changed") == "forced"
+
+
+def test_apply_snapshot_version_mismatch_invalid(catalog: ModelCatalog, tmp_paths: AppPaths) -> None:
+    payload = _valid_payload(catalog, catalog.version + 2)
+    result = apply_snapshot(catalog, tmp_paths, {"version": catalog.version + 1, "payload": payload})
+    assert result["status"] == "invalid"
+    assert result["updated"] is False
 
 
 def test_remote_cache_invalid_payload_returns_none(tmp_paths: AppPaths) -> None:

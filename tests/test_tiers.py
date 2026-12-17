@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import pytest
-
 from local_ai_hub.catalog import ModelCatalog
 from local_ai_hub.tiers import (
     TIER_ORDER,
     build_all_tiers,
     build_tier_plan,
     evaluate_model,
-    load_tiers,
 )
 
 
@@ -86,6 +83,8 @@ def test_extreme_all_local_roster_includes_every_installed_model(
     expected = set(fake_installed_map.keys())
     assert expected <= roster_ids
     assert extreme["summary"]["all_local_count"] == len(expected)
+    assert extreme["summary"]["roster_count"] == len(roster)
+    assert extreme["summary"]["local_ready_count"] <= extreme["summary"]["category_count"]
     assert extreme["all_local_total_gb"] > 0
     # Every roster entry carries launch commands.
     for entry in roster:
@@ -157,6 +156,78 @@ def test_insufficient_on_cpu_only_machine_for_media_categories(
     fit = evaluate_model(text, cpu_hw, tiers["hard"])
     assert fit["fit"] in {"good", "tight", "ideal"}
     assert fit["usable"] is True
+
+
+def test_16gb_card_runs_27b_fully_resident(
+    tiers_data: dict, catalog: ModelCatalog, high_end_hardware: dict
+) -> None:
+    tiers = {t["id"]: t for t in tiers_data["tiers"]}
+    model = catalog.require("qwen3.8-27b")
+    fit = evaluate_model(model, high_end_hardware, tiers["hard"])
+    assert fit["fit"] == "ideal"
+    assert fit["fit_label"] == "全量驻留"
+    assert fit["usable"] is True
+    assert fit["vram_cap_gb"] == 16.0
+    assert fit["needs_offload"] is False
+
+
+def test_cpu_only_16gb_machine_plans_are_sane(
+    tiers_data: dict, catalog: ModelCatalog
+) -> None:
+    cpu_hw = {
+        "accelerator": {"has_cuda": False, "vram_total_gb": 0.0},
+        "memory": {"total_gb": 16.0},
+        "gpus": [],
+        "data_disk": {"free_gb": 100.0},
+        "disks": [],
+    }
+    tiers = {t["id"]: t for t in tiers_data["tiers"]}
+
+    # Easy must not be empty: a 4B model fits in 16GB system RAM.
+    small = evaluate_model(catalog.require("qwen3.5-4b"), cpu_hw, tiers["easy"])
+    assert small["fit"] == "ideal"
+    assert small["fit_label"] == "可驻留内存"
+    assert small["disk_stream_gb"] == 0.0
+    assert small["ram_offload_gb"] == 0.0
+
+    result = build_all_tiers(tiers_data, cpu_hw, catalog)
+    plans = _by_id(result["tiers"])
+    assert plans["easy"]["summary"]["covered_categories"] >= 1
+    # CPU-only must never promote 27B/35B via fake disk streaming.
+    for tier_id in ("hard", "extreme"):
+        for cat in plans[tier_id]["categories"]:
+            primary = cat.get("primary")
+            if primary:
+                assert primary["model"]["size_gb"] <= 9.0
+                assert primary["model"]["id"] not in {"qwen3.8-27b", "qwen4-35b-a3b-local", "qwen4-35b-a3b"}
+                assert primary["fit"]["uses_disk_streaming"] is False
+
+    # Audio fallback must not claim "needs offload" when nothing is offloaded.
+    whisper = evaluate_model(catalog.require("faster-whisper-small-local"), cpu_hw, tiers["easy"])
+    assert whisper["fit"] == "ideal"
+    assert "卸载" not in whisper["fit_label"]
+
+
+def test_launch_commands_resolve_placeholders(
+    catalog: ModelCatalog, fake_installed_map: dict, monkeypatch
+) -> None:
+    from local_ai_hub.tiers import launch_for_model
+
+    monkeypatch.setenv("LAH_TOOLS_ROOT", "D:/Tools")
+    monkeypatch.setenv("LLAMA_CPP_DIR", "D:/Tools/llama.cpp")
+    model = catalog.require("qwen4-35b-a3b-local")
+    commands = launch_for_model(model, fake_installed_map["qwen4-35b-a3b-local"])
+    joined = "\n".join(commands)
+    assert "{" not in joined and "}" not in joined
+    assert "D:/Tools/llama.cpp/llama-server.exe" in joined
+    assert "D:/Tools/start-llama-server.ps1" in joined
+    assert "E:/models/Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf" in joined
+
+    cosy = launch_for_model(catalog.require("cosyvoice3-0.5b-local"))
+    assert any("D:/Tools/CosyVoice" in c for c in cosy)
+
+    ollama = launch_for_model(catalog.require("qwen3.5-4b"))
+    assert ollama == ["ollama pull qwen3.5:4b", "ollama run qwen3.5:4b"]
 
 
 def test_plan_marks_installed_models(

@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from pathlib import Path
 from typing import Any
 
 from .config import APP_NAME, APP_VERSION, AppPaths
@@ -36,7 +35,10 @@ def _fmt_env(env: dict[str, Any]) -> str:
     lines = []
     for tool in env.get("tools") or []:
         mark = "✓" if tool.get("status") == "ready" else "✗"
-        lines.append(f" {mark} {tool.get('name'):<18} {tool.get('version') or '-':<12} {tool.get('path') or tool.get('hint') or ''}")
+        lines.append(
+            f" {mark} {tool.get('name'):<18} {tool.get('version') or '-':<12} "
+            f"{tool.get('path') or tool.get('hint') or ''}"
+        )
     return "\n".join(lines)
 
 
@@ -99,7 +101,10 @@ def cmd_tiers(args: argparse.Namespace) -> int:
         summary = plan["summary"]
         print(f"\n【{tier['name']} · {tier['english']}】{tier.get('tagline') or ''}")
         print(f"  策略: {tier.get('strategy')}  风险: {tier.get('risk')}  耗时: {tier.get('latency')}")
-        print(f"  覆盖: {summary['covered_categories']}/{summary['category_count']} 类 · 合计 {summary['total_model_size_gb']} GB · 本机就绪 {summary['local_ready_count']} 项")
+        print(
+            f"  覆盖: {summary['covered_categories']}/{summary['category_count']} 类 · "
+            f"合计 {summary['total_model_size_gb']} GB · 本机就绪 {summary['local_ready_count']} 项"
+        )
         for cat in plan["categories"]:
             primary = cat.get("primary")
             if primary:
@@ -143,7 +148,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
     else:
         print(f"[{result['status']}] {result['message']}")
         print(f"本地目录 v{result.get('local_version')} · 远程 v{result.get('remote_version', '-')}")
-    return 0 if result["status"] in {"updated", "up_to_date", "stale", "not_configured", "error"} else 1
+    return 0 if result["status"] in {"updated", "up_to_date", "stale", "not_configured"} else 1
 
 
 def cmd_export(args: argparse.Namespace) -> int:

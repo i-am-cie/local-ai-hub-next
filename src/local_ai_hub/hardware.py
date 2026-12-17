@@ -15,8 +15,7 @@ import shutil
 import socket
 import subprocess
 import sys
-from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -88,48 +87,112 @@ def parse_nvidia_smi(output: str) -> list[dict[str, Any]]:
     return gpus
 
 
+def _snap_vram_gb(total_mb: float | None) -> float | None:
+    if total_mb is None:
+        return None
+    # 8151 MiB on an "8 GB" laptop GPU: snap to the marketed half-GB class.
+    return round(round((total_mb / 1024.0) * 2) / 2, 2)
+
+
+def parse_nvidia_smi_q(output: str) -> tuple[list[dict[str, Any]], str | None]:
+    """Parse ``nvidia-smi -q`` into GPU records plus the driver's CUDA version."""
+
+    text = output or ""
+    cuda_match = re.search(r"CUDA Version\s*:\s*([\d.]+)", text)
+    cuda_version = cuda_match.group(1) if cuda_match else None
+    blocks = re.split(r"(?m)^\s*GPU\s+(?:\d+\s*:|[0-9A-Fa-f]{4,}:)", text)
+    gpus: list[dict[str, Any]] = []
+    for block in blocks[1:]:
+        name_m = re.search(r"Product Name\s*:\s*(.+)", block)
+        if not name_m:
+            continue
+        name = name_m.group(1).strip()
+        mem_section = re.search(r"FB Memory Usage\s*\n(.*?)(?:\n\s*\n|\n\s*[A-Z][A-Za-z /]+$)", block, re.S | re.M)
+        mem_text = mem_section.group(1) if mem_section else block
+
+        def _mb(label: str, mem: str = mem_text) -> float | None:
+            m = re.search(rf"{label}\s*:\s*([\d.]+)\s*MiB", mem)
+            return _to_float(m.group(1)) if m else None
+
+        total_mb = _mb("Total")
+        vram_total = _snap_vram_gb(total_mb)
+        if vram_total is None:
+            continue
+        free_mb = _mb("Free")
+        used_mb = _mb("Used")
+        driver_m = re.search(r"Driver Version\s*:\s*([\w.]+)", block)
+        temp_m = re.search(r"GPU Current Temp\s*:\s*(-?[\d.]+)\s*C", block)
+        util_m = re.search(r"Utilization\s*\n\s*Gpu\s*:\s*([\d.]+)\s*%", block)
+        gpus.append(
+            {
+                "index": len(gpus),
+                "name": name,
+                "vendor": "nvidia",
+                "vram_total_gb": vram_total,
+                "vram_free_gb": round(free_mb / 1024.0, 2) if free_mb is not None else None,
+                "vram_used_gb": round(used_mb / 1024.0, 2) if used_mb is not None else None,
+                "driver_version": driver_m.group(1) if driver_m else None,
+                "temperature_c": _to_float(temp_m.group(1)) if temp_m else None,
+                "utilization_percent": _to_float(util_m.group(1)) if util_m else None,
+                "source": "nvidia-smi",
+            }
+        )
+    return gpus, cuda_version
+
+
 def _detect_nvidia() -> tuple[list[dict[str, Any]], str | None]:
+    """Single ``nvidia-smi -q`` invocation for metrics, driver and CUDA version."""
+
     smi = shutil.which("nvidia-smi")
     if not smi and os.name == "nt":
-        candidate = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "nvidia-smi.exe"
+        system_root = os.environ.get("SYSTEMROOT") or r"C:\Windows"
+        candidate = Path(system_root) / "System32" / "nvidia-smi.exe"
         if candidate.exists():
             smi = str(candidate)
     if not smi:
         return [], None
-    rc, out, _ = _run(
-        [
-            smi,
-            "--query-gpu=index,name,memory.total,memory.free,memory.used,driver_version,temperature.gpu,utilization.gpu",
-            "--format=csv,noheader,nounits",
-        ]
-    )
+    rc, out, _ = _run([smi, "-q"], timeout=PROBE_TIMEOUT)
     if rc != 0 or not out:
         return [], None
-    gpus = parse_nvidia_smi(out)
-    cuda_version = None
-    # The CUDA version is not part of the query fields; read the banner cheaply.
-    rc2, out2, _ = _run([smi], timeout=2.5)
-    if rc2 == 0 and out2:
-        match = re.search(r"CUDA(?:\s+UMD)?\s+Version:\s*([^\s|]+)", out2)
-        if match and re.match(r"^\d", match.group(1)):
-            cuda_version = match.group(1)
-    if not cuda_version:
-        nvcc = shutil.which("nvcc")
-        if nvcc:
-            rc3, out3, _ = _run([nvcc, "--version"], timeout=2.5)
-            if rc3 == 0:
-                match = re.search(r"release\s+([\d.]+)", out3)
-                if match:
-                    cuda_version = match.group(1)
+    gpus, cuda_version = parse_nvidia_smi_q(out)
     return gpus, cuda_version
 
 
+def gpu_vendor(name: str) -> str:
+    low = (name or "").lower()
+    if "nvidia" in low:
+        return "nvidia"
+    if "amd" in low or "radeon" in low:
+        return "amd"
+    if "intel" in low:
+        return "intel"
+    if "apple" in low:
+        return "apple"
+    return "other"
+
+
 def _detect_other_gpus() -> list[dict[str, Any]]:
+    """Detect non-NVIDIA adapters (AMD / Intel / virtual) without dropping them.
+
+    ``Win32_VideoController.AdapterRAM`` is a 32-bit field, so 8 GB cards wrap
+    around at 4 GB. The PowerShell probe reads the 64-bit
+    ``HardwareInformation.qwMemorySize`` registry value first and only falls
+    back to ``AdapterRAM`` when that value is unavailable.
+    """
+
     gpus: list[dict[str, Any]] = []
     if os.name == "nt":
+        reg_key = r"HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
         script = (
-            "Get-CimInstance Win32_VideoController | "
-            "Select-Object Name,AdapterRAM,DriverVersion | ConvertTo-Json -Compress"
+            "$gpus = Get-CimInstance Win32_VideoController | Select-Object Name,AdapterRAM,DriverVersion; "
+            f"$keys = Get-ChildItem '{reg_key}' -ErrorAction SilentlyContinue; "
+            "$out = foreach ($g in $gpus) { "
+            "$mem = [uint64]$g.AdapterRAM; $src = 'adapter_ram'; "
+            "$k = $keys | Where-Object { $_.GetValue('DriverDesc') -eq $g.Name } | Select-Object -First 1; "
+            "if ($k) { $qw = $k.GetValue('HardwareInformation.qwMemorySize'); "
+            "if ($qw) { $mem = [uint64]$qw; $src = 'registry' } }; "
+            "[pscustomobject]@{ Name=$g.Name; MemoryBytes=$mem; MemorySource=$src; DriverVersion=$g.DriverVersion } }; "
+            "if ($null -eq $out) { '[]' } else { $out | ConvertTo-Json -Compress }"
         )
         exe = shutil.which("powershell") or shutil.which("pwsh")
         if not exe:
@@ -144,24 +207,33 @@ def _detect_other_gpus() -> list[dict[str, Any]]:
         except json.JSONDecodeError:
             return gpus
         for idx, item in enumerate(raw):
+            if not isinstance(item, dict):
+                continue
             name = str(item.get("Name") or f"GPU {idx}").strip()
             low = name.lower()
-            vendor = "nvidia" if "nvidia" in low else "amd" if ("amd" in low or "radeon" in low) else "intel" if "intel" in low else "other"
-            virtual = bool(re.search(r"virtual|remote|parsec|todesk|basic display", low))
-            ram = _to_float(item.get("AdapterRAM")) or 0.0
-            if virtual or vendor != "nvidia":
+            if re.search(r"virtual|remote|parsec|todesk|basic display", low):
                 continue
+            vendor = gpu_vendor(name)
+            ram = _to_float(item.get("MemoryBytes")) or 0.0
+            source = str(item.get("MemorySource") or "unknown")
+            # A 32-bit AdapterRAM value at/above 4 GB is wrapped and untrustworthy.
+            if source == "adapter_ram" and ram >= 4 * 1024**3 * 0.99:
+                vram_total = None
+                source = "adapter_ram_capped"
+            else:
+                vram_total = round(ram / 1024**3, 1) if ram else None
             gpus.append(
                 {
                     "index": idx,
                     "name": name,
                     "vendor": vendor,
-                    "vram_total_gb": round(ram / 1024**3, 1) if ram else None,
+                    "vram_total_gb": vram_total,
                     "vram_free_gb": None,
                     "vram_used_gb": None,
                     "driver_version": item.get("DriverVersion"),
                     "temperature_c": None,
                     "utilization_percent": None,
+                    "memory_source": source,
                     "source": "win32_videocontroller",
                 }
             )
@@ -308,34 +380,52 @@ def detect_hardware() -> dict[str, Any]:
     gpus, cuda_version = _detect_nvidia()
     if not gpus:
         gpus = _detect_other_gpus()
-    primary = max(gpus, key=lambda g: g.get("vram_total_gb") or 0) if gpus else None
+    primary = (
+        max(gpus, key=lambda g: (g.get("vendor") == "nvidia", g.get("vram_total_gb") or 0))
+        if gpus
+        else None
+    )
     vram = float(primary.get("vram_total_gb") or 0.0) if primary else 0.0
     ram = float(memory.get("total_gb") or 0.0)
-    has_cuda = bool(primary and primary.get("vendor") == "nvidia" and vram > 0)
+    has_cuda = any(g.get("vendor") == "nvidia" and float(g.get("vram_total_gb") or 0) > 0 for g in gpus)
+    primary_vendor = primary.get("vendor") if primary else None
 
     data_disk = max(disks, key=lambda d: d.get("free_gb", 0)) if disks else None
+    if has_cuda:
+        backend_note = None
+    elif primary_vendor:
+        backend_note = f"检测到 {primary_vendor} 显卡，但本版仅支持 NVIDIA CUDA，规划按 CPU 模式处理"
+    else:
+        backend_note = "未检测到 NVIDIA CUDA GPU，规划按 CPU 模式处理"
     accelerator = {
         "has_cuda": has_cuda,
+        "cuda_supported": has_cuda,
         "backend": "cuda" if has_cuda else "cpu",
+        "vendor": primary_vendor,
         "vram_total_gb": round(vram, 2),
         "vram_free_gb": primary.get("vram_free_gb") if primary else None,
-        "cuda_version": cuda_version,
+        "cuda_version": cuda_version if has_cuda else None,
         "driver_version": primary.get("driver_version") if primary else None,
         "primary_gpu": primary.get("name") if primary else None,
+        "note": backend_note,
     }
     score = 0
-    if vram >= 24:
-        score = 4
-    elif vram >= 12:
-        score = 3
-    elif vram >= 6:
-        score = 2
-    elif vram >= 3:
-        score = 1
-    profile_label = {4: "旗舰级", 3: "高性能级", 2: "8GB 级笔记本", 1: "入门级", 0: "CPU 级"}[score]
+    if has_cuda:
+        if vram >= 24:
+            score = 4
+        elif vram >= 12:
+            score = 3
+        elif vram >= 6:
+            score = 2
+        elif vram >= 3:
+            score = 1
+    if score == 0 and primary_vendor and not has_cuda:
+        profile_label = "非 CUDA 显卡 · CPU 模式"
+    else:
+        profile_label = {4: "旗舰级", 3: "高性能级", 2: "8GB 级笔记本", 1: "入门级", 0: "CPU 级"}[score]
 
     return {
-        "captured_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "captured_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "hostname": socket.gethostname(),
         "os": platform.system() or "Unknown",
         "os_version": platform.version() or platform.release() or "",
@@ -366,19 +456,15 @@ def _version_of(cmd: list[str], pattern: str) -> str | None:
     return match.group(1).strip() if match else (out.splitlines()[0].strip() if rc == 0 and out else None)
 
 
-def _find_comfyui_roots() -> list[Path]:
+def _find_comfyui_roots(overrides: dict[str, Any] | None = None) -> list[Path]:
+    overrides = overrides or {}
     candidates: list[Path] = []
     env_dir = os.environ.get("COMFYUI_DIR")
     if env_dir:
         candidates.append(Path(env_dir))
-    candidates.extend(
-        [
-            Path("D:/ComfyUI/ComfyUI_windows_portable"),
-            Path("C:/ComfyUI"),
-            Path.home() / "ComfyUI",
-            Path("/opt/ComfyUI"),
-        ]
-    )
+    elif isinstance(overrides.get("comfyui_dir"), str) and overrides["comfyui_dir"].strip():
+        candidates.append(Path(overrides["comfyui_dir"]).expanduser())
+    candidates.extend([Path.home() / "ComfyUI", Path("/opt/ComfyUI")])
     roots: list[Path] = []
     for candidate in candidates:
         try:
@@ -391,28 +477,40 @@ def _find_comfyui_roots() -> list[Path]:
     return list(dict.fromkeys(roots))
 
 
-def _find_llama_cpp() -> Path | None:
+def _find_llama_cpp(overrides: dict[str, Any] | None = None) -> Path | None:
+    overrides = overrides or {}
     env_dir = os.environ.get("LLAMA_CPP_DIR")
     candidates: list[Path] = []
     if env_dir:
         candidates.append(Path(env_dir))
+    elif isinstance(overrides.get("llama_cpp_dir"), str) and overrides["llama_cpp_dir"].strip():
+        candidates.append(Path(overrides["llama_cpp_dir"]).expanduser())
     for name in ("llama-server", "llama-server.exe", "llama-cli", "llama-cli.exe"):
         found = shutil.which(name)
         if found:
             candidates.append(Path(found).parent)
-    candidates.extend([Path("D:/llm/llama-win"), Path.home() / "llama.cpp", Path("/usr/local/bin")])
+    candidates.extend([Path.home() / "llama.cpp", Path("/usr/local/bin")])
     for candidate in candidates:
         try:
-            if any((candidate / name).exists() for name in ("llama-cli.exe", "llama-cli", "llama-server.exe", "llama-server")):
+            llama_bins = ("llama-cli.exe", "llama-cli", "llama-server.exe", "llama-server")
+            if any((candidate / name).exists() for name in llama_bins):
                 return candidate.resolve()
         except OSError:
             continue
     return None
 
 
-def detect_environment() -> dict[str, Any]:
-    """Detect runtimes useful for local AI on this machine."""
+def detect_environment(
+    gpu: dict[str, Any] | None = None,
+    overrides: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Detect runtimes useful for local AI on this machine.
 
+    ``gpu`` may be an already-detected accelerator dict (``hardware["accelerator"]``)
+    so callers that just probed hardware do not spawn ``nvidia-smi`` again.
+    """
+
+    overrides = overrides or {}
     tools: list[dict[str, Any]] = []
     python_exe = sys.executable
     tools.append(
@@ -429,7 +527,9 @@ def detect_environment() -> dict[str, Any]:
     def add_binary(tool_id: str, name: str, cmd: str, version_args: list[str], pattern: str, hint: str) -> None:
         path = shutil.which(cmd)
         if not path:
-            tools.append({"id": tool_id, "name": name, "status": "missing", "path": None, "version": None, "hint": hint})
+            tools.append(
+                {"id": tool_id, "name": name, "status": "missing", "path": None, "version": None, "hint": hint}
+            )
             return
         tools.append(
             {
@@ -448,9 +548,10 @@ def detect_environment() -> dict[str, Any]:
     add_binary("docker", "Docker", "docker", ["--version"], r"Docker version\s+([\w.]+)", "容器化部署可选")
     add_binary("ollama", "Ollama", "ollama", ["--version"], r"([\d.]+)", "文本模型一键拉取/运行（可选）")
 
-    llama_dir = _find_llama_cpp()
+    llama_dir = _find_llama_cpp(overrides)
     if llama_dir:
-        exe = next((llama_dir / n for n in ("llama-server.exe", "llama-server", "llama-cli.exe", "llama-cli") if (llama_dir / n).exists()), None)
+        llama_names = ("llama-server.exe", "llama-server", "llama-cli.exe", "llama-cli")
+        exe = next((llama_dir / n for n in llama_names if (llama_dir / n).exists()), None)
         version = _version_of([str(exe), "--version"], r"build\s+(\d+)") if exe else None
         tools.append(
             {
@@ -474,7 +575,7 @@ def detect_environment() -> dict[str, Any]:
             }
         )
 
-    comfy_roots = _find_comfyui_roots()
+    comfy_roots = _find_comfyui_roots(overrides)
     if comfy_roots:
         root = comfy_roots[0]
         models_dir = root / "models"
@@ -504,7 +605,7 @@ def detect_environment() -> dict[str, Any]:
             }
         )
 
-    gpu = detect_hardware()["accelerator"]
+    gpu = gpu if gpu is not None else detect_hardware()["accelerator"]
     tools.append(
         {
             "id": "cuda",
@@ -512,11 +613,15 @@ def detect_environment() -> dict[str, Any]:
             "status": "ready" if gpu.get("has_cuda") else "missing",
             "path": None,
             "version": gpu.get("cuda_version") or gpu.get("driver_version"),
-            "hint": "NVIDIA GPU 加速；显存决定可加载的模型规模",
+            "hint": (
+                "NVIDIA GPU 加速；显存决定可加载的模型规模"
+                if gpu.get("has_cuda")
+                else "本版仅支持 NVIDIA CUDA；未检测到可用 CUDA GPU，规划按 CPU 模式处理"
+            ),
         }
     )
     return {
-        "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "checked_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "tools": tools,
         "comfyui_roots": [str(p) for p in comfy_roots],
         "llama_cpp_dir": str(llama_dir) if llama_dir else None,

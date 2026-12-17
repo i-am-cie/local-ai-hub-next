@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
-import json
+import contextlib
+import copy
+import threading
 import time
-from datetime import datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
-from .catalog import ModelCatalog, validate_catalog
-from .config import AppPaths, get_paths
+from .catalog import ModelCatalog
+from .config import APP_NAME, APP_VERSION, AppPaths, get_paths, read_local_overrides
+from .fsutil import atomic_write_json
 from .hardware import detect_environment, detect_hardware
-from .scanner import load_scan_cache, match_catalog, save_scan_cache, scan_local
+from .scanner import default_model_roots, load_scan_cache, match_catalog, save_scan_cache, scan_local
 from .supabase_sync import (
     SupabaseCatalogClient,
     SupabaseError,
@@ -30,19 +33,19 @@ from .tiers import (
     load_tiers,
 )
 
-HARDWARE_TTL = 8.0
+HARDWARE_TTL = 45.0
 ENV_TTL = 60.0
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def _cutoff_month(updated_at: str, months: int = 6) -> str:
     try:
         dt = datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
     except (ValueError, AttributeError):
-        dt = datetime.now(timezone.utc)
+        dt = datetime.now(UTC)
     year = dt.year
     month = dt.month - months
     while month <= 0:
@@ -54,54 +57,83 @@ def _cutoff_month(updated_at: str, months: int = 6) -> str:
 class HubService:
     def __init__(self, paths: AppPaths | None = None, auto_scan: bool = False):
         self.paths = paths or get_paths()
+        self.overrides = read_local_overrides(self.paths)
         self.catalog = ModelCatalog(self.paths.catalog_file)
         self.tiers_data = load_tiers(self.paths.tiers_file)
+        self._lock = threading.RLock()
         self._hardware_cache: dict[str, Any] | None = None
         self._hardware_at = 0.0
         self._env_cache: dict[str, Any] | None = None
         self._env_at = 0.0
         self._scan_cache: dict[str, Any] | None = load_scan_cache(self.paths.scan_cache_file)
         self._installed_cache: dict[str, dict[str, Any]] | None = None
+        self._inventory_cache_key: tuple[Any, int] | None = None
+        self._inventory_cache: dict[str, Any] | None = None
         self._apply_remote_cache()
         if auto_scan and not self._scan_cache:
             self.scan_local()
+        if resolve_config(self.paths).auto_sync:
+            with contextlib.suppress(Exception):
+                # A failed startup sync must never block the application.
+                self.sync_catalog()
 
     # ------------------------------------------------------------- lifecycle
+    def _invalidate_derived_caches(self) -> None:
+        self._installed_cache = None
+        self._inventory_cache_key = None
+        self._inventory_cache = None
+
     def _apply_remote_cache(self) -> None:
         cache = load_remote_cache(self.paths)
-        if cache and int(cache.get("version") or 0) > self.catalog.version:
-            apply_snapshot(self.catalog, self.paths, cache, force=True)
+        if (
+            cache
+            and int(cache.get("version") or 0) > self.catalog.version
+            and apply_snapshot(self.catalog, self.paths, cache, force=True).get("updated")
+        ):
+            self._invalidate_derived_caches()
 
     def reload_catalog(self) -> None:
         self.catalog = ModelCatalog(self.paths.catalog_file)
+        self._invalidate_derived_caches()
         self._apply_remote_cache()
 
     # -------------------------------------------------------------- hardware
     def hardware(self, refresh: bool = False) -> dict[str, Any]:
         now = time.monotonic()
-        if not refresh and self._hardware_cache and now - self._hardware_at < HARDWARE_TTL:
-            return self._hardware_cache
-        snap = detect_hardware()
-        self._hardware_cache = snap
-        self._hardware_at = now
-        return snap
+        with self._lock:
+            if not refresh and self._hardware_cache and now - self._hardware_at < HARDWARE_TTL:
+                return self._hardware_cache
+            snap = detect_hardware()
+            self._hardware_cache = snap
+            self._hardware_at = time.monotonic()
+            return snap
 
     def environment(self, refresh: bool = False) -> dict[str, Any]:
         now = time.monotonic()
-        if not refresh and self._env_cache and now - self._env_at < ENV_TTL:
-            return self._env_cache
-        env = detect_environment()
-        self._env_cache = env
-        self._env_at = now
-        return env
+        with self._lock:
+            if not refresh and self._env_cache and now - self._env_at < ENV_TTL:
+                return self._env_cache
+            acc = self.hardware().get("accelerator")
+            env = detect_environment(gpu=acc, overrides=self.overrides)
+            self._env_cache = env
+            self._env_at = time.monotonic()
+            return env
 
     # ------------------------------------------------------------------ scan
+    def configured_roots(self) -> list[str]:
+        return [root["path"] for root in default_model_roots(self.overrides)]
+
     def scan_local(self, roots: list[str] | None = None, persist: bool = True) -> dict[str, Any]:
-        scan = scan_local(roots=roots) if roots is not None else scan_local()
-        if persist:
-            save_scan_cache(scan, self.paths.scan_cache_file)
-        self._scan_cache = scan
-        self._installed_cache = None
+        scan = (
+            scan_local(roots=roots, overrides=self.overrides)
+            if roots is not None
+            else scan_local(overrides=self.overrides)
+        )
+        with self._lock:
+            if persist:
+                save_scan_cache(scan, self.paths.scan_cache_file)
+            self._scan_cache = scan
+            self._invalidate_derived_caches()
         return scan
 
     def local_inventory(self) -> dict[str, Any]:
@@ -116,22 +148,30 @@ class HubService:
             "errors": [],
             "never_scanned": True,
         }
-        matched = match_catalog(self.catalog.models(), scan)
-        self._installed_cache = matched["installed"]
-        return {
-            **{k: v for k, v in scan.items() if k not in {"items"}},
-            "count": scan.get("count", len(scan.get("items") or [])),
-            "items": scan.get("items") or [],
-            "installed_models": list(matched["installed"].values()),
-            "unmatched_count": len(matched["unmatched"]),
-            "unmatched": matched["unmatched"][:50],
-        }
+        cache_key = (scan.get("scanned_at"), self.catalog.version)
+        with self._lock:
+            if self._inventory_cache_key == cache_key and self._inventory_cache is not None:
+                return copy.deepcopy(self._inventory_cache)
+            matched = match_catalog(self.catalog.models(), scan)
+            self._installed_cache = matched["installed"]
+            inventory = {
+                **{k: v for k, v in scan.items() if k not in {"items"}},
+                "count": scan.get("count", len(scan.get("items") or [])),
+                "items": scan.get("items") or [],
+                "installed_models": list(matched["installed"].values()),
+                "unmatched_count": len(matched["unmatched"]),
+                "unmatched": matched["unmatched"][:50],
+            }
+            self._inventory_cache_key = cache_key
+            self._inventory_cache = inventory
+            return copy.deepcopy(inventory)
 
     def installed_map(self) -> dict[str, dict[str, Any]]:
-        if self._installed_cache is None:
-            scan = self._scan_cache or {"items": []}
-            self._installed_cache = match_catalog(self.catalog.models(), scan)["installed"]
-        return self._installed_cache
+        with self._lock:
+            if self._installed_cache is None:
+                scan = self._scan_cache or {"items": []}
+                self._installed_cache = match_catalog(self.catalog.models(), scan)["installed"]
+            return self._installed_cache
 
     # ------------------------------------------------------------------ tiers
     def tiers(self) -> dict[str, Any]:
@@ -157,7 +197,10 @@ class HubService:
             return True
         cutoff = _cutoff_month(self.catalog.updated_at, 6)
         release = str(model.get("release") or "")
-        return bool(release and release[:7] >= cutoff)
+        try:
+            return date.fromisoformat(release + "-01") >= date.fromisoformat(cutoff + "-01")
+        except ValueError:
+            return False
 
     def model_view(self, model: dict[str, Any]) -> dict[str, Any]:
         installed = self.installed_map().get(model["id"]) or {"installed": False, "paths": [], "matched_files": []}
@@ -220,10 +263,22 @@ class HubService:
             if same_cat_installed:
                 older = max(same_cat_installed, key=lambda m: float(m.get("quality_score") or 0))
                 if float(older.get("quality_score") or 0) < float(model.get("quality_score") or 0):
-                    upgrade_from = {"id": older["id"], "name": older["name"], "quality_score": older.get("quality_score")}
-            why = "2026 下半年新发布"
-            if model.get("badge") == "new":
-                why = "目录标记为 NEW"
+                    upgrade_from = {
+                        "id": older["id"],
+                        "name": older["name"],
+                        "quality_score": older.get("quality_score"),
+                    }
+            release = str(model.get("release") or "")
+            try:
+                release_is_recent = date.fromisoformat(release + "-01") >= date.fromisoformat(cutoff + "-01")
+            except ValueError:
+                release_is_recent = False
+            if release_is_recent:
+                why = f"{cutoff} 以来发布的新模型（近 6 个月）"
+            elif model.get("badge") == "new":
+                why = f"目录标记为 NEW（发布于 {release}）"
+            else:
+                why = f"新模型推荐（发布于 {release}）"
             if upgrade_from:
                 why += f"；相比已安装的 {upgrade_from['name']} 质量评分更高"
             items.append(
@@ -287,6 +342,9 @@ class HubService:
             client = SupabaseCatalogClient(cfg)
             snapshot = client.fetch_latest()
             result = apply_snapshot(self.catalog, self.paths, snapshot, force=force)
+            if result.get("updated"):
+                with self._lock:
+                    self._invalidate_derived_caches()
             result.update(base)
             result["remote_version"] = snapshot["version"]
             result["remote_updated_at"] = snapshot.get("updated_at")
@@ -306,7 +364,7 @@ class HubService:
         recs = self.new_model_recommendations()
         return {
             "generated_at": _now(),
-            "app": {"name": "Local AI Hub", "version": "0.2.0"},
+            "app": {"name": APP_NAME, "version": APP_VERSION},
             "hardware": hw,
             "environment": env,
             "catalog": self.catalog.stats(),
@@ -322,6 +380,8 @@ class HubService:
                     "category_count": p["summary"]["category_count"],
                     "estimated_download_gb": p["summary"]["estimated_download_gb"],
                     "local_ready_count": p["summary"]["local_ready_count"],
+                    "roster_count": p["summary"]["roster_count"],
+                    "pressure_percent": p["summary"]["pressure_percent"],
                     "has_disk_streaming": p["summary"]["has_disk_streaming"],
                 }
                 for p in tiers["tiers"]
@@ -331,6 +391,9 @@ class HubService:
                 "count": inventory.get("count"),
                 "total_size_gb": inventory.get("total_size_gb"),
                 "installed_models": len(inventory.get("installed_models") or []),
+                "matched_model_names": [
+                    str(m.get("model_name") or m.get("model_id")) for m in inventory.get("installed_models") or []
+                ],
                 "never_scanned": bool(inventory.get("never_scanned")),
             },
             "supabase": self.sync_status(),
@@ -352,6 +415,5 @@ class HubService:
 
     def write_plan(self, output: Path | str) -> Path:
         out = Path(output).expanduser().resolve()
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(self.export_plan(), ensure_ascii=False, indent=2), encoding="utf-8")
+        atomic_write_json(out, self.export_plan())
         return out

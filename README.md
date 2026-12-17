@@ -42,7 +42,7 @@
 | 新模型两个月一代，客户端发版跟不上 | 目录快照存 Supabase `model_catalog` 表，客户端只读拉取；版本更高才覆盖，旧版本拒绝回滚；自动给「未安装且硬件可跑」的新模型打推荐 |
 | 桌面工具依赖多、安装重 | 单进程 FastAPI + 零构建深色前端，`pip install` 后一条命令启动，SQLite 都不需要 |
 
-核心原则：**面向 8GB 显存 / 16GB 内存标定，但实机更大自动向上兼容；不伪造「能跑」——每档都写清楚卸载、SSD 流式、耗时与 OOM 风险。**
+核心原则：**默认面向 8GB 显存 / 16GB 内存标定，但显存预算不再是硬上限——`vram_cap` 直接使用检测到的实际显存，16/24GB 卡会自动全量驻留更大的模型；纯 CPU 机器走独立分支（不做虚假的 SSD 流式、限制模型体积上限）。不伪造「能跑」——每档都写清楚卸载、SSD 流式、耗时与 OOM 风险。**
 
 ---
 
@@ -59,12 +59,12 @@
 
 **榨干档位的真实配置（不是保守演示）**
 
-- 文本：本机 `E:\llm\models\Qwen4-35B-A3B-Uncensored-AD-IQ3_S`（两分片 29.8GB + F16 mmproj），通过 `D:\llm\start-llama-server.ps1` 启动：`-ngl 99 -ncmoe 38 -c 131072 -b 4096 -ub 1024 -t 16 -tb 16 --reasoning-budget 0 --port 8081`。脚本注释记录 **ncmoe=38 解码 15.7 tok/s**（ncmoe=34 为 9.6），模型放在 E 盘 Samsung PM9A1 NVMe 做磁盘流式。
+- 文本：本机 `{MODEL_ROOT}` 下已有 Qwen4-35B-A3B-Uncensored-AD-IQ3_S（两分片 29.8GB + F16 mmproj），通过 `{TOOLS_ROOT}/start-llama-server.ps1` 启动：`-ngl 99 -ncmoe 38 -c 131072 -b 4096 -ub 1024 -t 16 -tb 16 --reasoning-budget 0 --port 8081`。脚本注释记录 **ncmoe=38 解码 15.7 tok/s**（ncmoe=34 为 9.6），模型放 NVMe SSD 做磁盘流式。本机路径不写死在代码/目录里，按 [`examples/local_overrides.example.json`](examples/local_overrides.example.json) 填到 `~/.local-ai-hub/local_overrides.json`，并设置 `LAH_TOOLS_ROOT` / `LLAMA_CPP_DIR`（或同名字段）。
 - 图像：Qwen-Image 2.1 INT8（6.76GB）+ Qwen3.5-9B 编码器（8.82GB）；Qwen-Image-Edit 2511 Q4_K_M（11.96GB）+ Lightning 4-step、多角度、一致性 LoRA + Qwen2.5-VL-7B 编码器。
 - 视频：MiniMax H3 Ref2VA 33B INT8（19.53GB）+ Qwen3-VL-32B NVFP4（14.61GB）+ 视频/音频 VAE + FL2V turbo 8-step / Ref2V turbo 4-step / Pika Flex Ref2VA / H3 turbo v4 LoRA；配套 `ComfyUI-H3-Motion-Context`、`ComfyUI-Drama3Panel` 自定义节点。**官方社区最低 12GB 显存 + 32GB 内存，8GB+16GB 属于超极限尝试**，需要 640×360、低帧数、64GB 页面文件，且许可证有地区限制。
 - 超分/补帧：SeedVR2 7B INT8 + EMA VAE（960×540 ×2 → 1920×1080）、RelayVSR ×2 LightX2V、RealESRGAN x4plus / 4x-UltraSharp、RIFE 4.7。
 - 语音：IndexTTS 2.5、CosyVoice3-0.5B-2512、faster-whisper medium + small。
-- 3D：TRELLIS 2 INT8 + shape/texture VAE + DINOv3 ViT-L（`D:\AItools\TRELLIS2` 512/1024/1536 工作流）、Hunyuan3D 2.1 便携版双栈（约 25GB）。
+- 3D：TRELLIS 2 INT8 + shape/texture VAE + DINOv3 ViT-L（`{TOOLS_ROOT}/TRELLIS2` 512/1024/1536 工作流）、Hunyuan3D 2.1 便携版双栈（约 25GB）。
 
 「榨干」档位会把这些**全部**列进「本机全资产上阵」清单，不只展示每类一个首选；执行时按「LLM → 图像/编辑 → 视频 → 超分 → 3D → 语音」阶段串行，避免同时抢内存。
 
@@ -82,7 +82,7 @@
 | 扫描耗时 | 约 0.2–0.6 秒（仅读元数据，不读权重内容） |
 | 未匹配组件 | Qwen3-VL-32B / 8B、Qwen2.5-VL-7B、Qwen3.5-9B 文本编码器、MiniMax H3 视频/音频 VAE 与 LoRA、Hunyuan3D DiT/PaintPBR、DINOv2 giant 等 —— 作为「本机资产」展示，不强行算作独立模型 |
 
-> 你的机器不同，扫描结果也会不同。默认根目录可见 `src/local_ai_hub/scanner.py`，用环境变量 `LAH_MODEL_ROOTS` 追加目录（Windows 用分号分隔）。
+> 你的机器不同，扫描结果也会不同。默认根目录由用户目录、`LAH_MODEL_ROOTS`（按 `os.pathsep` 分隔：Windows 用 `;`，Linux/macOS 用 `:`）和 `~/.local-ai-hub/local_overrides.json`（`model_roots / comfyui_dir / llama_cpp_dir`）驱动，代码不内置任何作者机器的盘符路径。
 
 ---
 
@@ -199,6 +199,8 @@ print("本机全资产：", [(r["model"]["name"], r["local_size_gb"]) for r in p
 | POST | `/api/v1/catalog/sync` | 从 Supabase 拉取新版目录 |
 | GET / PUT | `/api/v1/catalog/status`、`/api/v1/settings/supabase` | 同步状态与配置（anon key 不回显） |
 
+**本地服务安全边界**：不启用通配 CORS；`TrustedHostMiddleware` 仅允许 `127.0.0.1 / localhost / ::1`（防 DNS rebinding）；所有写请求校验同源 `Origin/Referer`，跨源返回 403；`POST /local-models/scan` 的自定义 `roots` 必须位于已配置模型根目录之内；`/api/v1/hardware` 与 `/api/v1/dashboard` 不返回主机名；Supabase URL 远程地址强制 `https://`，配置文件原子写入且 `settings.json` 权限为 `0600`。`LAH_DISABLE_NETWORK=1` 会直接拒绝所有外呼（CI 默认开启）。
+
 ---
 
 ## Supabase 在线更新模型目录
@@ -214,17 +216,21 @@ print("本机全资产：", [(r["model"]["name"], r["local_size_gb"]) for r in p
    python scripts/publish_catalog.py            # 真正 upsert 到 model_catalog(id='latest')
    ```
 
-4. 客户端拉取（三选一）：
+   发布脚本会先用 `validate_catalog` 全量校验，不合法直接退出；发布前读取远程当前版本，远程版本高于本地时默认拒绝（防手滑回滚），确需覆盖加 `--force`；请求头带 `Prefer: resolution=merge-duplicates,return=representation`。
+
+4. 客户端拉取（四选一）：
    - 控制台「在线更新」填 Project URL + **anon key**，点「立即拉取最新目录」；
    - `local-ai-hub sync`（环境变量 `SUPABASE_URL` / `SUPABASE_ANON_KEY`）；
-   - `SUPABASE_AUTO_SYNC=true local-ai-hub serve`。
+   - `SUPABASE_AUTO_SYNC=true local-ai-hub serve`；
+   - 在控制台勾选「应用启动时自动检查更新」（写入 `settings.json` 的 `auto_sync: true`，每次 `HubService` 启动时自动尝试一次同步，失败不阻塞启动）。
 
 规则：
 
-- 远程 `version` **必须大于** 本地版本才会覆盖；同版本 `up_to_date`；旧版本返回 `stale` 并拒绝回滚。
-- 远程 payload 先通过 `validate_catalog`，缺字段、重复 id、未知分类都会被拒，且不会破坏当前内存目录。
-- 拉取成功后写到 `~/.local-ai-hub/remote_catalog.json`，下次启动自动加载更高版本。
-- `new_model_recommendations` 只推荐「近 6 个月发布或 `badge: new`、未安装、当前硬件能跑」的模型；有同品类旧模型已安装时附带 `upgrade_from` 对比。
+- 远程 `version` **必须大于**本地版本才会覆盖；同版本 `up_to_date`（`sync --force` 可同版本覆盖）；旧版本返回 `stale` 并拒绝回滚。
+- 远程 payload 先通过严格版 `validate_catalog`（`schema_version`、`release: YYYY-MM`、`tier_tags` 白名单、`runtime/deploy` 枚举、workflow id 等），且表行 `version` 必须等于 payload 内 `version`、响应体上限 2MB；不合法都会被拒，且不会破坏当前内存目录。
+- 拉取成功后原子写入 `~/.local-ai-hub/remote_catalog.json`（临时文件 + `os.replace`），下次启动自动加载更高版本；同步/重载后 `_installed_cache` 与本机扫描缓存立即失效。
+- `new_model_recommendations` 只推荐「`release` 在目录 `updated_at` 往前 6 个月内（按日期解析）或 `badge: new`、未安装、当前硬件能跑」的模型；有同品类旧模型已安装时附带 `upgrade_from` 对比，推荐理由中的截止月份为动态生成。
+- `local-ai-hub sync` 只有 `updated / up_to_date / stale / not_configured` 返回退出码 0，`error / invalid` 返回 1。
 
 详细建表、RLS、排错与目录发布流程见 [`docs/SUPABASE.md`](docs/SUPABASE.md)。
 
@@ -276,8 +282,10 @@ my-project/
 pip install -r requirements.txt -r requirements-dev.txt
 pip install -e .
 
-ruff check src tests examples scripts
+ruff check .
 pytest -q
+# 与 CI 一致的覆盖率门禁（≥75%）
+pytest -q --cov=local_ai_hub --cov-report=term-missing --cov-fail-under=75
 ```
 
 ```powershell
@@ -304,7 +312,7 @@ powershell -ExecutionPolicy Bypass -File scripts/doctor.ps1
 ## 用户反馈入口
 
 - **Bug / 功能建议**：使用 [GitHub Issues](https://github.com/i-am-cie/local-ai-hub-next/issues/new/choose)（已配置 Bug Report / Feature Request 模板）。
-- **发 PR 前**：请阅读 [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md) 并确保 `pytest -q` 与 `ruff check` 通过。
+- **发 PR 前**：请阅读 [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md) 并确保本地验证命令与 CI 完全一致：`ruff check .` 与 `pytest -q`（CI 还会跑覆盖率门禁与 Windows 冒烟 job）。
 - **不想用 GitHub**：把 `local-ai-hub export --scan --output plan.json` 的脱敏输出（不要包含路径中的用户名与 key）连同问题描述提交，见 [`docs/FEEDBACK.md`](docs/FEEDBACK.md)。
 
 ---

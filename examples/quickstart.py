@@ -11,19 +11,17 @@ Run from the repo root:
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from local_ai_hub.catalog import ModelCatalog
 from local_ai_hub.config import package_root
 from local_ai_hub.tiers import build_all_tiers, load_tiers
 
-# Fixed reference machine: RTX 5060 Laptop 8GB · 15.72GB RAM · E 盘 83GB free.
+# Fixed reference machine: RTX 5060 Laptop 8GB · 15.72GB RAM · 83GB free data disk.
 REFERENCE_HARDWARE: dict = {
     "hostname": "reference-laptop",
     "os": "Windows",
     "os_version": "11",
     "architecture": "AMD64",
-    "cpu": {"model": "AMD Ryzen 7 8845HS", "physical_cores": 8, "logical_cores": 16},
+    "cpu": {"model": "Intel Core i7-13700HX", "physical_cores": 16, "logical_cores": 24},
     "memory": {"total_gb": 15.72, "available_gb": 9.0, "used_percent": 42.7},
     "gpus": [
         {
@@ -46,7 +44,12 @@ REFERENCE_HARDWARE: dict = {
         "cuda_version": "12.9",
         "primary_gpu": "NVIDIA GeForce RTX 5060 Laptop GPU",
     },
-    "profile": {"vram_gb": 8.0, "ram_gb": 15.7, "label": "8GB 级笔记本", "summary": "RTX 5060 Laptop · 8.0 GB 显存 · 15.7 GB 内存"},
+    "profile": {
+        "vram_gb": 8.0,
+        "ram_gb": 15.7,
+        "label": "8GB 级笔记本",
+        "summary": "RTX 5060 Laptop · 8.0 GB 显存 · 15.7 GB 内存",
+    },
 }
 
 
@@ -78,7 +81,10 @@ def main() -> None:
                 model = primary["model"]
                 fit = primary["fit"]
                 local = " [本机已有]" if primary["installed"] else ""
-                print(f"  - {category['name']}: {model['name']}（{model['quant']}，{model['size_gb']} GB）· {fit['fit_label']}{local}")
+                print(
+                    f"  - {category['name']}: {model['name']}（{model['quant']}，"
+                    f"{model['size_gb']} GB）· {fit['fit_label']}{local}"
+                )
             else:
                 print(f"  - {category['name']}: 暂无满足条件的模型")
         for warning in summary.get("warnings") or []:

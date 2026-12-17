@@ -194,6 +194,10 @@ function renderSidebar() {
   if (!d) return;
   $('#side-catalog-version').textContent = `v${d.catalog.version}`;
   $('#side-catalog-date').textContent = `更新于 ${d.catalog.updated_at}`;
+  if (d.app && d.app.version) {
+    const versionEl = $('#app-version');
+    if (versionEl) versionEl.textContent = `v${d.app.version}`;
+  }
   const dot = $('#side-conn-dot');
   const text = $('#side-supabase-state');
   if (d.supabase && d.supabase.configured) {
@@ -271,7 +275,6 @@ function renderDashboard() {
     </div>`;
 
   // Tier cards
-  const meterMap = { easy: 25, balanced: 48, hard: 76, extreme: 97 };
   $('#tier-strip').innerHTML = d.tiers.map((t) => {
     return `<div class="card tier-card" style="--tier-color:${esc(t.color)}" data-tier="${esc(t.id)}">
       <div class="tier-card-top">
@@ -279,7 +282,7 @@ function renderDashboard() {
         <span class="tier-risk">风险 ${esc(t.risk)}</span>
       </div>
       <div class="tier-tagline">${esc(t.tagline)}</div>
-      <div class="tier-meter"><i style="width:${meterMap[t.id] || 50}%"></i></div>
+      <div class="tier-meter"><i style="width:${Number(t.pressure_percent ?? 50)}%"></i></div>
       <div class="tier-meta"><span>覆盖 ${t.covered_categories}/${t.category_count} 类</span><span>本机 ${t.local_ready_count} 项</span></div>
       <div class="tier-card-foot">
         <span class="tier-latency">${esc(t.latency)}</span>
@@ -293,12 +296,16 @@ function renderDashboard() {
   if (ls.never_scanned) {
     $('#dash-local-summary').innerHTML = `<div class="muted small">尚未扫描。点击右上角「扫描本机」发现已安装的 ComfyUI / GGUF / TTS / ASR 模型。</div>`;
   } else {
+    const matched = ls.matched_model_names || [];
+    const matchedText = matched.length
+      ? `已匹配（${matched.length}）：${matched.map(esc).join(' · ')}`
+      : '尚未命中模型目录；请确认模型根目录已配置后重新扫描。';
     $('#dash-local-summary').innerHTML = `
       <div class="mini-stat"><b>${ls.count ?? 0}</b><span>扫描模型单元</span></div>
       <div class="mini-stat"><b>${ls.total_size_gb ?? 0} GB</b><span>本机模型体积</span></div>
       <div class="mini-stat"><b>${ls.installed_models ?? 0}</b><span>命中目录模型</span></div>
       <div class="mini-stat"><b>${ls.scanned_at ? new Date(ls.scanned_at).toLocaleTimeString('zh-CN', { hour12: false }) : '—'}</b><span>最近扫描时间</span></div>
-      <div class="mini-paths">已匹配：Qwen4-35B-A3B · Qwen-Image 2.1 / Edit 2511 · MiniMax H3 · SeedVR2 · RelayVSR · TRELLIS 2 · Hunyuan3D 2.1 · IndexTTS 2.5 · CosyVoice3 · faster-whisper</div>`;
+      <div class="mini-paths">${matchedText}</div>`;
   }
 
   // Recommendations
@@ -331,10 +338,10 @@ function renderDashboard() {
 function selectTier(tierId) {
   state.activeTier = tierId;
   if (state.view !== 'tiers') {
-    state.view = 'tiers';
+    switchView('tiers');
+  } else {
+    renderTiers();
   }
-  switchView('tiers');
-  renderTiers();
 }
 
 function renderTiers() {
@@ -355,7 +362,7 @@ function renderTiers() {
 
   const bannerStats = [
     [`${summary.covered_categories}/${summary.category_count}`, '品类覆盖'],
-    [`${summary.all_local_count || summary.local_ready_count}`, '本机就绪'],
+    [`${summary.local_ready_count}`, '本机就绪'],
     [`${summary.total_model_size_gb} GB`, '方案体积'],
     [`${summary.estimated_download_gb} GB`, '待下载'],
   ];

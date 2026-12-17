@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import json
+import re
 from copy import deepcopy
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 CATEGORY_IDS = ("text", "image", "video", "audio", "upscale", "3d")
+TIER_IDS = ("easy", "balanced", "hard", "extreme")
+RUNTIME_IDS = ("ollama", "llama.cpp", "comfyui", "python")
+SUPPORTED_SCHEMA_VERSION = 1
+RELEASE_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+WORKFLOW_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_]*$")
 REQUIRED_MODEL_FIELDS = (
     "id",
     "name",
@@ -42,6 +49,46 @@ def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def _valid_iso_datetime(value: Any) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+    try:
+        datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return True
+
+
+def _validate_deploy(label: str, runtime: Any, deploy: Any, issues: list[str]) -> None:
+    if not isinstance(deploy, dict) or not deploy:
+        issues.append(f"{label}: deploy must be a non-empty object")
+        return
+    if runtime not in RUNTIME_IDS:
+        return
+    key = {"llama.cpp": "llama_cpp"}.get(runtime, runtime)
+    spec = deploy.get(key)
+    if not isinstance(spec, dict) or not spec:
+        issues.append(f"{label}: deploy.{key} must be a non-empty object for runtime '{runtime}'")
+        return
+    if runtime == "ollama":
+        if not isinstance(spec.get("pull"), str) or not spec["pull"].strip():
+            issues.append(f"{label}: deploy.ollama.pull must be a non-empty string")
+    elif runtime == "llama.cpp":
+        args = spec.get("args")
+        if args is not None and (
+            not isinstance(args, list) or not all(isinstance(a, (str, int, float)) for a in args)
+        ):
+            issues.append(f"{label}: deploy.llama_cpp.args must be a list of strings/numbers")
+        if not any(isinstance(spec.get(k), str) and spec[k].strip() for k in ("repo", "model")):
+            issues.append(f"{label}: deploy.llama_cpp requires 'repo' or 'model'")
+    elif runtime == "comfyui":
+        workflow = spec.get("workflow")
+        if not isinstance(workflow, str) or not WORKFLOW_ID_RE.match(workflow):
+            issues.append(f"{label}: deploy.comfyui.workflow must be a snake_case workflow id")
+    elif runtime == "python" and (not isinstance(spec.get("entry"), str) or not spec["entry"].strip()):
+        issues.append(f"{label}: deploy.python.entry must be a non-empty string")
+
+
 def validate_catalog(data: Any) -> list[str]:
     """Return a list of human-readable validation issues (empty means valid)."""
 
@@ -49,13 +96,13 @@ def validate_catalog(data: Any) -> list[str]:
     if not isinstance(data, dict):
         return ["catalog root must be an object"]
     schema = data.get("schema_version")
-    if schema not in (1, None):
+    if schema != SUPPORTED_SCHEMA_VERSION:
         issues.append(f"unsupported schema_version: {schema!r}")
     version = data.get("version")
     if not isinstance(version, int) or isinstance(version, bool) or version < 1:
         issues.append("version must be a positive integer")
-    if not isinstance(data.get("updated_at"), str) or not data["updated_at"].strip():
-        issues.append("updated_at must be a non-empty ISO date string")
+    if not _valid_iso_datetime(data.get("updated_at")):
+        issues.append("updated_at must be a valid ISO datetime string")
 
     categories = data.get("categories")
     models = data.get("models")
@@ -71,6 +118,8 @@ def validate_catalog(data: Any) -> list[str]:
         if not isinstance(cat, dict) or not cat.get("id") or not cat.get("name"):
             issues.append(f"categories[{idx}] requires id and name")
             continue
+        if cat["id"] not in CATEGORY_IDS:
+            issues.append(f"categories[{idx}]: unknown category id '{cat['id']}'")
         if cat["id"] in category_ids:
             issues.append(f"duplicate category id: {cat['id']}")
         category_ids.add(cat["id"])
@@ -91,8 +140,15 @@ def validate_catalog(data: Any) -> list[str]:
         for field in REQUIRED_MODEL_FIELDS:
             if field not in model or model[field] is None:
                 issues.append(f"{label}: missing field '{field}'")
-        if model.get("category") not in category_ids:
-            issues.append(f"{label}: unknown category '{model.get('category')}'")
+        category = model.get("category")
+        if category not in category_ids:
+            issues.append(f"{label}: unknown category '{category}'")
+        release = model.get("release")
+        if not isinstance(release, str) or not RELEASE_RE.match(release):
+            issues.append(f"{label}: release must use YYYY-MM format")
+        runtime = model.get("runtime")
+        if runtime not in RUNTIME_IDS:
+            issues.append(f"{label}: unknown runtime '{runtime}'")
         for field in (
             "size_gb",
             "min_vram_gb",
@@ -105,18 +161,29 @@ def validate_catalog(data: Any) -> list[str]:
         ):
             if field in model and (not _is_number(model[field]) or model[field] < 0):
                 issues.append(f"{label}: '{field}' must be a non-negative number")
+        if "size_gb" in model and _is_number(model.get("size_gb")) and model["size_gb"] <= 0:
+            issues.append(f"{label}: 'size_gb' must be greater than 0")
         if not isinstance(model.get("capabilities"), list):
             issues.append(f"{label}: capabilities must be a list")
         if not isinstance(model.get("highlights"), list):
             issues.append(f"{label}: highlights must be a list")
-        if not isinstance(model.get("tier_tags"), list) or not model.get("tier_tags"):
+        tier_tags = model.get("tier_tags")
+        if not isinstance(tier_tags, list) or not tier_tags:
             issues.append(f"{label}: tier_tags must be a non-empty list")
-        if not isinstance(model.get("deploy"), dict) or not model.get("deploy"):
-            issues.append(f"{label}: deploy must be a non-empty object")
+        else:
+            invalid_tags = [tag for tag in tier_tags if tag not in TIER_IDS]
+            if invalid_tags:
+                issues.append(f"{label}: unknown tier_tags {invalid_tags!r}")
+            if len(set(tier_tags)) != len(tier_tags):
+                issues.append(f"{label}: tier_tags must not contain duplicates")
+        _validate_deploy(label, runtime, model.get("deploy"), issues)
         match = model.get("local_match")
         if match is not None:
-            if not isinstance(match, dict) or not isinstance(match.get("patterns"), list):
-                issues.append(f"{label}: local_match.patterns must be a list")
+            patterns = match.get("patterns") if isinstance(match, dict) else None
+            if not isinstance(patterns, list) or not patterns:
+                issues.append(f"{label}: local_match.patterns must be a non-empty list")
+            elif not all(isinstance(p, str) and p.strip() for p in patterns):
+                issues.append(f"{label}: local_match.patterns entries must be non-empty strings")
     return issues
 
 

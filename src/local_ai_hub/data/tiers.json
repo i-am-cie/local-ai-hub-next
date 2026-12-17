@@ -18,7 +18,8 @@
       "latency": "秒级",
       "color": "#34d399",
       "budgets": {
-        "vram_gb": 8.0,
+        "reference_vram_gb": 8.0,
+        "reference_ram_gb": 16.0,
         "ram_gb": 10.0,
         "ram_offload_gb": 0.0,
         "disk_stream_gb": 0.0,
@@ -47,7 +48,8 @@
       "latency": "数秒至数十秒",
       "color": "#38bdf8",
       "budgets": {
-        "vram_gb": 8.0,
+        "reference_vram_gb": 8.0,
+        "reference_ram_gb": 16.0,
         "ram_gb": 14.0,
         "ram_offload_gb": 3.0,
         "disk_stream_gb": 0.0,
@@ -76,7 +78,8 @@
       "latency": "数十秒至数分钟",
       "color": "#f59e0b",
       "budgets": {
-        "vram_gb": 8.0,
+        "reference_vram_gb": 8.0,
+        "reference_ram_gb": 16.0,
         "ram_gb": 16.0,
         "ram_offload_gb": 12.0,
         "disk_stream_gb": 12.0,
@@ -103,14 +106,15 @@
       "name": "榨干",
       "english": "Extreme",
       "tagline": "本机全资产上阵，按实测调优参数把机器推到物理极限",
-      "description": "不保守：直接把本机已装的整套栈全部列入方案——Qwen4-35B-A3B Uncensored AD-IQ3_S（128K 上下文、ncmoe=38，本机注释实测 15.7 tok/s）、Qwen-Image 2.1 INT8、Qwen-Image-Edit 2511 + Lightning/多角度/一致性 LoRA、MiniMax H3 Ref2VA 33B INT8 + FL2V/Ref2V/Pika LoRA + 音频 VAE、SeedVR2 7B、RelayVSR ×2、RealESRGAN/UltraSharp、RIFE 补帧、IndexTTS 2.5、CosyVoice3、faster-whisper、TRELLIS 2、Hunyuan3D 2.1，以及 DSH/Tela/ComfyUI 编排。",
-      "strategy": "Qwen4-35B-A3B 128K ctx + ncmoe=38（E 盘 PM9A1 NVMe 流式）+ 图像/图像编辑双开（分批）+ MiniMax H3 全套 LoRA（低分辨率低帧数极限尝试）+ SeedVR2/RelayVSR/RealESRGAN/RIFE 超分补帧 + 双 TTS + TRELLIS 2/Hunyuan3D 2.1；按阶段串行、不同时抢内存。",
+      "description": "不保守：直接把本机扫描命中的整套栈全部列入方案——Qwen4-35B-A3B Uncensored AD-IQ3_S（128K 上下文、ncmoe=38，参考实测约 15.7 tok/s，取决于硬件与 SSD）、Qwen-Image 2.1 INT8、Qwen-Image-Edit 2511 + Lightning/多角度/一致性 LoRA、MiniMax H3 Ref2VA 33B INT8 + FL2V/Ref2V/Pika LoRA + 音频 VAE、SeedVR2 7B、RelayVSR ×2、RealESRGAN/UltraSharp、RIFE 补帧、IndexTTS 2.5、CosyVoice3、faster-whisper、TRELLIS 2、Hunyuan3D 2.1，以及外部 Agent / ComfyUI 编排。",
+      "strategy": "Qwen4-35B-A3B 128K ctx + ncmoe=38（高速 NVMe SSD 流式）+ 图像/图像编辑双开（分批）+ MiniMax H3 全套 LoRA（低分辨率低帧数极限尝试）+ SeedVR2/RelayVSR/RealESRGAN/RIFE 超分补帧 + 双 TTS + TRELLIS 2/Hunyuan3D 2.1；按阶段串行、不同时抢内存。",
       "risk": "极高",
       "latency": "分钟级（LLM 15.7 tok/s，视频/编辑可能 5–20 分钟/任务）",
       "color": "#f43f5e",
       "include_all_local": true,
       "budgets": {
-        "vram_gb": 8.0,
+        "reference_vram_gb": 8.0,
+        "reference_ram_gb": 16.0,
         "ram_gb": 16.0,
         "ram_offload_gb": 12.5,
         "disk_stream_gb": 48.0,
@@ -127,10 +131,10 @@
         "3d": ["trellis-2-int8-local", "hunyuan3d-2.1-local"]
       },
       "warnings": [
-        "Qwen4 直接使用本机 D:\\llm\\start-llama-server.ps1：-ngl 99 -ncmoe 38 -c 131072 -b 4096 -ub 1024 -t 16 -tb 16 --reasoning-budget 0 --port 8081；模型在 E 盘 Samsung PM9A1 NVMe，放 D 盘 QLC 会明显变慢",
+        "Qwen4 推荐启动参数：-ngl 99 -ncmoe 38 -c 131072 -b 4096 -ub 1024 -t 16 -tb 16 --reasoning-budget 0 --port 8081；模型建议放在高速 NVMe SSD（剩余空间 ≥ 60 GB），可按本机显存/内存微调 ncmoe 与上下文长度",
         "MiniMax H3 INT8 全管线约 39.5GB，官方社区最低要求 12GB 显存 + 32GB 内存；8GB+16GB 属于超极限尝试，仅建议 640×360 / 低帧数 + 关闭全部后台 + 64GB 页面文件，许可证存在地区限制",
         "不要同时启动 LLM、ComfyUI 视频与 3D：按「LLM → 图像/编辑 → 视频 → 超分 → 3D → 语音」阶段串行，每阶段结束释放显存",
-        "16GB 内存下建议页面文件设在 E 盘 NVMe（初始 32GB / 最大 64GB），并保证 E 盘剩余 ≥ 60GB"
+        "16GB 内存下建议页面文件设在高速 NVMe 盘（初始 32GB / 最大 64GB），并保证模型盘剩余 ≥ 60GB"
       ]
     }
   ]

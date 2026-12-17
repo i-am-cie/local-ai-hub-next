@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -14,6 +15,36 @@ from .config import APP_NAME, APP_VERSION, AppPaths
 from .service import HubService
 
 API_PREFIX = "/api/v1"
+LOCAL_HOSTNAMES = ("127.0.0.1", "localhost", "::1")
+MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def _redact_hardware(hw: dict) -> dict:
+    """Do not expose the machine hostname to browser clients."""
+
+    redacted = dict(hw)
+    if "hostname" in redacted:
+        redacted["hostname"] = None
+    return redacted
+
+
+def _host_only(netloc: str) -> str:
+    host = netloc.lower()
+    if host.startswith("["):
+        return host.split("]", 1)[0].lstrip("[")
+    return host.rsplit(":", 1)[0] if ":" in host else host
+
+
+def _validate_supabase_url(url: str) -> None:
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in {"http", "https"} or not host:
+        raise HTTPException(status_code=422, detail="url must start with http:// or https:// and include a host")
+    if parsed.scheme == "http" and host not in LOCAL_HOSTNAMES:
+        raise HTTPException(
+            status_code=422,
+            detail="Supabase URL must use https:// (http:// is only allowed for localhost)",
+        )
 
 
 class ScanRequest(BaseModel):
@@ -26,7 +57,12 @@ class SupabaseSettingsRequest(BaseModel):
     auto_sync: bool | None = Field(default=None, description="Refresh catalog on startup")
 
 
-def create_app(service: HubService | None = None, paths: AppPaths | None = None, auto_scan: bool = False) -> FastAPI:
+def create_app(
+    service: HubService | None = None,
+    paths: AppPaths | None = None,
+    auto_scan: bool = False,
+    allowed_hosts: list[str] | None = None,
+) -> FastAPI:
     svc = service or HubService(paths=paths, auto_scan=auto_scan)
     app = FastAPI(
         title=APP_NAME,
@@ -37,12 +73,27 @@ def create_app(service: HubService | None = None, paths: AppPaths | None = None,
     )
     app.state.service = svc
     app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=False,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        TrustedHostMiddleware,
+        allowed_hosts=allowed_hosts or list(LOCAL_HOSTNAMES),
     )
+
+    @app.middleware("http")
+    async def reject_cross_origin_writes(request: Request, call_next):
+        # No CORS is enabled: same-origin only. Browser writes must carry a
+        # same-origin Origin/Referer; DNS rebinding is blocked by TrustedHost.
+        if request.method in MUTATING_METHODS:
+            host_netloc = request.headers.get("host", "").lower()
+            source = request.headers.get("origin") or request.headers.get("referer")
+            if source:
+                parsed = urlsplit(source)
+                same_origin = (
+                    parsed.scheme in {"http", "https"}
+                    and parsed.netloc.lower() == host_netloc
+                    and (parsed.hostname or "").lower() in LOCAL_HOSTNAMES
+                )
+                if not same_origin:
+                    return JSONResponse(status_code=403, content={"detail": "Cross-origin write request rejected"})
+        return await call_next(request)
 
     def get_service() -> HubService:
         return app.state.service
@@ -53,11 +104,13 @@ def create_app(service: HubService | None = None, paths: AppPaths | None = None,
 
     @app.get(f"{API_PREFIX}/dashboard", tags=["system"])
     def dashboard() -> dict:
-        return get_service().dashboard()
+        data = get_service().dashboard()
+        data["hardware"] = _redact_hardware(data["hardware"])
+        return data
 
     @app.get(f"{API_PREFIX}/hardware", tags=["hardware"])
     def hardware(refresh: bool = Query(default=False)) -> dict:
-        return get_service().hardware(refresh=refresh)
+        return _redact_hardware(get_service().hardware(refresh=refresh))
 
     @app.get(f"{API_PREFIX}/environment", tags=["hardware"])
     def environment(refresh: bool = Query(default=False)) -> dict:
@@ -119,6 +172,18 @@ def create_app(service: HubService | None = None, paths: AppPaths | None = None,
     def scan_local(payload: ScanRequest | None = None) -> dict:
         svc = get_service()
         roots = payload.roots if payload else None
+        if roots:
+            allowed_roots = [Path(p).resolve() for p in svc.configured_roots()]
+            for raw in roots:
+                requested = Path(raw).expanduser().resolve()
+                if not any(requested == base or base in requested.parents for base in allowed_roots):
+                    raise HTTPException(
+                        status_code=403,
+                        detail=(
+                            "roots must be inside configured model roots "
+                            "(set LAH_MODEL_ROOTS or local_overrides.json); arbitrary HTTP roots are not allowed"
+                        ),
+                    )
         svc.scan_local(roots=roots)
         return svc.local_inventory()
 
@@ -132,8 +197,8 @@ def create_app(service: HubService | None = None, paths: AppPaths | None = None,
 
     @app.put(f"{API_PREFIX}/settings/supabase", tags=["settings"])
     def update_supabase(payload: SupabaseSettingsRequest) -> dict:
-        if payload.url and not payload.url.startswith(("http://", "https://")):
-            raise HTTPException(status_code=422, detail="url must start with http:// or https://")
+        if payload.url:
+            _validate_supabase_url(payload.url)
         return get_service().update_supabase_config(
             url=payload.url or None,
             anon_key=payload.anon_key or None,

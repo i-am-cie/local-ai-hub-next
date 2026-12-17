@@ -1,0 +1,12 @@
+{
+  "_comment": "复制到 <data_dir>/local_overrides.json（默认 ~/.local-ai-hub/local_overrides.json）填写你本机的真实路径；仓库内的目录数据只使用 {MODEL_ROOT} / {TOOLS_ROOT} / {LLAMA_CPP_DIR} 占位符。{TOOLS_ROOT} 通过环境变量 LAH_TOOLS_ROOT 解析（不要在此文件写 tools_root 字段）。",
+  "model_roots": [
+    "D:/llm/models",
+    "D:/ComfyUI/ComfyUI_windows_portable/ComfyUI/models",
+    "D:/AItools/models",
+    "D:/asr_models",
+    "D:/hf_models"
+  ],
+  "comfyui_dir": "D:/ComfyUI/ComfyUI_windows_portable/ComfyUI",
+  "llama_cpp_dir": "D:/llm/llama-win"
+}

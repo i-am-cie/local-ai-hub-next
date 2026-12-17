@@ -13,7 +13,9 @@
     * 默认读取 ``src/local_ai_hub/data/model_catalog.json``，可用 ``--file`` 覆盖。
     * 密钥只从环境变量读取，不会写进脚本、日志或报错信息。
     * 使用 service_role 密钥发起 UPSERT（``on_conflict=id``，
-      ``Prefer: resolution=merge-duplicates``）；anon 端只有只读权限。
+      ``Prefer: resolution=merge-duplicates,return=representation``）；anon 端只有只读权限。
+    * 发布前用内置 ``validate_catalog`` 校验，并读取远程当前版本：低于本地时拒绝回滚，
+      确需覆盖旧版本必须显式加 ``--force``。
 """
 
 from __future__ import annotations
@@ -22,13 +24,17 @@ import argparse
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-DEFAULT_CATALOG = (
-    Path(__file__).resolve().parent.parent / "src" / "local_ai_hub" / "data" / "model_catalog.json"
-)
+SRC_DIR = Path(__file__).resolve().parent.parent / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from local_ai_hub.catalog import validate_catalog  # noqa: E402
+
+DEFAULT_CATALOG = SRC_DIR / "local_ai_hub" / "data" / "model_catalog.json"
 DEFAULT_TABLE = "model_catalog"
 DEFAULT_ID = "latest"
 
@@ -58,6 +64,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         action="store_true",
         help="只组装并打印请求体，不发起网络请求",
     )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="远程版本高于本地时仍强制发布（默认拒绝回滚）",
+    )
     return parser.parse_args(argv)
 
 
@@ -71,6 +82,9 @@ def load_catalog(path: Path) -> dict[str, Any]:
         raise SystemExit(f"错误: 目录 JSON 解析失败: {exc}") from exc
     if not isinstance(data, dict):
         raise SystemExit("错误: 目录文件根节点必须是 JSON 对象")
+    issues = validate_catalog(data)
+    if issues:
+        raise SystemExit("错误: 目录校验失败，已中止发布：" + "; ".join(issues[:10]))
     return data
 
 
@@ -78,7 +92,7 @@ def build_record(catalog: dict[str, Any], record_id: str) -> dict[str, Any]:
     version = catalog.get("version")
     if not isinstance(version, int) or isinstance(version, bool) or version < 1:
         raise SystemExit("错误: 目录字段 version 必须是 >= 1 的整数")
-    updated_at = catalog.get("updated_at") or datetime.now(timezone.utc).isoformat()
+    updated_at = catalog.get("updated_at") or datetime.now(UTC).isoformat()
     return {
         "id": record_id,
         "version": version,
@@ -133,7 +147,8 @@ def main(argv: list[str] | None = None) -> int:
         "apikey": key,
         "Authorization": f"Bearer {key}",
         "Content-Type": "application/json",
-        "Prefer": "resolution=merge-duplicates",
+        "Accept": "application/json",
+        "Prefer": "resolution=merge-duplicates,return=representation",
     }
 
     try:
@@ -143,6 +158,23 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     try:
+        # Read the current remote version first: never silently roll it back.
+        existing = httpx.get(
+            f"{url}/rest/v1/{args.table}",
+            params={"id": f"eq.{args.id}", "select": "version", "limit": "1"},
+            headers=headers,
+            timeout=30.0,
+        )
+        existing.raise_for_status()
+        rows = existing.json()
+        remote_version = rows[0].get("version") if isinstance(rows, list) and rows and isinstance(rows[0], dict) else None
+        if isinstance(remote_version, int) and remote_version > record["version"] and not args.force:
+            print(
+                f"错误: 远程目录已是 v{remote_version}，高于本地 v{record['version']}；"
+                "如确认覆盖请加 --force",
+                file=sys.stderr,
+            )
+            return 1
         resp = httpx.post(endpoint, headers=headers, json=record, timeout=30.0)
         resp.raise_for_status()
     except httpx.HTTPError as exc:
