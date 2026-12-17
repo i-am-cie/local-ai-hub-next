@@ -8,6 +8,7 @@ from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 CATEGORY_IDS = ("text", "image", "video", "audio", "upscale", "3d")
 TIER_IDS = ("easy", "balanced", "hard", "extreme")
@@ -161,10 +162,25 @@ def validate_catalog(data: Any) -> list[str]:
                 issues.append(f"{label}: '{field}' must be a non-negative number")
         if "size_gb" in model and _is_number(model.get("size_gb")) and model["size_gb"] <= 0:
             issues.append(f"{label}: 'size_gb' must be greater than 0")
-        if not isinstance(model.get("capabilities"), list):
-            issues.append(f"{label}: capabilities must be a list")
-        if not isinstance(model.get("highlights"), list):
-            issues.append(f"{label}: highlights must be a list")
+        if (
+            not isinstance(model.get("capabilities"), list)
+            or not model["capabilities"]
+            or not all(isinstance(item, str) and item.strip() for item in model["capabilities"])
+        ):
+            issues.append(f"{label}: capabilities must be a list of non-empty strings")
+        if not isinstance(model.get("highlights"), list) or not all(
+            isinstance(item, str) and item.strip() for item in model["highlights"]
+        ):
+            issues.append(f"{label}: highlights must be a list of non-empty strings")
+        source_url = model.get("source_url")
+        if not isinstance(source_url, str) or not source_url.strip():
+            issues.append(f"{label}: source_url must be a non-empty string")
+        else:
+            parsed = urlsplit(source_url.strip())
+            valid_http = parsed.scheme in {"http", "https"} and bool(parsed.hostname)
+            valid_local = parsed.scheme == "local" and bool(source_url.strip()[len("local://") :])
+            if not (valid_http or valid_local):
+                issues.append(f"{label}: source_url must be an http(s):// URL or a local:// reference")
         tier_tags = model.get("tier_tags")
         if not isinstance(tier_tags, list) or not tier_tags:
             issues.append(f"{label}: tier_tags must be a non-empty list")

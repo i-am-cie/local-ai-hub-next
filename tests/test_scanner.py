@@ -39,6 +39,43 @@ def tiny_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return root
 
 
+def test_classify_path_recognizes_sd_xl_variants() -> None:
+    assert scanner.classify_path("checkpoints/sd_xl_base_1.0.safetensors") == "image"
+    assert scanner.classify_path("checkpoints/SD-XL-refiner.safetensors") == "image"
+
+
+def test_scan_local_marks_truncated_when_limit_hit(tiny_files: Path) -> None:
+    truncated = scanner.scan_local(roots=[str(tiny_files)], max_items=2)
+    assert truncated["count"] == 2
+    assert truncated["truncated"] is True
+    full = scanner.scan_local(roots=[str(tiny_files)], max_items=100)
+    assert full["truncated"] is False
+
+
+def test_match_catalog_local_match_override_patterns(catalog: ModelCatalog) -> None:
+    scan = {
+        "items": [
+            {
+                "kind": "directory",
+                "name": "custom-qwen",
+                "path": "/models/custom-qwen",
+                "size_gb": 2.5,
+                "category": "text",
+                "runtime": "gguf",
+                "files": ["/models/custom-qwen/my-qwen35-q4.gguf"],
+            }
+        ]
+    }
+    assert scanner.match_catalog(catalog.models(), scan)["installed"] == {}
+    overrides = {"local_match": {"qwen3.5-4b": ["my-qwen35-q4.gguf"]}}
+    installed = scanner.match_catalog(catalog.models(), scan, overrides=overrides)["installed"]
+    assert installed["qwen3.5-4b"]["installed"] is True
+    # Dict form with a patterns list works too; blank entries are ignored.
+    dict_overrides = {"local_match": {"qwen3.5-4b": {"patterns": ["", "my-qwen35-*.gguf"]}}}
+    installed = scanner.match_catalog(catalog.models(), scan, overrides=dict_overrides)["installed"]
+    assert installed["qwen3.5-4b"]["installed"] is True
+
+
 def test_scan_synthetic_comfy_root_read_only(tiny_files: Path) -> None:
     scan = scanner.scan_local(roots=[str(tiny_files)])
     assert scan["errors"] == []
@@ -312,6 +349,7 @@ def test_scan_local_roots_dict_error_and_dedupe(tmp_path: Path, monkeypatch) -> 
         max_items=10,
     )
     assert result["count"] == 1  # duplicate paths deduped case-insensitively
+    assert result["truncated"] is False
     assert result["roots"][0]["origin"] == "huggingface"
     assert result["roots"][0]["disk"]
     assert result["items"][0]["root"] == str(root_a)

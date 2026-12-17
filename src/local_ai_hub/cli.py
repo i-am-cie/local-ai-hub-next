@@ -8,6 +8,7 @@ import sys
 from typing import Any
 
 from .api import LOCAL_HOSTNAMES, create_app
+from .catalog import TIER_IDS
 from .config import APP_NAME, APP_VERSION, AppPaths
 from .service import HubService
 
@@ -85,6 +86,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
         _print_json(inv)
         return 0
     print(f"扫描完成：{inv['count']} 个模型单元 / {inv['total_size_gb']} GB / 用时 {inv.get('duration_ms')} ms")
+    if inv.get("truncated"):
+        print(f"注意：扫描结果超过上限，仅保留前 {inv['count']} 项（可调大根目录范围或清理无关文件）")
     print("分类:", ", ".join(f"{k}={v}" for k, v in sorted(inv.get("by_category", {}).items())))
     print(f"命中目录模型: {len(inv.get('installed_models') or [])} 个")
     for m in inv.get("installed_models") or []:
@@ -196,14 +199,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_scan)
 
     p = sub.add_parser("tiers", help="输出四档位配置方案")
-    p.add_argument("--tier", choices=["easy", "balanced", "hard", "extreme"], default=None)
+    p.add_argument("--tier", choices=list(TIER_IDS), default=None)
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_tiers)
 
     p = sub.add_parser("models", help="列出模型目录")
     p.add_argument("--category", default=None)
     p.add_argument("--query", default=None)
-    p.add_argument("--tier", default=None)
+    p.add_argument("--tier", choices=list(TIER_IDS), default=None)
     p.add_argument("--installed-only", action="store_true")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_models)
@@ -217,6 +220,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--output", default="local-ai-hub-plan.json")
     p.add_argument("--scan", action="store_true")
     p.set_defaults(func=cmd_export)
+    # Accept --data-dir either before or after the subcommand without letting
+    # a subparser default overwrite an explicit top-level value.
+    for p in sub.choices.values():
+        p.add_argument("--data-dir", dest="data_dir", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     return parser
 
 

@@ -36,7 +36,7 @@ NEW_FORMAT_OUTPUT = (
 
 def test_parse_nvidia_smi_q_new_driver_format() -> None:
     gpus, cuda_version = parse_nvidia_smi_q(NEW_FORMAT_OUTPUT)
-    assert cuda_version is None  # "Not Found" is not a version
+    assert cuda_version == "13.x"  # "Not Found" falls back to driver family (>=580 -> CUDA 13.x)
     assert len(gpus) == 1
     gpu = gpus[0]
     assert gpu["name"] == "NVIDIA GeForce RTX 5060 Laptop GPU"
@@ -95,10 +95,31 @@ def test_detect_nvidia_falls_back_to_csv_query(monkeypatch) -> None:
     monkeypatch.setattr(hw.shutil, "which", lambda name: "nvidia-smi")
     monkeypatch.setattr(hw, "_run", fake_run)
     gpus, cuda_version = hw._detect_nvidia()
-    assert cuda_version is None
+    assert cuda_version == "13.x"
     assert gpus[0]["utilization_percent"] == 21.0
     assert gpus[0]["driver_version"] == "616.92"
     assert any("--query-gpu=driver_version,utilization.gpu" in " ".join(c) for c in calls)
+
+
+def test_parse_nvidia_smi_q_reads_umd_version_when_legacy_field_missing() -> None:
+    output = NEW_FORMAT_OUTPUT.replace(
+        "CUDA Version: Not Found\n",
+        "CUDA UMD Version: 13.1\n",
+        1,
+    )
+    gpus, cuda_version = parse_nvidia_smi_q(output)
+    assert len(gpus) == 1
+    assert cuda_version == "13.1"
+
+
+def test_cuda_fallback_maps_driver_families() -> None:
+    assert hw._cuda_from_driver("572.83") == "12.x"
+    assert hw._cuda_from_driver("550.54") == "12.x"
+    assert hw._cuda_from_driver("470.82") == "11.x"
+    assert hw._cuda_from_driver("616.92") == "13.x"
+    assert hw._cuda_from_driver("390.1") is None
+    assert hw._cuda_from_driver(None) is None
+    assert hw._cuda_from_driver("unknown") is None
 
 
 def test_detect_nvidia_without_command_returns_empty(monkeypatch) -> None:

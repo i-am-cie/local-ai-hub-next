@@ -68,6 +68,43 @@ def test_cli_scan_json_empty_root(tmp_path: Path, capsys: pytest.CaptureFixture[
     assert data["roots"][0]["path"] == str(root)
 
 
+def test_cli_accepts_data_dir_after_subcommand(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    rc = main(["models", "--data-dir", str(tmp_path), "--json"])
+    assert rc == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["count"] == 25
+
+    root = tmp_path / "empty_models"
+    root.mkdir()
+    rc = main(["scan", "--data-dir", str(tmp_path), "--roots", str(root), "--json"])
+    assert rc == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["roots"][0]["path"] == str(root)
+
+
+def test_cli_models_rejects_unknown_tier(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit) as exc:
+        main(["--data-dir", str(tmp_path), "models", "--tier", "bogus"])
+    assert exc.value.code == 2
+
+
+def test_cli_scan_text_warns_when_truncated(tmp_path: Path, capsys, monkeypatch) -> None:
+    inventory = {
+        "count": 800,
+        "truncated": True,
+        "total_size_gb": 10.0,
+        "duration_ms": 12.5,
+        "by_category": {"text": 800},
+        "installed_models": [],
+        "unmatched_count": 0,
+        "unmatched": [],
+    }
+    _fake_service_cls(monkeypatch, scan_local=lambda roots=None: inventory)
+    assert main(["--data-dir", str(tmp_path), "scan"]) == 0
+    out = capsys.readouterr().out
+    assert "结果超过上限" in out and "仅保留前 800 项" in out
+
+
 def test_version_script_matches_project_metadata(capsys: pytest.CaptureFixture[str]) -> None:
     import importlib.util
 

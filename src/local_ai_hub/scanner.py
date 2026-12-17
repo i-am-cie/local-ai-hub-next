@@ -57,6 +57,8 @@ COMPONENT_DIRS = {"text_encoders", "vae", "loras", "clip_vision", "audio_encoder
 MIN_WEIGHT_BYTES = 10 * 1024 * 1024
 MAX_FILES_PER_DIR = 300
 MAX_ITEMS = 800
+# Collect one extra item so callers can tell whether the list was truncated.
+_ITER_LIMIT = MAX_ITEMS + 1
 
 
 def _now() -> str:
@@ -95,6 +97,8 @@ def classify_path(text: str) -> str:
         "qwen-image",
         "flux",
         "sdxl",
+        "sd_xl",
+        "sd-xl",
         "stable-diffusion",
         "stable_diffusion",
         "sd15",
@@ -227,7 +231,7 @@ def _iter_comfy(comfy_dir: Path) -> list[dict[str, Any]]:
                         "files": [str(p)],
                     }
                 )
-                if len(items) >= MAX_ITEMS:
+                if len(items) >= _ITER_LIMIT:
                     return items
     return items
 
@@ -263,7 +267,7 @@ def _iter_generic(root: Path, origin: str) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     root_depth = len(root.parts)
     for current, dirs, files in os.walk(root, followlinks=False):
-        if len(items) >= MAX_ITEMS:
+        if len(items) >= _ITER_LIMIT:
             break
         cur = Path(current)
         depth = len(cur.parts) - root_depth
@@ -353,7 +357,9 @@ def scan_local(
     deduped: dict[str, dict[str, Any]] = {}
     for item in items:
         deduped.setdefault(item["path"].lower(), item)
-    items = list(deduped.values())[:max_items]
+    all_items = list(deduped.values())
+    truncated = len(all_items) > max_items
+    items = all_items[:max_items]
 
     by_category: dict[str, int] = {}
     for item in items:
@@ -363,6 +369,7 @@ def scan_local(
         "duration_ms": round((time.perf_counter() - started) * 1000, 1),
         "roots": resolved_roots,
         "count": len(items),
+        "truncated": truncated,
         "total_size_gb": round(sum(i["size_gb"] for i in items), 2),
         "by_category": by_category,
         "items": sorted(items, key=lambda i: (-i["size_gb"], i["name"].lower())),
@@ -377,16 +384,37 @@ def _norm_path(value: str) -> str:
     return str(value).lower().replace("\\", "/")
 
 
+def _override_patterns(overrides: dict[str, Any] | None, model_id: str) -> list[str] | None:
+    """Return user-supplied local_match patterns that override catalog ones."""
+
+    if not isinstance(overrides, dict):
+        return None
+    user_match = overrides.get("local_match")
+    if not isinstance(user_match, dict):
+        return None
+    custom = user_match.get(model_id)
+    if isinstance(custom, dict):
+        custom = custom.get("patterns")
+    if not isinstance(custom, list):
+        return None
+    cleaned = [str(p).strip() for p in custom if isinstance(p, str) and p.strip()]
+    return cleaned or None
+
+
 def match_catalog(
     catalog_models: list[dict[str, Any]],
     scan_result: dict[str, Any],
+    overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Match scanned items against catalog ``local_match.patterns``.
 
     A model counts as installed when every configured pattern matches at least
     one scanned file. Patterns are precompiled with :func:`fnmatch.translate`
     and exact basenames go through a ``basename -> entries`` index instead of
-    scanning every item x file x pattern in Python.
+    scanning every item x file x pattern in Python. Users can override a
+    model's patterns in ``local_overrides.json`` under
+    ``{"local_match": {"<model-id>": ["pattern", ...]}}`` to match their own
+    filenames or quantization variants.
     """
 
     items = scan_result.get("items") or []
@@ -431,7 +459,9 @@ def match_catalog(
 
     for model in catalog_models:
         spec = model.get("local_match") or {}
-        patterns = spec.get("patterns") or []
+        patterns = _override_patterns(overrides, str(model.get("id") or ""))
+        if patterns is None:
+            patterns = spec.get("patterns") or []
         if not patterns:
             continue
         matched_items: list[dict[str, Any]] = []

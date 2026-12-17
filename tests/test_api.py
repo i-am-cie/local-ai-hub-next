@@ -71,6 +71,7 @@ def test_tier_detail_extreme(client: TestClient) -> None:
 def test_tier_detail_unknown_404(client: TestClient) -> None:
     resp = client.get("/api/v1/tiers/nope")
     assert resp.status_code == 404
+    assert resp.json()["detail"] == "Unknown tier: nope"
 
 
 def test_models_list(client: TestClient) -> None:
@@ -264,3 +265,117 @@ def test_openapi_has_response_schemas(client: TestClient) -> None:
 def test_scan_requires_same_origin_header(client: TestClient) -> None:
     resp = client.post("/api/v1/local-models/scan", json={}, headers={"Origin": ""})
     assert resp.status_code == 403
+
+
+def test_docs_and_redoc_use_self_hosted_assets(client: TestClient) -> None:
+    for path, asset in (
+        ("/docs", "/static/vendor/swagger-ui-bundle.js"),
+        ("/redoc", "/static/vendor/redoc.standalone.js"),
+    ):
+        resp = client.get(path)
+        assert resp.status_code == 200
+        html = resp.text
+        assert asset in html
+        assert "cdn.jsdelivr.net" not in html
+        assert "unpkg.com" not in html
+        assert "https://" not in html
+        assert "script-src 'self' 'unsafe-inline'" in resp.headers["content-security-policy"]
+    assert client.get("/static/vendor/swagger-ui-bundle.js").status_code == 200
+    assert client.get("/static/vendor/swagger-ui.css").status_code == 200
+    assert (
+        client.get("/api/health")
+        .headers["content-security-policy"]
+        .startswith("default-src 'self'; script-src 'self';")
+    )
+
+
+def test_lan_allowed_host_can_read_and_write(
+    tmp_path: Path,
+    reference_hardware: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(service_module, "detect_hardware", lambda: reference_hardware)
+    monkeypatch.setattr(
+        service_module,
+        "detect_environment",
+        lambda gpu=None, overrides=None: {"accelerator": gpu or {}, "tools": [], "ready_count": 0},
+    )
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    svc = HubService(paths=paths)
+    app = create_app(
+        service=svc,
+        allowed_hosts=["127.0.0.1", "localhost", "::1", "0.0.0.0", "192.168.1.50"],
+    )
+    lan = TestClient(
+        app,
+        base_url="http://192.168.1.50:8765",
+        headers={"Origin": "http://192.168.1.50:8765"},
+    )
+    assert lan.get("/api/v1/dashboard").status_code == 200
+    sync = lan.post("/api/v1/catalog/sync")
+    assert sync.status_code == 200
+    assert sync.json()["status"] == "not_configured"
+    save = lan.put(
+        "/api/v1/settings/supabase",
+        json={"url": "https://demo.supabase.co", "anon_key": "key-1234567890"},
+    )
+    assert save.status_code == 200
+    assert save.json()["configured"] is True
+
+    # Different port / cross-site origins are still rejected.
+    wrong_port = lan.put(
+        "/api/v1/settings/supabase",
+        json={"url": "https://demo.supabase.co"},
+        headers={"Origin": "http://192.168.1.50:9999"},
+    )
+    assert wrong_port.status_code == 403
+    evil = lan.put(
+        "/api/v1/settings/supabase",
+        json={"url": "https://demo.supabase.co"},
+        headers={"Origin": "https://evil.example"},
+    )
+    assert evil.status_code == 403
+    # LAN host is rejected entirely when it is not in allowed_hosts.
+    app_loopback_only = create_app(service=HubService(paths=AppPaths.resolve(data_dir=tmp_path / "other")))
+    blocked = TestClient(app_loopback_only, base_url="http://192.168.1.50:8765")
+    assert blocked.get("/api/v1/health").status_code == 400
+
+
+def test_clear_anon_key_and_toggle_auto_sync_without_resubmitting_url(client: TestClient) -> None:
+    saved = client.put(
+        "/api/v1/settings/supabase",
+        json={"url": "https://demo.supabase.co", "anon_key": "key-1234567890", "auto_sync": False},
+    )
+    assert saved.status_code == 200
+    assert saved.json()["configured"] is True
+
+    # Empty URL + empty key only toggles auto_sync; saved URL/key are preserved.
+    toggled = client.put("/api/v1/settings/supabase", json={"auto_sync": True})
+    assert toggled.status_code == 200
+    assert toggled.json()["auto_sync"] is True
+    assert toggled.json()["url"] == "https://demo.supabase.co"
+    assert toggled.json()["configured"] is True
+
+    cleared = client.put("/api/v1/settings/supabase", json={"clear_anon_key": True})
+    assert cleared.status_code == 200
+    body = cleared.json()
+    assert body["configured"] is False
+    assert body["anon_key_masked"] == ""
+    assert body["url"] == "https://demo.supabase.co"
+
+    # Setting only a new key with an empty URL reuses the saved URL.
+    rekeyed = client.put("/api/v1/settings/supabase", json={"anon_key": "new-key-123456"})
+    assert rekeyed.status_code == 200
+    assert rekeyed.json()["configured"] is True
+
+
+def test_model_view_reports_downloadable_and_lowest_fit_tier(client: TestClient) -> None:
+    local_only = client.get("/api/v1/models/qwen4-35b-a3b-local").json()
+    assert local_only["downloadable"] is False
+    assert local_only["fit"]["evaluated_in_tier"] in {"easy", "balanced", "hard", "extreme"}
+
+    downloadable = client.get("/api/v1/models/qwen4-35b-a3b").json()
+    assert downloadable["downloadable"] is True
+    # Multi-tier models are evaluated in their lowest listed tier, not extreme.
+    cosy = client.get("/api/v1/models/cosyvoice3-0.5b-local").json()
+    assert cosy["fit"]["evaluated_in_tier"] == "easy"

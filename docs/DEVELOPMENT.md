@@ -38,8 +38,8 @@ PYTHONPATH=src python -m local_ai_hub serve           # bash
 
 调试建议：
 
-- 用 `python -m local_ai_hub --data-dir .local-ai-hub-dev serve` 把运行时数据固定到仓库内（已在 `.gitignore` 屏蔽）。
-- `GET /docs` 可直接调 API；`GET /api/v1/hardware?refresh=true` 会跳过 45 秒缓存（`HubService` 的硬件与扫描缓存均带线程锁；外部探测在锁外执行，避免首屏并发被串行阻塞）。
+- 用 `python -m local_ai_hub --data-dir .local-ai-hub-dev serve` 或 `python -m local_ai_hub serve --data-dir .local-ai-hub-dev` 把运行时数据固定到仓库内（已在 `.gitignore` 屏蔽）。
+- `GET /docs`、`GET /redoc` 可直接调 API（Swagger UI / ReDoc 资源自托管在 `static/vendor/`，不访问外部 CDN；`static/vendor/*` 已包含在 wheel 包数据中）；`GET /api/v1/hardware?refresh=true` 会跳过 45 秒缓存（`HubService` 的硬件与扫描缓存均带线程锁；外部探测在锁外执行，避免首屏并发被串行阻塞；档位结果按目录/硬件/扫描快照缓存）。
 - 前端是纯静态文件，改完刷新浏览器即可；若浏览器缓存了 `app.js`，用 `Ctrl+F5`。
 - 模拟无 GPU 机器：在测试里构造 `hardware` dict，或在单元测试中传自定义 `hardware` 给 planner，不要改全局。
 
@@ -67,7 +67,7 @@ pytest -q --cov=local_ai_hub --cov-report=term-missing --cov-fail-under=85
 - 扫描测试在 `tmp_path` 构造合成目录，必要时 monkeypatch `scanner.MIN_WEIGHT_BYTES`，不要依赖某个固定盘符目录是否存在；
 - 本机路径只放 `~/.local-ai-hub/local_overrides.json`（见 `examples/local_overrides.example.json`），不要把作者机器路径写进源码、目录数据或测试默认值。
 
-CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上 Python 3.11/3.12/3.13 执行 `ruff check .`、`ruff format --check .`、`mypy`、PR 目录版本检查与带覆盖率门禁（`--cov-fail-under=85`）的 `pytest`，并设置 `LAH_DISABLE_NETWORK=1`；另有一个 `windows-latest` 冒烟 job 跑 `ruff` 与 hardware/tiers/api 测试；Python 3.12 会把 `examples/custom_hardware_plan.py` 的输出作为 CI artifact 上传（仓库不再跟踪生成的 JSON）。`release.yml` 发版前同样先跑版本一致性检查、`ruff check .`、`ruff format --check .`、`mypy`、`pytest` 与 `twine check`。所有 GitHub Actions 均固定到 commit SHA，并配置 Dependabot 每周更新。
+CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上 Python 3.11/3.12/3.13 执行 `ruff check .`、`ruff format --check .`、`mypy`（检查 `src/local_ai_hub` 与 `scripts`）、PR 目录版本检查与带覆盖率门禁（`--cov-fail-under=85`）的 `pytest`，并设置 `LAH_DISABLE_NETWORK=1`；另有一个 `windows-latest` 冒烟 job 跑 `ruff` 与**全量** `pytest`（不再只挑 hardware/tiers/api 三个文件）；Python 3.12 会把 `examples/custom_hardware_plan.py` 的输出作为 CI artifact 上传（仓库不再跟踪生成的 JSON）。`release.yml` 发版前同样先跑版本一致性检查、`ruff check .`、`ruff format --check .`、`mypy`、`pytest` 与 `twine check`。所有 GitHub Actions 均固定到 commit SHA，并配置 Dependabot 每周更新。
 
 ## 4. 代码约定
 
@@ -83,7 +83,7 @@ CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上
    - `version` +1，更新 `updated_at`，在 `changelog` 记一行；
    - 在 `models` 追加完整条目（参考现有模型，22 个必填字段缺一不可）；
    - 选定 `category`、`runtime`、`tier_tags`；社区估算体积标注为估算，官方数据标注来源；
-   - 本机已有模型加 `local_match.patterns`（要求每个 pattern 都能命中一个文件/路径；尽量使用独特文件名）；
+   - 本机已有模型加 `local_match.patterns`（要求每个 pattern 都能命中一个文件/路径；尽量使用独特文件名）；其他用户可在 `local_overrides.json` 的 `local_match` 中用自定义文件名覆盖；
    - 写 `deploy`（ollama / llama.cpp / comfyui / python）；
    - `source_url` 必须可核验，找不到就写 `local://...` 并说明，不要编造。
 2. 如需让它在某档位优先，将它加入 `tiers.json` 的 `preferred[category]`（可多个，按顺序）；否则它仍会按 fit + `quality_score` 参与竞争。
@@ -100,7 +100,7 @@ CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上
 ## 6. 新增/调整一个档位
 
 - `tiers.json` 的档位顺序被 `load_tiers()` 固定为 `easy/balanced/hard/extreme`；新增档位需同时更新 `TIER_ORDER`、后端 `pressure_percent` 压力值计算、前端渲染与文档（前端不再维护 `meterMap` 假数据）。
-- 调整预算时注意三个变量互相制约：`ram_offload_gb`（有多少内存可借）、`disk_stream_gb`（是否允许 SSD 流式，需要 `disk_free >= size*1.15 + 8`）、`max_model_size_gb`（档位体积上限）。`reference_vram_gb / reference_ram_gb` 只用于低配警告，不封顶实际显存；纯 CPU 机器自动忽略卸载与磁盘流式，并按内存驻留与 9GB 体积上限评估。
+- 调整预算时注意三个变量互相制约：`ram_offload_gb`（最多借多少可用内存；实际取 `min(budget, available_gb - reserve_ram_gb)`）、`disk_stream_gb`（是否允许 SSD 流式，需要 `disk_free >= size*1.15 + 8`，实际流式预算为 `min(budget, disk_free - (size*1.15 + 8))`）、`max_model_size_gb`（档位体积上限）。`reference_vram_gb / reference_ram_gb` 只用于低配警告，不封顶实际显存；纯 CPU 机器自动忽略卸载与磁盘流式，并按可用内存驻留与 9GB 体积上限评估。
 - 改完后跑 `pytest -q`，并用 `local-ai-hub tiers` 检查四档位覆盖与警告是否符合预期。
 
 ## 7. 项目准入门槛（PR Checklist）
@@ -124,6 +124,6 @@ CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上
 ## 9. 参考实机开发注意
 
 - 版本号只维护两处：`pyproject.toml` 与 `src/local_ai_hub/config.py` 的 `APP_VERSION`（前端版本由 `/api/v1/dashboard` 的 `app.version` 运行时注入，不再硬编码）。
-- 参考实机（Intel i7-13700HX / RTX 5060 Laptop 8GB / 15.72GB 内存 / Windows 11）的路径信息只作为示例放在 `examples/local_overrides.example.json`：`model_roots / comfyui_dir / llama_cpp_dir` 写入 `~/.local-ai-hub/local_overrides.json`，工具链占位符通过 `LAH_TOOLS_ROOT` / `LLAMA_CPP_DIR` 环境变量解析。
+- 参考实机（Intel i7-13700HX / RTX 5060 Laptop 8GB / 15.72GB 内存 / Windows 11）的路径信息只作为示例放在 `examples/local_overrides.example.json`：`model_roots / comfyui_dir / llama_cpp_dir`（以及可选的 `local_match` 自定义文件名覆盖）写入 `~/.local-ai-hub/local_overrides.json`，工具链占位符通过 `LAH_TOOLS_ROOT` / `LLAMA_CPP_DIR` 环境变量解析。
 - Qwen4 的实测调优参数（ncmoe=38、128K ctx、端口 8081）来自参考实机启动脚本注释，已写入目录条目的 deploy/description；修改前先核对脚本注释与基准日志，不要凭感觉降配。
 - 修改扫描根目录时同步更新 `docs/ARCHITECTURE.md` 与测试夹具，避免文档漂移。

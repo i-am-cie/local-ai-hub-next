@@ -71,6 +71,24 @@ def _snap_vram_gb(total_mb: float | None) -> float | None:
     return round(round((total_mb / 1024.0) * 2) / 2, 2)
 
 
+def _cuda_from_driver(driver_version: str | None) -> str | None:
+    """Fallback max CUDA family when nvidia-smi omits both CUDA version fields."""
+
+    if not driver_version:
+        return None
+    match = re.match(r"(\d+)", driver_version)
+    if not match:
+        return None
+    major = int(match.group(1))
+    if major >= 580:
+        return "13.x"
+    if major >= 525:
+        return "12.x"
+    if major >= 450:
+        return "11.x"
+    return None
+
+
 def parse_nvidia_smi_q(output: str) -> tuple[list[dict[str, Any]], str | None]:
     """Parse ``nvidia-smi -q`` into GPU records plus the driver's CUDA version."""
 
@@ -78,10 +96,16 @@ def parse_nvidia_smi_q(output: str) -> tuple[list[dict[str, Any]], str | None]:
     # Newer drivers may print "CUDA Version : Not Found"; only numeric versions count.
     cuda_match = re.search(r"CUDA Version\s*:\s*(\d+(?:\.\d+)*)", text)
     cuda_version = cuda_match.group(1) if cuda_match else None
+    # Some driver generations expose the version only as "CUDA UMD Version".
+    umd_match = re.search(r"CUDA UMD Version\s*:\s*(\d+(?:\.\d+)*)", text)
+    if cuda_version is None and umd_match:
+        cuda_version = umd_match.group(1)
     # The header carries the driver version in every nvidia-smi generation;
     # newer drivers append annotations such as "[Deprecated; ...]".
     driver_header = re.search(r"Driver Version\s*:\s*([^\n]+)", text)
     header_driver = _extract_version(driver_header.group(1)) if driver_header else None
+    if cuda_version is None:
+        cuda_version = _cuda_from_driver(header_driver)
     blocks = re.split(r"(?m)^\s*GPU\s+(?:\d+\s*:|[0-9A-Fa-f]{4,}:)", text)
     gpus: list[dict[str, Any]] = []
     for block in blocks[1:]:

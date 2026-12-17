@@ -24,10 +24,6 @@ def package_root() -> Path:
     return Path(__file__).resolve().parent
 
 
-def project_root() -> Path:
-    return package_root().parents[2]
-
-
 def _default_data_dir() -> Path:
     env = os.environ.get("LAH_DATA_DIR")
     if env:
@@ -44,7 +40,6 @@ def env_list(name: str) -> list[str]:
 
 @dataclass(frozen=True)
 class AppPaths:
-    root: Path
     package_dir: Path
     data_dir: Path
     catalog_file: Path
@@ -59,15 +54,12 @@ class AppPaths:
     @classmethod
     def resolve(
         cls,
-        root: Path | str | None = None,
         data_dir: Path | str | None = None,
     ) -> AppPaths:
-        repo_root = Path(root).expanduser().resolve() if root else project_root()
         pkg = package_root()
         data_path = _default_data_dir() if data_dir is None else Path(data_dir).expanduser().resolve()
         data_path.mkdir(parents=True, exist_ok=True)
         paths = cls(
-            root=repo_root,
             package_dir=pkg,
             data_dir=data_path,
             catalog_file=pkg / "data" / "model_catalog.json",
@@ -97,7 +89,8 @@ def read_local_overrides(paths: AppPaths) -> dict[str, Any]:
 
     Keeping user paths in a data-dir file (see ``examples/local_overrides.example.json``)
     lets the repository stay free of author-specific drive letters while still
-    allowing a workstation to opt into its own model/tool roots.
+    allowing a workstation to opt into its own model/tool roots and custom
+    ``local_match`` patterns.
     """
 
     try:

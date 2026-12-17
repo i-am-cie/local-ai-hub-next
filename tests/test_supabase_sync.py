@@ -11,12 +11,14 @@ from local_ai_hub.catalog import ModelCatalog
 from local_ai_hub.config import AppPaths
 from local_ai_hub.service import HubService
 from local_ai_hub.supabase_sync import (
+    MAX_REMOTE_BYTES,
     SupabaseCatalogClient,
     SupabaseConfig,
     SupabaseError,
     apply_snapshot,
     load_remote_cache,
     save_remote_cache,
+    update_config,
 )
 
 
@@ -251,3 +253,63 @@ def test_config_masked_and_settings_roundtrip(tmp_paths: AppPaths) -> None:
     reloaded = resolve_config(tmp_paths)
     assert reloaded.url == "https://demo.supabase.co"
     assert reloaded.anon_key == "test-anon-key-1234567890"
+
+
+def test_remote_redirect_is_rejected(catalog: ModelCatalog) -> None:
+    seen: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(302, headers={"location": "https://evil.example/steal"})
+
+    client = _make_client(httpx.MockTransport(handle))
+    with pytest.raises(SupabaseError, match="重定向"):
+        client.fetch_latest()
+    # No second request followed the redirect (so apikey/Authorization stayed home).
+    assert len(seen) == 1
+
+
+def test_table_name_is_url_quoted() -> None:
+    seen: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, json=[])
+
+    cfg = SupabaseConfig(
+        url="https://demo.supabase.co",
+        anon_key="test-anon-key-1234567890",
+        table="weird/table name",
+        catalog_id="latest",
+    )
+    client = SupabaseCatalogClient(cfg, transport=httpx.MockTransport(handle))
+    with pytest.raises(SupabaseError):
+        client.fetch_latest()
+    assert seen
+    assert "/rest/v1/weird%2Ftable%20name?" in seen[0]
+
+
+def test_content_length_over_limit_rejected_before_body_read(catalog: ModelCatalog) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-length": str(MAX_REMOTE_BYTES + 1)}, content=b"")
+
+    client = _make_client(httpx.MockTransport(handle))
+    with pytest.raises(SupabaseError, match="上限"):
+        client.fetch_latest()
+
+
+def test_update_config_can_clear_saved_anon_key(tmp_paths: AppPaths) -> None:
+    from local_ai_hub.supabase_sync import resolve_config
+
+    update_config(tmp_paths, url="https://demo.supabase.co", anon_key="test-anon-key-1234567890")
+    # Blank anon_key keeps the saved key by default.
+    update_config(tmp_paths, anon_key="")
+    assert resolve_config(tmp_paths).anon_key == "test-anon-key-1234567890"
+    # Explicit clear removes it while keeping the URL and other settings.
+    cfg = update_config(tmp_paths, clear_anon_key=True, auto_sync=True)
+    assert cfg.anon_key == ""
+    assert cfg.url == "https://demo.supabase.co"
+    assert cfg.configured is False
+    assert cfg.auto_sync is True
+    saved = (tmp_paths.settings_file).read_text(encoding="utf-8")
+    assert "anon_key" not in saved

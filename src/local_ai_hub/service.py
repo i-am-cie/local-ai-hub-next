@@ -68,6 +68,9 @@ class HubService:
         self._installed_cache: dict[str, dict[str, Any]] | None = None
         self._inventory_cache_key: tuple[Any, int] | None = None
         self._inventory_cache: dict[str, Any] | None = None
+        self._tiers_cache_key: tuple[Any, ...] | None = None
+        self._tiers_cache: dict[str, Any] | None = None
+        self._tier_cache: dict[str, tuple[tuple[Any, ...], dict[str, Any]]] = {}
         self._apply_remote_cache()
         if auto_scan and not self._scan_cache:
             self.scan_local()
@@ -81,6 +84,9 @@ class HubService:
         self._installed_cache = None
         self._inventory_cache_key = None
         self._inventory_cache = None
+        self._tiers_cache_key = None
+        self._tiers_cache = None
+        self._tier_cache.clear()
 
     def _apply_remote_cache(self) -> None:
         cache = load_remote_cache(self.paths)
@@ -143,7 +149,7 @@ class HubService:
         scan: dict[str, Any],
         matched: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        matched = matched or match_catalog(self.catalog.models(), scan)
+        matched = matched or match_catalog(self.catalog.models(), scan, overrides=self.overrides)
         return {
             **{k: v for k, v in scan.items() if k not in {"items"}},
             "count": scan.get("count", len(scan.get("items") or [])),
@@ -186,7 +192,7 @@ class HubService:
         with self._lock:
             if self._inventory_cache_key == cache_key and self._inventory_cache is not None:
                 return copy.deepcopy(self._inventory_cache)
-            matched = match_catalog(self.catalog.models(), scan)
+            matched = match_catalog(self.catalog.models(), scan, overrides=self.overrides)
             inventory = self._inventory_from_scan(scan, matched)
             self._installed_cache = matched["installed"]
             self._inventory_cache_key = cache_key
@@ -197,23 +203,55 @@ class HubService:
         with self._lock:
             if self._installed_cache is None:
                 scan = self._scan_cache or {"items": []}
-                self._installed_cache = match_catalog(self.catalog.models(), scan)["installed"]
+                self._installed_cache = match_catalog(self.catalog.models(), scan, overrides=self.overrides)[
+                    "installed"
+                ]
             return self._installed_cache
 
     # ------------------------------------------------------------------ tiers
+    def _tiers_cache_token(self, hardware: dict[str, Any]) -> tuple[Any, ...]:
+        scan = self._scan_cache or {}
+        return (
+            self.catalog.version,
+            self.catalog.updated_at,
+            id(hardware),
+            round(self._hardware_at, 6),
+            scan.get("scanned_at"),
+            len(self.installed_map()),
+        )
+
     def tiers(self) -> dict[str, Any]:
-        return build_all_tiers(self.tiers_data, self.hardware(), self.catalog, installed=self.installed_map())
+        hw = self.hardware()
+        token = self._tiers_cache_token(hw)
+        with self._lock:
+            if self._tiers_cache is not None and self._tiers_cache_key == token:
+                return copy.deepcopy(self._tiers_cache)
+        plan = build_all_tiers(self.tiers_data, hw, self.catalog, installed=self.installed_map())
+        with self._lock:
+            self._tiers_cache = plan
+            self._tiers_cache_key = token
+            return copy.deepcopy(plan)
 
     def tier(self, tier_id: str) -> dict[str, Any]:
         if tier_id not in TIER_ORDER:
             raise KeyError(f"Unknown tier: {tier_id}")
+        hw = self.hardware()
+        token = self._tiers_cache_token(hw)
+        cached = self._tier_cache.get(tier_id)
+        if cached is not None and cached[0] == token:
+            return copy.deepcopy(cached[1])
         tier_cfg = next(t for t in self.tiers_data["tiers"] if t["id"] == tier_id)
-        return build_tier_plan(tier_cfg, self.hardware(), self.catalog, installed=self.installed_map())
+        plan = build_tier_plan(tier_cfg, hw, self.catalog, installed=self.installed_map())
+        with self._lock:
+            self._tier_cache[tier_id] = (token, plan)
+            return copy.deepcopy(plan)
 
     # ----------------------------------------------------------------- models
     def _model_fit(self, model: dict[str, Any]) -> dict[str, Any]:
+        # Catalog cards evaluate against the *lowest* tier that lists the model:
+        # using the highest tag (e.g. extreme) makes every fit look optimistic.
         tags = [t for t in TIER_ORDER if t in (model.get("tier_tags") or [])]
-        tier_id = tags[-1] if tags else "balanced"
+        tier_id = tags[0] if tags else "balanced"
         tier_cfg = next(t for t in self.tiers_data["tiers"] if t["id"] == tier_id)
         local = self.installed_map().get(model["id"]) or {}
         fit = evaluate_model(model, self.hardware(), tier_cfg, installed=local)
@@ -234,6 +272,7 @@ class HubService:
         installed = self.installed_map().get(model["id"]) or {"installed": False, "paths": [], "matched_files": []}
         view = dict(model)
         view["installed"] = bool(installed.get("installed"))
+        view["downloadable"] = not bool(model.get("local_match"))
         view["local"] = {
             "installed": view["installed"],
             "size_gb": installed.get("local_size_gb"),
@@ -358,8 +397,15 @@ class HubService:
         url: str | None = None,
         anon_key: str | None = None,
         auto_sync: bool | None = None,
+        clear_anon_key: bool = False,
     ) -> dict[str, Any]:
-        update_config(self.paths, url=url, anon_key=anon_key, auto_sync=auto_sync)
+        update_config(
+            self.paths,
+            url=url,
+            anon_key=anon_key,
+            auto_sync=auto_sync,
+            clear_anon_key=clear_anon_key,
+        )
         return self.sync_status()
 
     def sync_catalog(self, force: bool = False) -> dict[str, Any]:

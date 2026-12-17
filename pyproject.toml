@@ -53,6 +53,7 @@ where = ["src"]
 local_ai_hub = [
     "data/*.json",
     "static/*",
+    "static/vendor/*",
 ]
 
 # ---- Ruff ----
@@ -70,7 +71,7 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 # ---- mypy ----
 [tool.mypy]
 python_version = "3.11"
-files = ["src/local_ai_hub"]
+files = ["src/local_ai_hub", "scripts"]
 ignore_missing_imports = true
 check_untyped_defs = true
 warn_unused_ignores = true
