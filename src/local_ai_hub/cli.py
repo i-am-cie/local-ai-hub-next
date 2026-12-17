@@ -11,7 +11,7 @@ from typing import Any
 
 from .api import LOCAL_HOSTNAMES, create_app
 from .catalog import CATEGORY_IDS, TIER_IDS
-from .config import APP_NAME, APP_VERSION, AppPaths
+from .config import APP_NAME, APP_VERSION, AppPaths, configure_logging
 from .service import HubService
 
 
@@ -117,9 +117,17 @@ def cmd_scan(args: argparse.Namespace) -> int:
     print(f"扫描完成：{inv['count']} 个模型单元 / {inv['total_size_gb']} GB / 用时 {inv.get('duration_ms')} ms")
     roots_info = inv.get("roots") or []
     if roots:
+        print("注意：--roots 局部扫描会覆盖全量扫描缓存")
+    if roots_info:
         print("扫描根目录:")
         for root in roots_info:
-            label = f"{root.get('path')} [{root.get('origin') or 'default'}]" if isinstance(root, dict) else str(root)
+            if isinstance(root, dict):
+                label = f"{root.get('path')} [{root.get('origin') or 'default'}]"
+                if root.get("disk"):
+                    disk = root["disk"]
+                    label += f"（可用 {disk.get('free_gb')} GB）"
+            else:
+                label = str(root)
             print(f"  · {label}")
     else:
         print("扫描根目录: 未配置（可设置 LAH_MODEL_ROOTS 或在 local_overrides.json 写 model_roots）")
@@ -289,6 +297,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    configure_logging()
     try:
         return int(args.func(args) or 0)
     except KeyboardInterrupt:

@@ -135,3 +135,39 @@ def test_publish_quotes_table_name_in_url(tmp_path: Path, capsys, monkeypatch: p
     assert all("/rest/v1/weird%2Ftable%20name" in url for url in urls)
     assert any("/rest/v1/weird%2Ftable%20name?on_conflict=id" in url for url in urls)
     assert len(urls) == 2
+
+
+def test_vendor_manifest_and_license_files_are_valid(tmp_path: Path) -> None:
+    root = Path(__file__).resolve().parent.parent
+    script = root / "scripts" / "check_vendor.py"
+    spec = importlib.util.spec_from_file_location("check_vendor_guard", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.main() == 0
+    manifest = json.loads(module.MANIFEST.read_text(encoding="utf-8"))
+    files = manifest["files"]
+    assert "swagger-ui-bundle.js" in files and "redoc.standalone.js" in files
+    for name, meta in files.items():
+        assert meta["license"], name
+        assert meta["version"], name
+        assert meta["source"].startswith("https://"), name
+    # Both third-party bundles must ship their license text next to the JS.
+    assert (module.VENDOR_DIR / "swagger-ui-bundle.js.LICENSE.txt").stat().st_size > 0
+    assert (module.VENDOR_DIR / "redoc.standalone.js.LICENSE.txt").stat().st_size > 0
+    assert (module.VENDOR_DIR / "VENDORED.md").stat().st_size > 0
+    # A CRLF working copy (e.g. Windows without .gitattributes applied) is
+    # tolerated via LF-normalized hashing, but a real content edit must fail.
+    original = module.VENDOR_DIR
+    tampered = tmp_path / "vendor"
+    tampered.mkdir()
+    for path in original.iterdir():
+        (tampered / path.name).write_bytes(path.read_bytes())
+    bundle = tampered / "swagger-ui-bundle.js"
+    bundle.write_bytes(bundle.read_bytes().replace(b"\n", b"\r\n"))
+    try:
+        module.VENDOR_DIR = tampered
+        assert module.main() == 0
+        bundle.write_text("tampered", encoding="utf-8")
+        assert module.main() == 1
+    finally:
+        module.VENDOR_DIR = original

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
 import re
 import time
@@ -23,6 +24,7 @@ from .fsutil import atomic_write_text
 from .hardware import disk_usage_for_path
 
 WEIGHT_EXT = {".gguf", ".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".onnx"}
+logger = logging.getLogger("local_ai_hub.scanner")
 CONFIG_NAMES = {"config.json", "model_index.json", "cosyvoice3.yaml", "configuration.json"}
 SKIP_DIRS = {
     ".git",
@@ -420,6 +422,12 @@ def scan_local(
     """Scan local model roots and return an inventory summary."""
 
     started = time.perf_counter()
+    logger.info(
+        "scanning local roots: custom_roots=%s max_seconds=%s max_items=%s",
+        "yes" if roots is not None else "no",
+        max_seconds,
+        max_items,
+    )
     deadline = time.monotonic() + max_seconds if max_seconds and max_seconds > 0 else None
     resolved_roots: list[dict[str, Any]] = []
     if roots is None:
@@ -443,6 +451,7 @@ def scan_local(
     timed_out = False
     if len(resolved_roots) > MAX_SCAN_ROOTS:
         errors.append(f"根目录数量超过上限 {MAX_SCAN_ROOTS}，仅扫描前 {MAX_SCAN_ROOTS} 个")
+        logger.warning("scan root limit exceeded: %d > %d", len(resolved_roots), MAX_SCAN_ROOTS)
         resolved_roots = resolved_roots[:MAX_SCAN_ROOTS]
         timed_out = True
     for root_info in resolved_roots:
@@ -469,6 +478,7 @@ def scan_local(
             items.extend(found)
         except Exception as exc:  # noqa: BLE001 - a single bad root must not kill the scan
             errors.append(f"{root}: {exc}")
+            logger.warning("scan root failed: %s: %s", root, exc)
 
     # Deduplicate by resolved path, keeping the first hit.
     deduped: dict[str, dict[str, Any]] = {}
@@ -488,9 +498,27 @@ def scan_local(
     by_category: dict[str, int] = {}
     for item in items:
         by_category[item["category"]] = by_category.get(item["category"], 0) + 1
+    duration_ms = round((time.perf_counter() - started) * 1000, 1)
+    if timed_out:
+        logger.warning(
+            "scan deadline reached after %.1f ms: roots=%d items=%d truncated=%s",
+            duration_ms,
+            len(resolved_roots),
+            len(items),
+            truncated,
+        )
+    else:
+        logger.info(
+            "scan completed in %.1f ms: roots=%d items=%d errors=%d truncated=%s",
+            duration_ms,
+            len(resolved_roots),
+            len(items),
+            len(errors),
+            truncated,
+        )
     return {
         "scanned_at": _now(),
-        "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+        "duration_ms": duration_ms,
         "roots": resolved_roots,
         "count": len(items),
         "truncated": truncated,

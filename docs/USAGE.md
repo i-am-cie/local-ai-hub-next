@@ -28,7 +28,8 @@ local-ai-hub serve --port 8765
 - **Hero**：本机 GPU、显存、内存、CPU、目录版本。
 - **仪表盘**：显存总量、内存总量、可用磁盘（按模型实际所在盘 `model_disk` 展示，取不到才回退数据盘；上限随本机容量自适应）。
 - **统计卡**：本机已匹配模型数、目录模型数、最高档位覆盖、目录版本。
-- **四档位速览**：轻松 / 中等 / 吃力 / 榨干，点击任一卡片进入方案。
+- **四档位速览**：轻松 / 中等 / 吃力 / 榨干，点击任一卡片进入方案；卡片上的压力条标注为「档位固有压力」（按档位预算推导，不是本机实测负载；API 字段 `pressure_label` / `pressure_basis=tier_budget`）。
+- **目录过期提示**：目录 `updated_at` 距当前超过 180 天时，总览与推荐区显示「目录已过期」，过期目录不再凭 `badge: new` 推荐旧模型；目录时间由 `/api/v1/catalog` 与 `/api/v1/recommendations/new` 的 `age_days / stale / stale_after_days` 提供。
 - **本机模型资产 / 新模型推荐 / 本机工具链**。
 
 首次打开若从未扫描过，会自动触发一次只读扫描（约 0.2–0.6 秒）。
@@ -83,7 +84,7 @@ local-ai-hub [-h] [--version] [--data-dir DATA_DIR] <command> ...
 | --- | --- | --- |
 | `serve` | 启动 Web 服务与控制台 | `--host` `--port` `--log-level` `--scan` `--allow-host` `--token` |
 | `doctor` | 检测硬件与工具链 | `--json` |
-| `scan` | 扫描本机模型目录并匹配目录（写入 `scan_cache.json`，`--roots` 也持久化） | `--json` `--roots D:\models E:\llm\models` |
+| `scan` | 扫描本机模型目录并匹配目录（写入 `scan_cache.json`，`--roots` 也持久化并会覆盖全量扫描缓存）；文本输出打印实际生效根目录、来源与所在盘可用空间 | `--json` `--roots D:\models E:\llm\models` |
 | `tiers` | 输出四档位方案（含规划基准与每条 fit 警告） | `--tier easy\|balanced\|hard\|extreme` `--json` |
 | `models` | 列出/搜索目录 | `--category` `--query` `--tier easy\|balanced\|hard\|extreme` `--installed-only` `--json` |
 | `sync` | 从 Supabase 拉取目录 | `--force` `--json` |
@@ -114,7 +115,8 @@ local-ai-hub tiers --tier extreme --json
 | `COMFYUI_DIR` / `COMFYUI_MODELS_DIR` | 自动探测/用户目录 | ComfyUI 根目录 / models 目录 |
 | `LLAMA_CPP_DIR` | 自动探测 | llama.cpp 可执行文件目录，同时用于解析目录里的 `{LLAMA_CPP_DIR}` 占位符 |
 | `LAH_TOOLS_ROOT` | 空 | 解析目录里的 `{TOOLS_ROOT}` 占位符（如启动脚本、TTS/3D 工具目录）；未设置时使用 `local_overrides.json` 的 `tools_root` |
-| `LAH_API_TOKEN` | 空 | 等价于 `serve --token`；设置后除 `/api/health` 外的 `/api/*` 需携带 `Authorization: Bearer <token>` / `X-API-Token` / `lah_api_token` cookie |
+| `LAH_API_TOKEN` | 空 | 等价于 `serve --token`；设置后除 `/api/health` 外的 `/api/*` 需携带 `Authorization: Bearer <token>` 或 `X-API-Token` 请求头（不接受 cookie） |
+| `LAH_LOG_LEVEL` | `INFO` | 包级日志级别（`DEBUG/INFO/WARNING/ERROR` 等）；探测降级、启动扫描、同步结果与错误都会写入日志，`sync_status` 同时暴露 `last_error` |
 | `SUPABASE_URL` | 空 | Supabase 项目 URL（优先于设置文件） |
 | `SUPABASE_ANON_KEY` | 空 | 只读 anon key（也兼容 `SUPABASE_KEY`） |
 | `SUPABASE_TABLE` | `model_catalog` | 目录表名 |
@@ -123,6 +125,8 @@ local-ai-hub tiers --tier extreme --json
 | `LAH_DISABLE_NETWORK` | 空 | `1/true` 时禁止所有 Supabase 外呼（CI 默认开启） |
 
 本机专属路径推荐写到 `~/.local-ai-hub/local_overrides.json`（示例见 [`examples/local_overrides.example.json`](../examples/local_overrides.example.json)），支持 `model_roots`（数组）、`comfyui_dir`、`llama_cpp_dir`、`tools_root`，以及可选的 `local_match`（`{"<model-id>": ["my-file.gguf"]}`，整体覆盖该模型的目录匹配 patterns，适配不同文件名/量化版本）；也可在控制台「本机扫描 → 模型与工具目录配置」保存并热重载；源码与内置目录数据不包含任何作者机器盘符路径。
+
+> 内存缓存与进程内锁只对单进程有效，多 worker 部署不支持缓存共享，请保持单 worker（`--workers 1`）；终端多开时如需共享最新状态请以 API/文件缓存为准。损坏的 `settings.json`（顶层非对象或 `supabase` 节点不是对象）会按默认值降级并记录 warning，不会导致服务无法启动。
 
 示例（PowerShell）：
 
@@ -208,7 +212,8 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/local-models/sc
 | 同步返回 `error`：表不存在 | 在 Supabase SQL Editor 执行 `scripts/supabase_schema.sql` |
 | 同步返回 `error`：没有 id='latest' 的记录 | 先运行 `python scripts/publish_catalog.py` 发布目录 |
 | 同步返回 `stale` | 远程版本号没有提高；更新 `model_catalog.json` 的 `version` 后重新发布 |
-| 同步返回 `invalid` | 远程 payload 缺字段/重复 id/未知分类；先本地 `validate_catalog` 检查 |
+| 同步返回 `invalid` | 远程 payload 缺字段/重复 id/未知分类/可选字段类型错误或 `source_url` 不是受信任 HTTPS；先本地 `validate_catalog` 检查；具体失败原因可用 `local-ai-hub sync --json` 或 `sync_status().last_error` 查看 |
+| 服务启动配置损坏 | `settings.json` 顶层非对象或 `supabase` 节点非对象会自动归一为默认值并记录 warning；如仍异常，可用 `LAH_LOG_LEVEL=DEBUG` 查看探针/同步错误日志 |
 | 榨干档跑 Qwen4 很慢 | 确认模型在 NVMe SSD（低速 QLC/机械盘或 WSL 读盘会明显降速）、`ncmoe=38`、`-c 131072` 与启动脚本一致 |
 | ComfyUI 报 OOM | 关掉 llama-server/浏览器硬件加速；降低分辨率/帧数；把 `ram_offload` 类工作流分阶段执行 |
 | Qwen4 传图报 `image input is not supported` | 启动时缺少 `--mmproj`；用 `start-llama-server.ps1` 默认参数即可 |
@@ -226,5 +231,5 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/local-models/sc
 - 不上传本机扫描结果；`/api/v1/hardware` 与 `/api/v1/dashboard` 不返回主机名；
 - 不启用通配 CORS；写接口强制校验同源 Origin/Referer，带 `Sec-Fetch-Site: cross-site` 的 `/api/*` 请求直接 403，防任意网页操控本地服务或触发昂贵探针；`--allow-host` 只接受明确主机名/IP（仅 Host 头校验，不是访问控制），非回环绑定推荐配合 `--token` / `LAH_API_TOKEN`；非 `/static/` 响应带 `Cache-Control: no-store`；
 - 非回环（`--host` + `--allow-host`）模式下 GET 仍会返回本机绝对路径（可能含系统用户名），请只在可信局域网使用；
-- `export` 默认脱敏（主机名置空；任意盘符、任意挂载点 POSIX 路径、UNC 路径统一替换为 basename；`llama_cpp_dir / comfyui_roots / tools_root / disk_mount / mount` 等字段仅留 basename 或盘符/共享名；URL 不误伤；体积与档位信息保留）；不要随意加 `--raw` 分享含本机路径的完整 JSON；
+- `export` 默认脱敏（主机名置空；任意盘符、任意挂载点 POSIX 路径、UNC 路径统一替换为 basename，包含空格/引号/中文路径；`llama_cpp_dir / comfyui_roots / tools_root / disk_mount / mount` 等字段仅留 basename 或盘符/共享名；URL 不误伤；体积与档位信息保留）；不要随意加 `--raw` 分享含本机路径的完整 JSON；
 - 模型许可证以各自模型卡为准，特别是 MiniMax H3（地区限制）与 Gemma 4（以模型卡为准）。

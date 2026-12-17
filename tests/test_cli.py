@@ -157,6 +157,32 @@ def test_cli_scan_roots_persists_and_prints_roots(tmp_path: Path, capsys) -> Non
     assert json.loads(capsys.readouterr().out)["count"] == 1
 
 
+def test_cli_scan_prints_configured_env_roots_without_flag(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "env_models"
+    root.mkdir()
+    monkeypatch.setenv("LAH_MODEL_ROOTS", str(root))
+    assert main(["--data-dir", str(tmp_path), "scan"]) == 0
+    out = capsys.readouterr().out
+    assert "扫描根目录:" in out
+    assert str(root.resolve()) in out
+    assert "未配置" not in out
+
+
+def test_configure_logging_respects_env_and_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    import logging
+
+    from local_ai_hub.config import configure_logging
+
+    monkeypatch.setenv("LAH_LOG_LEVEL", "DEBUG")
+    assert configure_logging() == logging.DEBUG
+    assert logging.getLogger("local_ai_hub").level == logging.DEBUG
+    monkeypatch.setenv("LAH_LOG_LEVEL", "not-a-level")
+    assert configure_logging() == logging.INFO
+    assert logging.getLogger("local_ai_hub").level == logging.INFO
+
+
 def test_cli_scan_empty_result_prints_setup_hint(tmp_path: Path, capsys, monkeypatch) -> None:
     inventory = {
         "count": 0,

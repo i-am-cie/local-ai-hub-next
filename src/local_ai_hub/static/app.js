@@ -330,6 +330,8 @@ function renderDashboard() {
   const ext = d.tiers.find((t) => t.id === 'extreme') || d.tiers[d.tiers.length - 1];
   const hard = d.tiers.find((t) => t.id === 'hard');
   const localCount = d.local_scan.installed_models;
+  const catalogStale = !!d.catalog.stale;
+  const staleText = catalogStale ? `目录已过期 ${d.catalog.age_days ?? '?'} 天未更新` : '';
   $('#stat-grid').innerHTML = `
     <div class="card stat">
       <div class="stat-label">本机已匹配模型</div>
@@ -349,7 +351,7 @@ function renderDashboard() {
     <div class="card stat">
       <div class="stat-label">当前模型目录</div>
       <div class="stat-value">v${d.catalog.version}<small>${esc(d.catalog.updated_at)}</small></div>
-      <div class="stat-foot ${d.supabase.configured ? 'good' : ''}">${d.supabase.configured ? 'Supabase 在线更新已配置' : 'Supabase 未配置 · 使用内置目录'}</div>
+      <div class="stat-foot ${catalogStale ? 'warn' : (d.supabase.configured ? 'good' : '')}">${catalogStale ? `${esc(staleText)} · 请更新目录或配置 Supabase 同步` : (d.supabase.configured ? 'Supabase 在线更新已配置' : 'Supabase 未配置 · 使用内置目录')}</div>
     </div>`;
 
   // Tier cards
@@ -360,8 +362,8 @@ function renderDashboard() {
         <span class="tier-risk">风险 ${esc(t.risk)}</span>
       </div>
       <div class="tier-tagline">${esc(t.tagline)}</div>
-      <div class="tier-meter"><i style="width:${Number(t.pressure_percent ?? 50)}%"></i></div>
-      <div class="tier-meta"><span>覆盖 ${t.covered_categories}/${t.category_count} 类</span><span>本机 ${t.local_ready_count} 项</span></div>
+      <div class="tier-meter" title="按档位预算推导的固有压力，不是本机实测负载"><i style="width:${Number(t.pressure_percent ?? 50)}%"></i></div>
+      <div class="tier-meta"><span>${esc(t.pressure_label || '档位固有压力')} ${Number(t.pressure_percent ?? 50)}%</span><span>覆盖 ${t.covered_categories}/${t.category_count} 类</span><span>本机 ${t.local_ready_count} 项</span></div>
       <div class="tier-card-foot">
         <span class="tier-latency">${esc(t.latency)}</span>
         <span class="tier-go">查看方案 →</span>
@@ -388,7 +390,10 @@ function renderDashboard() {
 
   // Recommendations
   const recs = d.new_recommendations || [];
-  $('#dash-recs').innerHTML = recs.length ? recs.map((r) => {
+  const staleNote = catalogStale
+    ? `<div class="note-item danger" style="margin-bottom:10px">目录已过期：已 ${esc(d.catalog.age_days ?? '?')} 天未更新（阈值 ${esc(d.catalog.stale_after_days ?? 180)} 天），NEW 标记可能失真；请更新目录或配置 Supabase 同步。</div>`
+    : '';
+  $('#dash-recs').innerHTML = staleNote + (recs.length ? recs.map((r) => {
     const m = r.model;
     return `<div class="rec-item">
       <div>
@@ -397,7 +402,7 @@ function renderDashboard() {
       </div>
       <div class="rec-side"><div class="rec-size">${m.size_gb} GB</div><div class="muted small">${esc(m.fit.fit_label)}</div></div>
     </div>`;
-  }).join('') : `<div class="muted small">暂无符合条件的未安装新模型；可在模型目录查看已上架的新模型。</div>`;
+  }).join('') : `<div class="muted small">暂无符合条件的未安装新模型；可在模型目录查看已上架的新模型。</div>`);
 
   // Tools
   const tools = env.tools || [];
@@ -425,7 +430,14 @@ function selectTier(tierId) {
 
 function renderTiers() {
   const data = state.tiers;
-  if (!data) return;
+  if (!data) {
+    $('#tier-tabs').innerHTML = '';
+    $('#tier-banner').innerHTML = '<div class="empty-plan">档位方案加载失败或尚未加载，请检查服务日志后刷新页面重试。</div>';
+    $('#plan-grid').innerHTML = '';
+    $('#tier-notes').innerHTML = '';
+    $('#tier-roster').classList.add('hidden');
+    return;
+  }
   const plans = data.tiers;
   const active = plans.find((p) => p.tier.id === state.activeTier) || plans[plans.length - 1];
   state.activeTier = active.tier.id;
@@ -826,7 +838,7 @@ function renderSync() {
   const recs = state.fullRecs ? state.fullRecs.items : [];
   const meta = $('#rec-meta');
   if (state.fullRecs) {
-    meta.textContent = `目录 v${state.fullRecs.catalog_version} · 截止月份 ${state.fullRecs.cutoff_month} · ${state.fullRecs.count} 个候选`;
+    meta.textContent = `目录 v${state.fullRecs.catalog_version} · 截止月份 ${state.fullRecs.cutoff_month} · ${state.fullRecs.count} 个候选${state.fullRecs.catalog_stale ? ` · 目录已过期（${state.fullRecs.catalog_age_days ?? '?'} 天未更新）` : ''}`;
   }
   const list = recs.length ? recs.map((r) => {
     const m = r.model;

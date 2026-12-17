@@ -8,6 +8,7 @@ service-role key from a local script and never ships with the app.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 from collections.abc import Callable
@@ -27,6 +28,7 @@ DEFAULT_CATALOG_ID = "latest"
 MAX_REMOTE_BYTES = 2 * 1024 * 1024
 LOCAL_HOSTNAMES = ("127.0.0.1", "localhost", "::1")
 _CONFIG_LOCK = threading.RLock()
+logger = logging.getLogger("local_ai_hub.supabase_sync")
 
 
 class SupabaseError(RuntimeError):
@@ -103,14 +105,25 @@ class SupabaseConfig:
         }
 
 
+def _supabase_mapping(value: Any) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
 def read_settings(paths: AppPaths) -> dict[str, Any]:
     if not paths.settings_file.is_file():
         return {}
     try:
         data = json.loads(paths.settings_file.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, json.JSONDecodeError):
+    except (OSError, json.JSONDecodeError) as exc:
+        logger.warning("settings.json unreadable (%s); using defaults", exc)
         return {}
+    if not isinstance(data, dict):
+        logger.warning("settings.json top-level must be an object; using defaults")
+        return {}
+    if "supabase" in data and not isinstance(data["supabase"], dict):
+        logger.warning("settings.json 'supabase' must be an object; ignoring malformed value")
+        data["supabase"] = {}
+    return data
 
 
 def write_settings(paths: AppPaths, data: dict[str, Any]) -> None:
@@ -121,7 +134,7 @@ def write_settings(paths: AppPaths, data: dict[str, Any]) -> None:
 def raw_config(paths: AppPaths) -> SupabaseConfig:
     """Read Supabase settings/environment without validating the URL."""
 
-    settings = read_settings(paths).get("supabase") or {}
+    settings = _supabase_mapping(read_settings(paths).get("supabase"))
     url = str(os.environ.get("SUPABASE_URL") or settings.get("url") or "").strip()
     anon_key = str(
         os.environ.get("SUPABASE_ANON_KEY") or os.environ.get("SUPABASE_KEY") or settings.get("anon_key") or ""
@@ -164,7 +177,7 @@ def update_config(
             validate_supabase_url(normalized_url)
     with _CONFIG_LOCK:
         settings = read_settings(paths)
-        current = dict(settings.get("supabase") or {})
+        current = _supabase_mapping(settings.get("supabase"))
         if clear_url:
             current.pop("url", None)
         elif url is not None:

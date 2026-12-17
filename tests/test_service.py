@@ -229,11 +229,70 @@ def test_is_new_date_compare_and_dynamic_reason(tmp_path: Path) -> None:
     recs = svc.new_model_recommendations()
     assert recs["cutoff_month"]
     assert recs["count"] >= 1
+    assert recs["catalog_stale"] is False
+    assert recs["catalog_age_days"] is not None
     for item in recs["items"]:
         assert item["why"]
         assert "2026 下半年" not in item["why"]
         # Local-only entries must never be advertised as downloadable models.
         assert not item["model"].get("local_match")
+
+
+def test_stale_catalog_flags_freshness_and_suppresses_badge_new(tmp_path: Path) -> None:
+    from local_ai_hub.catalog import ModelCatalog
+
+    svc = HubService(paths=AppPaths.resolve(data_dir=tmp_path))
+    data = svc.catalog.data
+    data["version"] = svc.catalog.version + 1
+    data["updated_at"] = "2025-01-01"
+    data["changelog"] = [*data.get("changelog", []), "stale test"]
+    stale_path = tmp_path / "stale_catalog.json"
+    stale_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    svc.catalog = ModelCatalog(stale_path)
+
+    stats = svc.catalog_stats()
+    assert stats["stale"] is True
+    assert stats["age_days"] > service_module.CATALOG_STALE_AFTER_DAYS
+    assert stats["stale_after_days"] == service_module.CATALOG_STALE_AFTER_DAYS
+
+    # Even a model explicitly badged "new" is no longer treated as new once the
+    # catalog snapshot is stale; only genuinely recent release dates count.
+    assert svc._is_new({"release": "2025-01", "badge": "new"}) is False
+    assert svc._is_new({"release": "2099-01", "badge": None}) is True
+    recs = svc.new_model_recommendations()
+    assert recs["catalog_stale"] is True
+    assert recs["catalog_age_days"] > service_module.CATALOG_STALE_AFTER_DAYS
+    assert recs["catalog_stale_after_days"] == service_module.CATALOG_STALE_AFTER_DAYS
+    assert recs["cutoff_month"] != service_module._cutoff_month(svc.catalog.updated_at)
+    assert all("目录标记为 NEW" not in item["why"] for item in recs["items"])
+
+
+def test_sync_failure_records_last_error_and_logs(tmp_path: Path, monkeypatch, caplog) -> None:
+    import logging
+
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    update_config(paths, url="https://demo.supabase.co", anon_key="test-key-123456", auto_sync=False)
+
+    class BrokenClient:
+        def __init__(self, cfg):
+            raise RuntimeError("network down")
+
+    monkeypatch.setattr(service_module, "SupabaseCatalogClient", BrokenClient)
+    svc = HubService(paths=paths)
+    with caplog.at_level(logging.INFO, logger="local_ai_hub"):
+        result = svc.sync_catalog()
+    assert result["status"] == "error" and result["updated"] is False
+    assert "network down" in (svc.sync_status()["last_error"] or "")
+    assert any("catalog sync" in record.getMessage() for record in caplog.records)
+
+    # A non-configured sync clears a previous error instead of keeping stale state.
+    paths.settings_file.unlink()
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_ANON_KEY", raising=False)
+    monkeypatch.delenv("SUPABASE_KEY", raising=False)
+    result = svc.sync_catalog()
+    assert result["status"] == "not_configured"
+    assert svc.sync_status()["last_error"] is None
 
 
 def test_local_overrides_drive_scanner_roots(tmp_path: Path) -> None:
@@ -581,6 +640,50 @@ def test_export_redacts_arbitrary_posix_mounts_and_engine_dirs() -> None:
     assert "cd ComfyUI" in text and "llama-server" in text and "x.gguf" in text
     assert "https://huggingface.co/org/repo" in text
     assert service_module._redact_paths_in_text("ratio 3/4 and path /ssd2/ComfyUI") == "ratio 3/4 and path ComfyUI"
+
+
+def test_export_redacts_spaced_quoted_and_chinese_paths() -> None:
+    redacted = service_module._redact_value({"note": r"判定基于 C:\（模型根目录 D:\My Models\qwen）"})
+    assert redacted["note"] == "判定基于 C:（模型根目录 qwen）"
+    assert "Models" not in json.dumps(redacted, ensure_ascii=False)
+
+    # Quoted launch commands with spaces in the username/install path must not
+    # leave directory suffixes behind.
+    launch = service_module._redact_value(
+        {
+            "launch": [
+                'llama-server --model "C:\\Users\\Alice Smith\\models\\qwen.gguf" --flag',
+                r"llama-server --model 'D:\模型 目录\qwen-7b.gguf'",
+            ]
+        }
+    )
+    assert launch["launch"][0] == 'llama-server --model "qwen.gguf" --flag'
+    assert launch["launch"][1] == "llama-server --model 'qwen-7b.gguf'"
+    assert "Alice Smith" not in json.dumps(launch, ensure_ascii=False)
+    assert "模型 目录" not in json.dumps(launch, ensure_ascii=False)
+
+    # Known configured roots with spaces/CJK are prefix-redacted in free text.
+    known = service_module._redact_value(
+        {
+            "model_roots": [r"D:\My Models\qwen", r"D:\模型 目录\qwen-7b"],
+            "note": r"目录是 D:\My Models\qwen，另一个是 D:\模型 目录\qwen-7b。",
+        }
+    )
+    assert known["note"] == "目录是 qwen，另一个是 qwen-7b。"
+    assert "My Models" not in json.dumps(known, ensure_ascii=False)
+    assert "模型 目录" not in json.dumps(known, ensure_ascii=False)
+
+    # A bare drive mount must never be collected as a prefix: replacing "C:\"
+    # early used to corrupt every absolute path on C: into "C:Users\...".
+    mixed = service_module._redact_value(
+        {
+            "mount": r"C:\\",
+            "root": r"C:\Users\alice\models",
+            "errors": [r"C:\Users\alice\broken: permission denied"],
+        }
+    )
+    assert mixed["errors"] == ["broken: permission denied"]
+    assert "alice" not in json.dumps(mixed, ensure_ascii=False)
 
 
 def test_dashboard_uses_compact_inventory(tmp_path: Path, monkeypatch) -> None:

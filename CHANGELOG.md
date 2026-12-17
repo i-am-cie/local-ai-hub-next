@@ -4,6 +4,36 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] - 2026-12-17
+
+### Added
+
+- Observability: package logging via `config.configure_logging()` / `LAH_LOG_LEVEL` (default INFO, called by CLI and API factory); startup auto-scan/auto-sync, hardware/environment probe degradation and timings, root updates, partial/full scans and catalog sync results/failures are logged; `sync_status()` / `/api/v1/catalog/status` expose `last_error`.
+- Catalog freshness: snapshots older than `CATALOG_STALE_AFTER_DAYS = 180` are flagged (`age_days / stale / stale_after_days` on catalog stats, dashboard, and recommendations); stale catalogs ignore `badge: new` and use the current date for the 6-month `NEW` cutoff. Dashboard and recommendations UI show a stale-catalog notice.
+- macOS / Apple Silicon probes: `sysctl machdep.cpu.brand_string` / `hw.model` / `hw.memsize` fallbacks and `system_profiler SPDisplaysDataType -json`; Apple Silicon GPUs are reported with `vendor="apple"`, `unified_memory=true`, `vram_total_gb=null` and a CPU-planning note. Linux DRM sysfs `mem_info_vram_total` now fills VRAM (`memory_source="drm_sysfs"`).
+- Vendored asset provenance: Swagger UI 5.17.14 / ReDoc 2.1.5 license files, `static/vendor/VENDORED.md`, `scripts/vendor_manifest.json` and `scripts/check_vendor.py`; CI and Release validate hashes/licenses. Release now installs the built wheel into a fresh venv and verifies packaged data/static/vendor/py.typed files.
+- `DashboardTierSummary` response model accurately describes the flat dashboard tier cards; `ModelFit` exposes `tier_size_cap_gb`; tier summaries/cards expose `pressure_label` / `pressure_basis`.
+- Regression tests for malformed `settings.json`, spaced/quoted/CJK export redaction, low-memory hard-tier ordering, stale catalogs, macOS/Linux DRM probes, CLI configured-root output, vendor manifest integrity, defensive `ModelCatalog.data` copy, logging and `last_error`.
+
+### Changed
+
+- Tier size caps (`budgets.max_model_size_gb`) are tier-intent guardrails again and are no longer scaled by detected VRAM: easy/balanced stay lightweight on a 24 GB card while hard/extreme accept resident large models; over-cap reasons explicitly say「超出档位定位上限」.
+- Candidate ordering outside the `extreme` tier ranks resident (`ideal`/`good`/`tight`) candidates above SSD-streaming `extreme` candidates; the curated `extreme` tier still promotes its streaming bundles. A 6 GB VRAM / 8 GB RAM machine's hard tier no longer picks a streaming-only model over available resident alternatives.
+- Pressure percentages are labeled「档位固有压力」(`pressure_basis="tier_budget"`): derived from tier budgets, not a measured device load.
+- API token transport is header-only (`Authorization: Bearer` / `X-API-Token`); the legacy `lah_api_token` cookie branch was removed to reduce CSRF surface (console keeps `sessionStorage` + one-time `?token=`).
+- Malformed `settings.json` (top-level non-object, unreadable JSON, or non-dict `supabase` node such as `{"supabase": ["oops"]}`) now degrades to defaults with a warning; `raw_config` / `update_config` defensively coerce non-mapping nodes, and startup probes/sync/scan failures are logged instead of crashing.
+- Export redaction is hardened with a path-key whitelist plus boundary-aware configured-root prefix replacement and a quote-aware path tokenizer: spaced, quoted and CJK paths no longer leak directory suffixes, while bare drive mounts (`C:\`) are never collected as prefixes and URLs/ratios stay intact.
+- Profile label at 6–8 GB VRAM is now「6–8GB 独显级」instead of「8GB 级笔记本」.
+- Catalog v8 metadata/changelog update (model entries unchanged); app version 0.3.1 (and `uv.lock` local version).
+
+### Fixed
+
+- `HubService()` no longer raises `AttributeError: 'list' object has no attribute 'get'` when `settings.json` contains `{"supabase": ["oops"]}`; `update_config` rewrites the malformed node as a mapping.
+- Default `export` no longer leaks `My Models\qwen` suffixes for spaced paths or quoted launch paths with spaces/CJK.
+- CLI `local-ai-hub scan` now lists actual configured roots (including `LAH_MODEL_ROOTS` / overrides) with origin and free space instead of falsely reporting「未配置」, and warns that `--roots` partial results overwrite the full scan cache.
+- Dashboard API no longer pads flat tier summaries with empty `TierPlan` defaults (`tier: {}`, `summary: {}`, `categories: []`, `all_local_roster: []`); OpenAPI now references `DashboardTierSummary`.
+- Frontend tiers page shows an error state when tier data fails to load; dashboard catalog card and recommendations show stale-catalog warnings.
+
 ## [0.3.0] - 2026-12-17
 
 ### Added

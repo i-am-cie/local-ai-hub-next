@@ -1,0 +1,6 @@
+# Keep vendored assets byte-identical to their recorded upstream SHA256 hashes.
+src/local_ai_hub/static/vendor/*.js text eol=lf
+src/local_ai_hub/static/vendor/*.css text eol=lf
+src/local_ai_hub/static/vendor/*.txt text eol=lf
+src/local_ai_hub/static/vendor/*.md text eol=lf
+src/local_ai_hub/static/vendor/*.png binary

@@ -7,17 +7,44 @@ the source tree by default. Use ``LAH_DATA_DIR`` to relocate it.
 from __future__ import annotations
 
 import json
+import logging
 import os
+import sys
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 APP_NAME = "Local AI Hub"
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.3.1"
 SCHEMA_VERSION = 1
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
+DEFAULT_LOG_LEVEL = "INFO"
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+
+
+def configure_logging(level: str | int | None = None) -> int:
+    """Configure package logging from ``LAH_LOG_LEVEL`` (default INFO).
+
+    Safe to call from CLI, API factory and tests: root handlers are configured
+    only once and the ``local_ai_hub`` logger level follows the resolved value.
+    """
+
+    raw: str | int | None = level
+    if raw is None:
+        raw = os.environ.get("LAH_LOG_LEVEL") or DEFAULT_LOG_LEVEL
+    if isinstance(raw, str):
+        raw = raw.strip().upper()
+        numeric = getattr(logging, raw, None)
+        if not isinstance(numeric, int) or isinstance(numeric, bool):
+            numeric = logging.INFO
+    else:
+        numeric = int(raw)
+    if not logging.getLogger().handlers:
+        logging.basicConfig(level=numeric, format=LOG_FORMAT, stream=sys.stderr)
+    logging.getLogger("local_ai_hub").setLevel(numeric)
+    return numeric
 
 
 def package_root() -> Path:

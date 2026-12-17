@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-import contextlib
 import copy
+import logging
 import os
 import re
 import threading
 import time
 from datetime import UTC, date, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +40,9 @@ from .tiers import (
 HARDWARE_TTL = 45.0
 ENV_TTL = 60.0
 MAX_MODEL_ROOTS = 16
+CATALOG_STALE_AFTER_DAYS = 180
+NEW_MODEL_WINDOW_MONTHS = 6
+logger = logging.getLogger("local_ai_hub.service")
 _PATH_STR_KEYS = {
     "path",
     "root",
@@ -63,16 +67,24 @@ _PATH_LIST_KEYS = {
     "model_roots",
     "comfyui_roots",
 }
+# Path components may contain single spaces when the next piece is ASCII
+# (e.g. "D:\My Models\qwen"); stopping before CJK prose avoids eating text.
+_PATH_SEG = r"[^\s\\/\r\n\"'<>|,;，。；：、（）【】《》「」“”‘’]+"
+_PATH_SEG_SPACED = rf"{_PATH_SEG}(?: (?=[A-Za-z0-9_.$@~+-]){_PATH_SEG})*"
 # Absolute POSIX paths on arbitrary mount points (/ssd2/..., /usr/local/...)
-# plus Windows drive paths and UNC shares. The lookbehind keeps URLs such as
-# https://host/org/repo and ratios like 3/4 untouched.
+# plus Windows drive paths (including spaced/quoted paths) and UNC shares.
+# The lookbehind keeps URLs such as https://host/org/repo and ratios like 3/4
+# untouched.
 _WIN_OR_POSIX_PATH_RE = re.compile(
     r"(?<![\w:/])("
-    r"[A-Za-z]:[\\/](?:[^\\/\s\"'<>|,;]+[\\/])*[^\\/\s\"'<>|,;]+"
-    r"|/(?:[^\s\"'<>|,;()\[\]{}]+/)*[^\s\"'<>|,;()\[\]{}]+"
-    r"|\\\\[^\\\s\"'<>|,;]+(?:\\[^\\\s\"'<>|,;]+)+"
+    rf"[A-Za-z]:[\\/](?:{_PATH_SEG_SPACED}[\\/])*{_PATH_SEG_SPACED}"
+    r"|[A-Za-z]:[\\/](?=$|[\s，。；：、（）【】《》「」“”‘’\"'<>|,;])"
+    rf"|/(?:{_PATH_SEG_SPACED}/)*{_PATH_SEG_SPACED}"
+    rf"|\\\\{_PATH_SEG_SPACED}(?:\\{_PATH_SEG_SPACED})+"
     r")"
 )
+_QUOTE_PAIRS = {'"': '"', "'": "'", "`": "`", "“": "”", "‘": "’"}
+_QUOTED_PATH_RE = re.compile(r"(?P<open>[\"'`“‘])(?P<inner>(?:[A-Za-z]:[\\/]|\\\\|/)[^\"'`”’\r\n]*)(?P<close>[\"'`”’])")
 
 
 def _basename(value: str) -> str:
@@ -80,21 +92,97 @@ def _basename(value: str) -> str:
     return cleaned.rsplit("/", 1)[-1] if cleaned else value
 
 
-def _redact_paths_in_text(text: str) -> str:
-    return _WIN_OR_POSIX_PATH_RE.sub(lambda match: _basename(match.group(0)), text)
+def _is_redactable_prefix(path: str) -> bool:
+    cleaned = path.strip().replace("\\", "/").rstrip("/")
+    # Drive roots ("C:/") and POSIX root ("/") carry no user-specific info and
+    # replacing them early corrupts every absolute path starting with them.
+    if not cleaned or cleaned == "/" or re.fullmatch(r"[A-Za-z]:", cleaned):
+        return False
+    return bool(_basename(path))
 
 
-def _redact_value(value: Any, key: str | None = None) -> Any:
+_BOUNDARY_BEFORE = r"(?<![\w:/\\])"
+_BOUNDARY_AFTER = r"(?=$|[\s/\\,;:，。；：、（）【】《》「」“”‘’\"'<>|)\]])"
+
+
+def _path_basename_replacement(match: re.Match[str], *, value: str) -> str:
+    return value
+
+
+def _replace_known_prefixes(text: str, known_paths: tuple[str, ...]) -> str:
+    result = text
+    for path in known_paths:
+        if not _is_redactable_prefix(path) or path not in result:
+            continue
+        pattern = re.compile(rf"{_BOUNDARY_BEFORE}{re.escape(path)}(?![\\/]?[\w.\-]){_BOUNDARY_AFTER}")
+        result = pattern.sub(partial(_path_basename_replacement, value=_basename(path)), result)
+    return result
+
+
+def _redact_quoted_paths(text: str, known_paths: tuple[str, ...] = ()) -> str:
+    def replace_quoted(match: re.Match[str]) -> str:
+        open_q = match.group("open")
+        close_q = match.group("close")
+        if _QUOTE_PAIRS.get(open_q) != close_q:
+            return match.group(0)
+        inner = match.group("inner").strip()
+        return f"{open_q}{_basename(inner)}{close_q}"
+
+    def replace_unquoted(match: re.Match[str]) -> str:
+        return _basename(match.group(0))
+
+    result = _replace_known_prefixes(text, known_paths)
+    result = _QUOTED_PATH_RE.sub(replace_quoted, result)
+    return _WIN_OR_POSIX_PATH_RE.sub(replace_unquoted, result)
+
+
+def _redact_paths_in_text(text: str, known_paths: tuple[str, ...] = ()) -> str:
+    return _redact_quoted_paths(text, known_paths)
+
+
+def _collect_known_paths(value: Any, key: str | None = None, found: set[str] | None = None) -> set[str]:
+    """Collect structured path values so free-text notes/launch strings can be
+    prefix-redacted before falling back to the quote-aware tokenizer."""
+
+    paths = found if found is not None else set()
     if isinstance(value, dict):
-        return {k: (None if k == "hostname" else _redact_value(v, k)) for k, v in value.items()}
+        for k, v in value.items():
+            _collect_known_paths(v, k, paths)
+    elif isinstance(value, list):
+        if key in _PATH_LIST_KEYS:
+            for item in value:
+                if isinstance(item, str) and _is_redactable_prefix(item):
+                    paths.add(item.strip())
+        else:
+            for item in value:
+                _collect_known_paths(item, key, paths)
+    elif isinstance(value, str) and key in _PATH_STR_KEYS and _is_redactable_prefix(value):
+        paths.add(value.strip())
+    return paths
+
+
+def _redact_value(value: Any, key: str | None = None, path_prefixes: tuple[str, ...] | None = None) -> Any:
+    if path_prefixes is None:
+        path_prefixes = tuple(sorted(_collect_known_paths(value), key=len, reverse=True))
+    if isinstance(value, dict):
+        return {
+            k: (
+                None
+                if k == "hostname"
+                else _redact_value(
+                    v, k, path_prefixes=() if k in _PATH_STR_KEYS or k in _PATH_LIST_KEYS else path_prefixes
+                )
+            )
+            for k, v in value.items()
+        }
     if isinstance(value, list):
         if key in _PATH_LIST_KEYS:
-            return [_basename(item) if isinstance(item, str) else _redact_value(item) for item in value]
-        return [_redact_value(item, key) for item in value]
+            return [_basename(item) if isinstance(item, str) else _redact_value(item, key=None) for item in value]
+        return [_redact_value(item, key, path_prefixes) for item in value]
     if isinstance(value, str):
         if key in _PATH_STR_KEYS:
             return _basename(value)
-        return _redact_paths_in_text(value)
+        return _redact_paths_in_text(value, path_prefixes)
     return value
 
 
@@ -158,16 +246,23 @@ class HubService:
         self._hardware_revision = 0
         self._env_revision = 0
         self._config_revision = 0
+        self._last_sync_error: str | None = None
         self._auto_sync_thread: threading.Thread | None = None
         self._apply_remote_cache()
         if (auto_scan or (had_scan_cache and self._scan_cache is None)) and not self._scan_cache:
             # Corrupt or outdated caches are rebuilt instead of crashing request
             # handlers later; a genuinely missing cache still respects auto_scan.
-            with contextlib.suppress(Exception):
+            started = time.perf_counter()
+            try:
                 self.scan_local()
+            except Exception as exc:  # noqa: BLE001 - startup scan must not crash the app
+                logger.warning("startup auto-scan failed: %s", exc)
+            else:
+                logger.info("startup auto-scan finished in %.1f ms", (time.perf_counter() - started) * 1000)
         try:
             auto_sync_enabled = resolve_config(self.paths).auto_sync
-        except SupabaseError:
+        except Exception as exc:  # noqa: BLE001 - malformed settings must not block startup
+            logger.warning("Supabase settings unusable (%s); auto-sync disabled", exc)
             auto_sync_enabled = False
         if auto_sync_enabled:
             # Remote sync can take up to the HTTP timeout; never block startup.
@@ -179,8 +274,17 @@ class HubService:
             self._auto_sync_thread.start()
 
     def _run_startup_sync(self) -> None:
-        with contextlib.suppress(Exception):
-            self.sync_catalog()
+        started = time.perf_counter()
+        try:
+            result = self.sync_catalog()
+            logger.info(
+                "startup auto-sync finished in %.1f ms: status=%s updated=%s",
+                (time.perf_counter() - started) * 1000,
+                result.get("status"),
+                result.get("updated"),
+            )
+        except Exception:  # noqa: BLE001 - background thread must not print traceback to users
+            logger.exception("startup auto-sync crashed")
 
     def wait_for_auto_sync(self, timeout: float = 5.0) -> None:
         """Wait for a background startup sync (used by tests and CLI shutdown)."""
@@ -214,8 +318,8 @@ class HubService:
                     context.setdefault("comfyui_dir", path)
                 elif tool.get("id") == "llama.cpp":
                     context.setdefault("llama_cpp_dir", path)
-        except Exception:  # noqa: BLE001 - environment probing is best-effort
-            pass
+        except Exception as exc:  # noqa: BLE001 - environment probing is best-effort
+            logger.warning("environment probe failed while resolving launch paths: %s", exc)
         return context
 
     # ------------------------------------------------------------- lifecycle
@@ -397,6 +501,7 @@ class HubService:
                 self._attach_model_disk(self._hardware_cache)
             self._invalidate_derived_caches()
         status = self.roots_status()
+        logger.info("roots configuration updated: %s", ", ".join(sorted(updates)) or "no changes")
         if rescan:
             inventory = self.scan_local()
             status["scan"] = self._inventory_summary(inventory)
@@ -430,6 +535,7 @@ class HubService:
         }
 
     def scan_local(self, roots: list[str] | None = None, persist: bool = True) -> dict[str, Any]:
+        started = time.perf_counter()
         scan = (
             scan_local(roots=roots, overrides=self.overrides)
             if roots is not None
@@ -439,13 +545,32 @@ class HubService:
             # HTTP partial scans are read-only previews: never replace the full
             # scan cache (global overview/tier planning depends on it). The CLI
             # explicitly persists partial scans.
-            return self._inventory_from_scan(scan)
+            inventory = self._inventory_from_scan(scan)
+            logger.info(
+                "partial local scan finished in %.1f ms: roots=%d items=%d truncated=%s timed_out=%s",
+                (time.perf_counter() - started) * 1000,
+                len(scan.get("roots") or []),
+                scan.get("count", 0),
+                scan.get("truncated"),
+                scan.get("timed_out"),
+            )
+            return inventory
         with self._lock:
             if persist:
                 save_scan_cache(scan, self.paths.scan_cache_file)
             self._scan_cache = scan
             self._invalidate_derived_caches()
-        return self.local_inventory()
+        inventory = self.local_inventory()
+        logger.info(
+            "local scan finished in %.1f ms: roots=%d items=%d errors=%d truncated=%s timed_out=%s",
+            (time.perf_counter() - started) * 1000,
+            len(scan.get("roots") or []),
+            scan.get("count", 0),
+            len(scan.get("errors") or []),
+            scan.get("truncated"),
+            scan.get("timed_out"),
+        )
+        return inventory
 
     def local_inventory(self, include_items: bool = True) -> dict[str, Any]:
         scan = self._scan_cache or {
@@ -572,15 +697,41 @@ class HubService:
     def _model_fit(self, model: dict[str, Any]) -> dict[str, Any]:
         return self._model_fits(model)[0]
 
+    def _catalog_freshness(self) -> dict[str, Any]:
+        try:
+            updated = date.fromisoformat(self.catalog.updated_at[:10])
+        except ValueError:
+            updated = None
+        age_days = max(0, (datetime.now(UTC).date() - updated).days) if updated else None
+        return {
+            "age_days": age_days,
+            "stale": bool(age_days is not None and age_days > CATALOG_STALE_AFTER_DAYS),
+            "stale_after_days": CATALOG_STALE_AFTER_DAYS,
+        }
+
+    def _new_cutoff(self, freshness: dict[str, Any] | None = None) -> str:
+        info = freshness or self._catalog_freshness()
+        base = _now() if info["stale"] else self.catalog.updated_at
+        return _cutoff_month(base, NEW_MODEL_WINDOW_MONTHS)
+
+    def catalog_stats(self) -> dict[str, Any]:
+        stats = self.catalog.stats()
+        stats.update(self._catalog_freshness())
+        return stats
+
     def _is_new(self, model: dict[str, Any]) -> bool:
-        if model.get("badge") == "new":
-            return True
-        cutoff = _cutoff_month(self.catalog.updated_at, 6)
+        freshness = self._catalog_freshness()
+        cutoff = self._new_cutoff(freshness)
         release = str(model.get("release") or "")
         try:
-            return date.fromisoformat(release + "-01") >= date.fromisoformat(cutoff + "-01")
+            recent = date.fromisoformat(release + "-01") >= date.fromisoformat(cutoff + "-01")
         except ValueError:
-            return False
+            recent = False
+        if recent:
+            return True
+        if model.get("badge") == "new":
+            return not freshness["stale"]
+        return False
 
     def model_view(
         self,
@@ -640,7 +791,8 @@ class HubService:
     # -------------------------------------------------------- recommendations
     def new_model_recommendations(self) -> dict[str, Any]:
         installed = self.installed_map()
-        cutoff = _cutoff_month(self.catalog.updated_at, 6)
+        freshness = self._catalog_freshness()
+        cutoff = self._new_cutoff(freshness)
         items: list[dict[str, Any]] = []
         for model in self.catalog.models():
             local = installed.get(model["id"]) or {}
@@ -700,6 +852,9 @@ class HubService:
             "catalog_version": self.catalog.version,
             "catalog_updated_at": self.catalog.updated_at,
             "cutoff_month": cutoff,
+            "catalog_age_days": freshness["age_days"],
+            "catalog_stale": freshness["stale"],
+            "catalog_stale_after_days": freshness["stale_after_days"],
             "count": len(items),
             "items": items,
         }
@@ -725,6 +880,7 @@ class HubService:
                 "local_catalog_version": self.catalog.version,
                 "local_catalog_updated_at": self.catalog.updated_at,
                 "cache_present": cache is not None,
+                "last_error": self._last_sync_error,
             }
         )
         return cfg
@@ -745,9 +901,15 @@ class HubService:
             clear_anon_key=clear_anon_key,
             clear_url=clear_url,
         )
+        logger.info("Supabase settings updated (auto_sync=%s)", auto_sync)
         return self.sync_status()
 
+    def _record_sync_error(self, message: str | None) -> None:
+        with self._lock:
+            self._last_sync_error = message
+
     def sync_catalog(self, force: bool = False) -> dict[str, Any]:
+        started = time.perf_counter()
         base = {
             "local_version": self.catalog.version,
             "local_updated_at": self.catalog.updated_at,
@@ -756,8 +918,11 @@ class HubService:
         try:
             cfg = resolve_config(self.paths)
         except SupabaseError as exc:
+            self._record_sync_error(str(exc))
+            logger.warning("catalog sync rejected configuration: %s", exc)
             return {**base, "status": "error", "updated": False, "message": str(exc)}
         if not cfg.configured:
+            self._record_sync_error(None)
             return {
                 **base,
                 "status": "not_configured",
@@ -783,10 +948,26 @@ class HubService:
             result["remote_version"] = snapshot["version"]
             result["remote_updated_at"] = snapshot.get("updated_at")
             result["source"] = snapshot.get("source")
+            if result.get("status") == "error":
+                self._record_sync_error(str(result.get("message") or "catalog sync failed"))
+            else:
+                self._record_sync_error(None)
+            logger.info(
+                "catalog sync finished in %.1f ms: status=%s updated=%s local=v%s remote=v%s",
+                (time.perf_counter() - started) * 1000,
+                result.get("status"),
+                result.get("updated"),
+                self.catalog.version,
+                snapshot.get("version"),
+            )
             return result
         except SupabaseError as exc:
+            self._record_sync_error(str(exc))
+            logger.warning("catalog sync failed: %s", exc)
             return {**base, "status": "error", "updated": False, "message": str(exc)}
         except Exception as exc:  # noqa: BLE001 - sync must never crash the app
+            self._record_sync_error(f"同步失败：{exc}")
+            logger.exception("catalog sync crashed")
             return {**base, "status": "error", "updated": False, "message": f"同步失败：{exc}"}
 
     # -------------------------------------------------------------- dashboard
@@ -796,12 +977,13 @@ class HubService:
         tiers = self.tiers()
         inventory = self.local_inventory(include_items=False)
         recs = self.new_model_recommendations()
+        catalog_stats = self.catalog_stats()
         return {
             "generated_at": _now(),
             "app": {"name": APP_NAME, "version": APP_VERSION},
             "hardware": hw,
             "environment": env,
-            "catalog": self.catalog.stats(),
+            "catalog": catalog_stats,
             "tiers": [
                 {
                     "id": p["tier"]["id"],
@@ -816,6 +998,8 @@ class HubService:
                     "local_ready_count": p["summary"]["local_ready_count"],
                     "roster_count": p["summary"]["roster_count"],
                     "pressure_percent": p["summary"]["pressure_percent"],
+                    "pressure_label": p["summary"].get("pressure_label", "档位固有压力"),
+                    "pressure_basis": p["summary"].get("pressure_basis", "tier_budget"),
                     "has_disk_streaming": p["summary"]["has_disk_streaming"],
                 }
                 for p in tiers["tiers"]

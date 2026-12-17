@@ -30,6 +30,9 @@ jobs:
       - name: Check version consistency
         run: python scripts/check_version.py "${GITHUB_REF_NAME}"
 
+      - name: Check vendored assets
+        run: python scripts/check_vendor.py
+
       - name: Ruff check
         run: ruff check .
 
@@ -49,6 +52,26 @@ jobs:
 
       - name: Twine check
         run: twine check dist/*
+
+      - name: Wheel install smoke
+        run: |
+          python -m venv /tmp/lah-wheel-smoke
+          /tmp/lah-wheel-smoke/bin/python -m pip install --upgrade pip
+          /tmp/lah-wheel-smoke/bin/pip install dist/*.whl
+          /tmp/lah-wheel-smoke/bin/python - <<'PY'
+          import json
+          from pathlib import Path
+          import local_ai_hub
+          pkg = Path(local_ai_hub.__file__).resolve().parent
+          catalog = json.loads((pkg / "data" / "model_catalog.json").read_text(encoding="utf-8"))
+          assert catalog["version"] >= 1
+          assert (pkg / "data" / "tiers.json").is_file()
+          assert (pkg / "static" / "index.html").is_file()
+          assert (pkg / "static" / "vendor" / "swagger-ui-bundle.js").is_file()
+          assert (pkg / "static" / "vendor" / "VENDORED.md").is_file()
+          assert (pkg / "py.typed").is_file()
+          print("wheel smoke ok: catalog v", catalog["version"])
+          PY
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6

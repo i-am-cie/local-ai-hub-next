@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from .catalog import RUNTIME_IDS, TIER_IDS
-from .config import APP_NAME, APP_VERSION, AppPaths
+from .config import APP_NAME, APP_VERSION, AppPaths, configure_logging
 from .service import HubService
 from .supabase_sync import SupabaseError, validate_supabase_url
 
@@ -122,6 +122,7 @@ class ModelFit(ApiModel):
     requirements: dict[str, Any] = Field(default_factory=dict)
     below_min_requirements: list[str] = Field(default_factory=list)
     below_recommended_requirements: list[str] = Field(default_factory=list)
+    tier_size_cap_gb: float | None = None
     reasons: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
 
@@ -204,13 +205,33 @@ class EnvironmentResponse(ApiModel):
     ready_count: int | None = None
 
 
+class DashboardTierSummary(ApiModel):
+    """Flat tier card returned by ``GET /api/v1/dashboard``."""
+
+    id: str
+    name: str
+    tagline: str | None = None
+    risk: str | None = None
+    latency: str | None = None
+    color: str | None = None
+    covered_categories: int = 0
+    category_count: int = 0
+    estimated_download_gb: float = 0.0
+    local_ready_count: int = 0
+    roster_count: int = 0
+    pressure_percent: int | float = 0
+    pressure_label: str = "档位固有压力"
+    pressure_basis: str = "tier_budget"
+    has_disk_streaming: bool = False
+
+
 class DashboardResponse(ApiModel):
     generated_at: str | None = None
     app: dict[str, Any] = Field(default_factory=dict)
     hardware: HardwareResponse
     environment: dict[str, Any] = Field(default_factory=dict)
     catalog: dict[str, Any] = Field(default_factory=dict)
-    tiers: list[TierPlan] = Field(default_factory=list)
+    tiers: list[DashboardTierSummary] = Field(default_factory=list)
     local_scan: dict[str, Any] = Field(default_factory=dict)
     planning_basis: dict[str, Any] = Field(default_factory=dict)
     supabase: dict[str, Any] = Field(default_factory=dict)
@@ -230,6 +251,9 @@ class CatalogStatsResponse(ApiModel):
     by_category: dict[str, int] = Field(default_factory=dict)
     by_runtime: dict[str, int] = Field(default_factory=dict)
     by_tier: dict[str, int] = Field(default_factory=dict)
+    age_days: int | None = None
+    stale: bool | None = None
+    stale_after_days: int | None = None
     changelog: list[str] = Field(default_factory=list)
 
 
@@ -258,6 +282,7 @@ class SettingsResponse(ApiModel):
     local_catalog_version: int | None = None
     local_catalog_updated_at: str | None = None
     cache_present: bool | None = None
+    last_error: str | None = None
 
 
 class LocalInventoryResponse(ApiModel):
@@ -281,6 +306,9 @@ class RecommendationsResponse(ApiModel):
     catalog_version: int | None = None
     catalog_updated_at: str | None = None
     cutoff_month: str | None = None
+    catalog_age_days: int | None = None
+    catalog_stale: bool | None = None
+    catalog_stale_after_days: int | None = None
     count: int | None = None
     items: list[dict[str, Any]] = Field(default_factory=list)
 
@@ -325,6 +353,7 @@ def create_app(
     allowed_hosts: list[str] | None = None,
     auth_token: str | None = None,
 ) -> FastAPI:
+    configure_logging()
     svc = service or HubService(paths=paths, auto_scan=auto_scan)
     expected_token = (auth_token if auth_token is not None else os.environ.get("LAH_API_TOKEN", "")).strip()
     host_allowlist = [h for h in (allowed_hosts or LOCAL_HOSTNAMES) if str(h or "").strip() and str(h).strip() != "*"]
@@ -382,8 +411,6 @@ def create_app(
                 provided = authorization[7:].strip()
             if not provided:
                 provided = request.headers.get("x-api-token", "").strip()
-            if not provided:
-                provided = request.cookies.get("lah_api_token", "").strip()
             if not provided or not secrets.compare_digest(provided, expected_token):
                 return JSONResponse(
                     status_code=401,
@@ -445,7 +472,7 @@ def create_app(
 
     @app.get(f"{API_PREFIX}/catalog", tags=["catalog"], response_model=CatalogStatsResponse)
     def catalog() -> dict:
-        return get_service().catalog.stats()
+        return get_service().catalog_stats()
 
     @app.post(f"{API_PREFIX}/catalog/sync", tags=["catalog"], response_model=SyncResponse)
     def sync_catalog(force: bool = Query(default=False)) -> dict:
