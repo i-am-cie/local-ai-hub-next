@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
 from .catalog import ModelCatalog
 
 TIER_ORDER = ("easy", "balanced", "hard", "extreme")
-FIT_RANK = {"ideal": 5, "good": 4, "extreme": 3, "tight": 2, "insufficient": 0}
+# Higher is better. "tight" must outrank "extreme" so a hard-tier plan never
+# prefers an SSD-streaming model over one that fits in RAM.
+FIT_RANK = {"ideal": 5, "good": 4, "tight": 3, "extreme": 2, "insufficient": 0}
 FIT_LABELS = {
     "ideal": "全量驻留",
     "good": "可运行 · 需卸载",
@@ -17,7 +20,20 @@ FIT_LABELS = {
     "tight": "吃紧",
     "insufficient": "不满足",
 }
+CUDA_ONLY_CATEGORIES = {"image", "video", "upscale", "3d"}
+CPU_ONLY_MAX_TEXT_SIZE_GB = 9.0
 TIER_ORDER_CHOICES = TIER_ORDER
+
+
+def _fit_label(fit: str, needs_offload: bool, cpu_only: bool) -> str:
+    if cpu_only:
+        if fit == "ideal":
+            return "可驻留内存"
+        if fit == "tight":
+            return "内存吃紧"
+    if fit == "good":
+        return "可运行 · 需卸载" if needs_offload else "可运行 · 无需卸载"
+    return FIT_LABELS[fit]
 
 
 class TierConfigError(ValueError):
@@ -79,31 +95,79 @@ def evaluate_model(
     vram = metrics["vram_gb"]
     ram = metrics["ram_gb"]
     disk_free = metrics["disk_free_gb"]
+    has_cuda = metrics["has_cuda"] >= 1
+    cpu_only = not has_cuda
 
-    vram_cap = min(vram, float(budgets.get("vram_gb") or vram)) if vram > 0 else 0.0
+    # vram_cap always uses every GB the machine actually has. A tier's
+    # reference_vram_gb is only a reference-machine figure for low-spec warnings.
+    vram_cap = vram if has_cuda and vram > 0 else 0.0
     reserve = float(budgets.get("reserve_ram_gb") or 2.0)
-    ram_offload = min(float(budgets.get("ram_offload_gb") or 0.0), max(0.0, ram - reserve))
     size = float(model.get("size_gb") or 0.0)
     # Weights + KV cache / activations / VAE staging overhead.
     required = round(size * 1.05 + 0.6, 2)
+    category = model.get("category")
 
+    reasons: list[str] = []
+    warnings: list[str] = []
+    disk_stream = 0.0
+    ram_offload = 0.0
+    disk_ok = True
+    disk_cap = 0.0
+
+    if cpu_only:
+        # No CUDA: SSD streaming and GPU offload are meaningless. Plan against
+        # system RAM only (required <= 90% of usable RAM is "resident").
+        usable = max(0.0, ram - reserve)
+        vram_ideal = 0.0
+        max_size = float(budgets.get("max_model_size_gb") or 999.0)
+        if category in CUDA_ONLY_CATEGORIES:
+            fit = "insufficient"
+            reasons.append("该品类需要 NVIDIA GPU 加速，当前未检测到可用 CUDA GPU（本版仅支持 NVIDIA CUDA）")
+        elif size > CPU_ONLY_MAX_TEXT_SIZE_GB:
+            fit = "insufficient"
+            reasons.append(f"纯 CPU 模式仅建议 ≤{CPU_ONLY_MAX_TEXT_SIZE_GB:g} GB 的模型（当前 {size:g} GB）")
+        elif size > max_size:
+            fit = "insufficient"
+            reasons.append(f"模型 {size:g} GB 超出「{tier['name']}」档位体积上限 {max_size:g} GB")
+        elif required <= usable * 0.9:
+            fit = "ideal"
+            reasons.append(f"工作集约 {required:g} GB，可驻留内存（可用 {usable:g} GB）")
+        elif required <= usable:
+            fit = "tight"
+            reasons.append(f"工作集约 {required:g} GB，接近内存可用上限 {usable:g} GB，需要关闭其他程序")
+        else:
+            fit = "insufficient"
+            reasons.append(f"工作集约 {required:g} GB，超过可用内存上限 {usable:g} GB")
+        needs_offload = False
+        fit_label = _fit_label(fit, needs_offload, cpu_only=True)
+        allowed = tier.get("allowed_fits")
+        usable_for_tier = fit != "insufficient" and (allowed is None or fit in allowed)
+        return {
+            "fit": fit,
+            "fit_label": fit_label,
+            "usable": bool(usable_for_tier),
+            "required_gb": required,
+            "usable_memory_gb": round(usable, 2),
+            "vram_cap_gb": 0.0,
+            "ram_offload_gb": 0.0,
+            "disk_stream_gb": 0.0,
+            "needs_offload": False,
+            "uses_disk_streaming": False,
+            "cpu_only": True,
+            "reasons": reasons,
+            "warnings": warnings,
+        }
+
+    ram_offload = min(float(budgets.get("ram_offload_gb") or 0.0), max(0.0, ram - reserve))
     disk_cap = float(budgets.get("disk_stream_gb") or 0.0)
     disk_ok = disk_free >= size * 1.15 + 8.0 if size else True
     disk_stream = disk_cap if (disk_cap > 0 and disk_ok) else 0.0
-
-    # CPU-only machines can still run small text/audio models from system RAM.
-    if vram_cap <= 0:
-        usable = max(0.0, ram - reserve) + disk_stream
-        vram_ideal = 0.0
-    else:
-        usable = vram_cap + ram_offload + disk_stream
-        vram_ideal = vram_cap * 0.9
+    usable = vram_cap + ram_offload + disk_stream
+    vram_ideal = vram_cap * 0.9
 
     max_size = float(budgets.get("max_model_size_gb") or 999.0)
     too_large_for_tier = size > max_size
 
-    reasons: list[str] = []
-    warnings: list[str] = []
     if too_large_for_tier:
         fit = "insufficient"
         reasons.append(f"模型 {size:g} GB 超出「{tier['name']}」档位体积上限 {max_size:g} GB")
@@ -112,15 +176,22 @@ def evaluate_model(
         reasons.append(f"工作集约 {required:g} GB，可全量驻留 {vram:g} GB 显存")
     elif required <= vram_cap + ram_offload:
         fit = "good"
-        reasons.append(f"工作集约 {required:g} GB，{vram:g} GB 显存 + 最多 {ram_offload:g} GB 内存卸载可承载")
+        if required > vram_cap:
+            reasons.append(f"工作集约 {required:g} GB，{vram:g} GB 显存 + 最多 {ram_offload:g} GB 内存卸载可承载")
+        else:
+            reasons.append(f"工作集约 {required:g} GB，{vram:g} GB 显存可承载（余量较紧）")
     elif required <= usable and disk_stream > 0:
         fit = "extreme"
         reasons.append(
-            f"工作集约 {required:g} GB，超出显存+内存可承载范围，需启用 SSD mmap/页面文件流式加载（余量 {max(0.0, usable - required):.1f} GB）"
+            f"工作集约 {required:g} GB，超出显存+内存可承载范围，需启用 SSD mmap/页面文件流式加载"
+            f"（余量 {max(0.0, usable - required):.1f} GB）"
         )
     elif not disk_ok and disk_cap > 0:
         fit = "insufficient"
-        reasons.append(f"磁盘剩余 {disk_free:.1f} GB，不足以支撑 {size:g} GB 模型流式加载（至少需 {size * 1.15 + 8:.1f} GB）")
+        reasons.append(
+            f"磁盘剩余 {disk_free:.1f} GB，不足以支撑 {size:g} GB 模型流式加载"
+            f"（至少需 {size * 1.15 + 8:.1f} GB）"
+        )
     elif required <= usable:
         fit = "tight"
         reasons.append(f"工作集约 {required:g} GB，接近可用上限 {usable:g} GB，需要关闭其他程序")
@@ -128,13 +199,9 @@ def evaluate_model(
         fit = "insufficient"
         reasons.append(f"工作集约 {required:g} GB，超过本档位可用内存上限 {usable:g} GB")
 
+    needs_offload = fit in {"extreme", "tight"} or (fit == "good" and required > vram_cap)
     if fit != "insufficient":
-        if model.get("runtime") == "ollama":
-            pass
-        if metrics["has_cuda"] < 1 and vram <= 0 and model.get("category") in {"image", "video", "upscale", "3d"}:
-            fit = "insufficient"
-            reasons = ["该品类需要 NVIDIA GPU 加速，当前未检测到可用 CUDA GPU"]
-        if fit in {"good", "extreme"} and vram_free_low(hardware):
+        if needs_offload and vram_free_low(hardware):
             warnings.append("当前空闲显存偏低，运行前请关闭浏览器硬件加速、游戏和 ComfyUI 等占用显存的程序")
         if fit == "extreme":
             warnings.append("极限档位依赖 SSD 顺序读取和大页面文件（建议 32–64 GB），单次生成可能数分钟，且有 OOM 风险")
@@ -145,15 +212,16 @@ def evaluate_model(
     usable_for_tier = fit != "insufficient" and (allowed is None or fit in allowed)
     return {
         "fit": fit,
-        "fit_label": FIT_LABELS[fit],
+        "fit_label": _fit_label(fit, needs_offload, cpu_only=False),
         "usable": bool(usable_for_tier),
         "required_gb": required,
         "usable_memory_gb": round(usable, 2),
         "vram_cap_gb": round(vram_cap, 2),
         "ram_offload_gb": round(ram_offload, 2),
         "disk_stream_gb": round(disk_stream, 2),
-        "needs_offload": fit in {"good", "extreme", "tight"},
+        "needs_offload": needs_offload,
         "uses_disk_streaming": fit == "extreme",
+        "cpu_only": False,
         "reasons": reasons,
         "warnings": warnings,
     }
@@ -193,20 +261,45 @@ def launch_for_model(model: dict[str, Any], installed: dict[str, Any] | None = N
     return _launch_for_model(model, installed)
 
 
+def _placeholder_values(installed: dict[str, Any] | None) -> dict[str, str]:
+    paths = [str(p) for p in (installed or {}).get("paths") or [] if p]
+    model_dir: str | None = None
+    if paths:
+        first = Path(paths[0])
+        model_dir = str(first if (not first.suffix or first.is_dir()) else first.parent)
+    model_root = str(Path(model_dir).parent) if model_dir else "<MODEL_ROOT>"
+    tools_root = os.environ.get("LAH_TOOLS_ROOT") or "<TOOLS_ROOT>"
+    llama_dir = os.environ.get("LLAMA_CPP_DIR") or "<LLAMA_CPP_DIR>"
+    return {
+        "{MODEL_ROOT}": model_root,
+        "{MODEL_DIR}": model_dir or "<MODEL_ROOT>/<model-dir>",
+        "{TOOLS_ROOT}": tools_root,
+        "{LLAMA_CPP_DIR}": llama_dir,
+    }
+
+
+def _apply_placeholders(text: str, values: dict[str, str]) -> str:
+    for key, val in values.items():
+        text = text.replace(key, val)
+    return text
+
+
 def _launch_for_model(model: dict[str, Any], installed: dict[str, Any] | None = None) -> list[str]:
     """Human-readable commands to start a model (no shell execution)."""
 
     deploy = model.get("deploy") or {}
     runtime = model.get("runtime")
+    placeholders = _placeholder_values(installed)
     cmds: list[str] = []
     if runtime == "ollama":
-        pull = deploy.get("pull") or deploy.get("model")
+        spec = deploy.get("ollama") or {}
+        pull = spec.get("pull") or deploy.get("pull") or deploy.get("model")
         if pull:
             cmds.append(f"ollama pull {pull}")
             cmds.append(f"ollama run {pull}")
     elif runtime == "llama.cpp":
         spec = deploy.get("llama_cpp") or {}
-        model_path = spec.get("model") or "<path-to-model.gguf>"
+        model_path = _apply_placeholders(spec.get("model") or "<path-to-model.gguf>", placeholders)
         mmproj = spec.get("mmproj")
         if installed and installed.get("paths"):
             paths = installed["paths"]
@@ -214,24 +307,31 @@ def _launch_for_model(model: dict[str, Any], installed: dict[str, Any] | None = 
             first = next((p for p in ggufs if "00001-of" in p or len(ggufs) == 1), ggufs[0] if ggufs else None)
             if first:
                 model_path = first
-            if not mmproj:
-                mmproj = next((p for p in paths if "mmproj" in p.lower()), None)
+            installed_mmproj = next((p for p in paths if "mmproj" in p.lower()), None)
+            if installed_mmproj:
+                mmproj = installed_mmproj
+            elif mmproj:
+                mmproj = _apply_placeholders(mmproj, placeholders)
+        elif mmproj:
+            mmproj = _apply_placeholders(mmproj, placeholders)
         extra = spec.get("args") or ["--n-gpu-layers", "99", "--n-cpu-moe", "24", "-c", "8192", "--port", "8080"]
-        exe = spec.get("exe") or "llama-server"
-        parts = [f'"{exe}"' if " " in str(exe) else str(exe), "--model", f'"{model_path}"']
+        exe = _apply_placeholders(str(spec.get("exe") or "llama-server"), placeholders)
+        parts = [f'"{exe}"' if " " in exe else exe, "--model", f'"{model_path}"']
         if mmproj:
             parts += ["--mmproj", f'"{mmproj}"']
         parts += [str(a) for a in extra]
         script = spec.get("script")
         if script:
-            cmds.append(f"# 一键脚本（本机调优参数已封装）：{script}")
+            script_text = _apply_placeholders(str(script), placeholders)
+            cmds.append(f"# 一键脚本（可选）：{script_text}")
         cmds.append(" ".join(parts))
     elif runtime == "comfyui":
         spec = deploy.get("comfyui") or {}
         workflow = spec.get("workflow")
+        note = spec.get("note")
         cmds.append("cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat")
         if workflow:
-            cmds.append(f"# 在 ComfyUI 中加载工作流：{workflow}")
+            cmds.append(f"# 在 ComfyUI 中加载工作流 id：{workflow}" + (f"（{note}）" if note else ""))
         if installed and installed.get("paths"):
             main = next((p for p in installed["paths"] if p.lower().endswith((".safetensors", ".gguf", ".ckpt"))), None)
             if main:
@@ -240,7 +340,7 @@ def _launch_for_model(model: dict[str, Any], installed: dict[str, Any] | None = 
         spec = deploy.get("python") or {}
         entry = spec.get("entry")
         if entry:
-            cmds.append(entry)
+            cmds.append(_apply_placeholders(str(entry), placeholders))
     return cmds
 
 
@@ -294,7 +394,10 @@ def build_tier_plan(
         primary = decorate(usable[0]) if usable else None
         alternatives = [decorate(c) for c in usable[1:3]]
         nearest = []
-        for item in sorted(unusable, key=lambda c: (-float(c["model"].get("quality_score") or 0), c["model"]["id"]))[:2]:
+        nearest_sorted = sorted(
+            unusable, key=lambda c: (-float(c["model"].get("quality_score") or 0), c["model"]["id"])
+        )[:2]
+        for item in nearest_sorted:
             nearest.append(decorate(item))
 
         if primary:
@@ -323,14 +426,23 @@ def build_tier_plan(
     chosen_ids = list(dict.fromkeys(chosen_ids))
     fits = [p["primary"]["fit"]["fit"] for p in category_plans if p["primary"]]
     warnings: list[str] = list(tier.get("warnings") or [])
-    if any(p["primary"] and p["primary"]["fit"]["fit"] == "extreme" for p in category_plans):
-        if not warnings:
-            warnings.append("存在磁盘流式加载模型：请关闭其他程序、确保高速 SSD 空间充足，并设置 32–64 GB 页面文件")
+    if any(p["primary"] and p["primary"]["fit"]["fit"] == "extreme" for p in category_plans) and not warnings:
+        warnings.append("存在磁盘流式加载模型：请关闭其他程序、确保高速 SSD 空间充足，并设置 32–64 GB 页面文件")
     metrics = hardware_metrics(hardware)
-    if metrics["vram_gb"] < 7.5 or metrics["ram_gb"] < 15.0:
+    reference_vram = float(tier["budgets"].get("reference_vram_gb") or 8.0)
+    reference_ram = float(tier["budgets"].get("reference_ram_gb") or 16.0)
+    low_vram = metrics["vram_gb"] < reference_vram * 0.94
+    low_ram = metrics["ram_gb"] < reference_ram - 1.0
+    if metrics["has_cuda"] >= 1 and (low_vram or low_ram):
         warnings.append(
-            f"当前设备为 {metrics['vram_gb']:g} GB 显存 / {metrics['ram_gb']:g} GB 内存；本档位按 8 GB / 16 GB 参考机标定，低配设备可能降级"
+            f"当前设备为 {metrics['vram_gb']:g} GB 显存 / {metrics['ram_gb']:g} GB 内存；本档位按 "
+            f"{reference_vram:g} GB / {reference_ram:g} GB 参考机标定，低配设备可能降级"
         )
+    if metrics["has_cuda"] < 1:
+        warnings.append("未检测到可用 NVIDIA CUDA GPU：本档位按 CPU 模式规划，仅安排可驻留内存的小模型")
+    ram_offload_budget = float(tier["budgets"].get("ram_offload_gb") or 0.0)
+    disk_stream_budget = float(tier["budgets"].get("disk_stream_gb") or 0.0)
+    pressure_percent = min(100, round(18 + ram_offload_budget * 2.6 + disk_stream_budget * 1.0))
 
     # "榨干"档位不藏私：把所有已命中的本机模型都列入完整资产清单，
     # 而不只展示每个品类的一个首选，便于用户一次看清整套本地栈。
@@ -348,6 +460,7 @@ def build_tier_plan(
                         "category_name": cat.get("name"),
                         "model": model,
                         "fit": fit,
+                        "usable": bool(fit["usable"]),
                         "installed": True,
                         "local_size_gb": local.get("local_size_gb"),
                         "local_paths": local.get("paths") or [],
@@ -367,6 +480,7 @@ def build_tier_plan(
             "latency": tier.get("latency"),
             "color": tier.get("color"),
             "budgets": tier.get("budgets"),
+            "pressure_percent": pressure_percent,
         },
         "categories": category_plans,
         "chosen_model_ids": chosen_ids,
@@ -375,14 +489,21 @@ def build_tier_plan(
             "covered_categories": sum(1 for p in category_plans if p["primary"]),
             "total_model_size_gb": round(total_size, 2),
             "estimated_download_gb": round(total_download, 2),
-            "local_ready_count": len(all_local_roster) if all_local_roster else local_ready,
+            "local_ready_count": local_ready,
             "all_local_count": len(all_local_roster),
+            "roster_count": len(all_local_roster),
+            "all_local_usable_count": sum(1 for x in all_local_roster if x["usable"]),
             "all_local_total_gb": round(sum(float(x.get("local_size_gb") or 0) for x in all_local_roster), 2),
             "has_disk_streaming": any(f == "extreme" for f in fits),
+            "pressure_percent": pressure_percent,
             "warnings": list(dict.fromkeys(warnings)),
         },
         "hardware_profile": hardware.get("profile") or {},
-        "reference_machine": {"vram_gb": 8, "ram_gb": 16},
+        "reference_machine": {
+            "vram_gb": reference_vram,
+            "ram_gb": reference_ram,
+            "vram_cap_mode": "detected_vram_uncapped",
+        },
         "all_local_roster": all_local_roster,
         "all_local_total_gb": round(sum(float(x.get("local_size_gb") or 0) for x in all_local_roster), 2),
     }

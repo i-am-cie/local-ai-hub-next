@@ -7,13 +7,18 @@ patterns so existing local weights can be reused by the tier planner.
 
 from __future__ import annotations
 
-import fnmatch
+import contextlib
 import json
 import os
+import re
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from fnmatch import translate
 from pathlib import Path
 from typing import Any
+
+from .config import env_list
+from .fsutil import atomic_write_text
 
 WEIGHT_EXT = {".gguf", ".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".onnx"}
 CONFIG_NAMES = {"config.json", "model_index.json", "cosyvoice3.yaml", "configuration.json"}
@@ -53,7 +58,7 @@ MAX_ITEMS = 800
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def classify_path(text: str) -> str:
@@ -68,11 +73,23 @@ def classify_path(text: str) -> str:
         return "3d"
     if has("cosyvoice", "indextts", "whisper", "wav2vec", "w2v-bert", "asr", "tts", "qwen0.6bemo"):
         return "audio"
-    if has("minimax_h3", "minimax-h3", "wan2", "wan_", "wan-", "ltx", "hunyuanvideo", "animatediff", "cogvideo", "t2v", "i2v"):
+    video_keys = (
+        "minimax_h3", "minimax-h3", "wan2", "wan_", "wan-", "ltx",
+        "hunyuanvideo", "animatediff", "cogvideo", "t2v", "i2v",
+    )
+    if has(*video_keys):
         return "video"
-    if has("qwen_image", "qwen-image", "flux", "sdxl", "stable-diffusion", "stable_diffusion", "sd15", "sd_1", "sd3", "diffusion", "kolors"):
+    image_keys = (
+        "qwen_image", "qwen-image", "flux", "sdxl", "stable-diffusion", "stable_diffusion",
+        "sd15", "sd_1", "sd3", "diffusion", "kolors",
+    )
+    if has(*image_keys):
         return "image"
-    if has("qwen4", "qwen3", "qwen2", "deepseek", "llama", "gemma", "mistral", "phi-", "gguf", "causallm", "chatglm", "yi-"):
+    text_keys = (
+        "qwen4", "qwen3", "qwen2", "deepseek", "llama", "gemma", "mistral",
+        "phi-", "gguf", "causallm", "chatglm", "yi-",
+    )
+    if has(*text_keys):
         return "text"
     return "other"
 
@@ -99,17 +116,28 @@ def _comfy_models_dir(d: Path) -> bool:
     return any(_is_dir(d / sub) for sub in ("checkpoints", "diffusion_models", "unet"))
 
 
-def default_model_roots() -> list[dict[str, str]]:
-    """Return existing default roots, with origin labels."""
+def default_model_roots(overrides: dict[str, Any] | None = None) -> list[dict[str, str]]:
+    """Return existing default roots, driven by env vars, overrides and user dirs.
 
-    env_roots = os.environ.get("LAH_MODEL_ROOTS", "")
-    explicit = [p.strip() for p in env_roots.replace(";", os.pathsep).split(os.pathsep) if p.strip()]
+    Author-specific drive letters never live in source code: set
+    ``LAH_MODEL_ROOTS`` / ``COMFYUI_MODELS_DIR`` or list paths under
+    ``model_roots`` in ``<data_dir>/local_overrides.json``.
+    """
+
+    overrides = overrides or {}
     candidates: list[tuple[Path, str]] = []
-    if explicit:
-        candidates.extend((Path(p), "env") for p in explicit)
+    explicit = env_list("LAH_MODEL_ROOTS")
+    if not explicit and isinstance(overrides.get("model_roots"), list):
+        explicit = [str(p) for p in overrides["model_roots"] if isinstance(p, str) and p.strip()]
+    candidates.extend((Path(p), "env" if env_list("LAH_MODEL_ROOTS") else "override") for p in explicit)
+
     env_comfy = os.environ.get("COMFYUI_MODELS_DIR")
     if env_comfy:
         candidates.append((Path(env_comfy), "comfyui"))
+    elif isinstance(overrides.get("comfyui_dir"), str) and overrides["comfyui_dir"].strip():
+        comfy = Path(overrides["comfyui_dir"]).expanduser()
+        candidates.append((comfy / "models" if (comfy / "models").is_dir() else comfy, "comfyui"))
+
     home = Path.home()
     candidates.extend(
         [
@@ -117,32 +145,11 @@ def default_model_roots() -> list[dict[str, str]]:
             (home / ".ollama" / "models", "ollama"),
             (home / ".cache" / "lm-studio" / "models", "lmstudio"),
             (home / ".lmstudio" / "models", "lmstudio"),
+            (home / "models", "models"),
         ]
     )
-    if os.name == "nt":
-        candidates.extend(
-            [
-                (Path("D:/ComfyUI/ComfyUI_windows_portable/ComfyUI/models"), "comfyui"),
-                (Path("D:/hf_models"), "huggingface"),
-                (Path("D:/hf-cache"), "huggingface"),
-                (Path("D:/AItools/models"), "ai-tools"),
-                (Path("D:/AItools/HY3D2/Hunyuan3D2_WinPortable/HuggingFaceHub"), "ai-tools"),
-                (Path("D:/AItools/HY3D2/HuggingFaceHub"), "ai-tools"),
-                (Path("D:/llm/models"), "llm"),
-                (Path("D:/models"), "models"),
-                (Path("E:/llm/models"), "llm"),
-                (Path("F:/llm-models"), "models"),
-                (Path("D:/asr_models"), "asr"),
-            ]
-        )
-    else:
-        candidates.extend(
-            [
-                (home / "models", "models"),
-                (Path("/opt/models"), "models"),
-                (Path("/models"), "models"),
-            ]
-        )
+    if os.name != "nt":
+        candidates.extend([(Path("/opt/models"), "models"), (Path("/models"), "models")])
 
     result: list[dict[str, str]] = []
     seen: set[str] = set()
@@ -251,7 +258,10 @@ def _iter_generic(root: Path, origin: str) -> list[dict[str, Any]]:
         if category == "other" and is_model_cache:
             category = classify_path(cur.name)
         if category == "other":
-            category = "text" if cur.suffix.lower() == ".gguf" or any(Path(f).suffix.lower() == ".gguf" for f in weight_files) else "other"
+            has_gguf = cur.suffix.lower() == ".gguf" or any(
+                Path(f).suffix.lower() == ".gguf" for f in weight_files
+            )
+            category = "text" if has_gguf else "other"
         items.append(
             {
                 "kind": "directory",
@@ -271,13 +281,14 @@ def _iter_generic(root: Path, origin: str) -> list[dict[str, Any]]:
 def scan_local(
     roots: list[str | dict[str, str]] | None = None,
     max_items: int = MAX_ITEMS,
+    overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Scan local model roots and return an inventory summary."""
 
     started = time.perf_counter()
     resolved_roots: list[dict[str, str]] = []
     if roots is None:
-        resolved_roots = default_model_roots()
+        resolved_roots = default_model_roots(overrides)
     else:
         for raw in roots:
             if isinstance(raw, dict):
@@ -298,10 +309,7 @@ def scan_local(
         root = Path(root_info["path"])
         try:
             is_comfy = _comfy_models_dir(root)
-            if is_comfy:
-                found = _iter_comfy(root)
-            else:
-                found = _iter_generic(root, root_info["origin"])
+            found = _iter_comfy(root) if is_comfy else _iter_generic(root, root_info["origin"])
             for item in found:
                 item["root"] = str(root)
             items.extend(found)
@@ -329,19 +337,11 @@ def scan_local(
     }
 
 
-def _pattern_matches(pattern: str, item: dict[str, Any]) -> bool:
-    pat = pattern.lower().replace("\\", "/")
-    candidates: list[str] = []
-    for f in item.get("files") or [item["path"]]:
-        norm = str(f).lower().replace("\\", "/")
-        candidates.append(norm)
-        candidates.append(Path(norm).name)
-    for candidate in candidates:
-        if fnmatch.fnmatch(candidate, pat) or fnmatch.fnmatch(candidate, f"*{pat}"):
-            return True
-        if "/" in pat and fnmatch.fnmatch(candidate, f"*/{pat.lstrip('/')}"):
-            return True
-    return False
+_GLOB_CHARS = set("*?[]")
+
+
+def _norm_path(value: str) -> str:
+    return str(value).lower().replace("\\", "/")
 
 
 def match_catalog(
@@ -351,12 +351,50 @@ def match_catalog(
     """Match scanned items against catalog ``local_match.patterns``.
 
     A model counts as installed when every configured pattern matches at least
-    one scanned file. Returns ``{"installed": {model_id: ...}, "unmatched": [...]}``.
+    one scanned file. Patterns are precompiled with :func:`fnmatch.translate`
+    and exact basenames go through a ``basename -> entries`` index instead of
+    scanning every item x file x pattern in Python.
     """
 
     items = scan_result.get("items") or []
     installed: dict[str, dict[str, Any]] = {}
     matched_item_paths: set[str] = set()
+
+    # basename -> [(original file string, item)], path candidates for patterns with '/'.
+    basename_index: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    path_candidates: list[tuple[str, str, str, dict[str, Any]]] = []
+    for item in items:
+        raw_files = [item.get("path", ""), *(item.get("files") or [item.get("path", "")])]
+        seen_item_files: set[str] = set()
+        for raw in raw_files:
+            if not raw:
+                continue
+            norm = _norm_path(raw)
+            if norm in seen_item_files:
+                continue
+            seen_item_files.add(norm)
+            base = norm.rsplit("/", 1)[-1]
+            basename_index.setdefault(base, []).append((str(raw), item))
+            path_candidates.append((norm, base, str(raw), item))
+
+    def hits_for_pattern(pattern: str) -> list[tuple[str, dict[str, Any]]]:
+        pat = _norm_path(pattern)
+        if not pat:
+            return []
+        if "/" not in pat and not (_GLOB_CHARS & set(pat)):
+            return list(basename_index.get(pat, []))
+        regex = re.compile(translate(pat))
+        star_regex = re.compile(translate(f"*{pat}"))
+        hits: list[tuple[str, dict[str, Any]]] = []
+        if "/" not in pat:
+            for base, entries in basename_index.items():
+                if regex.match(base) or star_regex.match(base):
+                    hits.extend(entries)
+        else:
+            for norm, base, raw, item in path_candidates:
+                if regex.match(norm) or regex.match(base) or star_regex.match(norm):
+                    hits.append((raw, item))
+        return hits
 
     for model in catalog_models:
         spec = model.get("local_match") or {}
@@ -367,22 +405,10 @@ def match_catalog(
         matched_files: list[str] = []
         missing: list[str] = []
         for pattern in patterns:
-            hit_files: list[str] = []
-            hit_items: list[dict[str, Any]] = []
-            for item in items:
-                files = [item.get("path", ""), *(item.get("files") or [item["path"]])]
-                for f in files:
-                    if not f:
-                        continue
-                    pat = str(pattern).lower().replace("\\", "/")
-                    norm = str(f).lower().replace("\\", "/")
-                    base = Path(norm).name
-                    if fnmatch.fnmatch(norm, pat) or fnmatch.fnmatch(base, pat) or fnmatch.fnmatch(norm, f"*{pat}"):
-                        hit_files.append(str(f))
-                        hit_items.append(item)
-            if hit_files:
-                matched_files.extend(hit_files)
-                matched_items.extend(hit_items)
+            hits = hits_for_pattern(str(pattern))
+            if hits:
+                matched_files.extend(raw for raw, _ in hits)
+                matched_items.extend(item for _, item in hits)
             else:
                 missing.append(pattern)
         if missing:
@@ -409,10 +435,8 @@ def match_catalog(
 
 
 def save_scan_cache(scan_result: dict[str, Any], scan_file: Path | str) -> None:
-    try:
-        Path(scan_file).write_text(json.dumps(scan_result, ensure_ascii=False, indent=2), encoding="utf-8")
-    except OSError:
-        pass
+    with contextlib.suppress(OSError):
+        atomic_write_text(scan_file, json.dumps(scan_result, ensure_ascii=False, indent=2))
 
 
 def load_scan_cache(scan_file: Path | str) -> dict[str, Any] | None:

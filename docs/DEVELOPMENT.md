@@ -39,26 +39,28 @@ PYTHONPATH=src python -m local_ai_hub serve           # bash
 调试建议：
 
 - 用 `python -m local_ai_hub --data-dir .local-ai-hub-dev serve` 把运行时数据固定到仓库内（已在 `.gitignore` 屏蔽）。
-- `GET /docs` 可直接调 API；`GET /api/v1/hardware?refresh=true` 会跳过 8 秒缓存。
+- `GET /docs` 可直接调 API；`GET /api/v1/hardware?refresh=true` 会跳过 45 秒缓存（`HubService` 的硬件与扫描缓存均带线程锁，首屏并发请求只探测一次）。
 - 前端是纯静态文件，改完刷新浏览器即可；若浏览器缓存了 `app.js`，用 `Ctrl+F5`。
 - 模拟无 GPU 机器：在测试里构造 `hardware` dict，或在单元测试中传自定义 `hardware` 给 planner，不要改全局。
 
 ## 3. 测试与代码质量
 
 ```bash
-ruff check src tests examples scripts
+ruff check .
 pytest -q
-pytest --cov=local_ai_hub --cov-report=term-missing
+# 与 CI 一致（覆盖率门禁 ≥75%，CI 还设置 LAH_DISABLE_NETWORK=1）
+pytest -q --cov=local_ai_hub --cov-report=term-missing --cov-fail-under=75
 ```
 
 测试必须离线、快速（目标 < 30 秒）且不触碰真实用户目录：
 
 - 用 `AppPaths.resolve(data_dir=tmp_path)` 创建临时运行时目录；
 - 用 `HubService(paths=paths)` 注入；
-- 用 `httpx.MockTransport` 模拟 Supabase 响应，不请求真实网络；
-- 扫描测试在 `tmp_path` 构造合成目录，必要时 monkeypatch `scanner.MIN_WEIGHT_BYTES`，不要依赖 `D:/ComfyUI` 是否存在。
+- 用 `httpx.MockTransport` 模拟 Supabase 响应，不请求真实网络；需要构造客户端的测试先清掉 `LAH_DISABLE_NETWORK`，并另写用例验证该开关开启时客户端直接拒绝；
+- 扫描测试在 `tmp_path` 构造合成目录，必要时 monkeypatch `scanner.MIN_WEIGHT_BYTES`，不要依赖某个固定盘符目录是否存在；
+- 本机路径只放 `~/.local-ai-hub/local_overrides.json`（见 `examples/local_overrides.example.json`），不要把作者机器路径写进源码、目录数据或测试默认值。
 
-CI（`.github/workflows/ci.yml`）在 Python 3.11/3.12/3.13 上执行 `ruff check` 与 `pytest -q`；提交前本地跑一遍可避免来回。
+CI（`.github/workflows/ci.yml`）：Ubuntu 上 Python 3.11/3.12/3.13 执行 `ruff check .` 与带覆盖率门禁（`--cov-fail-under=75`）的 `pytest`，并设置 `LAH_DISABLE_NETWORK=1`；另有一个 `windows-latest` 冒烟 job 跑 `ruff` 与 hardware/tiers/api 测试。`release.yml` 发版前同样先跑版本一致性检查、`ruff check .`、`pytest` 与 `twine check`。
 
 ## 4. 代码约定
 
@@ -90,16 +92,16 @@ CI（`.github/workflows/ci.yml`）在 Python 3.11/3.12/3.13 上执行 `ruff chec
 
 ## 6. 新增/调整一个档位
 
-- `tiers.json` 的档位顺序被 `load_tiers()` 固定为 `easy/balanced/hard/extreme`；新增档位需同时更新 `TIER_ORDER`、前端 `meterMap` 与文档。
-- 调整预算时注意三个变量互相制约：`ram_offload_gb`（有多少内存可借）、`disk_stream_gb`（是否允许 SSD 流式，需要 `disk_free >= size*1.15 + 8`）、`max_model_size_gb`（档位体积上限）。
+- `tiers.json` 的档位顺序被 `load_tiers()` 固定为 `easy/balanced/hard/extreme`；新增档位需同时更新 `TIER_ORDER`、后端 `pressure_percent` 压力值计算、前端渲染与文档（前端不再维护 `meterMap` 假数据）。
+- 调整预算时注意三个变量互相制约：`ram_offload_gb`（有多少内存可借）、`disk_stream_gb`（是否允许 SSD 流式，需要 `disk_free >= size*1.15 + 8`）、`max_model_size_gb`（档位体积上限）。`reference_vram_gb / reference_ram_gb` 只用于低配警告，不封顶实际显存；纯 CPU 机器自动忽略卸载与磁盘流式，并按内存驻留与 9GB 体积上限评估。
 - 改完后跑 `pytest -q`，并用 `local-ai-hub tiers` 检查四档位覆盖与警告是否符合预期。
 
 ## 7. 项目准入门槛（PR Checklist）
 
-- [ ] `ruff check src tests examples scripts` 通过
-- [ ] `pytest -q` 全绿
-- [ ] 新增/修改接口有对应 API 测试
-- [ ] 新增模型通过 `validate_catalog`，并填写真实 `source_url` 与许可证
+- [ ] `ruff check .` 通过（与 CI 完全一致，不要只跑子目录）
+- [ ] `pytest -q` 全绿；改动核心逻辑时本地跑 `--cov=local_ai_hub --cov-fail-under=75`
+- [ ] 新增/修改接口有对应 API 与安全边界测试（跨源写拒绝、Host 校验、路径白名单）
+- [ ] 新增模型通过 `validate_catalog`，并填写真实 `source_url` 与许可证；`release` 使用 `YYYY-MM`；ComfyUI `workflow` 为 snake_case id
 - [ ] 不提交任何权重、缓存、`.env`、私钥或真实用户路径
 - [ ] 用户可见文案为中文、深色模式对比度达标
 - [ ] 如改变档位策略/目录版本，更新文档与 `changelog`
@@ -108,13 +110,13 @@ CI（`.github/workflows/ci.yml`）在 Python 3.11/3.12/3.13 上执行 `ruff chec
 
 1. 更新 `pyproject.toml` 与 `src/local_ai_hub/config.py` 的版本号（当前 `0.2.0`）。
 2. 本地 `scripts/build_dist.ps1` 或 `python -m build` 验证 sdist/wheel。
-3. 打标签并推送：`git tag v0.2.0 && git push origin v0.2.0`。
-4. `.github/workflows/release.yml` 自动创建 GitHub Release 并附加构建产物。
+3. 打标签并推送：`git tag v0.2.0 && git push origin v0.2.0`；`python scripts/check_version.py v0.2.0` 会校验 tag、`pyproject.toml` 与 `config.APP_VERSION` 三处一致。
+4. `.github/workflows/release.yml` 先执行版本校验、`ruff check .`、`pytest`、`python -m build`、`twine check dist/*`，全部通过后才创建 GitHub Release 并附加构建产物。
 5. 若模型目录有更新，单独执行 `publish_catalog.py` 推到 Supabase，不需要发新版应用。
 
 ## 9. 参考实机开发注意
 
-- 本机 Python 位于 `D:\AItools\python312\python.exe`；若有旧项目虚拟环境（如 `local-ai-hub/.venv`）可直接复用依赖跑测试，但提交前请确保 `requirements.txt` 自洽。
-- 本机 ComfyUI 位于 `D:\ComfyUI\ComfyUI_windows_portable\ComfyUI`，llama.cpp 位于 `D:\llm\llama-win`，Qwen4 模型位于 `E:\llm\models`。这些路径只作为探测默认值/示例，**不要写死进核心逻辑**——新增逻辑必须支持环境变量或扫描结果驱动。
-- Qwen4 的实测调优参数来自 `D:\llm\start-llama-server.ps1`（ncmoe=38、128K ctx、端口 8081），修改前先读脚本注释与基准日志，不要凭感觉降配。
+- 版本号只维护两处：`pyproject.toml` 与 `src/local_ai_hub/config.py` 的 `APP_VERSION`（前端版本由 `/api/v1/dashboard` 的 `app.version` 运行时注入，不再硬编码）。
+- 参考实机（Intel i7-13700HX / RTX 5060 Laptop 8GB / 15.72GB 内存 / Windows 11）的路径信息只作为示例放在 `examples/local_overrides.example.json`：`model_roots / comfyui_dir / llama_cpp_dir` 写入 `~/.local-ai-hub/local_overrides.json`，工具链占位符通过 `LAH_TOOLS_ROOT` / `LLAMA_CPP_DIR` 环境变量解析。
+- Qwen4 的实测调优参数（ncmoe=38、128K ctx、端口 8081）来自参考实机启动脚本注释，已写入目录条目的 deploy/description；修改前先核对脚本注释与基准日志，不要凭感觉降配。
 - 修改扫描根目录时同步更新 `docs/ARCHITECTURE.md` 与测试夹具，避免文档漂移。

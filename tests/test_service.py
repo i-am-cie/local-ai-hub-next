@@ -1,0 +1,194 @@
+"""Service-layer lifecycle, caching, auto-sync, dates and hardware reuse."""
+
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+
+import pytest
+
+import local_ai_hub.service as service_module
+from local_ai_hub.config import AppPaths
+from local_ai_hub.service import HubService
+from local_ai_hub.supabase_sync import update_config
+
+
+def _sample_hardware() -> dict:
+    return {
+        "captured_at": "2026-12-17T00:00:00+00:00",
+        "hostname": "unit-test",
+        "os": "Windows",
+        "os_version": "11",
+        "architecture": "AMD64",
+        "python_version": "3.13.0",
+        "cpu": {"model": "Intel Core i7-13700HX", "physical_cores": 16, "logical_cores": 24},
+        "memory": {"total_gb": 16.0, "available_gb": 10.0, "used_percent": 37.5},
+        "gpus": [{"name": "NVIDIA GeForce RTX 5060 Laptop GPU", "vendor": "nvidia", "vram_total_gb": 8.0}],
+        "disks": [{"mount": "C:\\", "total_gb": 512.0, "free_gb": 100.0}],
+        "data_disk": {"mount": "C:\\", "total_gb": 512.0, "free_gb": 100.0},
+        "accelerator": {
+            "has_cuda": True,
+            "backend": "cuda",
+            "vram_total_gb": 8.0,
+            "vram_free_gb": 6.0,
+            "primary_gpu": "NVIDIA GeForce RTX 5060 Laptop GPU",
+        },
+        "profile": {"vram_gb": 8.0, "ram_gb": 16.0, "label": "8GB 级笔记本", "summary": "RTX 5060 · 8GB"},
+    }
+
+
+def test_hardware_probed_once_and_reused_by_environment(tmp_path: Path, monkeypatch) -> None:
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    svc = HubService(paths=paths)
+    calls = {"detect": 0, "env": []}
+
+    def fake_detect_hardware() -> dict:
+        calls["detect"] += 1
+        return _sample_hardware()
+
+    def fake_detect_environment(gpu=None, overrides=None) -> dict:
+        calls["env"].append((gpu, overrides))
+        return {"accelerator": gpu or {}, "tools": [], "ready_count": 0}
+
+    monkeypatch.setattr(service_module, "detect_hardware", fake_detect_hardware)
+    monkeypatch.setattr(service_module, "detect_environment", fake_detect_environment)
+
+    hw = svc.hardware()
+    env = svc.environment()
+    assert calls["detect"] == 1
+    assert calls["env"][0][0] is hw["accelerator"]
+    assert env["accelerator"]["backend"] == "cuda"
+
+    # Cache hit: no extra detect on repeat calls or environment(refresh=True).
+    svc.hardware()
+    svc.environment(refresh=True)
+    assert calls["detect"] == 1
+    assert len(calls["env"]) == 2
+
+
+def test_reload_and_sync_invalidate_installed_cache(tmp_path: Path, monkeypatch) -> None:
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    svc = HubService(paths=paths)
+    svc.local_inventory()
+    assert svc._installed_cache == {}
+    svc._installed_cache = {"sentinel": {"installed": True}}
+    svc.reload_catalog()
+    assert svc._installed_cache is None
+    assert svc._inventory_cache is None
+
+    snapshot = {
+        "version": svc.catalog.version + 1,
+        "updated_at": "2026-12-17",
+        "payload": copy.deepcopy(svc.catalog.data),
+        "source": "https://demo.supabase.co/rest/v1/model_catalog",
+    }
+    snapshot["payload"]["version"] = snapshot["version"]
+
+    class FakeClient:
+        def __init__(self, cfg):
+            self.cfg = cfg
+
+        def fetch_latest(self):
+            return snapshot
+
+    update_config(paths, url="https://demo.supabase.co", anon_key="test-key-123456", auto_sync=False)
+    monkeypatch.setattr(service_module, "SupabaseCatalogClient", FakeClient)
+    svc.installed_map()
+    assert svc._installed_cache is not None
+    result = svc.sync_catalog()
+    assert result["status"] == "updated"
+    assert svc.catalog.version == snapshot["version"]
+    assert svc._installed_cache is None
+    assert svc._inventory_cache is None
+
+
+def test_auto_sync_runs_on_startup(tmp_path: Path, monkeypatch) -> None:
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    update_config(paths, url="https://demo.supabase.co", anon_key="test-key-123456", auto_sync=True)
+    calls = []
+
+    class FakeClient:
+        def __init__(self, cfg):
+            self.cfg = cfg
+            self.base_version = 1
+
+        def fetch_latest(self):
+            catalog_data = json.loads(paths.catalog_file.read_text(encoding="utf-8"))
+            payload = copy.deepcopy(catalog_data)
+            payload["version"] = 2
+            return {"version": 2, "updated_at": "2026-12-17", "payload": payload}
+
+    def fake_client(cfg):
+        calls.append(cfg.url)
+        return FakeClient(cfg)
+
+    monkeypatch.setattr(service_module, "SupabaseCatalogClient", fake_client)
+    svc = HubService(paths=paths)
+    assert calls == ["https://demo.supabase.co"]
+    assert svc.catalog.version == 2
+
+
+def test_failed_auto_sync_does_not_block_startup(tmp_path: Path, monkeypatch) -> None:
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    update_config(paths, url="https://demo.supabase.co", anon_key="test-key-123456", auto_sync=True)
+
+    class BrokenClient:
+        def __init__(self, cfg):
+            raise RuntimeError("network down")
+
+    monkeypatch.setattr(service_module, "SupabaseCatalogClient", BrokenClient)
+    svc = HubService(paths=paths)
+    assert svc.catalog.version == 1
+
+
+def test_is_new_date_compare_and_dynamic_reason(tmp_path: Path) -> None:
+    svc = HubService(paths=AppPaths.resolve(data_dir=tmp_path))
+    assert svc._is_new({"release": "2026-12", "badge": None}) is True
+    assert svc._is_new({"release": "2025-01", "badge": None}) is False
+    # Malformed legacy release must not raise or be treated as newer.
+    assert svc._is_new({"release": "2026", "badge": None}) is False
+    assert svc._is_new({"release": "2026", "badge": "new"}) is True
+
+    recs = svc.new_model_recommendations()
+    assert recs["cutoff_month"]
+    assert recs["count"] >= 1
+    for item in recs["items"]:
+        assert item["why"]
+        assert "2026 下半年" not in item["why"]
+
+
+def test_local_overrides_drive_scanner_roots(tmp_path: Path) -> None:
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    model_root = tmp_path / "models"
+    model_root.mkdir()
+    paths.local_overrides_file.write_text(
+        json.dumps({"model_roots": [str(model_root)], "comfyui_dir": str(tmp_path / "ComfyUI")}),
+        encoding="utf-8",
+    )
+    svc = HubService(paths=paths)
+    assert str(model_root) in svc.configured_roots()
+    scan = svc.scan_local(roots=[str(model_root)])
+    assert scan["roots"][0]["path"] == str(model_root)
+    assert scan["count"] == 0
+    assert svc.configured_roots()
+
+
+def test_local_inventory_cached_until_scan_or_catalog_changes(tmp_path: Path) -> None:
+    svc = HubService(paths=AppPaths.resolve(data_dir=tmp_path))
+    first = svc.local_inventory()
+    key = svc._inventory_cache_key
+    second = svc.local_inventory()
+    assert svc._inventory_cache_key == key
+    assert first == second
+    assert first is not second
+    svc.scan_local(roots=[str(tmp_path)])
+    assert svc._inventory_cache_key != key
+
+
+@pytest.mark.parametrize("bad_root", ["", "   "])
+def test_blank_override_roots_ignored(tmp_path: Path, bad_root: str) -> None:
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    paths.local_overrides_file.write_text(json.dumps({"model_roots": [bad_root]}), encoding="utf-8")
+    svc = HubService(paths=paths)
+    assert bad_root not in svc.configured_roots()

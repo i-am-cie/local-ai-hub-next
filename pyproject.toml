@@ -1,12 +1,13 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "local-ai-hub"
 version = "0.2.0"
 description = "本地 AI 模型四档位配置管家：硬件探测、目录匹配、档位方案与本地服务"
-license = { file = "LICENSE" }
+readme = "README.md"
+license = "MIT"
 requires-python = ">=3.11"
 authors = [{ name = "Local AI Hub Contributors" }]
 keywords = ["local-ai", "llm", "model-catalog", "comfyui", "ollama"]
@@ -16,7 +17,6 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Operating System :: OS Independent",
-    "License :: OSI Approved :: MIT License",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
@@ -28,10 +28,15 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8.0",
-    "pytest-cov>=6.0",
-    "ruff>=0.6",
+    "pytest>=8.0,<10",
+    "pytest-cov>=6.0,<8",
+    "ruff==0.17.*",
 ]
+
+[project.urls]
+Homepage = "https://github.com/i-am-cie/local-ai-hub-next"
+Repository = "https://github.com/i-am-cie/local-ai-hub-next"
+Issues = "https://github.com/i-am-cie/local-ai-hub-next/issues"
 
 [project.scripts]
 local-ai-hub = "local_ai_hub.cli:main"
@@ -52,7 +57,7 @@ local_ai_hub = [
 # ---- Ruff ----
 [tool.ruff]
 target-version = "py311"
-line-length = 100
+line-length = 120
 src = ["src", "scripts"]
 
 [tool.ruff.lint]

@@ -16,7 +16,7 @@ Run:
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from local_ai_hub.catalog import ModelCatalog
@@ -32,7 +32,7 @@ def laptop_8gb_16gb() -> dict:
         "os": "Windows",
         "os_version": "11",
         "architecture": "AMD64",
-        "cpu": {"model": "AMD Ryzen 7 8845HS", "physical_cores": 8, "logical_cores": 16},
+        "cpu": {"model": "Intel Core i7-13700HX", "physical_cores": 16, "logical_cores": 24},
         "memory": {"total_gb": 15.72, "available_gb": 9.0, "used_percent": 42.7},
         "gpus": [
             {
@@ -53,7 +53,12 @@ def laptop_8gb_16gb() -> dict:
             "vram_free_gb": 6.5,
             "primary_gpu": "NVIDIA GeForce RTX 5060 Laptop GPU",
         },
-        "profile": {"vram_gb": 8.0, "ram_gb": 15.7, "label": "8GB 级笔记本", "summary": "RTX 5060 Laptop · 8.0 GB 显存 · 15.7 GB 内存"},
+        "profile": {
+            "vram_gb": 8.0,
+            "ram_gb": 15.7,
+            "label": "8GB 级笔记本",
+            "summary": "RTX 5060 Laptop · 8.0 GB 显存 · 15.7 GB 内存",
+        },
     }
 
 
@@ -84,7 +89,12 @@ def desktop_16gb_32gb() -> dict:
             "vram_free_gb": 14.0,
             "primary_gpu": "NVIDIA GeForce RTX 4080 SUPER",
         },
-        "profile": {"vram_gb": 16.0, "ram_gb": 32.0, "label": "高性能级", "summary": "RTX 4080 SUPER · 16.0 GB 显存 · 32.0 GB 内存"},
+        "profile": {
+            "vram_gb": 16.0,
+            "ram_gb": 32.0,
+            "label": "高性能级",
+            "summary": "RTX 4080 SUPER · 16.0 GB 显存 · 32.0 GB 内存",
+        },
     }
 
 
@@ -99,7 +109,7 @@ def main() -> None:
     }
 
     output: dict = {
-        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "catalog_version": catalog.version,
         "catalog_updated_at": catalog.updated_at,
         "machines": {},

@@ -48,7 +48,7 @@
       "name": "Gemma 4 E2B",
       "category": "text",
       "vendor": "Google",
-      "release": "2026",
+      "release": "2026-06",
       "quant": "QAT GGUF Q4_0",
       "size_gb": 2.62,
       "min_vram_gb": 3,
@@ -74,7 +74,7 @@
       "name": "Gemma 4 E4B",
       "category": "text",
       "vendor": "Google",
-      "release": "2026",
+      "release": "2026-06",
       "quant": "QAT GGUF Q4_0",
       "size_gb": 4.22,
       "min_vram_gb": 5,
@@ -125,7 +125,7 @@
       "name": "Gemma 4 12B",
       "category": "text",
       "vendor": "Google",
-      "release": "2026",
+      "release": "2026-07",
       "quant": "QAT GGUF Q4_0",
       "size_gb": 6.98,
       "min_vram_gb": 7,
@@ -163,21 +163,21 @@
       "runtime": "llama.cpp",
       "capabilities": ["chat", "reasoning", "coding", "vision", "tool-calling", "long-context"],
       "tags": ["吃力档主力", "27B", "3-bit 动态量化"],
-      "description": "Qwen3.8 27B 是 2026 下半年综合最强的本地稠密模型之一；UD-IQ3_S 约 12.04GB，在 8GB 显存 + 16GB 内存上通过 llama.cpp 部分卸载运行，速度慢但质量跃升。",
+      "description": "Qwen3.8 27B 是 2026 下半年综合最强的本地稠密模型之一；UD-IQ3_S 约 12.04GB，在 8GB 显存 + 16GB 内存上通过 llama.cpp 部分卸载运行（示例 -ngl 24，按显存调整层数），速度慢但质量跃升。",
       "highlights": ["SWE-bench Pro 61.7、LiveCodeBench v6 90.3（模型卡自报）", "UD-IQ3_S 仅 12.04GB，8GB 显存可 +4～5 层卸载", "原生视觉语言，262K 上下文可扩 1M"],
       "quality_score": 9.4,
       "speed_score": 6.0,
       "source_url": "https://apidog.com/blog/best-local-llm-for-coding-vram/",
       "tier_tags": ["hard", "extreme"],
       "badge": "new",
-      "deploy": {"llama_cpp": {"repo": "unsloth/Qwen3.8-27B-GGUF", "file": "UD-IQ3_S", "args": ["--n-gpu-layers", "99", "--n-cpu-moe", "8", "-c", "8192", "--port", "8080"]}}
+      "deploy": {"llama_cpp": {"repo": "unsloth/Qwen3.8-27B-GGUF", "file": "UD-IQ3_S", "args": ["--n-gpu-layers", "24", "-c", "8192", "--port", "8080"]}}
     },
     {
       "id": "qwen3.6-35b-a3b",
       "name": "Qwen3.6 35B-A3B",
       "category": "text",
       "vendor": "Alibaba Qwen",
-      "release": "2026",
+      "release": "2026-09",
       "quant": "UD-Q4_K_M",
       "size_gb": 17.73,
       "min_vram_gb": 8,
@@ -195,6 +195,7 @@
       "speed_score": 7.0,
       "source_url": "https://dev.to/projedefteri/best-local-llm-for-coding-in-2026-by-vram-43hl",
       "tier_tags": ["hard", "extreme"],
+      "badge": "new",
       "deploy": {"llama_cpp": {"repo": "unsloth/Qwen3.6-35B-A3B-GGUF", "file": "UD-Q4_K_M", "args": ["-ngl", "99", "-ncmoe", "28", "-c", "65536", "-b", "4096", "-ub", "1024", "-t", "16", "-tb", "16", "--port", "8080"]}}
     },
     {
@@ -214,8 +215,8 @@
       "runtime": "llama.cpp",
       "capabilities": ["chat", "reasoning", "coding", "vision", "video-understanding", "tool-calling", "long-context"],
       "tags": ["2026-12 最新", "MoE 35B/3B", "1M 上下文", "需要 SSD 流式"],
-      "description": "2026-12-03 发布的 Qwen4-35B-A3B：35B 主参数（约 3.8B 激活）+ 20B n-gram embedding table + 2B MTP，原生支持文本/图像/视频与 1M 上下文。AD-IQ2_XS 约 24.23GB，官方称可在 8GB 内存限制下靠 n-gram 查表运行，适合作为榨干档的「新模型升级路线」。",
-      "highlights": ["2026-12-03 发布，Apache-2.0，可商用", "35B/3.8B 激活 + 20B n-gram embedding table + 2B MTP，1M token 原生上下文", "8–10GB 档推荐 AD-IQ2_XS（24.23GB）；需支持 Qwen4 的新版 llama.cpp"],
+      "description": "2026-12-03 发布的 Qwen4-35B-A3B：35B 主参数（约 3.8B 激活）+ 20B n-gram embedding table + 2B MTP，原生支持文本/图像/视频与 1M 上下文。AD-IQ2_XS 约 24.23GB，官方称可在 8GB 内存限制下靠 n-gram 查表运行。下载版默认参数较保守（ncmoe=32 / 8K 上下文），本机 AD-IQ3_S 实测配置见「本机」条目（ncmoe=38 / 128K 上下文），适合作为榨干档的「新模型升级路线」。",
+      "highlights": ["2026-12-03 发布，Apache-2.0，可商用", "35B/3.8B 激活 + 20B n-gram embedding table + 2B MTP，1M token 原生上下文", "8–10GB 档推荐 AD-IQ2_XS（24.23GB）；需支持 Qwen4 的新版 llama.cpp；下载版默认 ncmoe=32 / 8K 上下文，本机实测版用 ncmoe=38 / 128K"],
       "quality_score": 9.5,
       "speed_score": 5.8,
       "source_url": "https://huggingface.co/Qwen/Qwen4-35B-A3B",
@@ -241,13 +242,13 @@
       "runtime": "llama.cpp",
       "capabilities": ["chat", "reasoning", "coding", "vision", "video-understanding", "tool-calling", "long-context"],
       "tags": ["本机已有", "榨干档主力", "SSD mmap", "最新 Qwen4"],
-      "description": "本机 E:\\llm\\models 下已有完整 Qwen4-35B-A3B-Uncensored-AD-IQ3_S（两分片 29.8GB + F16 mmproj），配 D:\\llm\\start-llama-server.ps1 的实测调优参数：-ngl 99 -ncmoe 38 -c 131072 -b 4096 -ub 1024 -t 16 -tb 16 --reasoning-budget 0 --port 8081。脚本注释记录 ncmoe=38 时解码 15.7 tok/s（ncmoe=34 仅 9.6），模型放 E 盘 Samsung PM9A1 NVMe 做磁盘流式。它不是只能跑 8K 上下文的演示配置，而是 128K 上下文、已接 DSH/Claude Code 的实战主力。",
+      "description": "本机模型根目录下已有完整 Qwen4-35B-A3B-Uncensored-AD-IQ3_S（两分片 29.8GB + F16 mmproj），配 {TOOLS_ROOT}/start-llama-server.ps1 的实测调优参数：-ngl 99 -ncmoe 38 -c 131072 -b 4096 -ub 1024 -t 16 -tb 16 --reasoning-budget 0 --port 8081。脚本注释记录 ncmoe=38 时解码 15.7 tok/s（ncmoe=34 仅 9.6），模型放 NVMe SSD 做磁盘流式。它不是只能跑 8K 上下文的演示配置，而是 128K 上下文、已接 DSH/Claude Code 的实战主力。",
       "highlights": [
-        "本机已就绪：E:\\llm\\models\\Qwen4-35B-A3B-Uncensored-AD-IQ3_S（31.99 GB 实际占用）",
+        "本机已就绪：{MODEL_ROOT}/Qwen4-35B-A3B-Uncensored-AD-IQ3_S（31.99 GB 实际占用）",
         "128K 上下文 + ncmoe=38：本机脚本注释实测解码 15.7 tok/s（2026-12-11）",
-        "一键启动：powershell -ExecutionPolicy Bypass -File D:\\llm\\start-llama-server.ps1（端口 8081，OpenAI 兼容 /v1）",
+        "一键启动：powershell -ExecutionPolicy Bypass -File {TOOLS_ROOT}/start-llama-server.ps1（端口 8081，OpenAI 兼容 /v1）",
         "原生图像/视频理解（mmproj-F16），可直接给 Claude Code / DSH 传图",
-        "29.8GB 权重超出显存+内存，依赖 E 盘 NVMe 流式与 64GB 页面文件；不要放 D 盘 QLC"
+        "29.8GB 权重超出显存+内存，依赖 NVMe SSD 流式与 64GB 页面文件；不要放低速 QLC 盘"
       ],
       "quality_score": 9.6,
       "speed_score": 5.2,
@@ -264,10 +265,10 @@
       },
       "deploy": {
         "llama_cpp": {
-          "exe": "D:/llm/llama-win/llama-server.exe",
-          "script": "powershell -ExecutionPolicy Bypass -File D:\\llm\\start-llama-server.ps1",
-          "model": "E:/llm/models/Qwen4-35B-A3B-Uncensored-AD-IQ3_S/Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf",
-          "mmproj": "E:/llm/models/Qwen4-35B-A3B-Uncensored-AD-IQ3_S/mmproj-Qwen4-35B-A3B-F16.gguf",
+          "exe": "{LLAMA_CPP_DIR}/llama-server.exe",
+          "script": "powershell -ExecutionPolicy Bypass -File {TOOLS_ROOT}/start-llama-server.ps1",
+          "model": "{MODEL_ROOT}/Qwen4-35B-A3B-Uncensored-AD-IQ3_S/Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf",
+          "mmproj": "{MODEL_ROOT}/Qwen4-35B-A3B-Uncensored-AD-IQ3_S/mmproj-Qwen4-35B-A3B-F16.gguf",
           "args": ["-ngl", "99", "-ncmoe", "38", "-c", "131072", "-b", "4096", "-ub", "1024", "-t", "16", "-tb", "16", "--reasoning-budget", "0", "--host", "0.0.0.0", "--port", "8081"]
         }
       }
@@ -295,7 +296,7 @@
       "speed_score": 8.0,
       "source_url": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0",
       "tier_tags": ["easy", "balanced", "hard", "extreme"],
-      "deploy": {"comfyui": {"workflow": "checkpoints/sdxl_base_txt2img.json", "port": 8188}}
+      "deploy": {"comfyui": {"workflow": "sdxl_base_txt2img", "note": "checkpoints/sdxl_base_txt2img.json", "port": 8188}}
     },
     {
       "id": "qwen-image-2.1-int8-local",
@@ -333,7 +334,7 @@
           "qwen_image_2.1_vae_bf16.safetensors"
         ]
       },
-      "deploy": {"comfyui": {"workflow": "Qwen-Image-2.1 INT8（diffusion 6.76GB + text encoder 8.82GB + VAE 0.63GB）", "port": 8188}}
+      "deploy": {"comfyui": {"workflow": "qwen_image_2_1_int8", "note": "Qwen-Image-2.1 INT8（diffusion 6.76GB + text encoder 8.82GB + VAE 0.63GB）", "port": 8188}}
     },
     {
       "id": "qwen-image-edit-2511-local",
@@ -370,7 +371,7 @@
           "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
         ]
       },
-      "deploy": {"comfyui": {"workflow": "Qwen-Image-Edit 2511 Q4_K_M + Lightning 4-step LoRA", "port": 8188}}
+      "deploy": {"comfyui": {"workflow": "qwen_image_edit_2511", "note": "Qwen-Image-Edit 2511 Q4_K_M + Lightning 4-step LoRA", "port": 8188}}
     },
     {
       "id": "ltx-video-2b",
@@ -460,7 +461,7 @@
           "minimax_h3_video_vae_int8_convrot.safetensors"
         ]
       },
-      "deploy": {"comfyui": {"workflow": "MiniMax H3 Ref2VA INT8（低分辨率 / turbo LoRA / 动态卸载）", "port": 8188}}
+      "deploy": {"comfyui": {"workflow": "minimax_h3_ref2va", "note": "低分辨率 / turbo LoRA / 动态卸载", "port": 8188}}
     },
     {
       "id": "seedvr2-7b-int8-local",
@@ -491,14 +492,14 @@
           "seedvr2_ema_vae_fp16.safetensors"
         ]
       },
-      "deploy": {"comfyui": {"workflow": "SeedVR2 7B INT8 ×2 超分", "port": 8188}}
+      "deploy": {"comfyui": {"workflow": "seedvr2_7b_int8", "note": "SeedVR2 7B INT8 ×2 超分", "port": 8188}}
     },
     {
       "id": "relayvsr-x2-local",
       "name": "RelayVSR ×2 LightX2V（本机 INT8）",
       "category": "upscale",
       "vendor": "LightX2V / 社区",
-      "release": "2026",
+      "release": "2026-10",
       "quant": "INT8 ConvRot + Flash VAE x2",
       "size_gb": 5.2,
       "min_vram_gb": 5,
@@ -514,15 +515,16 @@
       "highlights": ["本机已就绪：relayvsr_x2_lightx2v_int8_convrot.safetensors", "约 5.2GB，比 SeedVR2 更容易常驻", "适合粗剪阶段快速预览"],
       "quality_score": 8.3,
       "speed_score": 8.0,
-      "source_url": "local://D:/ComfyUI/ComfyUI_windows_portable/ComfyUI/models/diffusion_models/relayvsr_x2_lightx2v_int8_convrot.safetensors",
+      "source_url": "local://relayvsr_x2_lightx2v_int8_convrot.safetensors",
       "tier_tags": ["hard", "extreme"],
+      "badge": "new",
       "local_match": {
         "patterns": [
           "relayvsr_x2_lightx2v_int8_convrot.safetensors",
           "relayvsr_flash_vae_x2_fp32.safetensors"
         ]
       },
-      "deploy": {"comfyui": {"workflow": "RelayVSR ×2 LightX2V INT8", "port": 8188}}
+      "deploy": {"comfyui": {"workflow": "relayvsr_x2", "note": "RelayVSR ×2 LightX2V INT8", "port": 8188}}
     },
     {
       "id": "cosyvoice3-0.5b-local",
@@ -542,7 +544,7 @@
       "capabilities": ["tts", "voice-clone", "zh", "streaming"],
       "tags": ["本机已有", "低显存 TTS", "中文自然"],
       "description": "本机已有完整 CosyVoice3-0.5B-2512（约 5.05GB），支持中文语音合成与零样本音色克隆，是轻松/中等档的语音主力。",
-      "highlights": ["本机已就绪：D:\\AItools\\models\\CosyVoice3-0.5B-2512", "0.5B 参数，显存与内存占用低", "支持中文与音色克隆"],
+      "highlights": ["本机已就绪：{MODEL_ROOT}/CosyVoice3-0.5B-2512", "0.5B 参数，显存与内存占用低", "支持中文与音色克隆"],
       "quality_score": 8.8,
       "speed_score": 8.5,
       "source_url": "https://github.com/FunAudioLLM/CosyVoice",
@@ -553,14 +555,14 @@
           "CosyVoice3-0.5B-2512/llm.pt"
         ]
       },
-      "deploy": {"python": {"repo": "CosyVoice", "entry": "cd D:\\AItools\\CosyVoice && python webui.py --port 50000", "port": 50000}}
+      "deploy": {"python": {"repo": "CosyVoice", "entry": "cd {TOOLS_ROOT}/CosyVoice && python webui.py --port 50000", "port": 50000}}
     },
     {
       "id": "indextts-2.5-local",
       "name": "IndexTTS 2.5（本机）",
       "category": "audio",
       "vendor": "IndexTeam",
-      "release": "2026",
+      "release": "2026-05",
       "quant": "fp16 / pt 权重",
       "size_gb": 10.22,
       "min_vram_gb": 6,
@@ -573,7 +575,7 @@
       "capabilities": ["tts", "voice-clone", "emotion-control", "zh-en"],
       "tags": ["本机已有", "情绪控制", "多语种 TTS"],
       "description": "本机已有 IndexTTS-2.5（约 10.22GB，含 Qwen 0.6B 情感编码器、w2v-bert 等），支持情绪控制与中英语音合成，作为吃力/榨干档的 TTS 首选。",
-      "highlights": ["本机已就绪：D:\\AItools\\models\\IndexTTS-2.5", "10.22GB，8GB 显存可通过分阶段加载运行", "情绪与音色克隆能力较强"],
+      "highlights": ["本机已就绪：{MODEL_ROOT}/IndexTTS-2.5", "10.22GB，8GB 显存可通过分阶段加载运行", "情绪与音色克隆能力较强"],
       "quality_score": 9.1,
       "speed_score": 6.2,
       "source_url": "https://github.com/index-tts/index-tts",
@@ -585,7 +587,7 @@
           "IndexTTS-2.5/s2mel.pth"
         ]
       },
-      "deploy": {"python": {"repo": "IndexTTS", "entry": "cd D:\\AItools\\IndexTTS && .\\.venv\\Scripts\\python webui.py --port 7860", "port": 7860}}
+      "deploy": {"python": {"repo": "IndexTTS", "entry": "cd {TOOLS_ROOT}/IndexTTS && .\\.venv\\Scripts\\python webui.py --port 7860", "port": 7860}}
     },
     {
       "id": "faster-whisper-medium-local",
@@ -605,22 +607,22 @@
       "capabilities": ["asr", "transcribe", "multilingual", "timestamps"],
       "tags": ["本机已有", "字幕转写", "低占用"],
       "description": "本机已有 faster-whisper medium（约 1.53GB），用于视频字幕、口播转写与素材检索，四档位都能轻松运行。",
-      "highlights": ["本机已就绪：D:\\hf_models\\models--Systran--faster-whisper-medium", "1.53GB，可与 TTS 同时常驻", "支持多语种与时间戳输出"],
+      "highlights": ["本机已就绪：{MODEL_ROOT}/models--Systran--faster-whisper-medium", "1.53GB，可与 TTS 同时常驻", "支持多语种与时间戳输出"],
       "quality_score": 8.4,
       "speed_score": 9.0,
       "source_url": "https://huggingface.co/Systran/faster-whisper-medium",
       "tier_tags": ["easy", "balanced", "hard", "extreme"],
       "local_match": {
-        "patterns": ["faster-whisper-medium"]
+        "patterns": ["*faster-whisper-medium*"]
       },
-      "deploy": {"python": {"repo": "faster-whisper", "entry": "faster-whisper-medium --model-dir D:\\hf_models", "port": null}}
+      "deploy": {"python": {"repo": "faster-whisper", "entry": "faster-whisper-medium --model-dir {MODEL_ROOT}", "port": null}}
     },
     {
       "id": "trellis-2-int8-local",
       "name": "TRELLIS 2 INT8（本机）",
       "category": "3d",
       "vendor": "Microsoft Research",
-      "release": "2026",
+      "release": "2026-07",
       "quant": "INT8 ConvRot + shape/texture VAE",
       "size_gb": 8.4,
       "min_vram_gb": 6,
@@ -632,10 +634,10 @@
       "runtime": "comfyui",
       "capabilities": ["image-to-3d", "textured-mesh", "glb-export", "editable"],
       "tags": ["本机已有", "结构化 3D", "MIT", "1024/1536 工作流"],
-      "description": "本机已有 TRELLIS 2 INT8（4.89GB）+ shape/texture VAE + DINOv3 ViT-L 视觉编码器，配合 D:\\AItools\\TRELLIS2 的 512/1024/1536/raw 工作流脚本，支持单图生成可编辑 3D 网格并导出 GLB。",
+      "description": "本机已有 TRELLIS 2 INT8（4.89GB）+ shape/texture VAE + DINOv3 ViT-L 视觉编码器，配合 {TOOLS_ROOT}/TRELLIS2 的 512/1024/1536/raw 工作流脚本，支持单图生成可编辑 3D 网格并导出 GLB。",
       "highlights": [
         "本机已就绪：trellis_2_int8_convrot.safetensors + 两个 VAE + dino_v3_vit_l.safetensors（合计约 8.4GB）",
-        "D:\\AItools\\TRELLIS2\\run_trellis2.py 已封装 512 / 1024 / 1024raw / 1536 工作流与减面/贴图分辨率参数",
+        "{TOOLS_ROOT}/TRELLIS2/run_trellis2.py 已封装 512 / 1024 / 1024raw / 1536 工作流与减面/贴图分辨率参数",
         "MIT 许可，可商用；已有与 Hunyuan3D 2.1 的对比出图样本",
         "8GB 显存下 1024 档官方建议 16GB+，本机按吃力/榨干档串行执行"
       ],
@@ -652,7 +654,7 @@
           "dino_v3_vit_l.safetensors"
         ]
       },
-      "deploy": {"comfyui": {"workflow": "TRELLIS 2 INT8 图生 3D", "port": 8188}}
+      "deploy": {"comfyui": {"workflow": "trellis_2_int8", "note": "TRELLIS 2 INT8 图生 3D", "port": 8188}}
     },
     {
       "id": "hunyuan3d-2.1-local",
@@ -671,8 +673,8 @@
       "runtime": "python",
       "capabilities": ["image-to-3d", "textured-mesh", "pbr", "low-vram-mode"],
       "tags": ["本机已有", "带纹理 3D", "低显存模式"],
-      "description": "本机 D:\\AItools\\HY3D2\\Hunyuan3D2_WinPortable 已有完整 2.1 便携版（HuggingFaceHub 中含 hunyuan3d-dit-v2-1、hunyuan3d-paintpbr-v2-1、DINOv2 giant，另有 ComfyUI checkpoints\\hunyuan_3d_v2.1.safetensors），合计约 25GB；支持带纹理/PBR 3D 网格，在吃力/榨干档通过 --low_vram_mode、页面文件与磁盘流式运行。",
-      "highlights": ["本机已就绪：D:\\AItools\\HY3D2\\Hunyuan3D2_WinPortable + ComfyUI/models/checkpoints/hunyuan_3d_v2.1.safetensors", "HY3D2 便携版自带 Gradio、Blender 插件与 RUN.bat/启动.bat", "含 hunyuan3d-dit-v2-1（6.86GB）、hunyuan3d-paintpbr-v2-1（6.41GB）、DINOv2 giant（4.23GB）", "完整双栈约 25GB，作为吃力/榨干档 3D 精修与备选"],
+      "description": "本机 {TOOLS_ROOT}/HY3D2/Hunyuan3D2_WinPortable 已有完整 2.1 便携版（HuggingFaceHub 中含 hunyuan3d-dit-v2-1、hunyuan3d-paintpbr-v2-1、DINOv2 giant，另有 ComfyUI checkpoints\\hunyuan_3d_v2.1.safetensors），合计约 25GB；支持带纹理/PBR 3D 网格，在吃力/榨干档通过 --low_vram_mode、页面文件与磁盘流式运行。",
+      "highlights": ["本机已就绪：{TOOLS_ROOT}/HY3D2/Hunyuan3D2_WinPortable + ComfyUI/models/checkpoints/hunyuan_3d_v2.1.safetensors", "HY3D2 便携版自带 Gradio、Blender 插件与 RUN.bat/启动.bat", "含 hunyuan3d-dit-v2-1（6.86GB）、hunyuan3d-paintpbr-v2-1（6.41GB）、DINOv2 giant（4.23GB）", "完整双栈约 25GB，作为吃力/榨干档 3D 精修与备选"],
       "quality_score": 9.0,
       "speed_score": 5.5,
       "source_url": "https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1",
@@ -681,7 +683,7 @@
       "local_match": {
         "patterns": ["Hunyuan3D-2.1"]
       },
-      "deploy": {"python": {"repo": "Hunyuan3D-2.1", "entry": "cd D:\\AItools\\HY3D2\\Hunyuan3D2_WinPortable && python gradio_app.py --low_vram_mode", "port": 7860}}
+      "deploy": {"python": {"repo": "Hunyuan3D-2.1", "entry": "cd {TOOLS_ROOT}/HY3D2/Hunyuan3D2_WinPortable && python gradio_app.py --low_vram_mode", "port": 7860}}
     },
     {
       "id": "faster-whisper-small-local",
@@ -700,14 +702,14 @@
       "runtime": "python",
       "capabilities": ["asr", "transcribe", "multilingual", "fast"],
       "tags": ["本机已有", "快速转写", "低占用"],
-      "description": "本机 D:\\asr_models\\small 已有 faster-whisper small（约 0.45GB），与 medium 搭配：粗剪/大批量转写用 small，精修字幕用 medium；同目录还有 tiny（0.07GB）。",
-      "highlights": ["本机已就绪：D:\\asr_models\\small\\model.bin（0.45GB）", "同目录含 tiny（0.07GB）应急模型", "几乎不占显存，可与 TTS/LLM 常驻"],
+      "description": "本机 {MODEL_ROOT} 已有 faster-whisper small（约 0.45GB），与 medium 搭配：粗剪/大批量转写用 small，精修字幕用 medium；同目录还有 tiny（0.07GB）。",
+      "highlights": ["本机已就绪：{MODEL_ROOT}/model.bin（0.45GB）", "同目录含 tiny（0.07GB）应急模型", "几乎不占显存，可与 TTS/LLM 常驻"],
       "quality_score": 7.6,
       "speed_score": 9.8,
       "source_url": "https://huggingface.co/Systran/faster-whisper-small",
       "tier_tags": ["easy", "balanced", "hard", "extreme"],
-      "local_match": {"patterns": ["faster-whisper-small"]},
-      "deploy": {"python": {"repo": "faster-whisper", "entry": "faster-whisper-small --model-dir D:\\asr_models\\small", "port": null}}
+      "local_match": {"patterns": ["*faster-whisper-small*"]},
+      "deploy": {"python": {"repo": "faster-whisper", "entry": "faster-whisper-small --model-dir {MODEL_ROOT}", "port": null}}
     },
     {
       "id": "realesrgan-x4plus-local",
@@ -733,7 +735,7 @@
       "source_url": "https://github.com/xinntao/Real-ESRGAN",
       "tier_tags": ["hard", "extreme"],
       "local_match": {"patterns": ["RealESRGAN_x4plus.pth", "4x-UltraSharp.pth"]},
-      "deploy": {"comfyui": {"workflow": "UpscaleModelLoader → ImageUpscaleWithModel", "port": 8188}}
+      "deploy": {"comfyui": {"workflow": "realesrgan_x4plus", "note": "UpscaleModelLoader → ImageUpscaleWithModel", "port": 8188}}
     },
     {
       "id": "rife47-local",
@@ -759,7 +761,7 @@
       "source_url": "https://github.com/hzwer/Practical-RIFE",
       "tier_tags": ["hard", "extreme"],
       "local_match": {"patterns": ["rife47.pth"]},
-      "deploy": {"comfyui": {"workflow": "RIFE VFI（frame_interpolation/rife47.pth）", "port": 8188}}
+      "deploy": {"comfyui": {"workflow": "rife47_vfi", "note": "frame_interpolation/rife47.pth", "port": 8188}}
     }
   ]
 }

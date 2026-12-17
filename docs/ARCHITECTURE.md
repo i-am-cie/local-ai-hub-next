@@ -103,32 +103,33 @@ src/local_ai_hub/
 
 1. `AppPaths.resolve()` 确定仓库根、包目录、`~/.local-ai-hub/`（或 `LAH_DATA_DIR`）。
 2. `HubService.__init__` 加载并校验 `model_catalog.json` 与 `tiers.json`。
-3. 若 `remote_catalog.json` 存在且版本高于内置目录，自动应用（启动即吃到上次同步的新目录）。
-4. `serve` 启动 FastAPI；控制台加载后并发请求 `/api/v1/dashboard`、`/api/v1/tiers`、`/api/v1/catalog/status`。
+3. 若 `remote_catalog.json` 存在且版本高于内置目录，自动应用（启动即吃到上次同步的新目录）；若配置开启 `auto_sync`（`settings.json` 或 `SUPABASE_AUTO_SYNC=true`），启动时再尝试一次远程同步，失败不阻塞启动。
+4. `serve` 启动 FastAPI；控制台加载后并发请求 `/api/v1/dashboard`、`/api/v1/tiers`、`/api/v1/catalog/status`。服务缓存带 `threading.RLock`，并发首屏只触发一次硬件探测。
 5. 若本机从未扫描过，前端自动调用一次 `POST /api/v1/local-models/scan`。
 
 ### 4.2 硬件画像
 
 `hardware.detect_hardware()` 返回纯 JSON：
 
-- GPU：优先 `nvidia-smi --query-gpu=... --format=csv,noheader,nounits`；8151 MiB 会归一到市场口径 **8.0 GB**；读取 CUDA Version / driver；非 NVIDIA 走 Windows `Win32_VideoController` 兜底（多数为集显，不用于加速评估）。
+- GPU：优先**单次** `nvidia-smi -q`（`parse_nvidia_smi_q` 解析型号、显存 Total/Free/Used、驱动、CUDA Version、温度、利用率；8151 MiB 归一到市场口径 8.0 GB）；同时保留旧 CSV 解析 `parse_nvidia_smi` 兼容已有测试。非 NVIDIA GPU（AMD/Intel/Apple）仍保留在 `gpus` 列表中并标注 `vendor`，但 `has_cuda=false`、`backend="cpu"` 并附说明「本版仅支持 NVIDIA CUDA」；Windows 兜底读取 64 位注册表 `HardwareInformation.qwMemorySize`，避免 `AdapterRAM` 32 位把 8GB 卡读成 4GB。
 - CPU / 内存：`psutil` 优先，缺失时回退 `/proc` 或 Win32 API。
 - 磁盘：所有分区，选剩余空间最大的作为 `data_disk`（用于流式预算）。
 - 画像：`vram_gb`、`ram_gb`、`label`（旗舰级 / 高性能级 / 8GB 级笔记本 / 入门级 / CPU 级）。
+- 缓存：`HubService.hardware()` TTL 45 秒、`environment()` TTL 60 秒；`environment()` 复用已探测的 `accelerator`（`detect_environment(gpu=...)`），不再重复调用 `nvidia-smi`；`refresh=true` 主动刷新。
 
-`detect_environment()` 逐项探测 `python / git / node / uv / docker / ollama / llama.cpp / comfyui / cuda`，超时 3–4 秒，缺失不会抛错。识别 `D:/ComfyUI/ComfyUI_windows_portable`、`D:/llm/llama-win` 等参考实机路径，也支持 `COMFYUI_DIR`、`LLAMA_CPP_DIR` 覆盖。
+`detect_environment()` 逐项探测 `python / git / node / uv / docker / ollama / llama.cpp / comfyui / cuda`，超时 3–4 秒，缺失不会抛错。路径由环境变量（`COMFYUI_DIR`、`LLAMA_CPP_DIR`、`LAH_TOOLS_ROOT`）与 `~/.local-ai-hub/local_overrides.json`（`comfyui_dir`、`llama_cpp_dir`）驱动，不在源码里硬编码某台机器的盘符。
 
 ### 4.3 本机模型扫描与匹配
 
 `scanner.scan_local()` **只读**：
 
-- 默认根目录：`~/.cache/huggingface/hub`、`~/.ollama/models`、LM Studio、`D:/ComfyUI/.../models`、`D:/hf_models`、`D:/AItools/models`、`D:/AItools/HY3D2/.../HuggingFaceHub`、`D:/llm/models`、`E:/llm/models`、`D:/asr_models` 等；`LAH_MODEL_ROOTS` 可追加（分号或 `os.pathsep` 分隔）。
+- 默认根目录：用户目录常见位置（`~/.cache/huggingface/hub`、`~/.ollama/models`、LM Studio 等）+ 显式配置的 `LAH_MODEL_ROOTS`（按 `os.pathsep` 切分：Windows `;` / POSIX `:`）+ `~/.local-ai-hub/local_overrides.json` 的 `model_roots`；若提供 `comfyui_dir` 则追加其 `models` 目录。代码不内置任何作者机器的盘符路径。
 - ComfyUI 目录按子目录扫描：`checkpoints / diffusion_models / unet / text_encoders / vae / loras / clip_vision / upscale_models / audio_encoders / frame_interpolation`；文件阈值 10MB；记录 `folder`、`category`、`size_gb`。
 - 通用目录：遇到权重文件、HF 模型目录（`config.json` / `model_index.json` / `models--*`）或 TTS 标记文件（`cosyvoice3.yaml`、`gpt.pth` 等）时，把一个目录聚合为一个模型单元，并记录内部文件路径（上限 300）。
 - 去重：按解析后绝对路径（大小写不敏感）去重；`SKIP_DIRS` 跳过 `.git/node_modules/site-packages/blobs` 等；单次最多 800 项。
 - 单位统一为 GiB（`/1024**3`），与 catalog 的 `size_gb` 一致。
 
-`match_catalog()` 对每个带 `local_match.patterns` 的模型，要求**每个 pattern 至少命中一个文件（或目录路径）** 才算 `installed`。命中结果聚合 `local_size_gb`、`paths`、`matched_files`、`matched_items`，并注入 tier planner 用于「本机已有」标记与启动命令路径填充。
+`match_catalog()` 对每个带 `local_match.patterns` 的模型，要求**每个 pattern 至少命中一个文件（或目录路径）** 才算 `installed`：pattern 用 `fnmatch.translate` 预编译为 regex，并按 basename 建立索引，避免 `models × patterns × items × files` 的纯 Python 全量扫描。命中结果聚合 `local_size_gb`、`paths`、`matched_files`、`matched_items`，并注入 tier planner 用于「本机已有」标记与启动命令路径填充。`HubService.local_inventory()` 按 `(scan.scanned_at, catalog.version)` 缓存结果；扫描、重载目录或成功同步后缓存立即失效。
 
 ### 4.4 四档位 fit 算法
 
@@ -137,18 +138,22 @@ src/local_ai_hub/
 ```text
 size          = model.size_gb
 required      = size * 1.05 + 0.6                     # 权重 + KV/激活/VAE 暂存
-vram_cap      = min(vram_total, budgets.vram_gb)       # 若检测不到 GPU 则为 0
+vram_cap      = vram_total                            # 检测到多少显存就用多少，档位预算不再封顶
 reserve       = budgets.reserve_ram_gb                # 默认 2.5 GB
 ram_offload   = min(budgets.ram_offload_gb, max(0, ram_total - reserve))
 disk_stream   = budgets.disk_stream_gb  if disk_free >= size*1.15 + 8  else 0
 usable        = vram_cap + ram_offload + disk_stream
 ```
 
+`tiers.json` 里的 `budgets.reference_vram_gb / reference_ram_gb` 只用于「低于参考配置」警告，不限制实际可用显存。因此 16GB 卡上的 27B（工作集约 13.2GB）会判为 `ideal` 全量驻留，而不是像 8GB 笔记本那样需要卸载。
+
+**纯 CPU 分支（无 CUDA）**：`vram_cap = 0`、`ram_offload = 0`、`disk_stream = 0`、`usable = max(0, ram_total - reserve)`；文本/音频模型满足 `required <= 0.9 * usable` 判为 `ideal`（文案为「可驻留内存」），体积 > 9GB 直接 `insufficient`；图像/视频/超分/3D 一律 `insufficient`。这样 16GB 无 GPU 机器上轻松档不会全灭、吃力/榨干档也不会靠虚假的 SSD 流式推荐 27B/35B。
+
 判定顺序：
 
-1. `size > budgets.max_model_size_gb` → `insufficient`
-2. `required <= 0.9 * vram_cap` → `ideal`（全量驻留）
-3. `required <= vram_cap + ram_offload` → `good`（需内存卸载）
+1. `size > budgets.max_model_size_gb` → `insufficient`（纯 CPU 还受 9GB 上限约束）
+2. `required <= 0.9 * vram_cap` → `ideal`（全量驻留 / 纯 CPU 为可驻留内存）
+3. `required <= vram_cap + ram_offload` → `good`（需内存卸载；`needs_offload=false` 时文案不带「需卸载」）
 4. `required <= usable and disk_stream > 0` → `extreme`（SSD mmap / 页面文件流式）
 5. `required <= usable` → `tight`
 6. 否则 → `insufficient`
@@ -158,18 +163,20 @@ usable        = vram_cap + ram_offload + disk_stream
 - 图像/视频/超分/3D 在无 CUDA 时为 `insufficient`。
 - `fit in {good, extreme}` 且空闲显存 < 45% 时提示关闭后台程序。
 - `extreme` 追加页面文件与 OOM 风险提示；`requires_pagefile_gb` 写入具体建议值。
-- 档位 `allowed_fits` 决定该 fit 是否「可用」；例如 medium 只接受 `ideal/good`，hard 接受 `ideal/good/tight/extreme`（因为 hard 有 12GB SSD 流式预算），extreme 全接受。
+- 档位 `allowed_fits` 决定该 fit 是否「可用」；例如 `balanced`（中等）只接受 `ideal/good`，`hard` 接受 `ideal/good/tight/extreme`（因为 hard 有 12GB SSD 流式预算），`extreme` 全接受。
 
 **候选选择**：先在 `model.tier_tags` 包含当前档位的模型中过滤，只保留 `fit.usable=True`；排序键为 `(preferred 排名, -fit 等级, -quality_score, -speed_score, id)`。`tiers.json` 的 `preferred[category]` 保证「本机已装/指定模型」优先，未列出的模型按 fit 与质量分竞争——新目录条目无需改代码即可进入方案。
 
-**all_local_roster**：`extreme` 配置了 `include_all_local: true`，planner 会把所有 `installed` 的目录模型逐项评估并输出 `all_local_roster`，这就是「本机全资产上阵」清单。
+**all_local_roster**：`extreme` 配置了 `include_all_local: true`，planner 会把所有 `installed` 的目录模型逐项评估并输出 `all_local_roster`，这就是「本机全资产上阵」清单；每项带 `fit.usable`，`summary.all_local_count` 与 `summary.roster_count` 都等于 roster 长度，而 `summary.local_ready_count` 只统计六个品类里当前档位真正可用的本机首选数量（与其他三档含义一致）。
+
+**压力值**：前端进度条使用后端返回的 `summary.pressure_percent`（按档位预算推导），不再写死假百分比。
 
 ### 4.5 启动命令生成
 
 `tiers.launch_for_model()` 不执行任何命令，只生成可复制文本：
 
 - `ollama`：`ollama pull <model>` + `ollama run <model>`。
-- `llama.cpp`：优先用 `local_match` 命中的主分片与 `mmproj` 路径替换占位符；若 `deploy.llama_cpp.script` 存在（本机 Qwen4），先输出一键 PowerShell 脚本，再输出等价参数命令。
+- `llama.cpp`：优先用 `local_match` 命中的主分片与 `mmproj` 路径替换占位符；目录里使用 `{MODEL_ROOT}` / `{TOOLS_ROOT}` / `{LLAMA_CPP_DIR}` 占位符，运行时由环境变量与命中路径解析，仓库数据不写死作者机器路径；若 `deploy.llama_cpp.script` 存在（本机 Qwen4），先输出一键 PowerShell 脚本，再输出等价参数命令。
 - `comfyui`：ComfyUI 启动命令 + 工作流提示 + 本机命中权重路径。
 - `python`：项目入口命令。
 
@@ -178,10 +185,10 @@ usable        = vram_cap + ram_offload + disk_stream
 `HubService.new_model_recommendations()`：
 
 1. 过滤 `installed` 的模型；
-2. `badge == "new"`，或 `release[:7] >= 当前目录 updated_at 往前 6 个月` 视为新模型；
+2. `badge == "new"`，或 `release` 按 `date.fromisoformat` 解析后 `>= 当前目录 updated_at 往前 6 个月`（要求 `YYYY-MM`）视为新模型；
 3. 用其最高档位（`tier_tags` 中最靠后的）计算 fit，只留 `usable`；
 4. 同品类已有本机模型且 `quality_score` 更低时附 `upgrade_from`；
-5. 排序：`is_new desc, quality_score desc, release desc`。
+5. 排序：`is_new desc, quality_score desc, release desc`；推荐理由 `why` 中的截止月份由 `cutoff` 动态生成，不写死年份。
 
 ### 4.7 Supabase 同步状态机
 
@@ -199,7 +206,7 @@ POST /api/v1/catalog/sync
                                                              └─ 写 remote_catalog.json
 ```
 
-`payload` 既可为 JSON object，也兼容 PostgREST 返回的 JSON 字符串。客户端只带 `apikey` + `Authorization: Bearer <anon key>`；`anon` 在数据库层只有 `SELECT` 权限。
+`payload` 既可为 JSON object，也兼容 PostgREST 返回的 JSON 字符串；响应体上限 2MB；表行 `version` 必须与 payload 内 `version` 一致，否则 `invalid`。客户端只带 `apikey` + `Authorization: Bearer <anon key>`；`anon` 在数据库层只有 `SELECT` 权限；`LAH_DISABLE_NETWORK=1` 时 `SupabaseCatalogClient` 在构造阶段直接拒绝。`remote_catalog.json`、`settings.json`、`scan_cache.json` 与导出的 plan 均通过 `fsutil.atomic_write_text/json`（同目录临时文件 + `os.replace`）原子写入，`settings.json` 在 POSIX 下设为 `0600`。同步或重载目录后 `_installed_cache` 与 `local_inventory()` 缓存立即失效。
 
 ## 5. 数据模型
 
@@ -246,7 +253,7 @@ POST /api/v1/catalog/sync
 }
 ```
 
-校验规则（`catalog.validate_catalog`）：根为对象；`version` 正整数；`updated_at` 非空；`categories`/`models` 非空；分类 id 唯一；模型 id 唯一；22 个必填字段齐全；数值字段非负；`capabilities/highlights/tier_tags` 为列表；`deploy` 为非空对象；`local_match.patterns` 为列表（如存在）。任何不满足都会让远程快照 `invalid`，不影响本地目录。
+校验规则（`catalog.validate_catalog`）：根为对象；`schema_version == 1`；`version` 正整数；`updated_at` 为合法 `YYYY-MM-DD`；`categories`/`models` 非空；分类 id 唯一；模型 id 唯一；22 个必填字段齐全；`release` 必须为 `YYYY-MM`；`tier_tags` 为非空列表且值 ∈ `easy/balanced/hard/extreme`；`runtime` ∈ `ollama/llama.cpp/comfyui/python`；`deploy` 非空且与 runtime 形状匹配（ComfyUI `workflow` 必须是 snake_case id）；`size_gb > 0`；`patterns` 不允许空串；数值字段非负。任何不满足都会让远程快照 `invalid`，不影响本地目录。
 
 ### 5.2 `tiers.json`
 
@@ -260,7 +267,7 @@ POST /api/v1/catalog/sync
       "tagline": "...", "description": "...", "strategy": "...",
       "risk": "极高", "latency": "分钟级", "color": "#f43f5e",
       "include_all_local": true,
-      "budgets": { "vram_gb": 8, "ram_gb": 16, "ram_offload_gb": 12.5,
+      "budgets": { "reference_vram_gb": 8, "reference_ram_gb": 16, "ram_offload_gb": 12.5,
                    "disk_stream_gb": 48, "max_model_size_gb": 80, "reserve_ram_gb": 2.5 },
       "allowed_fits": ["ideal", "good", "tight", "extreme"],
       "preferred": { "text": ["qwen4-35b-a3b-local", "..."], "...": [] },
@@ -276,17 +283,20 @@ POST /api/v1/catalog/sync
 
 | 文件 | 内容 | 写入时机 |
 | --- | --- | --- |
-| `settings.json` | Supabase `url / anon_key / auto_sync` | 控制台保存或 `update_config` |
+| `settings.json` | Supabase `url / anon_key / auto_sync`（原子写入，POSIX 权限 `0600`） | 控制台保存或 `update_config` |
+| `local_overrides.json` | 用户本机路径：`model_roots / comfyui_dir / llama_cpp_dir`（示例见 `examples/local_overrides.example.json`） | 用户手动创建 |
 | `scan_cache.json` | 最近一次扫描结果（items/roots/errors） | 扫描后原子式覆盖 |
-| `remote_catalog.json` | `{version, updated_at, fetched_at, source, payload}` | 成功应用远程快照后 |
-| `logs/` | 预留日志目录 | 预留 |
+| `remote_catalog.json` | `{version, updated_at, fetched_at, source, payload}` | 成功应用远程快照前原子写入 |
 
 `anon_key` 永不出现在 GET 响应中（只返回 `anon_key_masked`），也不写日志。
 
 ## 6. API 与前端
 
-- 统一前缀 `/api/v1`，错误使用 FastAPI `HTTPException`：未知分类/模型/档位返回 404，Supabase URL 非 http(s) 返回 422。
-- `create_app(service=None, paths=None)` 支持测试注入 `HubService`，避免触碰真实用户目录。
+- 统一前缀 `/api/v1`，错误使用 FastAPI `HTTPException`：未知分类/模型/档位返回 404，Supabase URL 非 http(s) 或远程 `http://` 返回 422。
+- `create_app(service=None, paths=None, auto_scan=False, allowed_hosts=None)` 支持测试注入 `HubService` 与受信 Host 列表。
+- 写请求保护中间件：所有 `POST/PUT/PATCH/DELETE` 若带 `Origin`/`Referer`，必须与请求 `Host` 同源且主机名属于 `127.0.0.1 / localhost / ::1`，否则 403；不注册 `CORSMiddleware`（无任何 `Access-Control-Allow-Origin: *`）。
+- `POST /api/v1/local-models/scan` 的 `roots` 仅允许落在 `HubService.configured_roots()` 内（`LAH_MODEL_ROOTS` / `local_overrides.json` 配置的目录），越界返回 403；CLI `--roots` 仍可显式指定。
+- `/api/v1/hardware` 与 `/api/v1/dashboard` 的 `hardware.hostname` 脱敏为 `null`。
 - 前端是 3 个静态文件，无 npm 构建：
   - `app.js` 维护单一 `state`，首次进入视图时懒加载（models/local/recommendations）；
   - 所有动态 HTML 经 `esc()` 转义后再注入，避免把模型名/路径当 HTML；
@@ -300,8 +310,11 @@ POST /api/v1/catalog/sync
 | --- | --- |
 | 误传私钥 | 客户端只接受 anon key；`settings.json` 只存本机；响应脱敏；发布脚本从环境变量读 service_role key，不落盘 |
 | 数据库被客户端改写 | RLS 开启，`anon/authenticated` 仅 `SELECT`；写权限只给 `service_role` |
-| 恶意/损坏远程目录 | `validate_catalog` 全量校验再替换；版本必须更高；失败保持原目录并写 `invalid` 结果 |
-| 扫描越权或破坏文件 | 扫描只读元数据，不打开权重内容；不跟随符号链接目录；跳过系统/缓存目录；结果仅本地缓存 |
+| 恶意/损坏远程目录 | `validate_catalog` 严格校验再替换；版本必须更高且行/payload 版本一致；响应上限 2MB；失败保持原目录并写 `invalid` 结果；`publish_catalog.py` 发布前校验并默认拒绝版本回滚 |
+| 任意网页操控本机服务 | 不启用通配 CORS；`TrustedHostMiddleware` 仅允许回环主机（防 DNS rebinding）；写接口校验同源 Origin/Referer；`scan` 的 `roots` 白名单；`hardware` 主机名脱敏 |
+| 扫描越权或破坏文件 | 扫描只读元数据，不打开权重内容；不跟随符号链接目录；跳过系统/缓存目录；HTTP 传 roots 仅限已配置根目录；结果仅本地缓存 |
+| 配置/缓存损坏 | 所有 JSON 落盘走 `atomic_write_text/json`（临时文件 + `os.replace`）；`settings.json` 权限 `0600` |
+| 外呼滥用 | `LAH_DISABLE_NETWORK=1` 在客户端构造阶段硬拒绝所有 Supabase 请求，CI 默认启用 |
 | 路径/模型名 XSS | 前端所有动态值 `esc()` 转义 |
 | 命令注入 | 后端只生成命令文本，不执行、不拼 shell；前端只展示/复制 |
 | 局域网暴露 | 默认绑定 `127.0.0.1`；Qwen4 脚本的 `0.0.0.0` 是用户原有配置，文档提示可改回本地 |

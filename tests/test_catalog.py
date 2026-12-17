@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 
 import pytest
 
@@ -88,6 +89,47 @@ def test_invalid_payload_raises(catalog: ModelCatalog) -> None:
     payload["version"] = 0
     with pytest.raises(CatalogError):
         catalog.replace(payload)
+
+
+def test_strict_schema_checks(catalog: ModelCatalog) -> None:
+    payload = _base_payload(catalog)
+    payload["schema_version"] = 99
+    payload["updated_at"] = "not-a-date"
+    payload["models"][0]["tier_tags"] = ["banana"]
+    payload["models"][1]["release"] = "2026"
+    payload["models"][2]["runtime"] = "unknown"
+    payload["models"][3]["runtime"] = "comfyui"
+    payload["models"][3]["deploy"] = {"comfyui": {"workflow": "Not A Workflow"}}
+    payload["models"][4]["size_gb"] = 0
+    issues = validate_catalog(payload)
+    joined = "\n".join(issues)
+    assert "schema_version" in joined
+    assert "updated_at" in joined
+    assert "unknown tier_tags" in joined
+    assert "YYYY-MM" in joined
+    assert "unknown runtime" in joined
+    assert "snake_case workflow" in joined
+    assert "size_gb" in joined
+
+
+def test_missing_tier_tags_or_bad_deploy_rejected(catalog: ModelCatalog) -> None:
+    payload = _base_payload(catalog)
+    payload["models"][0]["tier_tags"] = []
+    payload["models"][0]["deploy"] = {}
+    issues = validate_catalog(payload)
+    assert any("tier_tags must be a non-empty list" in issue for issue in issues)
+    assert any("deploy" in issue for issue in issues)
+
+
+def test_catalog_has_no_author_machine_paths_or_bad_workflows(catalog: ModelCatalog) -> None:
+    raw = json.dumps(catalog.data, ensure_ascii=False)
+    assert "D:/" not in raw and "D:\\\\" not in raw
+    assert "E:/" not in raw and "E:\\\\" not in raw
+    assert "PM9A1" not in raw
+    for model in catalog.models():
+        if model.get("runtime") == "comfyui":
+            workflow = model["deploy"]["comfyui"]["workflow"]
+            assert workflow.replace("_", "").isalnum() and workflow.islower()
 
 
 def test_stats_shape(catalog: ModelCatalog) -> None:

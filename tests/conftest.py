@@ -1,13 +1,13 @@
 """Shared pytest fixtures for Local AI Hub.
 
 All fixtures are offline and synthetic: the reference hardware is a fixed
-dict (RTX 5060 Laptop 8GB / 15.72GB RAM / E 盘 83GB free), and runtime
+dict matching the README reference machine (Intel i7-13700HX / RTX 5060
+Laptop 8GB / 15.72GB RAM / 83GB free data disk), and runtime
 state lives under ``tmp_path`` so no real user directory is touched.
 """
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
@@ -28,7 +28,7 @@ def _reference_hardware() -> dict:
         "os_version": "11",
         "architecture": "AMD64",
         "python_version": "3.13.16",
-        "cpu": {"model": "AMD Ryzen 7 8845HS", "physical_cores": 8, "logical_cores": 16},
+        "cpu": {"model": "Intel Core i7-13700HX", "physical_cores": 16, "logical_cores": 24},
         "memory": {"total_gb": 15.72, "available_gb": 9.0, "used_percent": 42.7},
         "gpus": [
             {
@@ -192,5 +192,13 @@ def fake_installed_map() -> dict[str, dict]:
 def _isolate_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """Ensure Supabase env vars cannot leak into offline tests."""
 
-    for var in ("SUPABASE_URL", "SUPABASE_ANON_KEY", "SUPABASE_KEY", "SUPABASE_TABLE", "SUPABASE_CATALOG_ID", "SUPABASE_AUTO_SYNC"):
+    env_vars = (
+        "SUPABASE_URL",
+        "SUPABASE_ANON_KEY",
+        "SUPABASE_KEY",
+        "SUPABASE_TABLE",
+        "SUPABASE_CATALOG_ID",
+        "SUPABASE_AUTO_SYNC",
+    )
+    for var in env_vars:
         monkeypatch.delenv(var, raising=False)

@@ -22,7 +22,7 @@
 
 - 先开 Issue 对齐范围，再提交 PR；
 - 遵循 [`.github/PULL_REQUEST_TEMPLATE.md`](../.github/PULL_REQUEST_TEMPLATE.md)；
-- 本地通过 `ruff check src tests examples scripts` 与 `pytest -q`；
+- 本地通过 `ruff check .` 与 `pytest -q`（与 CI 命令一致）；
 - 新增/修改模型条目时附上可核验的 `source_url`，不要编造发布日期、体积或许可证。
 
 ## 3. 不使用 GitHub 的反馈方式

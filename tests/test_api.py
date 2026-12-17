@@ -17,7 +17,7 @@ def client(tmp_path: Path) -> TestClient:
     paths = AppPaths.resolve(data_dir=tmp_path)
     svc = HubService(paths=paths)
     app = create_app(service=svc)
-    return TestClient(app)
+    return TestClient(app, base_url="http://127.0.0.1")
 
 
 def test_health(client: TestClient) -> None:
@@ -140,3 +140,67 @@ def test_new_recommendations(client: TestClient) -> None:
 def test_unknown_api_path_404(client: TestClient) -> None:
     resp = client.get("/api/v1/does-not-exist")
     assert resp.status_code == 404
+
+
+def test_no_wildcard_cors_headers(client: TestClient) -> None:
+    preflight = client.options(
+        "/api/v1/settings/supabase",
+        headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "PUT"},
+    )
+    assert "access-control-allow-origin" not in {k.lower() for k in preflight.headers}
+    assert preflight.status_code != 200
+
+
+def test_cross_origin_write_rejected(client: TestClient) -> None:
+    resp = client.put(
+        "/api/v1/settings/supabase",
+        json={"url": "https://attacker.supabase.co", "anon_key": "key-1234567890"},
+        headers={"Origin": "https://evil.example"},
+    )
+    assert resp.status_code == 403
+    # The malicious write must not have been persisted.
+    status = client.get("/api/v1/catalog/status").json()
+    assert status["configured"] is False
+
+
+def test_cross_origin_scan_rejected(client: TestClient) -> None:
+    resp = client.post("/api/v1/local-models/scan", json={}, headers={"Origin": "https://evil.example"})
+    assert resp.status_code == 403
+
+
+def test_untrusted_host_rejected(client: TestClient) -> None:
+    resp = client.get("/api/health", headers={"host": "evil.example"})
+    assert resp.status_code == 400
+
+
+def test_scan_arbitrary_roots_rejected(client: TestClient, tmp_path: Path) -> None:
+    outside = tmp_path.parent / "outside-models"
+    resp = client.post("/api/v1/local-models/scan", json={"roots": [str(outside)]})
+    assert resp.status_code == 403
+
+
+def test_hardware_hostname_redacted(client: TestClient) -> None:
+    resp = client.get("/api/v1/hardware")
+    assert resp.status_code == 200
+    assert resp.json()["hostname"] is None
+    dash = client.get("/api/v1/dashboard")
+    assert dash.status_code == 200
+    assert dash.json()["hardware"]["hostname"] is None
+    assert dash.json()["app"]["version"]
+
+
+def test_same_origin_write_allowed(client: TestClient) -> None:
+    resp = client.put(
+        "/api/v1/settings/supabase",
+        json={"url": "https://demo.supabase.co", "anon_key": "key-1234567890"},
+        headers={"Origin": "http://127.0.0.1"},
+    )
+    assert resp.status_code == 200
+
+
+def test_insecure_remote_http_url_rejected(client: TestClient) -> None:
+    resp = client.put(
+        "/api/v1/settings/supabase",
+        json={"url": "http://attacker.example/supabase", "anon_key": "key-1234567890"},
+    )
+    assert resp.status_code == 422

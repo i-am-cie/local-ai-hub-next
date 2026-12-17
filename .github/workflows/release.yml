@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   release:
-    name: Build and publish Release
+    name: Test, build and publish Release
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -22,13 +22,28 @@ jobs:
           python-version: "3.12"
           cache: pip
 
-      - name: Install build backend
+      - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install --upgrade build
+          pip install -r requirements.txt -r requirements-dev.txt
+          pip install -e . build twine
+
+      - name: Check version consistency
+        run: python scripts/check_version.py "${GITHUB_REF_NAME}"
+
+      - name: Ruff check
+        run: ruff check .
+
+      - name: Pytest
+        run: pytest -q
+        env:
+          LAH_DISABLE_NETWORK: "1"
 
       - name: Build sdist and wheel
         run: python -m build --outdir dist
+
+      - name: Twine check
+        run: twine check dist/*
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-17T06:12:33+00:00",
+  "generated_at": "2026-12-17T07:31:19+00:00",
   "catalog_version": 1,
   "catalog_updated_at": "2026-12-17",
   "machines": {
@@ -23,13 +23,15 @@
             "latency": "秒级",
             "color": "#34d399",
             "budgets": {
-              "vram_gb": 8.0,
+              "reference_vram_gb": 8.0,
+              "reference_ram_gb": 16.0,
               "ram_gb": 10.0,
               "ram_offload_gb": 0.0,
               "disk_stream_gb": 0.0,
               "max_model_size_gb": 9.0,
               "reserve_ram_gb": 2.5
-            }
+            },
+            "pressure_percent": 18
           },
           "categories": [
             {
@@ -104,6 +106,7 @@
                   "disk_stream_gb": 0.0,
                   "needs_offload": false,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
                     "工作集约 3.65 GB，可全量驻留 8 GB 显存"
                   ],
@@ -113,7 +116,10 @@
                 "local_size_gb": null,
                 "local_paths": [],
                 "matches": [],
-                "launch": []
+                "launch": [
+                  "ollama pull qwen3.5:4b",
+                  "ollama run qwen3.5:4b"
+                ]
               },
               "alternatives": [
                 {
@@ -122,7 +128,7 @@
                     "name": "Gemma 4 E4B",
                     "category": "text",
                     "vendor": "Google",
-                    "release": "2026",
+                    "release": "2026-06",
                     "quant": "QAT GGUF Q4_0",
                     "size_gb": 4.22,
                     "min_vram_gb": 5,
@@ -177,6 +183,7 @@
                     "disk_stream_gb": 0.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 5.03 GB，可全量驻留 8 GB 显存"
                     ],
@@ -186,7 +193,10 @@
                   "local_size_gb": null,
                   "local_paths": [],
                   "matches": [],
-                  "launch": []
+                  "launch": [
+                    "ollama pull gemma4:e4b",
+                    "ollama run gemma4:e4b"
+                  ]
                 },
                 {
                   "model": {
@@ -194,7 +204,7 @@
                     "name": "Gemma 4 E2B",
                     "category": "text",
                     "vendor": "Google",
-                    "release": "2026",
+                    "release": "2026-06",
                     "quant": "QAT GGUF Q4_0",
                     "size_gb": 2.62,
                     "min_vram_gb": 3,
@@ -247,6 +257,7 @@
                     "disk_stream_gb": 0.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 3.35 GB，可全量驻留 8 GB 显存"
                     ],
@@ -256,7 +267,10 @@
                   "local_size_gb": null,
                   "local_paths": [],
                   "matches": [],
-                  "launch": []
+                  "launch": [
+                    "ollama pull gemma4:e2b",
+                    "ollama run gemma4:e2b"
+                  ]
                 }
               ],
               "nearest_unusable": [],
@@ -312,24 +326,26 @@
                   ],
                   "deploy": {
                     "comfyui": {
-                      "workflow": "checkpoints/sdxl_base_txt2img.json",
+                      "workflow": "sdxl_base_txt2img",
+                      "note": "checkpoints/sdxl_base_txt2img.json",
                       "port": 8188
                     }
                   }
                 },
                 "fit": {
                   "fit": "good",
-                  "fit_label": "可运行 · 需卸载",
+                  "fit_label": "可运行 · 无需卸载",
                   "usable": true,
                   "required_gb": 7.89,
                   "usable_memory_gb": 8.0,
                   "vram_cap_gb": 8.0,
                   "ram_offload_gb": 0.0,
                   "disk_stream_gb": 0.0,
-                  "needs_offload": true,
+                  "needs_offload": false,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
-                    "工作集约 7.89 GB，8 GB 显存 + 最多 0 GB 内存卸载可承载"
+                    "工作集约 7.89 GB，8 GB 显存可承载（余量较紧）"
                   ],
                   "warnings": []
                 },
@@ -339,7 +355,7 @@
                 "matches": [],
                 "launch": [
                   "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                  "# 在 ComfyUI 中加载工作流：checkpoints/sdxl_base_txt2img.json"
+                  "# 在 ComfyUI 中加载工作流 id：sdxl_base_txt2img（checkpoints/sdxl_base_txt2img.json）"
                 ]
               },
               "alternatives": [],
@@ -410,6 +426,7 @@
                   "disk_stream_gb": 0.0,
                   "needs_offload": false,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
                     "工作集约 5.01 GB，可全量驻留 8 GB 显存"
                   ],
@@ -421,7 +438,7 @@
                 "matches": [],
                 "launch": [
                   "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                  "# 在 ComfyUI 中加载工作流：ltx_t2v"
+                  "# 在 ComfyUI 中加载工作流 id：ltx_t2v"
                 ]
               },
               "alternatives": [],
@@ -474,7 +491,7 @@
                   ],
                   "description": "本机已有完整 CosyVoice3-0.5B-2512（约 5.05GB），支持中文语音合成与零样本音色克隆，是轻松/中等档的语音主力。",
                   "highlights": [
-                    "本机已就绪：D:\\AItools\\models\\CosyVoice3-0.5B-2512",
+                    "本机已就绪：{MODEL_ROOT}/CosyVoice3-0.5B-2512",
                     "0.5B 参数，显存与内存占用低",
                     "支持中文与音色克隆"
                   ],
@@ -496,7 +513,7 @@
                   "deploy": {
                     "python": {
                       "repo": "CosyVoice",
-                      "entry": "cd D:\\AItools\\CosyVoice && python webui.py --port 50000",
+                      "entry": "cd {TOOLS_ROOT}/CosyVoice && python webui.py --port 50000",
                       "port": 50000
                     }
                   }
@@ -512,6 +529,7 @@
                   "disk_stream_gb": 0.0,
                   "needs_offload": false,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
                     "工作集约 5.9 GB，可全量驻留 8 GB 显存"
                   ],
@@ -522,7 +540,7 @@
                 "local_paths": [],
                 "matches": [],
                 "launch": [
-                  "cd D:\\AItools\\CosyVoice && python webui.py --port 50000"
+                  "cd <TOOLS_ROOT>/CosyVoice && python webui.py --port 50000"
                 ]
               },
               "alternatives": [
@@ -555,7 +573,7 @@
                     ],
                     "description": "本机已有 faster-whisper medium（约 1.53GB），用于视频字幕、口播转写与素材检索，四档位都能轻松运行。",
                     "highlights": [
-                      "本机已就绪：D:\\hf_models\\models--Systran--faster-whisper-medium",
+                      "本机已就绪：{MODEL_ROOT}/models--Systran--faster-whisper-medium",
                       "1.53GB，可与 TTS 同时常驻",
                       "支持多语种与时间戳输出"
                     ],
@@ -570,13 +588,13 @@
                     ],
                     "local_match": {
                       "patterns": [
-                        "faster-whisper-medium"
+                        "*faster-whisper-medium*"
                       ]
                     },
                     "deploy": {
                       "python": {
                         "repo": "faster-whisper",
-                        "entry": "faster-whisper-medium --model-dir D:\\hf_models",
+                        "entry": "faster-whisper-medium --model-dir {MODEL_ROOT}",
                         "port": null
                       }
                     }
@@ -592,6 +610,7 @@
                     "disk_stream_gb": 0.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 2.21 GB，可全量驻留 8 GB 显存"
                     ],
@@ -602,7 +621,7 @@
                   "local_paths": [],
                   "matches": [],
                   "launch": [
-                    "faster-whisper-medium --model-dir D:\\hf_models"
+                    "faster-whisper-medium --model-dir <MODEL_ROOT>"
                   ]
                 },
                 {
@@ -632,9 +651,9 @@
                       "快速转写",
                       "低占用"
                     ],
-                    "description": "本机 D:\\asr_models\\small 已有 faster-whisper small（约 0.45GB），与 medium 搭配：粗剪/大批量转写用 small，精修字幕用 medium；同目录还有 tiny（0.07GB）。",
+                    "description": "本机 {MODEL_ROOT} 已有 faster-whisper small（约 0.45GB），与 medium 搭配：粗剪/大批量转写用 small，精修字幕用 medium；同目录还有 tiny（0.07GB）。",
                     "highlights": [
-                      "本机已就绪：D:\\asr_models\\small\\model.bin（0.45GB）",
+                      "本机已就绪：{MODEL_ROOT}/model.bin（0.45GB）",
                       "同目录含 tiny（0.07GB）应急模型",
                       "几乎不占显存，可与 TTS/LLM 常驻"
                     ],
@@ -649,13 +668,13 @@
                     ],
                     "local_match": {
                       "patterns": [
-                        "faster-whisper-small"
+                        "*faster-whisper-small*"
                       ]
                     },
                     "deploy": {
                       "python": {
                         "repo": "faster-whisper",
-                        "entry": "faster-whisper-small --model-dir D:\\asr_models\\small",
+                        "entry": "faster-whisper-small --model-dir {MODEL_ROOT}",
                         "port": null
                       }
                     }
@@ -671,6 +690,7 @@
                     "disk_stream_gb": 0.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 1.07 GB，可全量驻留 8 GB 显存"
                     ],
@@ -681,7 +701,7 @@
                   "local_paths": [],
                   "matches": [],
                   "launch": [
-                    "faster-whisper-small --model-dir D:\\asr_models\\small"
+                    "faster-whisper-small --model-dir <MODEL_ROOT>"
                   ]
                 }
               ],
@@ -713,8 +733,11 @@
             "estimated_download_gb": 19.09,
             "local_ready_count": 0,
             "all_local_count": 0,
+            "roster_count": 0,
+            "all_local_usable_count": 0,
             "all_local_total_gb": 0,
             "has_disk_streaming": false,
+            "pressure_percent": 18,
             "warnings": []
           },
           "hardware_profile": {
@@ -724,8 +747,9 @@
             "summary": "RTX 5060 Laptop · 8.0 GB 显存 · 15.7 GB 内存"
           },
           "reference_machine": {
-            "vram_gb": 8,
-            "ram_gb": 16
+            "vram_gb": 8.0,
+            "ram_gb": 16.0,
+            "vram_cap_mode": "detected_vram_uncapped"
           },
           "all_local_roster": [],
           "all_local_total_gb": 0
@@ -742,13 +766,15 @@
             "latency": "数秒至数十秒",
             "color": "#38bdf8",
             "budgets": {
-              "vram_gb": 8.0,
+              "reference_vram_gb": 8.0,
+              "reference_ram_gb": 16.0,
               "ram_gb": 14.0,
               "ram_offload_gb": 3.0,
               "disk_stream_gb": 0.0,
               "max_model_size_gb": 12.0,
               "reserve_ram_gb": 2.5
-            }
+            },
+            "pressure_percent": 26
           },
           "categories": [
             {
@@ -818,6 +844,7 @@
                   "disk_stream_gb": 0.0,
                   "needs_offload": false,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
                     "工作集约 6.56 GB，可全量驻留 8 GB 显存"
                   ],
@@ -827,7 +854,10 @@
                 "local_size_gb": null,
                 "local_paths": [],
                 "matches": [],
-                "launch": []
+                "launch": [
+                  "ollama pull qwen3.5:9b",
+                  "ollama run qwen3.5:9b"
+                ]
               },
               "alternatives": [
                 {
@@ -836,7 +866,7 @@
                     "name": "Gemma 4 E4B",
                     "category": "text",
                     "vendor": "Google",
-                    "release": "2026",
+                    "release": "2026-06",
                     "quant": "QAT GGUF Q4_0",
                     "size_gb": 4.22,
                     "min_vram_gb": 5,
@@ -891,6 +921,7 @@
                     "disk_stream_gb": 0.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 5.03 GB，可全量驻留 8 GB 显存"
                     ],
@@ -900,7 +931,10 @@
                   "local_size_gb": null,
                   "local_paths": [],
                   "matches": [],
-                  "launch": []
+                  "launch": [
+                    "ollama pull gemma4:e4b",
+                    "ollama run gemma4:e4b"
+                  ]
                 },
                 {
                   "model": {
@@ -968,6 +1002,7 @@
                     "disk_stream_gb": 0.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 3.65 GB，可全量驻留 8 GB 显存"
                     ],
@@ -977,7 +1012,10 @@
                   "local_size_gb": null,
                   "local_paths": [],
                   "matches": [],
-                  "launch": []
+                  "launch": [
+                    "ollama pull qwen3.5:4b",
+                    "ollama run qwen3.5:4b"
+                  ]
                 }
               ],
               "nearest_unusable": [],
@@ -1033,24 +1071,26 @@
                   ],
                   "deploy": {
                     "comfyui": {
-                      "workflow": "checkpoints/sdxl_base_txt2img.json",
+                      "workflow": "sdxl_base_txt2img",
+                      "note": "checkpoints/sdxl_base_txt2img.json",
                       "port": 8188
                     }
                   }
                 },
                 "fit": {
                   "fit": "good",
-                  "fit_label": "可运行 · 需卸载",
+                  "fit_label": "可运行 · 无需卸载",
                   "usable": true,
                   "required_gb": 7.89,
                   "usable_memory_gb": 11.0,
                   "vram_cap_gb": 8.0,
                   "ram_offload_gb": 3.0,
                   "disk_stream_gb": 0.0,
-                  "needs_offload": true,
+                  "needs_offload": false,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
-                    "工作集约 7.89 GB，8 GB 显存 + 最多 3 GB 内存卸载可承载"
+                    "工作集约 7.89 GB，8 GB 显存可承载（余量较紧）"
                   ],
                   "warnings": []
                 },
@@ -1060,7 +1100,7 @@
                 "matches": [],
                 "launch": [
                   "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                  "# 在 ComfyUI 中加载工作流：checkpoints/sdxl_base_txt2img.json"
+                  "# 在 ComfyUI 中加载工作流 id：sdxl_base_txt2img（checkpoints/sdxl_base_txt2img.json）"
                 ]
               },
               "alternatives": [],
@@ -1131,6 +1171,7 @@
                   "disk_stream_gb": 0.0,
                   "needs_offload": false,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
                     "工作集约 5.01 GB，可全量驻留 8 GB 显存"
                   ],
@@ -1142,7 +1183,7 @@
                 "matches": [],
                 "launch": [
                   "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                  "# 在 ComfyUI 中加载工作流：ltx_t2v"
+                  "# 在 ComfyUI 中加载工作流 id：ltx_t2v"
                 ]
               },
               "alternatives": [],
@@ -1195,7 +1236,7 @@
                   ],
                   "description": "本机已有完整 CosyVoice3-0.5B-2512（约 5.05GB），支持中文语音合成与零样本音色克隆，是轻松/中等档的语音主力。",
                   "highlights": [
-                    "本机已就绪：D:\\AItools\\models\\CosyVoice3-0.5B-2512",
+                    "本机已就绪：{MODEL_ROOT}/CosyVoice3-0.5B-2512",
                     "0.5B 参数，显存与内存占用低",
                     "支持中文与音色克隆"
                   ],
@@ -1217,7 +1258,7 @@
                   "deploy": {
                     "python": {
                       "repo": "CosyVoice",
-                      "entry": "cd D:\\AItools\\CosyVoice && python webui.py --port 50000",
+                      "entry": "cd {TOOLS_ROOT}/CosyVoice && python webui.py --port 50000",
                       "port": 50000
                     }
                   }
@@ -1233,6 +1274,7 @@
                   "disk_stream_gb": 0.0,
                   "needs_offload": false,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
                     "工作集约 5.9 GB，可全量驻留 8 GB 显存"
                   ],
@@ -1243,7 +1285,7 @@
                 "local_paths": [],
                 "matches": [],
                 "launch": [
-                  "cd D:\\AItools\\CosyVoice && python webui.py --port 50000"
+                  "cd <TOOLS_ROOT>/CosyVoice && python webui.py --port 50000"
                 ]
               },
               "alternatives": [
@@ -1276,7 +1318,7 @@
                     ],
                     "description": "本机已有 faster-whisper medium（约 1.53GB），用于视频字幕、口播转写与素材检索，四档位都能轻松运行。",
                     "highlights": [
-                      "本机已就绪：D:\\hf_models\\models--Systran--faster-whisper-medium",
+                      "本机已就绪：{MODEL_ROOT}/models--Systran--faster-whisper-medium",
                       "1.53GB，可与 TTS 同时常驻",
                       "支持多语种与时间戳输出"
                     ],
@@ -1291,13 +1333,13 @@
                     ],
                     "local_match": {
                       "patterns": [
-                        "faster-whisper-medium"
+                        "*faster-whisper-medium*"
                       ]
                     },
                     "deploy": {
                       "python": {
                         "repo": "faster-whisper",
-                        "entry": "faster-whisper-medium --model-dir D:\\hf_models",
+                        "entry": "faster-whisper-medium --model-dir {MODEL_ROOT}",
                         "port": null
                       }
                     }
@@ -1313,6 +1355,7 @@
                     "disk_stream_gb": 0.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 2.21 GB，可全量驻留 8 GB 显存"
                     ],
@@ -1323,7 +1366,7 @@
                   "local_paths": [],
                   "matches": [],
                   "launch": [
-                    "faster-whisper-medium --model-dir D:\\hf_models"
+                    "faster-whisper-medium --model-dir <MODEL_ROOT>"
                   ]
                 },
                 {
@@ -1353,9 +1396,9 @@
                       "快速转写",
                       "低占用"
                     ],
-                    "description": "本机 D:\\asr_models\\small 已有 faster-whisper small（约 0.45GB），与 medium 搭配：粗剪/大批量转写用 small，精修字幕用 medium；同目录还有 tiny（0.07GB）。",
+                    "description": "本机 {MODEL_ROOT} 已有 faster-whisper small（约 0.45GB），与 medium 搭配：粗剪/大批量转写用 small，精修字幕用 medium；同目录还有 tiny（0.07GB）。",
                     "highlights": [
-                      "本机已就绪：D:\\asr_models\\small\\model.bin（0.45GB）",
+                      "本机已就绪：{MODEL_ROOT}/model.bin（0.45GB）",
                       "同目录含 tiny（0.07GB）应急模型",
                       "几乎不占显存，可与 TTS/LLM 常驻"
                     ],
@@ -1370,13 +1413,13 @@
                     ],
                     "local_match": {
                       "patterns": [
-                        "faster-whisper-small"
+                        "*faster-whisper-small*"
                       ]
                     },
                     "deploy": {
                       "python": {
                         "repo": "faster-whisper",
-                        "entry": "faster-whisper-small --model-dir D:\\asr_models\\small",
+                        "entry": "faster-whisper-small --model-dir {MODEL_ROOT}",
                         "port": null
                       }
                     }
@@ -1392,6 +1435,7 @@
                     "disk_stream_gb": 0.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 1.07 GB，可全量驻留 8 GB 显存"
                     ],
@@ -1402,7 +1446,7 @@
                   "local_paths": [],
                   "matches": [],
                   "launch": [
-                    "faster-whisper-small --model-dir D:\\asr_models\\small"
+                    "faster-whisper-small --model-dir <MODEL_ROOT>"
                   ]
                 }
               ],
@@ -1434,8 +1478,11 @@
             "estimated_download_gb": 21.87,
             "local_ready_count": 0,
             "all_local_count": 0,
+            "roster_count": 0,
+            "all_local_usable_count": 0,
             "all_local_total_gb": 0,
             "has_disk_streaming": false,
+            "pressure_percent": 26,
             "warnings": []
           },
           "hardware_profile": {
@@ -1445,8 +1492,9 @@
             "summary": "RTX 5060 Laptop · 8.0 GB 显存 · 15.7 GB 内存"
           },
           "reference_machine": {
-            "vram_gb": 8,
-            "ram_gb": 16
+            "vram_gb": 8.0,
+            "ram_gb": 16.0,
+            "vram_cap_mode": "detected_vram_uncapped"
           },
           "all_local_roster": [],
           "all_local_total_gb": 0
@@ -1463,13 +1511,15 @@
             "latency": "数十秒至数分钟",
             "color": "#f59e0b",
             "budgets": {
-              "vram_gb": 8.0,
+              "reference_vram_gb": 8.0,
+              "reference_ram_gb": 16.0,
               "ram_gb": 16.0,
               "ram_offload_gb": 12.0,
               "disk_stream_gb": 12.0,
               "max_model_size_gb": 28.0,
               "reserve_ram_gb": 2.5
-            }
+            },
+            "pressure_percent": 61
           },
           "categories": [
             {
@@ -1507,7 +1557,7 @@
                     "27B",
                     "3-bit 动态量化"
                   ],
-                  "description": "Qwen3.8 27B 是 2026 下半年综合最强的本地稠密模型之一；UD-IQ3_S 约 12.04GB，在 8GB 显存 + 16GB 内存上通过 llama.cpp 部分卸载运行，速度慢但质量跃升。",
+                  "description": "Qwen3.8 27B 是 2026 下半年综合最强的本地稠密模型之一；UD-IQ3_S 约 12.04GB，在 8GB 显存 + 16GB 内存上通过 llama.cpp 部分卸载运行（示例 -ngl 24，按显存调整层数），速度慢但质量跃升。",
                   "highlights": [
                     "SWE-bench Pro 61.7、LiveCodeBench v6 90.3（模型卡自报）",
                     "UD-IQ3_S 仅 12.04GB，8GB 显存可 +4～5 层卸载",
@@ -1527,9 +1577,7 @@
                       "file": "UD-IQ3_S",
                       "args": [
                         "--n-gpu-layers",
-                        "99",
-                        "--n-cpu-moe",
-                        "8",
+                        "24",
                         "-c",
                         "8192",
                         "--port",
@@ -1549,6 +1597,7 @@
                   "disk_stream_gb": 12.0,
                   "needs_offload": true,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
                     "工作集约 13.24 GB，8 GB 显存 + 最多 12 GB 内存卸载可承载"
                   ],
@@ -1559,7 +1608,7 @@
                 "local_paths": [],
                 "matches": [],
                 "launch": [
-                  "llama-server --model \"<path-to-model.gguf>\" --n-gpu-layers 99 --n-cpu-moe 8 -c 8192 --port 8080"
+                  "llama-server --model \"<path-to-model.gguf>\" --n-gpu-layers 24 -c 8192 --port 8080"
                 ]
               },
               "alternatives": [
@@ -1569,7 +1618,7 @@
                     "name": "Qwen3.6 35B-A3B",
                     "category": "text",
                     "vendor": "Alibaba Qwen",
-                    "release": "2026",
+                    "release": "2026-09",
                     "quant": "UD-Q4_K_M",
                     "size_gb": 17.73,
                     "min_vram_gb": 8,
@@ -1604,6 +1653,7 @@
                       "hard",
                       "extreme"
                     ],
+                    "badge": "new",
                     "deploy": {
                       "llama_cpp": {
                         "repo": "unsloth/Qwen3.6-35B-A3B-GGUF",
@@ -1640,6 +1690,7 @@
                     "disk_stream_gb": 12.0,
                     "needs_offload": true,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 19.22 GB，8 GB 显存 + 最多 12 GB 内存卸载可承载"
                     ],
@@ -1659,7 +1710,7 @@
                     "name": "Gemma 4 12B",
                     "category": "text",
                     "vendor": "Google",
-                    "release": "2026",
+                    "release": "2026-07",
                     "quant": "QAT GGUF Q4_0",
                     "size_gb": 6.98,
                     "min_vram_gb": 7,
@@ -1704,17 +1755,18 @@
                   },
                   "fit": {
                     "fit": "good",
-                    "fit_label": "可运行 · 需卸载",
+                    "fit_label": "可运行 · 无需卸载",
                     "usable": true,
                     "required_gb": 7.93,
                     "usable_memory_gb": 32.0,
                     "vram_cap_gb": 8.0,
                     "ram_offload_gb": 12.0,
                     "disk_stream_gb": 12.0,
-                    "needs_offload": true,
+                    "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
-                      "工作集约 7.93 GB，8 GB 显存 + 最多 12 GB 内存卸载可承载"
+                      "工作集约 7.93 GB，8 GB 显存可承载（余量较紧）"
                     ],
                     "warnings": []
                   },
@@ -1722,7 +1774,10 @@
                   "local_size_gb": null,
                   "local_paths": [],
                   "matches": [],
-                  "launch": []
+                  "launch": [
+                    "ollama pull gemma4:12b",
+                    "ollama run gemma4:12b"
+                  ]
                 }
               ],
               "nearest_unusable": [],
@@ -1786,7 +1841,8 @@
                   },
                   "deploy": {
                     "comfyui": {
-                      "workflow": "Qwen-Image-2.1 INT8（diffusion 6.76GB + text encoder 8.82GB + VAE 0.63GB）",
+                      "workflow": "qwen_image_2_1_int8",
+                      "note": "Qwen-Image-2.1 INT8（diffusion 6.76GB + text encoder 8.82GB + VAE 0.63GB）",
                       "port": 8188
                     }
                   }
@@ -1802,6 +1858,7 @@
                   "disk_stream_gb": 12.0,
                   "needs_offload": true,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
                     "工作集约 17.61 GB，8 GB 显存 + 最多 12 GB 内存卸载可承载"
                   ],
@@ -1813,7 +1870,7 @@
                 "matches": [],
                 "launch": [
                   "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                  "# 在 ComfyUI 中加载工作流：Qwen-Image-2.1 INT8（diffusion 6.76GB + text encoder 8.82GB + VAE 0.63GB）"
+                  "# 在 ComfyUI 中加载工作流 id：qwen_image_2_1_int8（Qwen-Image-2.1 INT8（diffusion 6.76GB + text encoder 8.82GB + VAE 0.63GB））"
                 ]
               },
               "alternatives": [
@@ -1868,7 +1925,8 @@
                     },
                     "deploy": {
                       "comfyui": {
-                        "workflow": "Qwen-Image-Edit 2511 Q4_K_M + Lightning 4-step LoRA",
+                        "workflow": "qwen_image_edit_2511",
+                        "note": "Qwen-Image-Edit 2511 Q4_K_M + Lightning 4-step LoRA",
                         "port": 8188
                       }
                     }
@@ -1884,6 +1942,7 @@
                     "disk_stream_gb": 12.0,
                     "needs_offload": true,
                     "uses_disk_streaming": true,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 22.65 GB，超出显存+内存可承载范围，需启用 SSD mmap/页面文件流式加载（余量 9.4 GB）"
                     ],
@@ -1897,7 +1956,7 @@
                   "matches": [],
                   "launch": [
                     "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                    "# 在 ComfyUI 中加载工作流：Qwen-Image-Edit 2511 Q4_K_M + Lightning 4-step LoRA"
+                    "# 在 ComfyUI 中加载工作流 id：qwen_image_edit_2511（Qwen-Image-Edit 2511 Q4_K_M + Lightning 4-step LoRA）"
                   ]
                 },
                 {
@@ -1944,24 +2003,26 @@
                     ],
                     "deploy": {
                       "comfyui": {
-                        "workflow": "checkpoints/sdxl_base_txt2img.json",
+                        "workflow": "sdxl_base_txt2img",
+                        "note": "checkpoints/sdxl_base_txt2img.json",
                         "port": 8188
                       }
                     }
                   },
                   "fit": {
                     "fit": "good",
-                    "fit_label": "可运行 · 需卸载",
+                    "fit_label": "可运行 · 无需卸载",
                     "usable": true,
                     "required_gb": 7.89,
                     "usable_memory_gb": 32.0,
                     "vram_cap_gb": 8.0,
                     "ram_offload_gb": 12.0,
                     "disk_stream_gb": 12.0,
-                    "needs_offload": true,
+                    "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
-                      "工作集约 7.89 GB，8 GB 显存 + 最多 12 GB 内存卸载可承载"
+                      "工作集约 7.89 GB，8 GB 显存可承载（余量较紧）"
                     ],
                     "warnings": []
                   },
@@ -1971,7 +2032,7 @@
                   "matches": [],
                   "launch": [
                     "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                    "# 在 ComfyUI 中加载工作流：checkpoints/sdxl_base_txt2img.json"
+                    "# 在 ComfyUI 中加载工作流 id：sdxl_base_txt2img（checkpoints/sdxl_base_txt2img.json）"
                   ]
                 }
               ],
@@ -2041,6 +2102,7 @@
                   "disk_stream_gb": 12.0,
                   "needs_offload": true,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
                     "工作集约 15.3 GB，8 GB 显存 + 最多 12 GB 内存卸载可承载"
                   ],
@@ -2052,7 +2114,7 @@
                 "matches": [],
                 "launch": [
                   "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                  "# 在 ComfyUI 中加载工作流：wan_ti2v"
+                  "# 在 ComfyUI 中加载工作流 id：wan_ti2v"
                 ]
               },
               "alternatives": [
@@ -2114,6 +2176,7 @@
                     "disk_stream_gb": 12.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 5.01 GB，可全量驻留 8 GB 显存"
                     ],
@@ -2125,7 +2188,7 @@
                   "matches": [],
                   "launch": [
                     "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                    "# 在 ComfyUI 中加载工作流：ltx_t2v"
+                    "# 在 ComfyUI 中加载工作流 id：ltx_t2v"
                   ]
                 }
               ],
@@ -2186,7 +2249,8 @@
                   },
                   "deploy": {
                     "comfyui": {
-                      "workflow": "SeedVR2 7B INT8 ×2 超分",
+                      "workflow": "seedvr2_7b_int8",
+                      "note": "SeedVR2 7B INT8 ×2 超分",
                       "port": 8188
                     }
                   }
@@ -2202,6 +2266,7 @@
                   "disk_stream_gb": 12.0,
                   "needs_offload": true,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
                     "工作集约 9.42 GB，8 GB 显存 + 最多 12 GB 内存卸载可承载"
                   ],
@@ -2213,7 +2278,7 @@
                 "matches": [],
                 "launch": [
                   "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                  "# 在 ComfyUI 中加载工作流：SeedVR2 7B INT8 ×2 超分"
+                  "# 在 ComfyUI 中加载工作流 id：seedvr2_7b_int8（SeedVR2 7B INT8 ×2 超分）"
                 ]
               },
               "alternatives": [
@@ -2223,7 +2288,7 @@
                     "name": "RelayVSR ×2 LightX2V（本机 INT8）",
                     "category": "upscale",
                     "vendor": "LightX2V / 社区",
-                    "release": "2026",
+                    "release": "2026-10",
                     "quant": "INT8 ConvRot + Flash VAE x2",
                     "size_gb": 5.2,
                     "min_vram_gb": 5,
@@ -2251,11 +2316,12 @@
                     ],
                     "quality_score": 8.3,
                     "speed_score": 8.0,
-                    "source_url": "local://D:/ComfyUI/ComfyUI_windows_portable/ComfyUI/models/diffusion_models/relayvsr_x2_lightx2v_int8_convrot.safetensors",
+                    "source_url": "local://relayvsr_x2_lightx2v_int8_convrot.safetensors",
                     "tier_tags": [
                       "hard",
                       "extreme"
                     ],
+                    "badge": "new",
                     "local_match": {
                       "patterns": [
                         "relayvsr_x2_lightx2v_int8_convrot.safetensors",
@@ -2264,7 +2330,8 @@
                     },
                     "deploy": {
                       "comfyui": {
-                        "workflow": "RelayVSR ×2 LightX2V INT8",
+                        "workflow": "relayvsr_x2",
+                        "note": "RelayVSR ×2 LightX2V INT8",
                         "port": 8188
                       }
                     }
@@ -2280,6 +2347,7 @@
                     "disk_stream_gb": 12.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 6.06 GB，可全量驻留 8 GB 显存"
                     ],
@@ -2291,7 +2359,7 @@
                   "matches": [],
                   "launch": [
                     "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                    "# 在 ComfyUI 中加载工作流：RelayVSR ×2 LightX2V INT8"
+                    "# 在 ComfyUI 中加载工作流 id：relayvsr_x2（RelayVSR ×2 LightX2V INT8）"
                   ]
                 },
                 {
@@ -2340,7 +2408,8 @@
                     },
                     "deploy": {
                       "comfyui": {
-                        "workflow": "RIFE VFI（frame_interpolation/rife47.pth）",
+                        "workflow": "rife47_vfi",
+                        "note": "frame_interpolation/rife47.pth",
                         "port": 8188
                       }
                     }
@@ -2356,6 +2425,7 @@
                     "disk_stream_gb": 12.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 0.62 GB，可全量驻留 8 GB 显存"
                     ],
@@ -2367,7 +2437,7 @@
                   "matches": [],
                   "launch": [
                     "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                    "# 在 ComfyUI 中加载工作流：RIFE VFI（frame_interpolation/rife47.pth）"
+                    "# 在 ComfyUI 中加载工作流 id：rife47_vfi（frame_interpolation/rife47.pth）"
                   ]
                 }
               ],
@@ -2386,7 +2456,7 @@
                   "name": "IndexTTS 2.5（本机）",
                   "category": "audio",
                   "vendor": "IndexTeam",
-                  "release": "2026",
+                  "release": "2026-05",
                   "quant": "fp16 / pt 权重",
                   "size_gb": 10.22,
                   "min_vram_gb": 6,
@@ -2409,7 +2479,7 @@
                   ],
                   "description": "本机已有 IndexTTS-2.5（约 10.22GB，含 Qwen 0.6B 情感编码器、w2v-bert 等），支持情绪控制与中英语音合成，作为吃力/榨干档的 TTS 首选。",
                   "highlights": [
-                    "本机已就绪：D:\\AItools\\models\\IndexTTS-2.5",
+                    "本机已就绪：{MODEL_ROOT}/IndexTTS-2.5",
                     "10.22GB，8GB 显存可通过分阶段加载运行",
                     "情绪与音色克隆能力较强"
                   ],
@@ -2430,7 +2500,7 @@
                   "deploy": {
                     "python": {
                       "repo": "IndexTTS",
-                      "entry": "cd D:\\AItools\\IndexTTS && .\\.venv\\Scripts\\python webui.py --port 7860",
+                      "entry": "cd {TOOLS_ROOT}/IndexTTS && .\\.venv\\Scripts\\python webui.py --port 7860",
                       "port": 7860
                     }
                   }
@@ -2446,6 +2516,7 @@
                   "disk_stream_gb": 12.0,
                   "needs_offload": true,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
                     "工作集约 11.33 GB，8 GB 显存 + 最多 12 GB 内存卸载可承载"
                   ],
@@ -2456,7 +2527,7 @@
                 "local_paths": [],
                 "matches": [],
                 "launch": [
-                  "cd D:\\AItools\\IndexTTS && .\\.venv\\Scripts\\python webui.py --port 7860"
+                  "cd <TOOLS_ROOT>/IndexTTS && .\\.venv\\Scripts\\python webui.py --port 7860"
                 ]
               },
               "alternatives": [
@@ -2489,7 +2560,7 @@
                     ],
                     "description": "本机已有完整 CosyVoice3-0.5B-2512（约 5.05GB），支持中文语音合成与零样本音色克隆，是轻松/中等档的语音主力。",
                     "highlights": [
-                      "本机已就绪：D:\\AItools\\models\\CosyVoice3-0.5B-2512",
+                      "本机已就绪：{MODEL_ROOT}/CosyVoice3-0.5B-2512",
                       "0.5B 参数，显存与内存占用低",
                       "支持中文与音色克隆"
                     ],
@@ -2511,7 +2582,7 @@
                     "deploy": {
                       "python": {
                         "repo": "CosyVoice",
-                        "entry": "cd D:\\AItools\\CosyVoice && python webui.py --port 50000",
+                        "entry": "cd {TOOLS_ROOT}/CosyVoice && python webui.py --port 50000",
                         "port": 50000
                       }
                     }
@@ -2527,6 +2598,7 @@
                     "disk_stream_gb": 12.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 5.9 GB，可全量驻留 8 GB 显存"
                     ],
@@ -2537,7 +2609,7 @@
                   "local_paths": [],
                   "matches": [],
                   "launch": [
-                    "cd D:\\AItools\\CosyVoice && python webui.py --port 50000"
+                    "cd <TOOLS_ROOT>/CosyVoice && python webui.py --port 50000"
                   ]
                 },
                 {
@@ -2569,7 +2641,7 @@
                     ],
                     "description": "本机已有 faster-whisper medium（约 1.53GB），用于视频字幕、口播转写与素材检索，四档位都能轻松运行。",
                     "highlights": [
-                      "本机已就绪：D:\\hf_models\\models--Systran--faster-whisper-medium",
+                      "本机已就绪：{MODEL_ROOT}/models--Systran--faster-whisper-medium",
                       "1.53GB，可与 TTS 同时常驻",
                       "支持多语种与时间戳输出"
                     ],
@@ -2584,13 +2656,13 @@
                     ],
                     "local_match": {
                       "patterns": [
-                        "faster-whisper-medium"
+                        "*faster-whisper-medium*"
                       ]
                     },
                     "deploy": {
                       "python": {
                         "repo": "faster-whisper",
-                        "entry": "faster-whisper-medium --model-dir D:\\hf_models",
+                        "entry": "faster-whisper-medium --model-dir {MODEL_ROOT}",
                         "port": null
                       }
                     }
@@ -2606,6 +2678,7 @@
                     "disk_stream_gb": 12.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 2.21 GB，可全量驻留 8 GB 显存"
                     ],
@@ -2616,7 +2689,7 @@
                   "local_paths": [],
                   "matches": [],
                   "launch": [
-                    "faster-whisper-medium --model-dir D:\\hf_models"
+                    "faster-whisper-medium --model-dir <MODEL_ROOT>"
                   ]
                 }
               ],
@@ -2635,7 +2708,7 @@
                   "name": "TRELLIS 2 INT8（本机）",
                   "category": "3d",
                   "vendor": "Microsoft Research",
-                  "release": "2026",
+                  "release": "2026-07",
                   "quant": "INT8 ConvRot + shape/texture VAE",
                   "size_gb": 8.4,
                   "min_vram_gb": 6,
@@ -2657,10 +2730,10 @@
                     "MIT",
                     "1024/1536 工作流"
                   ],
-                  "description": "本机已有 TRELLIS 2 INT8（4.89GB）+ shape/texture VAE + DINOv3 ViT-L 视觉编码器，配合 D:\\AItools\\TRELLIS2 的 512/1024/1536/raw 工作流脚本，支持单图生成可编辑 3D 网格并导出 GLB。",
+                  "description": "本机已有 TRELLIS 2 INT8（4.89GB）+ shape/texture VAE + DINOv3 ViT-L 视觉编码器，配合 {TOOLS_ROOT}/TRELLIS2 的 512/1024/1536/raw 工作流脚本，支持单图生成可编辑 3D 网格并导出 GLB。",
                   "highlights": [
                     "本机已就绪：trellis_2_int8_convrot.safetensors + 两个 VAE + dino_v3_vit_l.safetensors（合计约 8.4GB）",
-                    "D:\\AItools\\TRELLIS2\\run_trellis2.py 已封装 512 / 1024 / 1024raw / 1536 工作流与减面/贴图分辨率参数",
+                    "{TOOLS_ROOT}/TRELLIS2/run_trellis2.py 已封装 512 / 1024 / 1024raw / 1536 工作流与减面/贴图分辨率参数",
                     "MIT 许可，可商用；已有与 Hunyuan3D 2.1 的对比出图样本",
                     "8GB 显存下 1024 档官方建议 16GB+，本机按吃力/榨干档串行执行"
                   ],
@@ -2682,7 +2755,8 @@
                   },
                   "deploy": {
                     "comfyui": {
-                      "workflow": "TRELLIS 2 INT8 图生 3D",
+                      "workflow": "trellis_2_int8",
+                      "note": "TRELLIS 2 INT8 图生 3D",
                       "port": 8188
                     }
                   }
@@ -2698,6 +2772,7 @@
                   "disk_stream_gb": 12.0,
                   "needs_offload": true,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
                     "工作集约 9.42 GB，8 GB 显存 + 最多 12 GB 内存卸载可承载"
                   ],
@@ -2709,7 +2784,7 @@
                 "matches": [],
                 "launch": [
                   "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                  "# 在 ComfyUI 中加载工作流：TRELLIS 2 INT8 图生 3D"
+                  "# 在 ComfyUI 中加载工作流 id：trellis_2_int8（TRELLIS 2 INT8 图生 3D）"
                 ]
               },
               "alternatives": [
@@ -2740,9 +2815,9 @@
                       "带纹理 3D",
                       "低显存模式"
                     ],
-                    "description": "本机 D:\\AItools\\HY3D2\\Hunyuan3D2_WinPortable 已有完整 2.1 便携版（HuggingFaceHub 中含 hunyuan3d-dit-v2-1、hunyuan3d-paintpbr-v2-1、DINOv2 giant，另有 ComfyUI checkpoints\\hunyuan_3d_v2.1.safetensors），合计约 25GB；支持带纹理/PBR 3D 网格，在吃力/榨干档通过 --low_vram_mode、页面文件与磁盘流式运行。",
+                    "description": "本机 {TOOLS_ROOT}/HY3D2/Hunyuan3D2_WinPortable 已有完整 2.1 便携版（HuggingFaceHub 中含 hunyuan3d-dit-v2-1、hunyuan3d-paintpbr-v2-1、DINOv2 giant，另有 ComfyUI checkpoints\\hunyuan_3d_v2.1.safetensors），合计约 25GB；支持带纹理/PBR 3D 网格，在吃力/榨干档通过 --low_vram_mode、页面文件与磁盘流式运行。",
                     "highlights": [
-                      "本机已就绪：D:\\AItools\\HY3D2\\Hunyuan3D2_WinPortable + ComfyUI/models/checkpoints/hunyuan_3d_v2.1.safetensors",
+                      "本机已就绪：{TOOLS_ROOT}/HY3D2/Hunyuan3D2_WinPortable + ComfyUI/models/checkpoints/hunyuan_3d_v2.1.safetensors",
                       "HY3D2 便携版自带 Gradio、Blender 插件与 RUN.bat/启动.bat",
                       "含 hunyuan3d-dit-v2-1（6.86GB）、hunyuan3d-paintpbr-v2-1（6.41GB）、DINOv2 giant（4.23GB）",
                       "完整双栈约 25GB，作为吃力/榨干档 3D 精修与备选"
@@ -2763,7 +2838,7 @@
                     "deploy": {
                       "python": {
                         "repo": "Hunyuan3D-2.1",
-                        "entry": "cd D:\\AItools\\HY3D2\\Hunyuan3D2_WinPortable && python gradio_app.py --low_vram_mode",
+                        "entry": "cd {TOOLS_ROOT}/HY3D2/Hunyuan3D2_WinPortable && python gradio_app.py --low_vram_mode",
                         "port": 7860
                       }
                     }
@@ -2779,6 +2854,7 @@
                     "disk_stream_gb": 12.0,
                     "needs_offload": true,
                     "uses_disk_streaming": true,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 26.85 GB，超出显存+内存可承载范围，需启用 SSD mmap/页面文件流式加载（余量 5.1 GB）"
                     ],
@@ -2792,7 +2868,7 @@
                   "local_paths": [],
                   "matches": [],
                   "launch": [
-                    "cd D:\\AItools\\HY3D2\\Hunyuan3D2_WinPortable && python gradio_app.py --low_vram_mode"
+                    "cd <TOOLS_ROOT>/HY3D2/Hunyuan3D2_WinPortable && python gradio_app.py --low_vram_mode"
                   ]
                 }
               ],
@@ -2815,8 +2891,11 @@
             "estimated_download_gb": 69.26,
             "local_ready_count": 0,
             "all_local_count": 0,
+            "roster_count": 0,
+            "all_local_usable_count": 0,
             "all_local_total_gb": 0,
             "has_disk_streaming": false,
+            "pressure_percent": 61,
             "warnings": [
               "运行前关闭浏览器硬件加速、游戏、录屏和其他 ComfyUI / llama-server 实例，否则 8GB 显存容易 OOM",
               "18–22GB 工作流需要 32GB 以上页面文件并放在 NVMe SSD；建议按「单模型单任务」串行执行",
@@ -2830,8 +2909,9 @@
             "summary": "RTX 5060 Laptop · 8.0 GB 显存 · 15.7 GB 内存"
           },
           "reference_machine": {
-            "vram_gb": 8,
-            "ram_gb": 16
+            "vram_gb": 8.0,
+            "ram_gb": 16.0,
+            "vram_cap_mode": "detected_vram_uncapped"
           },
           "all_local_roster": [],
           "all_local_total_gb": 0
@@ -2842,19 +2922,21 @@
             "name": "榨干",
             "english": "Extreme",
             "tagline": "本机全资产上阵，按实测调优参数把机器推到物理极限",
-            "description": "不保守：直接把本机已装的整套栈全部列入方案——Qwen4-35B-A3B Uncensored AD-IQ3_S（128K 上下文、ncmoe=38，本机注释实测 15.7 tok/s）、Qwen-Image 2.1 INT8、Qwen-Image-Edit 2511 + Lightning/多角度/一致性 LoRA、MiniMax H3 Ref2VA 33B INT8 + FL2V/Ref2V/Pika LoRA + 音频 VAE、SeedVR2 7B、RelayVSR ×2、RealESRGAN/UltraSharp、RIFE 补帧、IndexTTS 2.5、CosyVoice3、faster-whisper、TRELLIS 2、Hunyuan3D 2.1，以及 DSH/Tela/ComfyUI 编排。",
-            "strategy": "Qwen4-35B-A3B 128K ctx + ncmoe=38（E 盘 PM9A1 NVMe 流式）+ 图像/图像编辑双开（分批）+ MiniMax H3 全套 LoRA（低分辨率低帧数极限尝试）+ SeedVR2/RelayVSR/RealESRGAN/RIFE 超分补帧 + 双 TTS + TRELLIS 2/Hunyuan3D 2.1；按阶段串行、不同时抢内存。",
+            "description": "不保守：直接把本机扫描命中的整套栈全部列入方案——Qwen4-35B-A3B Uncensored AD-IQ3_S（128K 上下文、ncmoe=38，参考实测约 15.7 tok/s，取决于硬件与 SSD）、Qwen-Image 2.1 INT8、Qwen-Image-Edit 2511 + Lightning/多角度/一致性 LoRA、MiniMax H3 Ref2VA 33B INT8 + FL2V/Ref2V/Pika LoRA + 音频 VAE、SeedVR2 7B、RelayVSR ×2、RealESRGAN/UltraSharp、RIFE 补帧、IndexTTS 2.5、CosyVoice3、faster-whisper、TRELLIS 2、Hunyuan3D 2.1，以及外部 Agent / ComfyUI 编排。",
+            "strategy": "Qwen4-35B-A3B 128K ctx + ncmoe=38（高速 NVMe SSD 流式）+ 图像/图像编辑双开（分批）+ MiniMax H3 全套 LoRA（低分辨率低帧数极限尝试）+ SeedVR2/RelayVSR/RealESRGAN/RIFE 超分补帧 + 双 TTS + TRELLIS 2/Hunyuan3D 2.1；按阶段串行、不同时抢内存。",
             "risk": "极高",
             "latency": "分钟级（LLM 15.7 tok/s，视频/编辑可能 5–20 分钟/任务）",
             "color": "#f43f5e",
             "budgets": {
-              "vram_gb": 8.0,
+              "reference_vram_gb": 8.0,
+              "reference_ram_gb": 16.0,
               "ram_gb": 16.0,
               "ram_offload_gb": 12.5,
               "disk_stream_gb": 48.0,
               "max_model_size_gb": 80.0,
               "reserve_ram_gb": 2.5
-            }
+            },
+            "pressure_percent": 98
           },
           "categories": [
             {
@@ -2894,13 +2976,13 @@
                     "SSD mmap",
                     "最新 Qwen4"
                   ],
-                  "description": "本机 E:\\llm\\models 下已有完整 Qwen4-35B-A3B-Uncensored-AD-IQ3_S（两分片 29.8GB + F16 mmproj），配 D:\\llm\\start-llama-server.ps1 的实测调优参数：-ngl 99 -ncmoe 38 -c 131072 -b 4096 -ub 1024 -t 16 -tb 16 --reasoning-budget 0 --port 8081。脚本注释记录 ncmoe=38 时解码 15.7 tok/s（ncmoe=34 仅 9.6），模型放 E 盘 Samsung PM9A1 NVMe 做磁盘流式。它不是只能跑 8K 上下文的演示配置，而是 128K 上下文、已接 DSH/Claude Code 的实战主力。",
+                  "description": "本机模型根目录下已有完整 Qwen4-35B-A3B-Uncensored-AD-IQ3_S（两分片 29.8GB + F16 mmproj），配 {TOOLS_ROOT}/start-llama-server.ps1 的实测调优参数：-ngl 99 -ncmoe 38 -c 131072 -b 4096 -ub 1024 -t 16 -tb 16 --reasoning-budget 0 --port 8081。脚本注释记录 ncmoe=38 时解码 15.7 tok/s（ncmoe=34 仅 9.6），模型放 NVMe SSD 做磁盘流式。它不是只能跑 8K 上下文的演示配置，而是 128K 上下文、已接 DSH/Claude Code 的实战主力。",
                   "highlights": [
-                    "本机已就绪：E:\\llm\\models\\Qwen4-35B-A3B-Uncensored-AD-IQ3_S（31.99 GB 实际占用）",
+                    "本机已就绪：{MODEL_ROOT}/Qwen4-35B-A3B-Uncensored-AD-IQ3_S（31.99 GB 实际占用）",
                     "128K 上下文 + ncmoe=38：本机脚本注释实测解码 15.7 tok/s（2026-12-11）",
-                    "一键启动：powershell -ExecutionPolicy Bypass -File D:\\llm\\start-llama-server.ps1（端口 8081，OpenAI 兼容 /v1）",
+                    "一键启动：powershell -ExecutionPolicy Bypass -File {TOOLS_ROOT}/start-llama-server.ps1（端口 8081，OpenAI 兼容 /v1）",
                     "原生图像/视频理解（mmproj-F16），可直接给 Claude Code / DSH 传图",
-                    "29.8GB 权重超出显存+内存，依赖 E 盘 NVMe 流式与 64GB 页面文件；不要放 D 盘 QLC"
+                    "29.8GB 权重超出显存+内存，依赖 NVMe SSD 流式与 64GB 页面文件；不要放低速 QLC 盘"
                   ],
                   "quality_score": 9.6,
                   "speed_score": 5.2,
@@ -2919,10 +3001,10 @@
                   },
                   "deploy": {
                     "llama_cpp": {
-                      "exe": "D:/llm/llama-win/llama-server.exe",
-                      "script": "powershell -ExecutionPolicy Bypass -File D:\\llm\\start-llama-server.ps1",
-                      "model": "E:/llm/models/Qwen4-35B-A3B-Uncensored-AD-IQ3_S/Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf",
-                      "mmproj": "E:/llm/models/Qwen4-35B-A3B-Uncensored-AD-IQ3_S/mmproj-Qwen4-35B-A3B-F16.gguf",
+                      "exe": "{LLAMA_CPP_DIR}/llama-server.exe",
+                      "script": "powershell -ExecutionPolicy Bypass -File {TOOLS_ROOT}/start-llama-server.ps1",
+                      "model": "{MODEL_ROOT}/Qwen4-35B-A3B-Uncensored-AD-IQ3_S/Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf",
+                      "mmproj": "{MODEL_ROOT}/Qwen4-35B-A3B-Uncensored-AD-IQ3_S/mmproj-Qwen4-35B-A3B-F16.gguf",
                       "args": [
                         "-ngl",
                         "99",
@@ -2959,6 +3041,7 @@
                   "disk_stream_gb": 48.0,
                   "needs_offload": true,
                   "uses_disk_streaming": true,
+                  "cpu_only": false,
                   "reasons": [
                     "工作集约 31.89 GB，超出显存+内存可承载范围，需启用 SSD mmap/页面文件流式加载（余量 36.6 GB）"
                   ],
@@ -2972,8 +3055,8 @@
                 "local_paths": [],
                 "matches": [],
                 "launch": [
-                  "# 一键脚本（本机调优参数已封装）：powershell -ExecutionPolicy Bypass -File D:\\llm\\start-llama-server.ps1",
-                  "D:/llm/llama-win/llama-server.exe --model \"E:/llm/models/Qwen4-35B-A3B-Uncensored-AD-IQ3_S/Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf\" --mmproj \"E:/llm/models/Qwen4-35B-A3B-Uncensored-AD-IQ3_S/mmproj-Qwen4-35B-A3B-F16.gguf\" -ngl 99 -ncmoe 38 -c 131072 -b 4096 -ub 1024 -t 16 -tb 16 --reasoning-budget 0 --host 0.0.0.0 --port 8081"
+                  "# 一键脚本（可选）：powershell -ExecutionPolicy Bypass -File <TOOLS_ROOT>/start-llama-server.ps1",
+                  "<LLAMA_CPP_DIR>/llama-server.exe --model \"<MODEL_ROOT>/Qwen4-35B-A3B-Uncensored-AD-IQ3_S/Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf\" --mmproj \"<MODEL_ROOT>/Qwen4-35B-A3B-Uncensored-AD-IQ3_S/mmproj-Qwen4-35B-A3B-F16.gguf\" -ngl 99 -ncmoe 38 -c 131072 -b 4096 -ub 1024 -t 16 -tb 16 --reasoning-budget 0 --host 0.0.0.0 --port 8081"
                 ]
               },
               "alternatives": [
@@ -3008,11 +3091,11 @@
                       "1M 上下文",
                       "需要 SSD 流式"
                     ],
-                    "description": "2026-12-03 发布的 Qwen4-35B-A3B：35B 主参数（约 3.8B 激活）+ 20B n-gram embedding table + 2B MTP，原生支持文本/图像/视频与 1M 上下文。AD-IQ2_XS 约 24.23GB，官方称可在 8GB 内存限制下靠 n-gram 查表运行，适合作为榨干档的「新模型升级路线」。",
+                    "description": "2026-12-03 发布的 Qwen4-35B-A3B：35B 主参数（约 3.8B 激活）+ 20B n-gram embedding table + 2B MTP，原生支持文本/图像/视频与 1M 上下文。AD-IQ2_XS 约 24.23GB，官方称可在 8GB 内存限制下靠 n-gram 查表运行。下载版默认参数较保守（ncmoe=32 / 8K 上下文），本机 AD-IQ3_S 实测配置见「本机」条目（ncmoe=38 / 128K 上下文），适合作为榨干档的「新模型升级路线」。",
                     "highlights": [
                       "2026-12-03 发布，Apache-2.0，可商用",
                       "35B/3.8B 激活 + 20B n-gram embedding table + 2B MTP，1M token 原生上下文",
-                      "8–10GB 档推荐 AD-IQ2_XS（24.23GB）；需支持 Qwen4 的新版 llama.cpp"
+                      "8–10GB 档推荐 AD-IQ2_XS（24.23GB）；需支持 Qwen4 的新版 llama.cpp；下载版默认 ncmoe=32 / 8K 上下文，本机实测版用 ncmoe=38 / 128K"
                     ],
                     "quality_score": 9.5,
                     "speed_score": 5.8,
@@ -3056,6 +3139,7 @@
                     "disk_stream_gb": 48.0,
                     "needs_offload": true,
                     "uses_disk_streaming": true,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 26.04 GB，超出显存+内存可承载范围，需启用 SSD mmap/页面文件流式加载（余量 42.5 GB）"
                     ],
@@ -3078,7 +3162,7 @@
                     "name": "Qwen3.6 35B-A3B",
                     "category": "text",
                     "vendor": "Alibaba Qwen",
-                    "release": "2026",
+                    "release": "2026-09",
                     "quant": "UD-Q4_K_M",
                     "size_gb": 17.73,
                     "min_vram_gb": 8,
@@ -3113,6 +3197,7 @@
                       "hard",
                       "extreme"
                     ],
+                    "badge": "new",
                     "deploy": {
                       "llama_cpp": {
                         "repo": "unsloth/Qwen3.6-35B-A3B-GGUF",
@@ -3149,6 +3234,7 @@
                     "disk_stream_gb": 48.0,
                     "needs_offload": true,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 19.22 GB，8 GB 显存 + 最多 12.5 GB 内存卸载可承载"
                     ],
@@ -3224,7 +3310,8 @@
                   },
                   "deploy": {
                     "comfyui": {
-                      "workflow": "Qwen-Image-2.1 INT8（diffusion 6.76GB + text encoder 8.82GB + VAE 0.63GB）",
+                      "workflow": "qwen_image_2_1_int8",
+                      "note": "Qwen-Image-2.1 INT8（diffusion 6.76GB + text encoder 8.82GB + VAE 0.63GB）",
                       "port": 8188
                     }
                   }
@@ -3240,6 +3327,7 @@
                   "disk_stream_gb": 48.0,
                   "needs_offload": true,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
                     "工作集约 17.61 GB，8 GB 显存 + 最多 12.5 GB 内存卸载可承载"
                   ],
@@ -3251,7 +3339,7 @@
                 "matches": [],
                 "launch": [
                   "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                  "# 在 ComfyUI 中加载工作流：Qwen-Image-2.1 INT8（diffusion 6.76GB + text encoder 8.82GB + VAE 0.63GB）"
+                  "# 在 ComfyUI 中加载工作流 id：qwen_image_2_1_int8（Qwen-Image-2.1 INT8（diffusion 6.76GB + text encoder 8.82GB + VAE 0.63GB））"
                 ]
               },
               "alternatives": [
@@ -3306,7 +3394,8 @@
                     },
                     "deploy": {
                       "comfyui": {
-                        "workflow": "Qwen-Image-Edit 2511 Q4_K_M + Lightning 4-step LoRA",
+                        "workflow": "qwen_image_edit_2511",
+                        "note": "Qwen-Image-Edit 2511 Q4_K_M + Lightning 4-step LoRA",
                         "port": 8188
                       }
                     }
@@ -3322,6 +3411,7 @@
                     "disk_stream_gb": 48.0,
                     "needs_offload": true,
                     "uses_disk_streaming": true,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 22.65 GB，超出显存+内存可承载范围，需启用 SSD mmap/页面文件流式加载（余量 45.9 GB）"
                     ],
@@ -3335,7 +3425,7 @@
                   "matches": [],
                   "launch": [
                     "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                    "# 在 ComfyUI 中加载工作流：Qwen-Image-Edit 2511 Q4_K_M + Lightning 4-step LoRA"
+                    "# 在 ComfyUI 中加载工作流 id：qwen_image_edit_2511（Qwen-Image-Edit 2511 Q4_K_M + Lightning 4-step LoRA）"
                   ]
                 },
                 {
@@ -3382,24 +3472,26 @@
                     ],
                     "deploy": {
                       "comfyui": {
-                        "workflow": "checkpoints/sdxl_base_txt2img.json",
+                        "workflow": "sdxl_base_txt2img",
+                        "note": "checkpoints/sdxl_base_txt2img.json",
                         "port": 8188
                       }
                     }
                   },
                   "fit": {
                     "fit": "good",
-                    "fit_label": "可运行 · 需卸载",
+                    "fit_label": "可运行 · 无需卸载",
                     "usable": true,
                     "required_gb": 7.89,
                     "usable_memory_gb": 68.5,
                     "vram_cap_gb": 8.0,
                     "ram_offload_gb": 12.5,
                     "disk_stream_gb": 48.0,
-                    "needs_offload": true,
+                    "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
-                      "工作集约 7.89 GB，8 GB 显存 + 最多 12.5 GB 内存卸载可承载"
+                      "工作集约 7.89 GB，8 GB 显存可承载（余量较紧）"
                     ],
                     "warnings": []
                   },
@@ -3409,7 +3501,7 @@
                   "matches": [],
                   "launch": [
                     "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                    "# 在 ComfyUI 中加载工作流：checkpoints/sdxl_base_txt2img.json"
+                    "# 在 ComfyUI 中加载工作流 id：sdxl_base_txt2img（checkpoints/sdxl_base_txt2img.json）"
                   ]
                 }
               ],
@@ -3476,7 +3568,8 @@
                   },
                   "deploy": {
                     "comfyui": {
-                      "workflow": "MiniMax H3 Ref2VA INT8（低分辨率 / turbo LoRA / 动态卸载）",
+                      "workflow": "minimax_h3_ref2va",
+                      "note": "低分辨率 / turbo LoRA / 动态卸载",
                       "port": 8188
                     }
                   }
@@ -3492,6 +3585,7 @@
                   "disk_stream_gb": 48.0,
                   "needs_offload": true,
                   "uses_disk_streaming": true,
+                  "cpu_only": false,
                   "reasons": [
                     "工作集约 42.08 GB，超出显存+内存可承载范围，需启用 SSD mmap/页面文件流式加载（余量 26.4 GB）"
                   ],
@@ -3506,7 +3600,7 @@
                 "matches": [],
                 "launch": [
                   "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                  "# 在 ComfyUI 中加载工作流：MiniMax H3 Ref2VA INT8（低分辨率 / turbo LoRA / 动态卸载）"
+                  "# 在 ComfyUI 中加载工作流 id：minimax_h3_ref2va（低分辨率 / turbo LoRA / 动态卸载）"
                 ]
               },
               "alternatives": [
@@ -3567,6 +3661,7 @@
                     "disk_stream_gb": 48.0,
                     "needs_offload": true,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 15.3 GB，8 GB 显存 + 最多 12.5 GB 内存卸载可承载"
                     ],
@@ -3578,7 +3673,7 @@
                   "matches": [],
                   "launch": [
                     "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                    "# 在 ComfyUI 中加载工作流：wan_ti2v"
+                    "# 在 ComfyUI 中加载工作流 id：wan_ti2v"
                   ]
                 },
                 {
@@ -3639,6 +3734,7 @@
                     "disk_stream_gb": 48.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 5.01 GB，可全量驻留 8 GB 显存"
                     ],
@@ -3650,7 +3746,7 @@
                   "matches": [],
                   "launch": [
                     "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                    "# 在 ComfyUI 中加载工作流：ltx_t2v"
+                    "# 在 ComfyUI 中加载工作流 id：ltx_t2v"
                   ]
                 }
               ],
@@ -3711,7 +3807,8 @@
                   },
                   "deploy": {
                     "comfyui": {
-                      "workflow": "SeedVR2 7B INT8 ×2 超分",
+                      "workflow": "seedvr2_7b_int8",
+                      "note": "SeedVR2 7B INT8 ×2 超分",
                       "port": 8188
                     }
                   }
@@ -3727,6 +3824,7 @@
                   "disk_stream_gb": 48.0,
                   "needs_offload": true,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
                     "工作集约 9.42 GB，8 GB 显存 + 最多 12.5 GB 内存卸载可承载"
                   ],
@@ -3738,7 +3836,7 @@
                 "matches": [],
                 "launch": [
                   "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                  "# 在 ComfyUI 中加载工作流：SeedVR2 7B INT8 ×2 超分"
+                  "# 在 ComfyUI 中加载工作流 id：seedvr2_7b_int8（SeedVR2 7B INT8 ×2 超分）"
                 ]
               },
               "alternatives": [
@@ -3748,7 +3846,7 @@
                     "name": "RelayVSR ×2 LightX2V（本机 INT8）",
                     "category": "upscale",
                     "vendor": "LightX2V / 社区",
-                    "release": "2026",
+                    "release": "2026-10",
                     "quant": "INT8 ConvRot + Flash VAE x2",
                     "size_gb": 5.2,
                     "min_vram_gb": 5,
@@ -3776,11 +3874,12 @@
                     ],
                     "quality_score": 8.3,
                     "speed_score": 8.0,
-                    "source_url": "local://D:/ComfyUI/ComfyUI_windows_portable/ComfyUI/models/diffusion_models/relayvsr_x2_lightx2v_int8_convrot.safetensors",
+                    "source_url": "local://relayvsr_x2_lightx2v_int8_convrot.safetensors",
                     "tier_tags": [
                       "hard",
                       "extreme"
                     ],
+                    "badge": "new",
                     "local_match": {
                       "patterns": [
                         "relayvsr_x2_lightx2v_int8_convrot.safetensors",
@@ -3789,7 +3888,8 @@
                     },
                     "deploy": {
                       "comfyui": {
-                        "workflow": "RelayVSR ×2 LightX2V INT8",
+                        "workflow": "relayvsr_x2",
+                        "note": "RelayVSR ×2 LightX2V INT8",
                         "port": 8188
                       }
                     }
@@ -3805,6 +3905,7 @@
                     "disk_stream_gb": 48.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 6.06 GB，可全量驻留 8 GB 显存"
                     ],
@@ -3816,7 +3917,7 @@
                   "matches": [],
                   "launch": [
                     "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                    "# 在 ComfyUI 中加载工作流：RelayVSR ×2 LightX2V INT8"
+                    "# 在 ComfyUI 中加载工作流 id：relayvsr_x2（RelayVSR ×2 LightX2V INT8）"
                   ]
                 },
                 {
@@ -3866,7 +3967,8 @@
                     },
                     "deploy": {
                       "comfyui": {
-                        "workflow": "UpscaleModelLoader → ImageUpscaleWithModel",
+                        "workflow": "realesrgan_x4plus",
+                        "note": "UpscaleModelLoader → ImageUpscaleWithModel",
                         "port": 8188
                       }
                     }
@@ -3882,6 +3984,7 @@
                     "disk_stream_gb": 48.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 0.66 GB，可全量驻留 8 GB 显存"
                     ],
@@ -3893,7 +3996,7 @@
                   "matches": [],
                   "launch": [
                     "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                    "# 在 ComfyUI 中加载工作流：UpscaleModelLoader → ImageUpscaleWithModel"
+                    "# 在 ComfyUI 中加载工作流 id：realesrgan_x4plus（UpscaleModelLoader → ImageUpscaleWithModel）"
                   ]
                 }
               ],
@@ -3912,7 +4015,7 @@
                   "name": "IndexTTS 2.5（本机）",
                   "category": "audio",
                   "vendor": "IndexTeam",
-                  "release": "2026",
+                  "release": "2026-05",
                   "quant": "fp16 / pt 权重",
                   "size_gb": 10.22,
                   "min_vram_gb": 6,
@@ -3935,7 +4038,7 @@
                   ],
                   "description": "本机已有 IndexTTS-2.5（约 10.22GB，含 Qwen 0.6B 情感编码器、w2v-bert 等），支持情绪控制与中英语音合成，作为吃力/榨干档的 TTS 首选。",
                   "highlights": [
-                    "本机已就绪：D:\\AItools\\models\\IndexTTS-2.5",
+                    "本机已就绪：{MODEL_ROOT}/IndexTTS-2.5",
                     "10.22GB，8GB 显存可通过分阶段加载运行",
                     "情绪与音色克隆能力较强"
                   ],
@@ -3956,7 +4059,7 @@
                   "deploy": {
                     "python": {
                       "repo": "IndexTTS",
-                      "entry": "cd D:\\AItools\\IndexTTS && .\\.venv\\Scripts\\python webui.py --port 7860",
+                      "entry": "cd {TOOLS_ROOT}/IndexTTS && .\\.venv\\Scripts\\python webui.py --port 7860",
                       "port": 7860
                     }
                   }
@@ -3972,6 +4075,7 @@
                   "disk_stream_gb": 48.0,
                   "needs_offload": true,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
                     "工作集约 11.33 GB，8 GB 显存 + 最多 12.5 GB 内存卸载可承载"
                   ],
@@ -3982,7 +4086,7 @@
                 "local_paths": [],
                 "matches": [],
                 "launch": [
-                  "cd D:\\AItools\\IndexTTS && .\\.venv\\Scripts\\python webui.py --port 7860"
+                  "cd <TOOLS_ROOT>/IndexTTS && .\\.venv\\Scripts\\python webui.py --port 7860"
                 ]
               },
               "alternatives": [
@@ -4015,7 +4119,7 @@
                     ],
                     "description": "本机已有完整 CosyVoice3-0.5B-2512（约 5.05GB），支持中文语音合成与零样本音色克隆，是轻松/中等档的语音主力。",
                     "highlights": [
-                      "本机已就绪：D:\\AItools\\models\\CosyVoice3-0.5B-2512",
+                      "本机已就绪：{MODEL_ROOT}/CosyVoice3-0.5B-2512",
                       "0.5B 参数，显存与内存占用低",
                       "支持中文与音色克隆"
                     ],
@@ -4037,7 +4141,7 @@
                     "deploy": {
                       "python": {
                         "repo": "CosyVoice",
-                        "entry": "cd D:\\AItools\\CosyVoice && python webui.py --port 50000",
+                        "entry": "cd {TOOLS_ROOT}/CosyVoice && python webui.py --port 50000",
                         "port": 50000
                       }
                     }
@@ -4053,6 +4157,7 @@
                     "disk_stream_gb": 48.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 5.9 GB，可全量驻留 8 GB 显存"
                     ],
@@ -4063,7 +4168,7 @@
                   "local_paths": [],
                   "matches": [],
                   "launch": [
-                    "cd D:\\AItools\\CosyVoice && python webui.py --port 50000"
+                    "cd <TOOLS_ROOT>/CosyVoice && python webui.py --port 50000"
                   ]
                 },
                 {
@@ -4095,7 +4200,7 @@
                     ],
                     "description": "本机已有 faster-whisper medium（约 1.53GB），用于视频字幕、口播转写与素材检索，四档位都能轻松运行。",
                     "highlights": [
-                      "本机已就绪：D:\\hf_models\\models--Systran--faster-whisper-medium",
+                      "本机已就绪：{MODEL_ROOT}/models--Systran--faster-whisper-medium",
                       "1.53GB，可与 TTS 同时常驻",
                       "支持多语种与时间戳输出"
                     ],
@@ -4110,13 +4215,13 @@
                     ],
                     "local_match": {
                       "patterns": [
-                        "faster-whisper-medium"
+                        "*faster-whisper-medium*"
                       ]
                     },
                     "deploy": {
                       "python": {
                         "repo": "faster-whisper",
-                        "entry": "faster-whisper-medium --model-dir D:\\hf_models",
+                        "entry": "faster-whisper-medium --model-dir {MODEL_ROOT}",
                         "port": null
                       }
                     }
@@ -4132,6 +4237,7 @@
                     "disk_stream_gb": 48.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 2.21 GB，可全量驻留 8 GB 显存"
                     ],
@@ -4142,7 +4248,7 @@
                   "local_paths": [],
                   "matches": [],
                   "launch": [
-                    "faster-whisper-medium --model-dir D:\\hf_models"
+                    "faster-whisper-medium --model-dir <MODEL_ROOT>"
                   ]
                 }
               ],
@@ -4161,7 +4267,7 @@
                   "name": "TRELLIS 2 INT8（本机）",
                   "category": "3d",
                   "vendor": "Microsoft Research",
-                  "release": "2026",
+                  "release": "2026-07",
                   "quant": "INT8 ConvRot + shape/texture VAE",
                   "size_gb": 8.4,
                   "min_vram_gb": 6,
@@ -4183,10 +4289,10 @@
                     "MIT",
                     "1024/1536 工作流"
                   ],
-                  "description": "本机已有 TRELLIS 2 INT8（4.89GB）+ shape/texture VAE + DINOv3 ViT-L 视觉编码器，配合 D:\\AItools\\TRELLIS2 的 512/1024/1536/raw 工作流脚本，支持单图生成可编辑 3D 网格并导出 GLB。",
+                  "description": "本机已有 TRELLIS 2 INT8（4.89GB）+ shape/texture VAE + DINOv3 ViT-L 视觉编码器，配合 {TOOLS_ROOT}/TRELLIS2 的 512/1024/1536/raw 工作流脚本，支持单图生成可编辑 3D 网格并导出 GLB。",
                   "highlights": [
                     "本机已就绪：trellis_2_int8_convrot.safetensors + 两个 VAE + dino_v3_vit_l.safetensors（合计约 8.4GB）",
-                    "D:\\AItools\\TRELLIS2\\run_trellis2.py 已封装 512 / 1024 / 1024raw / 1536 工作流与减面/贴图分辨率参数",
+                    "{TOOLS_ROOT}/TRELLIS2/run_trellis2.py 已封装 512 / 1024 / 1024raw / 1536 工作流与减面/贴图分辨率参数",
                     "MIT 许可，可商用；已有与 Hunyuan3D 2.1 的对比出图样本",
                     "8GB 显存下 1024 档官方建议 16GB+，本机按吃力/榨干档串行执行"
                   ],
@@ -4208,7 +4314,8 @@
                   },
                   "deploy": {
                     "comfyui": {
-                      "workflow": "TRELLIS 2 INT8 图生 3D",
+                      "workflow": "trellis_2_int8",
+                      "note": "TRELLIS 2 INT8 图生 3D",
                       "port": 8188
                     }
                   }
@@ -4224,6 +4331,7 @@
                   "disk_stream_gb": 48.0,
                   "needs_offload": true,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
                     "工作集约 9.42 GB，8 GB 显存 + 最多 12.5 GB 内存卸载可承载"
                   ],
@@ -4235,7 +4343,7 @@
                 "matches": [],
                 "launch": [
                   "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                  "# 在 ComfyUI 中加载工作流：TRELLIS 2 INT8 图生 3D"
+                  "# 在 ComfyUI 中加载工作流 id：trellis_2_int8（TRELLIS 2 INT8 图生 3D）"
                 ]
               },
               "alternatives": [
@@ -4266,9 +4374,9 @@
                       "带纹理 3D",
                       "低显存模式"
                     ],
-                    "description": "本机 D:\\AItools\\HY3D2\\Hunyuan3D2_WinPortable 已有完整 2.1 便携版（HuggingFaceHub 中含 hunyuan3d-dit-v2-1、hunyuan3d-paintpbr-v2-1、DINOv2 giant，另有 ComfyUI checkpoints\\hunyuan_3d_v2.1.safetensors），合计约 25GB；支持带纹理/PBR 3D 网格，在吃力/榨干档通过 --low_vram_mode、页面文件与磁盘流式运行。",
+                    "description": "本机 {TOOLS_ROOT}/HY3D2/Hunyuan3D2_WinPortable 已有完整 2.1 便携版（HuggingFaceHub 中含 hunyuan3d-dit-v2-1、hunyuan3d-paintpbr-v2-1、DINOv2 giant，另有 ComfyUI checkpoints\\hunyuan_3d_v2.1.safetensors），合计约 25GB；支持带纹理/PBR 3D 网格，在吃力/榨干档通过 --low_vram_mode、页面文件与磁盘流式运行。",
                     "highlights": [
-                      "本机已就绪：D:\\AItools\\HY3D2\\Hunyuan3D2_WinPortable + ComfyUI/models/checkpoints/hunyuan_3d_v2.1.safetensors",
+                      "本机已就绪：{TOOLS_ROOT}/HY3D2/Hunyuan3D2_WinPortable + ComfyUI/models/checkpoints/hunyuan_3d_v2.1.safetensors",
                       "HY3D2 便携版自带 Gradio、Blender 插件与 RUN.bat/启动.bat",
                       "含 hunyuan3d-dit-v2-1（6.86GB）、hunyuan3d-paintpbr-v2-1（6.41GB）、DINOv2 giant（4.23GB）",
                       "完整双栈约 25GB，作为吃力/榨干档 3D 精修与备选"
@@ -4289,7 +4397,7 @@
                     "deploy": {
                       "python": {
                         "repo": "Hunyuan3D-2.1",
-                        "entry": "cd D:\\AItools\\HY3D2\\Hunyuan3D2_WinPortable && python gradio_app.py --low_vram_mode",
+                        "entry": "cd {TOOLS_ROOT}/HY3D2/Hunyuan3D2_WinPortable && python gradio_app.py --low_vram_mode",
                         "port": 7860
                       }
                     }
@@ -4305,6 +4413,7 @@
                     "disk_stream_gb": 48.0,
                     "needs_offload": true,
                     "uses_disk_streaming": true,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 26.85 GB，超出显存+内存可承载范围，需启用 SSD mmap/页面文件流式加载（余量 41.6 GB）"
                     ],
@@ -4318,7 +4427,7 @@
                   "local_paths": [],
                   "matches": [],
                   "launch": [
-                    "cd D:\\AItools\\HY3D2\\Hunyuan3D2_WinPortable && python gradio_app.py --low_vram_mode"
+                    "cd <TOOLS_ROOT>/HY3D2/Hunyuan3D2_WinPortable && python gradio_app.py --low_vram_mode"
                   ]
                 }
               ],
@@ -4341,13 +4450,16 @@
             "estimated_download_gb": 112.52,
             "local_ready_count": 0,
             "all_local_count": 0,
+            "roster_count": 0,
+            "all_local_usable_count": 0,
             "all_local_total_gb": 0,
             "has_disk_streaming": true,
+            "pressure_percent": 98,
             "warnings": [
-              "Qwen4 直接使用本机 D:\\llm\\start-llama-server.ps1：-ngl 99 -ncmoe 38 -c 131072 -b 4096 -ub 1024 -t 16 -tb 16 --reasoning-budget 0 --port 8081；模型在 E 盘 Samsung PM9A1 NVMe，放 D 盘 QLC 会明显变慢",
+              "Qwen4 推荐启动参数：-ngl 99 -ncmoe 38 -c 131072 -b 4096 -ub 1024 -t 16 -tb 16 --reasoning-budget 0 --port 8081；模型建议放在高速 NVMe SSD（剩余空间 ≥ 60 GB），可按本机显存/内存微调 ncmoe 与上下文长度",
               "MiniMax H3 INT8 全管线约 39.5GB，官方社区最低要求 12GB 显存 + 32GB 内存；8GB+16GB 属于超极限尝试，仅建议 640×360 / 低帧数 + 关闭全部后台 + 64GB 页面文件，许可证存在地区限制",
               "不要同时启动 LLM、ComfyUI 视频与 3D：按「LLM → 图像/编辑 → 视频 → 超分 → 3D → 语音」阶段串行，每阶段结束释放显存",
-              "16GB 内存下建议页面文件设在 E 盘 NVMe（初始 32GB / 最大 64GB），并保证 E 盘剩余 ≥ 60GB"
+              "16GB 内存下建议页面文件设在高速 NVMe 盘（初始 32GB / 最大 64GB），并保证模型盘剩余 ≥ 60GB"
             ]
           },
           "hardware_profile": {
@@ -4357,8 +4469,9 @@
             "summary": "RTX 5060 Laptop · 8.0 GB 显存 · 15.7 GB 内存"
           },
           "reference_machine": {
-            "vram_gb": 8,
-            "ram_gb": 16
+            "vram_gb": 8.0,
+            "ram_gb": 16.0,
+            "vram_cap_mode": "detected_vram_uncapped"
           },
           "all_local_roster": [],
           "all_local_total_gb": 0
@@ -4385,13 +4498,15 @@
             "latency": "秒级",
             "color": "#34d399",
             "budgets": {
-              "vram_gb": 8.0,
+              "reference_vram_gb": 8.0,
+              "reference_ram_gb": 16.0,
               "ram_gb": 10.0,
               "ram_offload_gb": 0.0,
               "disk_stream_gb": 0.0,
               "max_model_size_gb": 9.0,
               "reserve_ram_gb": 2.5
-            }
+            },
+            "pressure_percent": 18
           },
           "categories": [
             {
@@ -4460,12 +4575,13 @@
                   "fit_label": "全量驻留",
                   "usable": true,
                   "required_gb": 3.65,
-                  "usable_memory_gb": 8.0,
-                  "vram_cap_gb": 8.0,
+                  "usable_memory_gb": 16.0,
+                  "vram_cap_gb": 16.0,
                   "ram_offload_gb": 0.0,
                   "disk_stream_gb": 0.0,
                   "needs_offload": false,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
                     "工作集约 3.65 GB，可全量驻留 16 GB 显存"
                   ],
@@ -4475,7 +4591,10 @@
                 "local_size_gb": null,
                 "local_paths": [],
                 "matches": [],
-                "launch": []
+                "launch": [
+                  "ollama pull qwen3.5:4b",
+                  "ollama run qwen3.5:4b"
+                ]
               },
               "alternatives": [
                 {
@@ -4484,7 +4603,7 @@
                     "name": "Gemma 4 E4B",
                     "category": "text",
                     "vendor": "Google",
-                    "release": "2026",
+                    "release": "2026-06",
                     "quant": "QAT GGUF Q4_0",
                     "size_gb": 4.22,
                     "min_vram_gb": 5,
@@ -4533,12 +4652,13 @@
                     "fit_label": "全量驻留",
                     "usable": true,
                     "required_gb": 5.03,
-                    "usable_memory_gb": 8.0,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 16.0,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 0.0,
                     "disk_stream_gb": 0.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 5.03 GB，可全量驻留 16 GB 显存"
                     ],
@@ -4548,7 +4668,10 @@
                   "local_size_gb": null,
                   "local_paths": [],
                   "matches": [],
-                  "launch": []
+                  "launch": [
+                    "ollama pull gemma4:e4b",
+                    "ollama run gemma4:e4b"
+                  ]
                 },
                 {
                   "model": {
@@ -4556,7 +4679,7 @@
                     "name": "Gemma 4 E2B",
                     "category": "text",
                     "vendor": "Google",
-                    "release": "2026",
+                    "release": "2026-06",
                     "quant": "QAT GGUF Q4_0",
                     "size_gb": 2.62,
                     "min_vram_gb": 3,
@@ -4603,12 +4726,13 @@
                     "fit_label": "全量驻留",
                     "usable": true,
                     "required_gb": 3.35,
-                    "usable_memory_gb": 8.0,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 16.0,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 0.0,
                     "disk_stream_gb": 0.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 3.35 GB，可全量驻留 16 GB 显存"
                     ],
@@ -4618,7 +4742,10 @@
                   "local_size_gb": null,
                   "local_paths": [],
                   "matches": [],
-                  "launch": []
+                  "launch": [
+                    "ollama pull gemma4:e2b",
+                    "ollama run gemma4:e2b"
+                  ]
                 }
               ],
               "nearest_unusable": [],
@@ -4674,24 +4801,26 @@
                   ],
                   "deploy": {
                     "comfyui": {
-                      "workflow": "checkpoints/sdxl_base_txt2img.json",
+                      "workflow": "sdxl_base_txt2img",
+                      "note": "checkpoints/sdxl_base_txt2img.json",
                       "port": 8188
                     }
                   }
                 },
                 "fit": {
-                  "fit": "good",
-                  "fit_label": "可运行 · 需卸载",
+                  "fit": "ideal",
+                  "fit_label": "全量驻留",
                   "usable": true,
                   "required_gb": 7.89,
-                  "usable_memory_gb": 8.0,
-                  "vram_cap_gb": 8.0,
+                  "usable_memory_gb": 16.0,
+                  "vram_cap_gb": 16.0,
                   "ram_offload_gb": 0.0,
                   "disk_stream_gb": 0.0,
-                  "needs_offload": true,
+                  "needs_offload": false,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
-                    "工作集约 7.89 GB，16 GB 显存 + 最多 0 GB 内存卸载可承载"
+                    "工作集约 7.89 GB，可全量驻留 16 GB 显存"
                   ],
                   "warnings": []
                 },
@@ -4701,7 +4830,7 @@
                 "matches": [],
                 "launch": [
                   "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                  "# 在 ComfyUI 中加载工作流：checkpoints/sdxl_base_txt2img.json"
+                  "# 在 ComfyUI 中加载工作流 id：sdxl_base_txt2img（checkpoints/sdxl_base_txt2img.json）"
                 ]
               },
               "alternatives": [],
@@ -4766,12 +4895,13 @@
                   "fit_label": "全量驻留",
                   "usable": true,
                   "required_gb": 5.01,
-                  "usable_memory_gb": 8.0,
-                  "vram_cap_gb": 8.0,
+                  "usable_memory_gb": 16.0,
+                  "vram_cap_gb": 16.0,
                   "ram_offload_gb": 0.0,
                   "disk_stream_gb": 0.0,
                   "needs_offload": false,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
                     "工作集约 5.01 GB，可全量驻留 16 GB 显存"
                   ],
@@ -4783,7 +4913,7 @@
                 "matches": [],
                 "launch": [
                   "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                  "# 在 ComfyUI 中加载工作流：ltx_t2v"
+                  "# 在 ComfyUI 中加载工作流 id：ltx_t2v"
                 ]
               },
               "alternatives": [],
@@ -4836,7 +4966,7 @@
                   ],
                   "description": "本机已有完整 CosyVoice3-0.5B-2512（约 5.05GB），支持中文语音合成与零样本音色克隆，是轻松/中等档的语音主力。",
                   "highlights": [
-                    "本机已就绪：D:\\AItools\\models\\CosyVoice3-0.5B-2512",
+                    "本机已就绪：{MODEL_ROOT}/CosyVoice3-0.5B-2512",
                     "0.5B 参数，显存与内存占用低",
                     "支持中文与音色克隆"
                   ],
@@ -4858,7 +4988,7 @@
                   "deploy": {
                     "python": {
                       "repo": "CosyVoice",
-                      "entry": "cd D:\\AItools\\CosyVoice && python webui.py --port 50000",
+                      "entry": "cd {TOOLS_ROOT}/CosyVoice && python webui.py --port 50000",
                       "port": 50000
                     }
                   }
@@ -4868,12 +4998,13 @@
                   "fit_label": "全量驻留",
                   "usable": true,
                   "required_gb": 5.9,
-                  "usable_memory_gb": 8.0,
-                  "vram_cap_gb": 8.0,
+                  "usable_memory_gb": 16.0,
+                  "vram_cap_gb": 16.0,
                   "ram_offload_gb": 0.0,
                   "disk_stream_gb": 0.0,
                   "needs_offload": false,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
                     "工作集约 5.9 GB，可全量驻留 16 GB 显存"
                   ],
@@ -4884,7 +5015,7 @@
                 "local_paths": [],
                 "matches": [],
                 "launch": [
-                  "cd D:\\AItools\\CosyVoice && python webui.py --port 50000"
+                  "cd <TOOLS_ROOT>/CosyVoice && python webui.py --port 50000"
                 ]
               },
               "alternatives": [
@@ -4917,7 +5048,7 @@
                     ],
                     "description": "本机已有 faster-whisper medium（约 1.53GB），用于视频字幕、口播转写与素材检索，四档位都能轻松运行。",
                     "highlights": [
-                      "本机已就绪：D:\\hf_models\\models--Systran--faster-whisper-medium",
+                      "本机已就绪：{MODEL_ROOT}/models--Systran--faster-whisper-medium",
                       "1.53GB，可与 TTS 同时常驻",
                       "支持多语种与时间戳输出"
                     ],
@@ -4932,13 +5063,13 @@
                     ],
                     "local_match": {
                       "patterns": [
-                        "faster-whisper-medium"
+                        "*faster-whisper-medium*"
                       ]
                     },
                     "deploy": {
                       "python": {
                         "repo": "faster-whisper",
-                        "entry": "faster-whisper-medium --model-dir D:\\hf_models",
+                        "entry": "faster-whisper-medium --model-dir {MODEL_ROOT}",
                         "port": null
                       }
                     }
@@ -4948,12 +5079,13 @@
                     "fit_label": "全量驻留",
                     "usable": true,
                     "required_gb": 2.21,
-                    "usable_memory_gb": 8.0,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 16.0,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 0.0,
                     "disk_stream_gb": 0.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 2.21 GB，可全量驻留 16 GB 显存"
                     ],
@@ -4964,7 +5096,7 @@
                   "local_paths": [],
                   "matches": [],
                   "launch": [
-                    "faster-whisper-medium --model-dir D:\\hf_models"
+                    "faster-whisper-medium --model-dir <MODEL_ROOT>"
                   ]
                 },
                 {
@@ -4994,9 +5126,9 @@
                       "快速转写",
                       "低占用"
                     ],
-                    "description": "本机 D:\\asr_models\\small 已有 faster-whisper small（约 0.45GB），与 medium 搭配：粗剪/大批量转写用 small，精修字幕用 medium；同目录还有 tiny（0.07GB）。",
+                    "description": "本机 {MODEL_ROOT} 已有 faster-whisper small（约 0.45GB），与 medium 搭配：粗剪/大批量转写用 small，精修字幕用 medium；同目录还有 tiny（0.07GB）。",
                     "highlights": [
-                      "本机已就绪：D:\\asr_models\\small\\model.bin（0.45GB）",
+                      "本机已就绪：{MODEL_ROOT}/model.bin（0.45GB）",
                       "同目录含 tiny（0.07GB）应急模型",
                       "几乎不占显存，可与 TTS/LLM 常驻"
                     ],
@@ -5011,13 +5143,13 @@
                     ],
                     "local_match": {
                       "patterns": [
-                        "faster-whisper-small"
+                        "*faster-whisper-small*"
                       ]
                     },
                     "deploy": {
                       "python": {
                         "repo": "faster-whisper",
-                        "entry": "faster-whisper-small --model-dir D:\\asr_models\\small",
+                        "entry": "faster-whisper-small --model-dir {MODEL_ROOT}",
                         "port": null
                       }
                     }
@@ -5027,12 +5159,13 @@
                     "fit_label": "全量驻留",
                     "usable": true,
                     "required_gb": 1.07,
-                    "usable_memory_gb": 8.0,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 16.0,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 0.0,
                     "disk_stream_gb": 0.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 1.07 GB，可全量驻留 16 GB 显存"
                     ],
@@ -5043,7 +5176,7 @@
                   "local_paths": [],
                   "matches": [],
                   "launch": [
-                    "faster-whisper-small --model-dir D:\\asr_models\\small"
+                    "faster-whisper-small --model-dir <MODEL_ROOT>"
                   ]
                 }
               ],
@@ -5075,8 +5208,11 @@
             "estimated_download_gb": 19.09,
             "local_ready_count": 0,
             "all_local_count": 0,
+            "roster_count": 0,
+            "all_local_usable_count": 0,
             "all_local_total_gb": 0,
             "has_disk_streaming": false,
+            "pressure_percent": 18,
             "warnings": []
           },
           "hardware_profile": {
@@ -5086,8 +5222,9 @@
             "summary": "RTX 4080 SUPER · 16.0 GB 显存 · 32.0 GB 内存"
           },
           "reference_machine": {
-            "vram_gb": 8,
-            "ram_gb": 16
+            "vram_gb": 8.0,
+            "ram_gb": 16.0,
+            "vram_cap_mode": "detected_vram_uncapped"
           },
           "all_local_roster": [],
           "all_local_total_gb": 0
@@ -5104,13 +5241,15 @@
             "latency": "数秒至数十秒",
             "color": "#38bdf8",
             "budgets": {
-              "vram_gb": 8.0,
+              "reference_vram_gb": 8.0,
+              "reference_ram_gb": 16.0,
               "ram_gb": 14.0,
               "ram_offload_gb": 3.0,
               "disk_stream_gb": 0.0,
               "max_model_size_gb": 12.0,
               "reserve_ram_gb": 2.5
-            }
+            },
+            "pressure_percent": 26
           },
           "categories": [
             {
@@ -5174,12 +5313,13 @@
                   "fit_label": "全量驻留",
                   "usable": true,
                   "required_gb": 6.56,
-                  "usable_memory_gb": 11.0,
-                  "vram_cap_gb": 8.0,
+                  "usable_memory_gb": 19.0,
+                  "vram_cap_gb": 16.0,
                   "ram_offload_gb": 3.0,
                   "disk_stream_gb": 0.0,
                   "needs_offload": false,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
                     "工作集约 6.56 GB，可全量驻留 16 GB 显存"
                   ],
@@ -5189,7 +5329,10 @@
                 "local_size_gb": null,
                 "local_paths": [],
                 "matches": [],
-                "launch": []
+                "launch": [
+                  "ollama pull qwen3.5:9b",
+                  "ollama run qwen3.5:9b"
+                ]
               },
               "alternatives": [
                 {
@@ -5198,7 +5341,7 @@
                     "name": "Gemma 4 E4B",
                     "category": "text",
                     "vendor": "Google",
-                    "release": "2026",
+                    "release": "2026-06",
                     "quant": "QAT GGUF Q4_0",
                     "size_gb": 4.22,
                     "min_vram_gb": 5,
@@ -5247,12 +5390,13 @@
                     "fit_label": "全量驻留",
                     "usable": true,
                     "required_gb": 5.03,
-                    "usable_memory_gb": 11.0,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 19.0,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 3.0,
                     "disk_stream_gb": 0.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 5.03 GB，可全量驻留 16 GB 显存"
                     ],
@@ -5262,7 +5406,10 @@
                   "local_size_gb": null,
                   "local_paths": [],
                   "matches": [],
-                  "launch": []
+                  "launch": [
+                    "ollama pull gemma4:e4b",
+                    "ollama run gemma4:e4b"
+                  ]
                 },
                 {
                   "model": {
@@ -5324,12 +5471,13 @@
                     "fit_label": "全量驻留",
                     "usable": true,
                     "required_gb": 3.65,
-                    "usable_memory_gb": 11.0,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 19.0,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 3.0,
                     "disk_stream_gb": 0.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 3.65 GB，可全量驻留 16 GB 显存"
                     ],
@@ -5339,7 +5487,10 @@
                   "local_size_gb": null,
                   "local_paths": [],
                   "matches": [],
-                  "launch": []
+                  "launch": [
+                    "ollama pull qwen3.5:4b",
+                    "ollama run qwen3.5:4b"
+                  ]
                 }
               ],
               "nearest_unusable": [],
@@ -5395,24 +5546,26 @@
                   ],
                   "deploy": {
                     "comfyui": {
-                      "workflow": "checkpoints/sdxl_base_txt2img.json",
+                      "workflow": "sdxl_base_txt2img",
+                      "note": "checkpoints/sdxl_base_txt2img.json",
                       "port": 8188
                     }
                   }
                 },
                 "fit": {
-                  "fit": "good",
-                  "fit_label": "可运行 · 需卸载",
+                  "fit": "ideal",
+                  "fit_label": "全量驻留",
                   "usable": true,
                   "required_gb": 7.89,
-                  "usable_memory_gb": 11.0,
-                  "vram_cap_gb": 8.0,
+                  "usable_memory_gb": 19.0,
+                  "vram_cap_gb": 16.0,
                   "ram_offload_gb": 3.0,
                   "disk_stream_gb": 0.0,
-                  "needs_offload": true,
+                  "needs_offload": false,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
-                    "工作集约 7.89 GB，16 GB 显存 + 最多 3 GB 内存卸载可承载"
+                    "工作集约 7.89 GB，可全量驻留 16 GB 显存"
                   ],
                   "warnings": []
                 },
@@ -5422,7 +5575,7 @@
                 "matches": [],
                 "launch": [
                   "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                  "# 在 ComfyUI 中加载工作流：checkpoints/sdxl_base_txt2img.json"
+                  "# 在 ComfyUI 中加载工作流 id：sdxl_base_txt2img（checkpoints/sdxl_base_txt2img.json）"
                 ]
               },
               "alternatives": [],
@@ -5487,12 +5640,13 @@
                   "fit_label": "全量驻留",
                   "usable": true,
                   "required_gb": 5.01,
-                  "usable_memory_gb": 11.0,
-                  "vram_cap_gb": 8.0,
+                  "usable_memory_gb": 19.0,
+                  "vram_cap_gb": 16.0,
                   "ram_offload_gb": 3.0,
                   "disk_stream_gb": 0.0,
                   "needs_offload": false,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
                     "工作集约 5.01 GB，可全量驻留 16 GB 显存"
                   ],
@@ -5504,7 +5658,7 @@
                 "matches": [],
                 "launch": [
                   "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                  "# 在 ComfyUI 中加载工作流：ltx_t2v"
+                  "# 在 ComfyUI 中加载工作流 id：ltx_t2v"
                 ]
               },
               "alternatives": [],
@@ -5557,7 +5711,7 @@
                   ],
                   "description": "本机已有完整 CosyVoice3-0.5B-2512（约 5.05GB），支持中文语音合成与零样本音色克隆，是轻松/中等档的语音主力。",
                   "highlights": [
-                    "本机已就绪：D:\\AItools\\models\\CosyVoice3-0.5B-2512",
+                    "本机已就绪：{MODEL_ROOT}/CosyVoice3-0.5B-2512",
                     "0.5B 参数，显存与内存占用低",
                     "支持中文与音色克隆"
                   ],
@@ -5579,7 +5733,7 @@
                   "deploy": {
                     "python": {
                       "repo": "CosyVoice",
-                      "entry": "cd D:\\AItools\\CosyVoice && python webui.py --port 50000",
+                      "entry": "cd {TOOLS_ROOT}/CosyVoice && python webui.py --port 50000",
                       "port": 50000
                     }
                   }
@@ -5589,12 +5743,13 @@
                   "fit_label": "全量驻留",
                   "usable": true,
                   "required_gb": 5.9,
-                  "usable_memory_gb": 11.0,
-                  "vram_cap_gb": 8.0,
+                  "usable_memory_gb": 19.0,
+                  "vram_cap_gb": 16.0,
                   "ram_offload_gb": 3.0,
                   "disk_stream_gb": 0.0,
                   "needs_offload": false,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
                     "工作集约 5.9 GB，可全量驻留 16 GB 显存"
                   ],
@@ -5605,7 +5760,7 @@
                 "local_paths": [],
                 "matches": [],
                 "launch": [
-                  "cd D:\\AItools\\CosyVoice && python webui.py --port 50000"
+                  "cd <TOOLS_ROOT>/CosyVoice && python webui.py --port 50000"
                 ]
               },
               "alternatives": [
@@ -5638,7 +5793,7 @@
                     ],
                     "description": "本机已有 faster-whisper medium（约 1.53GB），用于视频字幕、口播转写与素材检索，四档位都能轻松运行。",
                     "highlights": [
-                      "本机已就绪：D:\\hf_models\\models--Systran--faster-whisper-medium",
+                      "本机已就绪：{MODEL_ROOT}/models--Systran--faster-whisper-medium",
                       "1.53GB，可与 TTS 同时常驻",
                       "支持多语种与时间戳输出"
                     ],
@@ -5653,13 +5808,13 @@
                     ],
                     "local_match": {
                       "patterns": [
-                        "faster-whisper-medium"
+                        "*faster-whisper-medium*"
                       ]
                     },
                     "deploy": {
                       "python": {
                         "repo": "faster-whisper",
-                        "entry": "faster-whisper-medium --model-dir D:\\hf_models",
+                        "entry": "faster-whisper-medium --model-dir {MODEL_ROOT}",
                         "port": null
                       }
                     }
@@ -5669,12 +5824,13 @@
                     "fit_label": "全量驻留",
                     "usable": true,
                     "required_gb": 2.21,
-                    "usable_memory_gb": 11.0,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 19.0,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 3.0,
                     "disk_stream_gb": 0.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 2.21 GB，可全量驻留 16 GB 显存"
                     ],
@@ -5685,7 +5841,7 @@
                   "local_paths": [],
                   "matches": [],
                   "launch": [
-                    "faster-whisper-medium --model-dir D:\\hf_models"
+                    "faster-whisper-medium --model-dir <MODEL_ROOT>"
                   ]
                 },
                 {
@@ -5715,9 +5871,9 @@
                       "快速转写",
                       "低占用"
                     ],
-                    "description": "本机 D:\\asr_models\\small 已有 faster-whisper small（约 0.45GB），与 medium 搭配：粗剪/大批量转写用 small，精修字幕用 medium；同目录还有 tiny（0.07GB）。",
+                    "description": "本机 {MODEL_ROOT} 已有 faster-whisper small（约 0.45GB），与 medium 搭配：粗剪/大批量转写用 small，精修字幕用 medium；同目录还有 tiny（0.07GB）。",
                     "highlights": [
-                      "本机已就绪：D:\\asr_models\\small\\model.bin（0.45GB）",
+                      "本机已就绪：{MODEL_ROOT}/model.bin（0.45GB）",
                       "同目录含 tiny（0.07GB）应急模型",
                       "几乎不占显存，可与 TTS/LLM 常驻"
                     ],
@@ -5732,13 +5888,13 @@
                     ],
                     "local_match": {
                       "patterns": [
-                        "faster-whisper-small"
+                        "*faster-whisper-small*"
                       ]
                     },
                     "deploy": {
                       "python": {
                         "repo": "faster-whisper",
-                        "entry": "faster-whisper-small --model-dir D:\\asr_models\\small",
+                        "entry": "faster-whisper-small --model-dir {MODEL_ROOT}",
                         "port": null
                       }
                     }
@@ -5748,12 +5904,13 @@
                     "fit_label": "全量驻留",
                     "usable": true,
                     "required_gb": 1.07,
-                    "usable_memory_gb": 11.0,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 19.0,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 3.0,
                     "disk_stream_gb": 0.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 1.07 GB，可全量驻留 16 GB 显存"
                     ],
@@ -5764,7 +5921,7 @@
                   "local_paths": [],
                   "matches": [],
                   "launch": [
-                    "faster-whisper-small --model-dir D:\\asr_models\\small"
+                    "faster-whisper-small --model-dir <MODEL_ROOT>"
                   ]
                 }
               ],
@@ -5796,8 +5953,11 @@
             "estimated_download_gb": 21.87,
             "local_ready_count": 0,
             "all_local_count": 0,
+            "roster_count": 0,
+            "all_local_usable_count": 0,
             "all_local_total_gb": 0,
             "has_disk_streaming": false,
+            "pressure_percent": 26,
             "warnings": []
           },
           "hardware_profile": {
@@ -5807,8 +5967,9 @@
             "summary": "RTX 4080 SUPER · 16.0 GB 显存 · 32.0 GB 内存"
           },
           "reference_machine": {
-            "vram_gb": 8,
-            "ram_gb": 16
+            "vram_gb": 8.0,
+            "ram_gb": 16.0,
+            "vram_cap_mode": "detected_vram_uncapped"
           },
           "all_local_roster": [],
           "all_local_total_gb": 0
@@ -5825,13 +5986,15 @@
             "latency": "数十秒至数分钟",
             "color": "#f59e0b",
             "budgets": {
-              "vram_gb": 8.0,
+              "reference_vram_gb": 8.0,
+              "reference_ram_gb": 16.0,
               "ram_gb": 16.0,
               "ram_offload_gb": 12.0,
               "disk_stream_gb": 12.0,
               "max_model_size_gb": 28.0,
               "reserve_ram_gb": 2.5
-            }
+            },
+            "pressure_percent": 61
           },
           "categories": [
             {
@@ -5869,7 +6032,7 @@
                     "27B",
                     "3-bit 动态量化"
                   ],
-                  "description": "Qwen3.8 27B 是 2026 下半年综合最强的本地稠密模型之一；UD-IQ3_S 约 12.04GB，在 8GB 显存 + 16GB 内存上通过 llama.cpp 部分卸载运行，速度慢但质量跃升。",
+                  "description": "Qwen3.8 27B 是 2026 下半年综合最强的本地稠密模型之一；UD-IQ3_S 约 12.04GB，在 8GB 显存 + 16GB 内存上通过 llama.cpp 部分卸载运行（示例 -ngl 24，按显存调整层数），速度慢但质量跃升。",
                   "highlights": [
                     "SWE-bench Pro 61.7、LiveCodeBench v6 90.3（模型卡自报）",
                     "UD-IQ3_S 仅 12.04GB，8GB 显存可 +4～5 层卸载",
@@ -5889,9 +6052,7 @@
                       "file": "UD-IQ3_S",
                       "args": [
                         "--n-gpu-layers",
-                        "99",
-                        "--n-cpu-moe",
-                        "8",
+                        "24",
                         "-c",
                         "8192",
                         "--port",
@@ -5901,18 +6062,19 @@
                   }
                 },
                 "fit": {
-                  "fit": "good",
-                  "fit_label": "可运行 · 需卸载",
+                  "fit": "ideal",
+                  "fit_label": "全量驻留",
                   "usable": true,
                   "required_gb": 13.24,
-                  "usable_memory_gb": 32.0,
-                  "vram_cap_gb": 8.0,
+                  "usable_memory_gb": 40.0,
+                  "vram_cap_gb": 16.0,
                   "ram_offload_gb": 12.0,
                   "disk_stream_gb": 12.0,
-                  "needs_offload": true,
+                  "needs_offload": false,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
-                    "工作集约 13.24 GB，16 GB 显存 + 最多 12 GB 内存卸载可承载"
+                    "工作集约 13.24 GB，可全量驻留 16 GB 显存"
                   ],
                   "warnings": []
                 },
@@ -5921,7 +6083,7 @@
                 "local_paths": [],
                 "matches": [],
                 "launch": [
-                  "llama-server --model \"<path-to-model.gguf>\" --n-gpu-layers 99 --n-cpu-moe 8 -c 8192 --port 8080"
+                  "llama-server --model \"<path-to-model.gguf>\" --n-gpu-layers 24 -c 8192 --port 8080"
                 ]
               },
               "alternatives": [
@@ -5931,7 +6093,7 @@
                     "name": "Qwen3.6 35B-A3B",
                     "category": "text",
                     "vendor": "Alibaba Qwen",
-                    "release": "2026",
+                    "release": "2026-09",
                     "quant": "UD-Q4_K_M",
                     "size_gb": 17.73,
                     "min_vram_gb": 8,
@@ -5966,6 +6128,7 @@
                       "hard",
                       "extreme"
                     ],
+                    "badge": "new",
                     "deploy": {
                       "llama_cpp": {
                         "repo": "unsloth/Qwen3.6-35B-A3B-GGUF",
@@ -5996,12 +6159,13 @@
                     "fit_label": "可运行 · 需卸载",
                     "usable": true,
                     "required_gb": 19.22,
-                    "usable_memory_gb": 32.0,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 40.0,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 12.0,
                     "disk_stream_gb": 12.0,
                     "needs_offload": true,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 19.22 GB，16 GB 显存 + 最多 12 GB 内存卸载可承载"
                     ],
@@ -6021,7 +6185,7 @@
                     "name": "Gemma 4 12B",
                     "category": "text",
                     "vendor": "Google",
-                    "release": "2026",
+                    "release": "2026-07",
                     "quant": "QAT GGUF Q4_0",
                     "size_gb": 6.98,
                     "min_vram_gb": 7,
@@ -6065,18 +6229,19 @@
                     }
                   },
                   "fit": {
-                    "fit": "good",
-                    "fit_label": "可运行 · 需卸载",
+                    "fit": "ideal",
+                    "fit_label": "全量驻留",
                     "usable": true,
                     "required_gb": 7.93,
-                    "usable_memory_gb": 32.0,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 40.0,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 12.0,
                     "disk_stream_gb": 12.0,
-                    "needs_offload": true,
+                    "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
-                      "工作集约 7.93 GB，16 GB 显存 + 最多 12 GB 内存卸载可承载"
+                      "工作集约 7.93 GB，可全量驻留 16 GB 显存"
                     ],
                     "warnings": []
                   },
@@ -6084,7 +6249,10 @@
                   "local_size_gb": null,
                   "local_paths": [],
                   "matches": [],
-                  "launch": []
+                  "launch": [
+                    "ollama pull gemma4:12b",
+                    "ollama run gemma4:12b"
+                  ]
                 }
               ],
               "nearest_unusable": [],
@@ -6148,7 +6316,8 @@
                   },
                   "deploy": {
                     "comfyui": {
-                      "workflow": "Qwen-Image-2.1 INT8（diffusion 6.76GB + text encoder 8.82GB + VAE 0.63GB）",
+                      "workflow": "qwen_image_2_1_int8",
+                      "note": "Qwen-Image-2.1 INT8（diffusion 6.76GB + text encoder 8.82GB + VAE 0.63GB）",
                       "port": 8188
                     }
                   }
@@ -6158,12 +6327,13 @@
                   "fit_label": "可运行 · 需卸载",
                   "usable": true,
                   "required_gb": 17.61,
-                  "usable_memory_gb": 32.0,
-                  "vram_cap_gb": 8.0,
+                  "usable_memory_gb": 40.0,
+                  "vram_cap_gb": 16.0,
                   "ram_offload_gb": 12.0,
                   "disk_stream_gb": 12.0,
                   "needs_offload": true,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
                     "工作集约 17.61 GB，16 GB 显存 + 最多 12 GB 内存卸载可承载"
                   ],
@@ -6175,7 +6345,7 @@
                 "matches": [],
                 "launch": [
                   "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                  "# 在 ComfyUI 中加载工作流：Qwen-Image-2.1 INT8（diffusion 6.76GB + text encoder 8.82GB + VAE 0.63GB）"
+                  "# 在 ComfyUI 中加载工作流 id：qwen_image_2_1_int8（Qwen-Image-2.1 INT8（diffusion 6.76GB + text encoder 8.82GB + VAE 0.63GB））"
                 ]
               },
               "alternatives": [
@@ -6230,28 +6400,28 @@
                     },
                     "deploy": {
                       "comfyui": {
-                        "workflow": "Qwen-Image-Edit 2511 Q4_K_M + Lightning 4-step LoRA",
+                        "workflow": "qwen_image_edit_2511",
+                        "note": "Qwen-Image-Edit 2511 Q4_K_M + Lightning 4-step LoRA",
                         "port": 8188
                       }
                     }
                   },
                   "fit": {
-                    "fit": "extreme",
-                    "fit_label": "磁盘流式 · 极限",
+                    "fit": "good",
+                    "fit_label": "可运行 · 需卸载",
                     "usable": true,
                     "required_gb": 22.65,
-                    "usable_memory_gb": 32.0,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 40.0,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 12.0,
                     "disk_stream_gb": 12.0,
                     "needs_offload": true,
-                    "uses_disk_streaming": true,
+                    "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
-                      "工作集约 22.65 GB，超出显存+内存可承载范围，需启用 SSD mmap/页面文件流式加载（余量 9.4 GB）"
+                      "工作集约 22.65 GB，16 GB 显存 + 最多 12 GB 内存卸载可承载"
                     ],
-                    "warnings": [
-                      "极限档位依赖 SSD 顺序读取和大页面文件（建议 32–64 GB），单次生成可能数分钟，且有 OOM 风险"
-                    ]
+                    "warnings": []
                   },
                   "installed": false,
                   "local_size_gb": null,
@@ -6259,7 +6429,7 @@
                   "matches": [],
                   "launch": [
                     "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                    "# 在 ComfyUI 中加载工作流：Qwen-Image-Edit 2511 Q4_K_M + Lightning 4-step LoRA"
+                    "# 在 ComfyUI 中加载工作流 id：qwen_image_edit_2511（Qwen-Image-Edit 2511 Q4_K_M + Lightning 4-step LoRA）"
                   ]
                 },
                 {
@@ -6306,24 +6476,26 @@
                     ],
                     "deploy": {
                       "comfyui": {
-                        "workflow": "checkpoints/sdxl_base_txt2img.json",
+                        "workflow": "sdxl_base_txt2img",
+                        "note": "checkpoints/sdxl_base_txt2img.json",
                         "port": 8188
                       }
                     }
                   },
                   "fit": {
-                    "fit": "good",
-                    "fit_label": "可运行 · 需卸载",
+                    "fit": "ideal",
+                    "fit_label": "全量驻留",
                     "usable": true,
                     "required_gb": 7.89,
-                    "usable_memory_gb": 32.0,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 40.0,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 12.0,
                     "disk_stream_gb": 12.0,
-                    "needs_offload": true,
+                    "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
-                      "工作集约 7.89 GB，16 GB 显存 + 最多 12 GB 内存卸载可承载"
+                      "工作集约 7.89 GB，可全量驻留 16 GB 显存"
                     ],
                     "warnings": []
                   },
@@ -6333,7 +6505,7 @@
                   "matches": [],
                   "launch": [
                     "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                    "# 在 ComfyUI 中加载工作流：checkpoints/sdxl_base_txt2img.json"
+                    "# 在 ComfyUI 中加载工作流 id：sdxl_base_txt2img（checkpoints/sdxl_base_txt2img.json）"
                   ]
                 }
               ],
@@ -6394,17 +6566,18 @@
                 },
                 "fit": {
                   "fit": "good",
-                  "fit_label": "可运行 · 需卸载",
+                  "fit_label": "可运行 · 无需卸载",
                   "usable": true,
                   "required_gb": 15.3,
-                  "usable_memory_gb": 32.0,
-                  "vram_cap_gb": 8.0,
+                  "usable_memory_gb": 40.0,
+                  "vram_cap_gb": 16.0,
                   "ram_offload_gb": 12.0,
                   "disk_stream_gb": 12.0,
-                  "needs_offload": true,
+                  "needs_offload": false,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
-                    "工作集约 15.3 GB，16 GB 显存 + 最多 12 GB 内存卸载可承载"
+                    "工作集约 15.3 GB，16 GB 显存可承载（余量较紧）"
                   ],
                   "warnings": []
                 },
@@ -6414,7 +6587,7 @@
                 "matches": [],
                 "launch": [
                   "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                  "# 在 ComfyUI 中加载工作流：wan_ti2v"
+                  "# 在 ComfyUI 中加载工作流 id：wan_ti2v"
                 ]
               },
               "alternatives": [
@@ -6470,12 +6643,13 @@
                     "fit_label": "全量驻留",
                     "usable": true,
                     "required_gb": 5.01,
-                    "usable_memory_gb": 32.0,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 40.0,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 12.0,
                     "disk_stream_gb": 12.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 5.01 GB，可全量驻留 16 GB 显存"
                     ],
@@ -6487,7 +6661,7 @@
                   "matches": [],
                   "launch": [
                     "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                    "# 在 ComfyUI 中加载工作流：ltx_t2v"
+                    "# 在 ComfyUI 中加载工作流 id：ltx_t2v"
                   ]
                 }
               ],
@@ -6548,24 +6722,26 @@
                   },
                   "deploy": {
                     "comfyui": {
-                      "workflow": "SeedVR2 7B INT8 ×2 超分",
+                      "workflow": "seedvr2_7b_int8",
+                      "note": "SeedVR2 7B INT8 ×2 超分",
                       "port": 8188
                     }
                   }
                 },
                 "fit": {
-                  "fit": "good",
-                  "fit_label": "可运行 · 需卸载",
+                  "fit": "ideal",
+                  "fit_label": "全量驻留",
                   "usable": true,
                   "required_gb": 9.42,
-                  "usable_memory_gb": 32.0,
-                  "vram_cap_gb": 8.0,
+                  "usable_memory_gb": 40.0,
+                  "vram_cap_gb": 16.0,
                   "ram_offload_gb": 12.0,
                   "disk_stream_gb": 12.0,
-                  "needs_offload": true,
+                  "needs_offload": false,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
-                    "工作集约 9.42 GB，16 GB 显存 + 最多 12 GB 内存卸载可承载"
+                    "工作集约 9.42 GB，可全量驻留 16 GB 显存"
                   ],
                   "warnings": []
                 },
@@ -6575,7 +6751,7 @@
                 "matches": [],
                 "launch": [
                   "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                  "# 在 ComfyUI 中加载工作流：SeedVR2 7B INT8 ×2 超分"
+                  "# 在 ComfyUI 中加载工作流 id：seedvr2_7b_int8（SeedVR2 7B INT8 ×2 超分）"
                 ]
               },
               "alternatives": [
@@ -6585,7 +6761,7 @@
                     "name": "RelayVSR ×2 LightX2V（本机 INT8）",
                     "category": "upscale",
                     "vendor": "LightX2V / 社区",
-                    "release": "2026",
+                    "release": "2026-10",
                     "quant": "INT8 ConvRot + Flash VAE x2",
                     "size_gb": 5.2,
                     "min_vram_gb": 5,
@@ -6613,11 +6789,12 @@
                     ],
                     "quality_score": 8.3,
                     "speed_score": 8.0,
-                    "source_url": "local://D:/ComfyUI/ComfyUI_windows_portable/ComfyUI/models/diffusion_models/relayvsr_x2_lightx2v_int8_convrot.safetensors",
+                    "source_url": "local://relayvsr_x2_lightx2v_int8_convrot.safetensors",
                     "tier_tags": [
                       "hard",
                       "extreme"
                     ],
+                    "badge": "new",
                     "local_match": {
                       "patterns": [
                         "relayvsr_x2_lightx2v_int8_convrot.safetensors",
@@ -6626,7 +6803,8 @@
                     },
                     "deploy": {
                       "comfyui": {
-                        "workflow": "RelayVSR ×2 LightX2V INT8",
+                        "workflow": "relayvsr_x2",
+                        "note": "RelayVSR ×2 LightX2V INT8",
                         "port": 8188
                       }
                     }
@@ -6636,12 +6814,13 @@
                     "fit_label": "全量驻留",
                     "usable": true,
                     "required_gb": 6.06,
-                    "usable_memory_gb": 32.0,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 40.0,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 12.0,
                     "disk_stream_gb": 12.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 6.06 GB，可全量驻留 16 GB 显存"
                     ],
@@ -6653,7 +6832,7 @@
                   "matches": [],
                   "launch": [
                     "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                    "# 在 ComfyUI 中加载工作流：RelayVSR ×2 LightX2V INT8"
+                    "# 在 ComfyUI 中加载工作流 id：relayvsr_x2（RelayVSR ×2 LightX2V INT8）"
                   ]
                 },
                 {
@@ -6702,7 +6881,8 @@
                     },
                     "deploy": {
                       "comfyui": {
-                        "workflow": "RIFE VFI（frame_interpolation/rife47.pth）",
+                        "workflow": "rife47_vfi",
+                        "note": "frame_interpolation/rife47.pth",
                         "port": 8188
                       }
                     }
@@ -6712,12 +6892,13 @@
                     "fit_label": "全量驻留",
                     "usable": true,
                     "required_gb": 0.62,
-                    "usable_memory_gb": 32.0,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 40.0,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 12.0,
                     "disk_stream_gb": 12.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 0.62 GB，可全量驻留 16 GB 显存"
                     ],
@@ -6729,7 +6910,7 @@
                   "matches": [],
                   "launch": [
                     "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                    "# 在 ComfyUI 中加载工作流：RIFE VFI（frame_interpolation/rife47.pth）"
+                    "# 在 ComfyUI 中加载工作流 id：rife47_vfi（frame_interpolation/rife47.pth）"
                   ]
                 }
               ],
@@ -6748,7 +6929,7 @@
                   "name": "IndexTTS 2.5（本机）",
                   "category": "audio",
                   "vendor": "IndexTeam",
-                  "release": "2026",
+                  "release": "2026-05",
                   "quant": "fp16 / pt 权重",
                   "size_gb": 10.22,
                   "min_vram_gb": 6,
@@ -6771,7 +6952,7 @@
                   ],
                   "description": "本机已有 IndexTTS-2.5（约 10.22GB，含 Qwen 0.6B 情感编码器、w2v-bert 等），支持情绪控制与中英语音合成，作为吃力/榨干档的 TTS 首选。",
                   "highlights": [
-                    "本机已就绪：D:\\AItools\\models\\IndexTTS-2.5",
+                    "本机已就绪：{MODEL_ROOT}/IndexTTS-2.5",
                     "10.22GB，8GB 显存可通过分阶段加载运行",
                     "情绪与音色克隆能力较强"
                   ],
@@ -6792,24 +6973,25 @@
                   "deploy": {
                     "python": {
                       "repo": "IndexTTS",
-                      "entry": "cd D:\\AItools\\IndexTTS && .\\.venv\\Scripts\\python webui.py --port 7860",
+                      "entry": "cd {TOOLS_ROOT}/IndexTTS && .\\.venv\\Scripts\\python webui.py --port 7860",
                       "port": 7860
                     }
                   }
                 },
                 "fit": {
-                  "fit": "good",
-                  "fit_label": "可运行 · 需卸载",
+                  "fit": "ideal",
+                  "fit_label": "全量驻留",
                   "usable": true,
                   "required_gb": 11.33,
-                  "usable_memory_gb": 32.0,
-                  "vram_cap_gb": 8.0,
+                  "usable_memory_gb": 40.0,
+                  "vram_cap_gb": 16.0,
                   "ram_offload_gb": 12.0,
                   "disk_stream_gb": 12.0,
-                  "needs_offload": true,
+                  "needs_offload": false,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
-                    "工作集约 11.33 GB，16 GB 显存 + 最多 12 GB 内存卸载可承载"
+                    "工作集约 11.33 GB，可全量驻留 16 GB 显存"
                   ],
                   "warnings": []
                 },
@@ -6818,7 +7000,7 @@
                 "local_paths": [],
                 "matches": [],
                 "launch": [
-                  "cd D:\\AItools\\IndexTTS && .\\.venv\\Scripts\\python webui.py --port 7860"
+                  "cd <TOOLS_ROOT>/IndexTTS && .\\.venv\\Scripts\\python webui.py --port 7860"
                 ]
               },
               "alternatives": [
@@ -6851,7 +7033,7 @@
                     ],
                     "description": "本机已有完整 CosyVoice3-0.5B-2512（约 5.05GB），支持中文语音合成与零样本音色克隆，是轻松/中等档的语音主力。",
                     "highlights": [
-                      "本机已就绪：D:\\AItools\\models\\CosyVoice3-0.5B-2512",
+                      "本机已就绪：{MODEL_ROOT}/CosyVoice3-0.5B-2512",
                       "0.5B 参数，显存与内存占用低",
                       "支持中文与音色克隆"
                     ],
@@ -6873,7 +7055,7 @@
                     "deploy": {
                       "python": {
                         "repo": "CosyVoice",
-                        "entry": "cd D:\\AItools\\CosyVoice && python webui.py --port 50000",
+                        "entry": "cd {TOOLS_ROOT}/CosyVoice && python webui.py --port 50000",
                         "port": 50000
                       }
                     }
@@ -6883,12 +7065,13 @@
                     "fit_label": "全量驻留",
                     "usable": true,
                     "required_gb": 5.9,
-                    "usable_memory_gb": 32.0,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 40.0,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 12.0,
                     "disk_stream_gb": 12.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 5.9 GB，可全量驻留 16 GB 显存"
                     ],
@@ -6899,7 +7082,7 @@
                   "local_paths": [],
                   "matches": [],
                   "launch": [
-                    "cd D:\\AItools\\CosyVoice && python webui.py --port 50000"
+                    "cd <TOOLS_ROOT>/CosyVoice && python webui.py --port 50000"
                   ]
                 },
                 {
@@ -6931,7 +7114,7 @@
                     ],
                     "description": "本机已有 faster-whisper medium（约 1.53GB），用于视频字幕、口播转写与素材检索，四档位都能轻松运行。",
                     "highlights": [
-                      "本机已就绪：D:\\hf_models\\models--Systran--faster-whisper-medium",
+                      "本机已就绪：{MODEL_ROOT}/models--Systran--faster-whisper-medium",
                       "1.53GB，可与 TTS 同时常驻",
                       "支持多语种与时间戳输出"
                     ],
@@ -6946,13 +7129,13 @@
                     ],
                     "local_match": {
                       "patterns": [
-                        "faster-whisper-medium"
+                        "*faster-whisper-medium*"
                       ]
                     },
                     "deploy": {
                       "python": {
                         "repo": "faster-whisper",
-                        "entry": "faster-whisper-medium --model-dir D:\\hf_models",
+                        "entry": "faster-whisper-medium --model-dir {MODEL_ROOT}",
                         "port": null
                       }
                     }
@@ -6962,12 +7145,13 @@
                     "fit_label": "全量驻留",
                     "usable": true,
                     "required_gb": 2.21,
-                    "usable_memory_gb": 32.0,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 40.0,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 12.0,
                     "disk_stream_gb": 12.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 2.21 GB，可全量驻留 16 GB 显存"
                     ],
@@ -6978,7 +7162,7 @@
                   "local_paths": [],
                   "matches": [],
                   "launch": [
-                    "faster-whisper-medium --model-dir D:\\hf_models"
+                    "faster-whisper-medium --model-dir <MODEL_ROOT>"
                   ]
                 }
               ],
@@ -6997,7 +7181,7 @@
                   "name": "TRELLIS 2 INT8（本机）",
                   "category": "3d",
                   "vendor": "Microsoft Research",
-                  "release": "2026",
+                  "release": "2026-07",
                   "quant": "INT8 ConvRot + shape/texture VAE",
                   "size_gb": 8.4,
                   "min_vram_gb": 6,
@@ -7019,10 +7203,10 @@
                     "MIT",
                     "1024/1536 工作流"
                   ],
-                  "description": "本机已有 TRELLIS 2 INT8（4.89GB）+ shape/texture VAE + DINOv3 ViT-L 视觉编码器，配合 D:\\AItools\\TRELLIS2 的 512/1024/1536/raw 工作流脚本，支持单图生成可编辑 3D 网格并导出 GLB。",
+                  "description": "本机已有 TRELLIS 2 INT8（4.89GB）+ shape/texture VAE + DINOv3 ViT-L 视觉编码器，配合 {TOOLS_ROOT}/TRELLIS2 的 512/1024/1536/raw 工作流脚本，支持单图生成可编辑 3D 网格并导出 GLB。",
                   "highlights": [
                     "本机已就绪：trellis_2_int8_convrot.safetensors + 两个 VAE + dino_v3_vit_l.safetensors（合计约 8.4GB）",
-                    "D:\\AItools\\TRELLIS2\\run_trellis2.py 已封装 512 / 1024 / 1024raw / 1536 工作流与减面/贴图分辨率参数",
+                    "{TOOLS_ROOT}/TRELLIS2/run_trellis2.py 已封装 512 / 1024 / 1024raw / 1536 工作流与减面/贴图分辨率参数",
                     "MIT 许可，可商用；已有与 Hunyuan3D 2.1 的对比出图样本",
                     "8GB 显存下 1024 档官方建议 16GB+，本机按吃力/榨干档串行执行"
                   ],
@@ -7044,24 +7228,26 @@
                   },
                   "deploy": {
                     "comfyui": {
-                      "workflow": "TRELLIS 2 INT8 图生 3D",
+                      "workflow": "trellis_2_int8",
+                      "note": "TRELLIS 2 INT8 图生 3D",
                       "port": 8188
                     }
                   }
                 },
                 "fit": {
-                  "fit": "good",
-                  "fit_label": "可运行 · 需卸载",
+                  "fit": "ideal",
+                  "fit_label": "全量驻留",
                   "usable": true,
                   "required_gb": 9.42,
-                  "usable_memory_gb": 32.0,
-                  "vram_cap_gb": 8.0,
+                  "usable_memory_gb": 40.0,
+                  "vram_cap_gb": 16.0,
                   "ram_offload_gb": 12.0,
                   "disk_stream_gb": 12.0,
-                  "needs_offload": true,
+                  "needs_offload": false,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
-                    "工作集约 9.42 GB，16 GB 显存 + 最多 12 GB 内存卸载可承载"
+                    "工作集约 9.42 GB，可全量驻留 16 GB 显存"
                   ],
                   "warnings": []
                 },
@@ -7071,7 +7257,7 @@
                 "matches": [],
                 "launch": [
                   "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                  "# 在 ComfyUI 中加载工作流：TRELLIS 2 INT8 图生 3D"
+                  "# 在 ComfyUI 中加载工作流 id：trellis_2_int8（TRELLIS 2 INT8 图生 3D）"
                 ]
               },
               "alternatives": [
@@ -7102,9 +7288,9 @@
                       "带纹理 3D",
                       "低显存模式"
                     ],
-                    "description": "本机 D:\\AItools\\HY3D2\\Hunyuan3D2_WinPortable 已有完整 2.1 便携版（HuggingFaceHub 中含 hunyuan3d-dit-v2-1、hunyuan3d-paintpbr-v2-1、DINOv2 giant，另有 ComfyUI checkpoints\\hunyuan_3d_v2.1.safetensors），合计约 25GB；支持带纹理/PBR 3D 网格，在吃力/榨干档通过 --low_vram_mode、页面文件与磁盘流式运行。",
+                    "description": "本机 {TOOLS_ROOT}/HY3D2/Hunyuan3D2_WinPortable 已有完整 2.1 便携版（HuggingFaceHub 中含 hunyuan3d-dit-v2-1、hunyuan3d-paintpbr-v2-1、DINOv2 giant，另有 ComfyUI checkpoints\\hunyuan_3d_v2.1.safetensors），合计约 25GB；支持带纹理/PBR 3D 网格，在吃力/榨干档通过 --low_vram_mode、页面文件与磁盘流式运行。",
                     "highlights": [
-                      "本机已就绪：D:\\AItools\\HY3D2\\Hunyuan3D2_WinPortable + ComfyUI/models/checkpoints/hunyuan_3d_v2.1.safetensors",
+                      "本机已就绪：{TOOLS_ROOT}/HY3D2/Hunyuan3D2_WinPortable + ComfyUI/models/checkpoints/hunyuan_3d_v2.1.safetensors",
                       "HY3D2 便携版自带 Gradio、Blender 插件与 RUN.bat/启动.bat",
                       "含 hunyuan3d-dit-v2-1（6.86GB）、hunyuan3d-paintpbr-v2-1（6.41GB）、DINOv2 giant（4.23GB）",
                       "完整双栈约 25GB，作为吃力/榨干档 3D 精修与备选"
@@ -7125,27 +7311,27 @@
                     "deploy": {
                       "python": {
                         "repo": "Hunyuan3D-2.1",
-                        "entry": "cd D:\\AItools\\HY3D2\\Hunyuan3D2_WinPortable && python gradio_app.py --low_vram_mode",
+                        "entry": "cd {TOOLS_ROOT}/HY3D2/Hunyuan3D2_WinPortable && python gradio_app.py --low_vram_mode",
                         "port": 7860
                       }
                     }
                   },
                   "fit": {
-                    "fit": "extreme",
-                    "fit_label": "磁盘流式 · 极限",
+                    "fit": "good",
+                    "fit_label": "可运行 · 需卸载",
                     "usable": true,
                     "required_gb": 26.85,
-                    "usable_memory_gb": 32.0,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 40.0,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 12.0,
                     "disk_stream_gb": 12.0,
                     "needs_offload": true,
-                    "uses_disk_streaming": true,
+                    "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
-                      "工作集约 26.85 GB，超出显存+内存可承载范围，需启用 SSD mmap/页面文件流式加载（余量 5.1 GB）"
+                      "工作集约 26.85 GB，16 GB 显存 + 最多 12 GB 内存卸载可承载"
                     ],
                     "warnings": [
-                      "极限档位依赖 SSD 顺序读取和大页面文件（建议 32–64 GB），单次生成可能数分钟，且有 OOM 风险",
                       "建议将 Windows 页面文件设置在高速 SSD 且不小于 48 GB"
                     ]
                   },
@@ -7154,7 +7340,7 @@
                   "local_paths": [],
                   "matches": [],
                   "launch": [
-                    "cd D:\\AItools\\HY3D2\\Hunyuan3D2_WinPortable && python gradio_app.py --low_vram_mode"
+                    "cd <TOOLS_ROOT>/HY3D2/Hunyuan3D2_WinPortable && python gradio_app.py --low_vram_mode"
                   ]
                 }
               ],
@@ -7177,8 +7363,11 @@
             "estimated_download_gb": 69.26,
             "local_ready_count": 0,
             "all_local_count": 0,
+            "roster_count": 0,
+            "all_local_usable_count": 0,
             "all_local_total_gb": 0,
             "has_disk_streaming": false,
+            "pressure_percent": 61,
             "warnings": [
               "运行前关闭浏览器硬件加速、游戏、录屏和其他 ComfyUI / llama-server 实例，否则 8GB 显存容易 OOM",
               "18–22GB 工作流需要 32GB 以上页面文件并放在 NVMe SSD；建议按「单模型单任务」串行执行",
@@ -7192,8 +7381,9 @@
             "summary": "RTX 4080 SUPER · 16.0 GB 显存 · 32.0 GB 内存"
           },
           "reference_machine": {
-            "vram_gb": 8,
-            "ram_gb": 16
+            "vram_gb": 8.0,
+            "ram_gb": 16.0,
+            "vram_cap_mode": "detected_vram_uncapped"
           },
           "all_local_roster": [],
           "all_local_total_gb": 0
@@ -7204,19 +7394,21 @@
             "name": "榨干",
             "english": "Extreme",
             "tagline": "本机全资产上阵，按实测调优参数把机器推到物理极限",
-            "description": "不保守：直接把本机已装的整套栈全部列入方案——Qwen4-35B-A3B Uncensored AD-IQ3_S（128K 上下文、ncmoe=38，本机注释实测 15.7 tok/s）、Qwen-Image 2.1 INT8、Qwen-Image-Edit 2511 + Lightning/多角度/一致性 LoRA、MiniMax H3 Ref2VA 33B INT8 + FL2V/Ref2V/Pika LoRA + 音频 VAE、SeedVR2 7B、RelayVSR ×2、RealESRGAN/UltraSharp、RIFE 补帧、IndexTTS 2.5、CosyVoice3、faster-whisper、TRELLIS 2、Hunyuan3D 2.1，以及 DSH/Tela/ComfyUI 编排。",
-            "strategy": "Qwen4-35B-A3B 128K ctx + ncmoe=38（E 盘 PM9A1 NVMe 流式）+ 图像/图像编辑双开（分批）+ MiniMax H3 全套 LoRA（低分辨率低帧数极限尝试）+ SeedVR2/RelayVSR/RealESRGAN/RIFE 超分补帧 + 双 TTS + TRELLIS 2/Hunyuan3D 2.1；按阶段串行、不同时抢内存。",
+            "description": "不保守：直接把本机扫描命中的整套栈全部列入方案——Qwen4-35B-A3B Uncensored AD-IQ3_S（128K 上下文、ncmoe=38，参考实测约 15.7 tok/s，取决于硬件与 SSD）、Qwen-Image 2.1 INT8、Qwen-Image-Edit 2511 + Lightning/多角度/一致性 LoRA、MiniMax H3 Ref2VA 33B INT8 + FL2V/Ref2V/Pika LoRA + 音频 VAE、SeedVR2 7B、RelayVSR ×2、RealESRGAN/UltraSharp、RIFE 补帧、IndexTTS 2.5、CosyVoice3、faster-whisper、TRELLIS 2、Hunyuan3D 2.1，以及外部 Agent / ComfyUI 编排。",
+            "strategy": "Qwen4-35B-A3B 128K ctx + ncmoe=38（高速 NVMe SSD 流式）+ 图像/图像编辑双开（分批）+ MiniMax H3 全套 LoRA（低分辨率低帧数极限尝试）+ SeedVR2/RelayVSR/RealESRGAN/RIFE 超分补帧 + 双 TTS + TRELLIS 2/Hunyuan3D 2.1；按阶段串行、不同时抢内存。",
             "risk": "极高",
             "latency": "分钟级（LLM 15.7 tok/s，视频/编辑可能 5–20 分钟/任务）",
             "color": "#f43f5e",
             "budgets": {
-              "vram_gb": 8.0,
+              "reference_vram_gb": 8.0,
+              "reference_ram_gb": 16.0,
               "ram_gb": 16.0,
               "ram_offload_gb": 12.5,
               "disk_stream_gb": 48.0,
               "max_model_size_gb": 80.0,
               "reserve_ram_gb": 2.5
-            }
+            },
+            "pressure_percent": 98
           },
           "categories": [
             {
@@ -7256,13 +7448,13 @@
                     "SSD mmap",
                     "最新 Qwen4"
                   ],
-                  "description": "本机 E:\\llm\\models 下已有完整 Qwen4-35B-A3B-Uncensored-AD-IQ3_S（两分片 29.8GB + F16 mmproj），配 D:\\llm\\start-llama-server.ps1 的实测调优参数：-ngl 99 -ncmoe 38 -c 131072 -b 4096 -ub 1024 -t 16 -tb 16 --reasoning-budget 0 --port 8081。脚本注释记录 ncmoe=38 时解码 15.7 tok/s（ncmoe=34 仅 9.6），模型放 E 盘 Samsung PM9A1 NVMe 做磁盘流式。它不是只能跑 8K 上下文的演示配置，而是 128K 上下文、已接 DSH/Claude Code 的实战主力。",
+                  "description": "本机模型根目录下已有完整 Qwen4-35B-A3B-Uncensored-AD-IQ3_S（两分片 29.8GB + F16 mmproj），配 {TOOLS_ROOT}/start-llama-server.ps1 的实测调优参数：-ngl 99 -ncmoe 38 -c 131072 -b 4096 -ub 1024 -t 16 -tb 16 --reasoning-budget 0 --port 8081。脚本注释记录 ncmoe=38 时解码 15.7 tok/s（ncmoe=34 仅 9.6），模型放 NVMe SSD 做磁盘流式。它不是只能跑 8K 上下文的演示配置，而是 128K 上下文、已接 DSH/Claude Code 的实战主力。",
                   "highlights": [
-                    "本机已就绪：E:\\llm\\models\\Qwen4-35B-A3B-Uncensored-AD-IQ3_S（31.99 GB 实际占用）",
+                    "本机已就绪：{MODEL_ROOT}/Qwen4-35B-A3B-Uncensored-AD-IQ3_S（31.99 GB 实际占用）",
                     "128K 上下文 + ncmoe=38：本机脚本注释实测解码 15.7 tok/s（2026-12-11）",
-                    "一键启动：powershell -ExecutionPolicy Bypass -File D:\\llm\\start-llama-server.ps1（端口 8081，OpenAI 兼容 /v1）",
+                    "一键启动：powershell -ExecutionPolicy Bypass -File {TOOLS_ROOT}/start-llama-server.ps1（端口 8081，OpenAI 兼容 /v1）",
                     "原生图像/视频理解（mmproj-F16），可直接给 Claude Code / DSH 传图",
-                    "29.8GB 权重超出显存+内存，依赖 E 盘 NVMe 流式与 64GB 页面文件；不要放 D 盘 QLC"
+                    "29.8GB 权重超出显存+内存，依赖 NVMe SSD 流式与 64GB 页面文件；不要放低速 QLC 盘"
                   ],
                   "quality_score": 9.6,
                   "speed_score": 5.2,
@@ -7281,10 +7473,10 @@
                   },
                   "deploy": {
                     "llama_cpp": {
-                      "exe": "D:/llm/llama-win/llama-server.exe",
-                      "script": "powershell -ExecutionPolicy Bypass -File D:\\llm\\start-llama-server.ps1",
-                      "model": "E:/llm/models/Qwen4-35B-A3B-Uncensored-AD-IQ3_S/Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf",
-                      "mmproj": "E:/llm/models/Qwen4-35B-A3B-Uncensored-AD-IQ3_S/mmproj-Qwen4-35B-A3B-F16.gguf",
+                      "exe": "{LLAMA_CPP_DIR}/llama-server.exe",
+                      "script": "powershell -ExecutionPolicy Bypass -File {TOOLS_ROOT}/start-llama-server.ps1",
+                      "model": "{MODEL_ROOT}/Qwen4-35B-A3B-Uncensored-AD-IQ3_S/Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf",
+                      "mmproj": "{MODEL_ROOT}/Qwen4-35B-A3B-Uncensored-AD-IQ3_S/mmproj-Qwen4-35B-A3B-F16.gguf",
                       "args": [
                         "-ngl",
                         "99",
@@ -7315,14 +7507,15 @@
                   "fit_label": "磁盘流式 · 极限",
                   "usable": true,
                   "required_gb": 31.89,
-                  "usable_memory_gb": 68.5,
-                  "vram_cap_gb": 8.0,
+                  "usable_memory_gb": 76.5,
+                  "vram_cap_gb": 16.0,
                   "ram_offload_gb": 12.5,
                   "disk_stream_gb": 48.0,
                   "needs_offload": true,
                   "uses_disk_streaming": true,
+                  "cpu_only": false,
                   "reasons": [
-                    "工作集约 31.89 GB，超出显存+内存可承载范围，需启用 SSD mmap/页面文件流式加载（余量 36.6 GB）"
+                    "工作集约 31.89 GB，超出显存+内存可承载范围，需启用 SSD mmap/页面文件流式加载（余量 44.6 GB）"
                   ],
                   "warnings": [
                     "极限档位依赖 SSD 顺序读取和大页面文件（建议 32–64 GB），单次生成可能数分钟，且有 OOM 风险",
@@ -7334,8 +7527,8 @@
                 "local_paths": [],
                 "matches": [],
                 "launch": [
-                  "# 一键脚本（本机调优参数已封装）：powershell -ExecutionPolicy Bypass -File D:\\llm\\start-llama-server.ps1",
-                  "D:/llm/llama-win/llama-server.exe --model \"E:/llm/models/Qwen4-35B-A3B-Uncensored-AD-IQ3_S/Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf\" --mmproj \"E:/llm/models/Qwen4-35B-A3B-Uncensored-AD-IQ3_S/mmproj-Qwen4-35B-A3B-F16.gguf\" -ngl 99 -ncmoe 38 -c 131072 -b 4096 -ub 1024 -t 16 -tb 16 --reasoning-budget 0 --host 0.0.0.0 --port 8081"
+                  "# 一键脚本（可选）：powershell -ExecutionPolicy Bypass -File <TOOLS_ROOT>/start-llama-server.ps1",
+                  "<LLAMA_CPP_DIR>/llama-server.exe --model \"<MODEL_ROOT>/Qwen4-35B-A3B-Uncensored-AD-IQ3_S/Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf\" --mmproj \"<MODEL_ROOT>/Qwen4-35B-A3B-Uncensored-AD-IQ3_S/mmproj-Qwen4-35B-A3B-F16.gguf\" -ngl 99 -ncmoe 38 -c 131072 -b 4096 -ub 1024 -t 16 -tb 16 --reasoning-budget 0 --host 0.0.0.0 --port 8081"
                 ]
               },
               "alternatives": [
@@ -7370,11 +7563,11 @@
                       "1M 上下文",
                       "需要 SSD 流式"
                     ],
-                    "description": "2026-12-03 发布的 Qwen4-35B-A3B：35B 主参数（约 3.8B 激活）+ 20B n-gram embedding table + 2B MTP，原生支持文本/图像/视频与 1M 上下文。AD-IQ2_XS 约 24.23GB，官方称可在 8GB 内存限制下靠 n-gram 查表运行，适合作为榨干档的「新模型升级路线」。",
+                    "description": "2026-12-03 发布的 Qwen4-35B-A3B：35B 主参数（约 3.8B 激活）+ 20B n-gram embedding table + 2B MTP，原生支持文本/图像/视频与 1M 上下文。AD-IQ2_XS 约 24.23GB，官方称可在 8GB 内存限制下靠 n-gram 查表运行。下载版默认参数较保守（ncmoe=32 / 8K 上下文），本机 AD-IQ3_S 实测配置见「本机」条目（ncmoe=38 / 128K 上下文），适合作为榨干档的「新模型升级路线」。",
                     "highlights": [
                       "2026-12-03 发布，Apache-2.0，可商用",
                       "35B/3.8B 激活 + 20B n-gram embedding table + 2B MTP，1M token 原生上下文",
-                      "8–10GB 档推荐 AD-IQ2_XS（24.23GB）；需支持 Qwen4 的新版 llama.cpp"
+                      "8–10GB 档推荐 AD-IQ2_XS（24.23GB）；需支持 Qwen4 的新版 llama.cpp；下载版默认 ncmoe=32 / 8K 上下文，本机实测版用 ncmoe=38 / 128K"
                     ],
                     "quality_score": 9.5,
                     "speed_score": 5.8,
@@ -7408,21 +7601,21 @@
                     }
                   },
                   "fit": {
-                    "fit": "extreme",
-                    "fit_label": "磁盘流式 · 极限",
+                    "fit": "good",
+                    "fit_label": "可运行 · 需卸载",
                     "usable": true,
                     "required_gb": 26.04,
-                    "usable_memory_gb": 68.5,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 76.5,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 12.5,
                     "disk_stream_gb": 48.0,
                     "needs_offload": true,
-                    "uses_disk_streaming": true,
+                    "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
-                      "工作集约 26.04 GB，超出显存+内存可承载范围，需启用 SSD mmap/页面文件流式加载（余量 42.5 GB）"
+                      "工作集约 26.04 GB，16 GB 显存 + 最多 12.5 GB 内存卸载可承载"
                     ],
                     "warnings": [
-                      "极限档位依赖 SSD 顺序读取和大页面文件（建议 32–64 GB），单次生成可能数分钟，且有 OOM 风险",
                       "建议将 Windows 页面文件设置在高速 SSD 且不小于 48 GB"
                     ]
                   },
@@ -7440,7 +7633,7 @@
                     "name": "Qwen3.6 35B-A3B",
                     "category": "text",
                     "vendor": "Alibaba Qwen",
-                    "release": "2026",
+                    "release": "2026-09",
                     "quant": "UD-Q4_K_M",
                     "size_gb": 17.73,
                     "min_vram_gb": 8,
@@ -7475,6 +7668,7 @@
                       "hard",
                       "extreme"
                     ],
+                    "badge": "new",
                     "deploy": {
                       "llama_cpp": {
                         "repo": "unsloth/Qwen3.6-35B-A3B-GGUF",
@@ -7505,12 +7699,13 @@
                     "fit_label": "可运行 · 需卸载",
                     "usable": true,
                     "required_gb": 19.22,
-                    "usable_memory_gb": 68.5,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 76.5,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 12.5,
                     "disk_stream_gb": 48.0,
                     "needs_offload": true,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 19.22 GB，16 GB 显存 + 最多 12.5 GB 内存卸载可承载"
                     ],
@@ -7586,7 +7781,8 @@
                   },
                   "deploy": {
                     "comfyui": {
-                      "workflow": "Qwen-Image-2.1 INT8（diffusion 6.76GB + text encoder 8.82GB + VAE 0.63GB）",
+                      "workflow": "qwen_image_2_1_int8",
+                      "note": "Qwen-Image-2.1 INT8（diffusion 6.76GB + text encoder 8.82GB + VAE 0.63GB）",
                       "port": 8188
                     }
                   }
@@ -7596,12 +7792,13 @@
                   "fit_label": "可运行 · 需卸载",
                   "usable": true,
                   "required_gb": 17.61,
-                  "usable_memory_gb": 68.5,
-                  "vram_cap_gb": 8.0,
+                  "usable_memory_gb": 76.5,
+                  "vram_cap_gb": 16.0,
                   "ram_offload_gb": 12.5,
                   "disk_stream_gb": 48.0,
                   "needs_offload": true,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
                     "工作集约 17.61 GB，16 GB 显存 + 最多 12.5 GB 内存卸载可承载"
                   ],
@@ -7613,7 +7810,7 @@
                 "matches": [],
                 "launch": [
                   "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                  "# 在 ComfyUI 中加载工作流：Qwen-Image-2.1 INT8（diffusion 6.76GB + text encoder 8.82GB + VAE 0.63GB）"
+                  "# 在 ComfyUI 中加载工作流 id：qwen_image_2_1_int8（Qwen-Image-2.1 INT8（diffusion 6.76GB + text encoder 8.82GB + VAE 0.63GB））"
                 ]
               },
               "alternatives": [
@@ -7668,28 +7865,28 @@
                     },
                     "deploy": {
                       "comfyui": {
-                        "workflow": "Qwen-Image-Edit 2511 Q4_K_M + Lightning 4-step LoRA",
+                        "workflow": "qwen_image_edit_2511",
+                        "note": "Qwen-Image-Edit 2511 Q4_K_M + Lightning 4-step LoRA",
                         "port": 8188
                       }
                     }
                   },
                   "fit": {
-                    "fit": "extreme",
-                    "fit_label": "磁盘流式 · 极限",
+                    "fit": "good",
+                    "fit_label": "可运行 · 需卸载",
                     "usable": true,
                     "required_gb": 22.65,
-                    "usable_memory_gb": 68.5,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 76.5,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 12.5,
                     "disk_stream_gb": 48.0,
                     "needs_offload": true,
-                    "uses_disk_streaming": true,
+                    "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
-                      "工作集约 22.65 GB，超出显存+内存可承载范围，需启用 SSD mmap/页面文件流式加载（余量 45.9 GB）"
+                      "工作集约 22.65 GB，16 GB 显存 + 最多 12.5 GB 内存卸载可承载"
                     ],
-                    "warnings": [
-                      "极限档位依赖 SSD 顺序读取和大页面文件（建议 32–64 GB），单次生成可能数分钟，且有 OOM 风险"
-                    ]
+                    "warnings": []
                   },
                   "installed": false,
                   "local_size_gb": null,
@@ -7697,7 +7894,7 @@
                   "matches": [],
                   "launch": [
                     "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                    "# 在 ComfyUI 中加载工作流：Qwen-Image-Edit 2511 Q4_K_M + Lightning 4-step LoRA"
+                    "# 在 ComfyUI 中加载工作流 id：qwen_image_edit_2511（Qwen-Image-Edit 2511 Q4_K_M + Lightning 4-step LoRA）"
                   ]
                 },
                 {
@@ -7744,24 +7941,26 @@
                     ],
                     "deploy": {
                       "comfyui": {
-                        "workflow": "checkpoints/sdxl_base_txt2img.json",
+                        "workflow": "sdxl_base_txt2img",
+                        "note": "checkpoints/sdxl_base_txt2img.json",
                         "port": 8188
                       }
                     }
                   },
                   "fit": {
-                    "fit": "good",
-                    "fit_label": "可运行 · 需卸载",
+                    "fit": "ideal",
+                    "fit_label": "全量驻留",
                     "usable": true,
                     "required_gb": 7.89,
-                    "usable_memory_gb": 68.5,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 76.5,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 12.5,
                     "disk_stream_gb": 48.0,
-                    "needs_offload": true,
+                    "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
-                      "工作集约 7.89 GB，16 GB 显存 + 最多 12.5 GB 内存卸载可承载"
+                      "工作集约 7.89 GB，可全量驻留 16 GB 显存"
                     ],
                     "warnings": []
                   },
@@ -7771,7 +7970,7 @@
                   "matches": [],
                   "launch": [
                     "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                    "# 在 ComfyUI 中加载工作流：checkpoints/sdxl_base_txt2img.json"
+                    "# 在 ComfyUI 中加载工作流 id：sdxl_base_txt2img（checkpoints/sdxl_base_txt2img.json）"
                   ]
                 }
               ],
@@ -7838,7 +8037,8 @@
                   },
                   "deploy": {
                     "comfyui": {
-                      "workflow": "MiniMax H3 Ref2VA INT8（低分辨率 / turbo LoRA / 动态卸载）",
+                      "workflow": "minimax_h3_ref2va",
+                      "note": "低分辨率 / turbo LoRA / 动态卸载",
                       "port": 8188
                     }
                   }
@@ -7848,14 +8048,15 @@
                   "fit_label": "磁盘流式 · 极限",
                   "usable": true,
                   "required_gb": 42.08,
-                  "usable_memory_gb": 68.5,
-                  "vram_cap_gb": 8.0,
+                  "usable_memory_gb": 76.5,
+                  "vram_cap_gb": 16.0,
                   "ram_offload_gb": 12.5,
                   "disk_stream_gb": 48.0,
                   "needs_offload": true,
                   "uses_disk_streaming": true,
+                  "cpu_only": false,
                   "reasons": [
-                    "工作集约 42.08 GB，超出显存+内存可承载范围，需启用 SSD mmap/页面文件流式加载（余量 26.4 GB）"
+                    "工作集约 42.08 GB，超出显存+内存可承载范围，需启用 SSD mmap/页面文件流式加载（余量 34.4 GB）"
                   ],
                   "warnings": [
                     "极限档位依赖 SSD 顺序读取和大页面文件（建议 32–64 GB），单次生成可能数分钟，且有 OOM 风险",
@@ -7868,7 +8069,7 @@
                 "matches": [],
                 "launch": [
                   "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                  "# 在 ComfyUI 中加载工作流：MiniMax H3 Ref2VA INT8（低分辨率 / turbo LoRA / 动态卸载）"
+                  "# 在 ComfyUI 中加载工作流 id：minimax_h3_ref2va（低分辨率 / turbo LoRA / 动态卸载）"
                 ]
               },
               "alternatives": [
@@ -7920,17 +8121,18 @@
                   },
                   "fit": {
                     "fit": "good",
-                    "fit_label": "可运行 · 需卸载",
+                    "fit_label": "可运行 · 无需卸载",
                     "usable": true,
                     "required_gb": 15.3,
-                    "usable_memory_gb": 68.5,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 76.5,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 12.5,
                     "disk_stream_gb": 48.0,
-                    "needs_offload": true,
+                    "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
-                      "工作集约 15.3 GB，16 GB 显存 + 最多 12.5 GB 内存卸载可承载"
+                      "工作集约 15.3 GB，16 GB 显存可承载（余量较紧）"
                     ],
                     "warnings": []
                   },
@@ -7940,7 +8142,7 @@
                   "matches": [],
                   "launch": [
                     "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                    "# 在 ComfyUI 中加载工作流：wan_ti2v"
+                    "# 在 ComfyUI 中加载工作流 id：wan_ti2v"
                   ]
                 },
                 {
@@ -7995,12 +8197,13 @@
                     "fit_label": "全量驻留",
                     "usable": true,
                     "required_gb": 5.01,
-                    "usable_memory_gb": 68.5,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 76.5,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 12.5,
                     "disk_stream_gb": 48.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 5.01 GB，可全量驻留 16 GB 显存"
                     ],
@@ -8012,7 +8215,7 @@
                   "matches": [],
                   "launch": [
                     "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                    "# 在 ComfyUI 中加载工作流：ltx_t2v"
+                    "# 在 ComfyUI 中加载工作流 id：ltx_t2v"
                   ]
                 }
               ],
@@ -8073,24 +8276,26 @@
                   },
                   "deploy": {
                     "comfyui": {
-                      "workflow": "SeedVR2 7B INT8 ×2 超分",
+                      "workflow": "seedvr2_7b_int8",
+                      "note": "SeedVR2 7B INT8 ×2 超分",
                       "port": 8188
                     }
                   }
                 },
                 "fit": {
-                  "fit": "good",
-                  "fit_label": "可运行 · 需卸载",
+                  "fit": "ideal",
+                  "fit_label": "全量驻留",
                   "usable": true,
                   "required_gb": 9.42,
-                  "usable_memory_gb": 68.5,
-                  "vram_cap_gb": 8.0,
+                  "usable_memory_gb": 76.5,
+                  "vram_cap_gb": 16.0,
                   "ram_offload_gb": 12.5,
                   "disk_stream_gb": 48.0,
-                  "needs_offload": true,
+                  "needs_offload": false,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
-                    "工作集约 9.42 GB，16 GB 显存 + 最多 12.5 GB 内存卸载可承载"
+                    "工作集约 9.42 GB，可全量驻留 16 GB 显存"
                   ],
                   "warnings": []
                 },
@@ -8100,7 +8305,7 @@
                 "matches": [],
                 "launch": [
                   "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                  "# 在 ComfyUI 中加载工作流：SeedVR2 7B INT8 ×2 超分"
+                  "# 在 ComfyUI 中加载工作流 id：seedvr2_7b_int8（SeedVR2 7B INT8 ×2 超分）"
                 ]
               },
               "alternatives": [
@@ -8110,7 +8315,7 @@
                     "name": "RelayVSR ×2 LightX2V（本机 INT8）",
                     "category": "upscale",
                     "vendor": "LightX2V / 社区",
-                    "release": "2026",
+                    "release": "2026-10",
                     "quant": "INT8 ConvRot + Flash VAE x2",
                     "size_gb": 5.2,
                     "min_vram_gb": 5,
@@ -8138,11 +8343,12 @@
                     ],
                     "quality_score": 8.3,
                     "speed_score": 8.0,
-                    "source_url": "local://D:/ComfyUI/ComfyUI_windows_portable/ComfyUI/models/diffusion_models/relayvsr_x2_lightx2v_int8_convrot.safetensors",
+                    "source_url": "local://relayvsr_x2_lightx2v_int8_convrot.safetensors",
                     "tier_tags": [
                       "hard",
                       "extreme"
                     ],
+                    "badge": "new",
                     "local_match": {
                       "patterns": [
                         "relayvsr_x2_lightx2v_int8_convrot.safetensors",
@@ -8151,7 +8357,8 @@
                     },
                     "deploy": {
                       "comfyui": {
-                        "workflow": "RelayVSR ×2 LightX2V INT8",
+                        "workflow": "relayvsr_x2",
+                        "note": "RelayVSR ×2 LightX2V INT8",
                         "port": 8188
                       }
                     }
@@ -8161,12 +8368,13 @@
                     "fit_label": "全量驻留",
                     "usable": true,
                     "required_gb": 6.06,
-                    "usable_memory_gb": 68.5,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 76.5,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 12.5,
                     "disk_stream_gb": 48.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 6.06 GB，可全量驻留 16 GB 显存"
                     ],
@@ -8178,7 +8386,7 @@
                   "matches": [],
                   "launch": [
                     "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                    "# 在 ComfyUI 中加载工作流：RelayVSR ×2 LightX2V INT8"
+                    "# 在 ComfyUI 中加载工作流 id：relayvsr_x2（RelayVSR ×2 LightX2V INT8）"
                   ]
                 },
                 {
@@ -8228,7 +8436,8 @@
                     },
                     "deploy": {
                       "comfyui": {
-                        "workflow": "UpscaleModelLoader → ImageUpscaleWithModel",
+                        "workflow": "realesrgan_x4plus",
+                        "note": "UpscaleModelLoader → ImageUpscaleWithModel",
                         "port": 8188
                       }
                     }
@@ -8238,12 +8447,13 @@
                     "fit_label": "全量驻留",
                     "usable": true,
                     "required_gb": 0.66,
-                    "usable_memory_gb": 68.5,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 76.5,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 12.5,
                     "disk_stream_gb": 48.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 0.66 GB，可全量驻留 16 GB 显存"
                     ],
@@ -8255,7 +8465,7 @@
                   "matches": [],
                   "launch": [
                     "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                    "# 在 ComfyUI 中加载工作流：UpscaleModelLoader → ImageUpscaleWithModel"
+                    "# 在 ComfyUI 中加载工作流 id：realesrgan_x4plus（UpscaleModelLoader → ImageUpscaleWithModel）"
                   ]
                 }
               ],
@@ -8274,7 +8484,7 @@
                   "name": "IndexTTS 2.5（本机）",
                   "category": "audio",
                   "vendor": "IndexTeam",
-                  "release": "2026",
+                  "release": "2026-05",
                   "quant": "fp16 / pt 权重",
                   "size_gb": 10.22,
                   "min_vram_gb": 6,
@@ -8297,7 +8507,7 @@
                   ],
                   "description": "本机已有 IndexTTS-2.5（约 10.22GB，含 Qwen 0.6B 情感编码器、w2v-bert 等），支持情绪控制与中英语音合成，作为吃力/榨干档的 TTS 首选。",
                   "highlights": [
-                    "本机已就绪：D:\\AItools\\models\\IndexTTS-2.5",
+                    "本机已就绪：{MODEL_ROOT}/IndexTTS-2.5",
                     "10.22GB，8GB 显存可通过分阶段加载运行",
                     "情绪与音色克隆能力较强"
                   ],
@@ -8318,24 +8528,25 @@
                   "deploy": {
                     "python": {
                       "repo": "IndexTTS",
-                      "entry": "cd D:\\AItools\\IndexTTS && .\\.venv\\Scripts\\python webui.py --port 7860",
+                      "entry": "cd {TOOLS_ROOT}/IndexTTS && .\\.venv\\Scripts\\python webui.py --port 7860",
                       "port": 7860
                     }
                   }
                 },
                 "fit": {
-                  "fit": "good",
-                  "fit_label": "可运行 · 需卸载",
+                  "fit": "ideal",
+                  "fit_label": "全量驻留",
                   "usable": true,
                   "required_gb": 11.33,
-                  "usable_memory_gb": 68.5,
-                  "vram_cap_gb": 8.0,
+                  "usable_memory_gb": 76.5,
+                  "vram_cap_gb": 16.0,
                   "ram_offload_gb": 12.5,
                   "disk_stream_gb": 48.0,
-                  "needs_offload": true,
+                  "needs_offload": false,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
-                    "工作集约 11.33 GB，16 GB 显存 + 最多 12.5 GB 内存卸载可承载"
+                    "工作集约 11.33 GB，可全量驻留 16 GB 显存"
                   ],
                   "warnings": []
                 },
@@ -8344,7 +8555,7 @@
                 "local_paths": [],
                 "matches": [],
                 "launch": [
-                  "cd D:\\AItools\\IndexTTS && .\\.venv\\Scripts\\python webui.py --port 7860"
+                  "cd <TOOLS_ROOT>/IndexTTS && .\\.venv\\Scripts\\python webui.py --port 7860"
                 ]
               },
               "alternatives": [
@@ -8377,7 +8588,7 @@
                     ],
                     "description": "本机已有完整 CosyVoice3-0.5B-2512（约 5.05GB），支持中文语音合成与零样本音色克隆，是轻松/中等档的语音主力。",
                     "highlights": [
-                      "本机已就绪：D:\\AItools\\models\\CosyVoice3-0.5B-2512",
+                      "本机已就绪：{MODEL_ROOT}/CosyVoice3-0.5B-2512",
                       "0.5B 参数，显存与内存占用低",
                       "支持中文与音色克隆"
                     ],
@@ -8399,7 +8610,7 @@
                     "deploy": {
                       "python": {
                         "repo": "CosyVoice",
-                        "entry": "cd D:\\AItools\\CosyVoice && python webui.py --port 50000",
+                        "entry": "cd {TOOLS_ROOT}/CosyVoice && python webui.py --port 50000",
                         "port": 50000
                       }
                     }
@@ -8409,12 +8620,13 @@
                     "fit_label": "全量驻留",
                     "usable": true,
                     "required_gb": 5.9,
-                    "usable_memory_gb": 68.5,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 76.5,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 12.5,
                     "disk_stream_gb": 48.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 5.9 GB，可全量驻留 16 GB 显存"
                     ],
@@ -8425,7 +8637,7 @@
                   "local_paths": [],
                   "matches": [],
                   "launch": [
-                    "cd D:\\AItools\\CosyVoice && python webui.py --port 50000"
+                    "cd <TOOLS_ROOT>/CosyVoice && python webui.py --port 50000"
                   ]
                 },
                 {
@@ -8457,7 +8669,7 @@
                     ],
                     "description": "本机已有 faster-whisper medium（约 1.53GB），用于视频字幕、口播转写与素材检索，四档位都能轻松运行。",
                     "highlights": [
-                      "本机已就绪：D:\\hf_models\\models--Systran--faster-whisper-medium",
+                      "本机已就绪：{MODEL_ROOT}/models--Systran--faster-whisper-medium",
                       "1.53GB，可与 TTS 同时常驻",
                       "支持多语种与时间戳输出"
                     ],
@@ -8472,13 +8684,13 @@
                     ],
                     "local_match": {
                       "patterns": [
-                        "faster-whisper-medium"
+                        "*faster-whisper-medium*"
                       ]
                     },
                     "deploy": {
                       "python": {
                         "repo": "faster-whisper",
-                        "entry": "faster-whisper-medium --model-dir D:\\hf_models",
+                        "entry": "faster-whisper-medium --model-dir {MODEL_ROOT}",
                         "port": null
                       }
                     }
@@ -8488,12 +8700,13 @@
                     "fit_label": "全量驻留",
                     "usable": true,
                     "required_gb": 2.21,
-                    "usable_memory_gb": 68.5,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 76.5,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 12.5,
                     "disk_stream_gb": 48.0,
                     "needs_offload": false,
                     "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
                       "工作集约 2.21 GB，可全量驻留 16 GB 显存"
                     ],
@@ -8504,7 +8717,7 @@
                   "local_paths": [],
                   "matches": [],
                   "launch": [
-                    "faster-whisper-medium --model-dir D:\\hf_models"
+                    "faster-whisper-medium --model-dir <MODEL_ROOT>"
                   ]
                 }
               ],
@@ -8523,7 +8736,7 @@
                   "name": "TRELLIS 2 INT8（本机）",
                   "category": "3d",
                   "vendor": "Microsoft Research",
-                  "release": "2026",
+                  "release": "2026-07",
                   "quant": "INT8 ConvRot + shape/texture VAE",
                   "size_gb": 8.4,
                   "min_vram_gb": 6,
@@ -8545,10 +8758,10 @@
                     "MIT",
                     "1024/1536 工作流"
                   ],
-                  "description": "本机已有 TRELLIS 2 INT8（4.89GB）+ shape/texture VAE + DINOv3 ViT-L 视觉编码器，配合 D:\\AItools\\TRELLIS2 的 512/1024/1536/raw 工作流脚本，支持单图生成可编辑 3D 网格并导出 GLB。",
+                  "description": "本机已有 TRELLIS 2 INT8（4.89GB）+ shape/texture VAE + DINOv3 ViT-L 视觉编码器，配合 {TOOLS_ROOT}/TRELLIS2 的 512/1024/1536/raw 工作流脚本，支持单图生成可编辑 3D 网格并导出 GLB。",
                   "highlights": [
                     "本机已就绪：trellis_2_int8_convrot.safetensors + 两个 VAE + dino_v3_vit_l.safetensors（合计约 8.4GB）",
-                    "D:\\AItools\\TRELLIS2\\run_trellis2.py 已封装 512 / 1024 / 1024raw / 1536 工作流与减面/贴图分辨率参数",
+                    "{TOOLS_ROOT}/TRELLIS2/run_trellis2.py 已封装 512 / 1024 / 1024raw / 1536 工作流与减面/贴图分辨率参数",
                     "MIT 许可，可商用；已有与 Hunyuan3D 2.1 的对比出图样本",
                     "8GB 显存下 1024 档官方建议 16GB+，本机按吃力/榨干档串行执行"
                   ],
@@ -8570,24 +8783,26 @@
                   },
                   "deploy": {
                     "comfyui": {
-                      "workflow": "TRELLIS 2 INT8 图生 3D",
+                      "workflow": "trellis_2_int8",
+                      "note": "TRELLIS 2 INT8 图生 3D",
                       "port": 8188
                     }
                   }
                 },
                 "fit": {
-                  "fit": "good",
-                  "fit_label": "可运行 · 需卸载",
+                  "fit": "ideal",
+                  "fit_label": "全量驻留",
                   "usable": true,
                   "required_gb": 9.42,
-                  "usable_memory_gb": 68.5,
-                  "vram_cap_gb": 8.0,
+                  "usable_memory_gb": 76.5,
+                  "vram_cap_gb": 16.0,
                   "ram_offload_gb": 12.5,
                   "disk_stream_gb": 48.0,
-                  "needs_offload": true,
+                  "needs_offload": false,
                   "uses_disk_streaming": false,
+                  "cpu_only": false,
                   "reasons": [
-                    "工作集约 9.42 GB，16 GB 显存 + 最多 12.5 GB 内存卸载可承载"
+                    "工作集约 9.42 GB，可全量驻留 16 GB 显存"
                   ],
                   "warnings": []
                 },
@@ -8597,7 +8812,7 @@
                 "matches": [],
                 "launch": [
                   "cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat",
-                  "# 在 ComfyUI 中加载工作流：TRELLIS 2 INT8 图生 3D"
+                  "# 在 ComfyUI 中加载工作流 id：trellis_2_int8（TRELLIS 2 INT8 图生 3D）"
                 ]
               },
               "alternatives": [
@@ -8628,9 +8843,9 @@
                       "带纹理 3D",
                       "低显存模式"
                     ],
-                    "description": "本机 D:\\AItools\\HY3D2\\Hunyuan3D2_WinPortable 已有完整 2.1 便携版（HuggingFaceHub 中含 hunyuan3d-dit-v2-1、hunyuan3d-paintpbr-v2-1、DINOv2 giant，另有 ComfyUI checkpoints\\hunyuan_3d_v2.1.safetensors），合计约 25GB；支持带纹理/PBR 3D 网格，在吃力/榨干档通过 --low_vram_mode、页面文件与磁盘流式运行。",
+                    "description": "本机 {TOOLS_ROOT}/HY3D2/Hunyuan3D2_WinPortable 已有完整 2.1 便携版（HuggingFaceHub 中含 hunyuan3d-dit-v2-1、hunyuan3d-paintpbr-v2-1、DINOv2 giant，另有 ComfyUI checkpoints\\hunyuan_3d_v2.1.safetensors），合计约 25GB；支持带纹理/PBR 3D 网格，在吃力/榨干档通过 --low_vram_mode、页面文件与磁盘流式运行。",
                     "highlights": [
-                      "本机已就绪：D:\\AItools\\HY3D2\\Hunyuan3D2_WinPortable + ComfyUI/models/checkpoints/hunyuan_3d_v2.1.safetensors",
+                      "本机已就绪：{TOOLS_ROOT}/HY3D2/Hunyuan3D2_WinPortable + ComfyUI/models/checkpoints/hunyuan_3d_v2.1.safetensors",
                       "HY3D2 便携版自带 Gradio、Blender 插件与 RUN.bat/启动.bat",
                       "含 hunyuan3d-dit-v2-1（6.86GB）、hunyuan3d-paintpbr-v2-1（6.41GB）、DINOv2 giant（4.23GB）",
                       "完整双栈约 25GB，作为吃力/榨干档 3D 精修与备选"
@@ -8651,27 +8866,27 @@
                     "deploy": {
                       "python": {
                         "repo": "Hunyuan3D-2.1",
-                        "entry": "cd D:\\AItools\\HY3D2\\Hunyuan3D2_WinPortable && python gradio_app.py --low_vram_mode",
+                        "entry": "cd {TOOLS_ROOT}/HY3D2/Hunyuan3D2_WinPortable && python gradio_app.py --low_vram_mode",
                         "port": 7860
                       }
                     }
                   },
                   "fit": {
-                    "fit": "extreme",
-                    "fit_label": "磁盘流式 · 极限",
+                    "fit": "good",
+                    "fit_label": "可运行 · 需卸载",
                     "usable": true,
                     "required_gb": 26.85,
-                    "usable_memory_gb": 68.5,
-                    "vram_cap_gb": 8.0,
+                    "usable_memory_gb": 76.5,
+                    "vram_cap_gb": 16.0,
                     "ram_offload_gb": 12.5,
                     "disk_stream_gb": 48.0,
                     "needs_offload": true,
-                    "uses_disk_streaming": true,
+                    "uses_disk_streaming": false,
+                    "cpu_only": false,
                     "reasons": [
-                      "工作集约 26.85 GB，超出显存+内存可承载范围，需启用 SSD mmap/页面文件流式加载（余量 41.6 GB）"
+                      "工作集约 26.85 GB，16 GB 显存 + 最多 12.5 GB 内存卸载可承载"
                     ],
                     "warnings": [
-                      "极限档位依赖 SSD 顺序读取和大页面文件（建议 32–64 GB），单次生成可能数分钟，且有 OOM 风险",
                       "建议将 Windows 页面文件设置在高速 SSD 且不小于 48 GB"
                     ]
                   },
@@ -8680,7 +8895,7 @@
                   "local_paths": [],
                   "matches": [],
                   "launch": [
-                    "cd D:\\AItools\\HY3D2\\Hunyuan3D2_WinPortable && python gradio_app.py --low_vram_mode"
+                    "cd <TOOLS_ROOT>/HY3D2/Hunyuan3D2_WinPortable && python gradio_app.py --low_vram_mode"
                   ]
                 }
               ],
@@ -8703,13 +8918,16 @@
             "estimated_download_gb": 112.52,
             "local_ready_count": 0,
             "all_local_count": 0,
+            "roster_count": 0,
+            "all_local_usable_count": 0,
             "all_local_total_gb": 0,
             "has_disk_streaming": true,
+            "pressure_percent": 98,
             "warnings": [
-              "Qwen4 直接使用本机 D:\\llm\\start-llama-server.ps1：-ngl 99 -ncmoe 38 -c 131072 -b 4096 -ub 1024 -t 16 -tb 16 --reasoning-budget 0 --port 8081；模型在 E 盘 Samsung PM9A1 NVMe，放 D 盘 QLC 会明显变慢",
+              "Qwen4 推荐启动参数：-ngl 99 -ncmoe 38 -c 131072 -b 4096 -ub 1024 -t 16 -tb 16 --reasoning-budget 0 --port 8081；模型建议放在高速 NVMe SSD（剩余空间 ≥ 60 GB），可按本机显存/内存微调 ncmoe 与上下文长度",
               "MiniMax H3 INT8 全管线约 39.5GB，官方社区最低要求 12GB 显存 + 32GB 内存；8GB+16GB 属于超极限尝试，仅建议 640×360 / 低帧数 + 关闭全部后台 + 64GB 页面文件，许可证存在地区限制",
               "不要同时启动 LLM、ComfyUI 视频与 3D：按「LLM → 图像/编辑 → 视频 → 超分 → 3D → 语音」阶段串行，每阶段结束释放显存",
-              "16GB 内存下建议页面文件设在 E 盘 NVMe（初始 32GB / 最大 64GB），并保证 E 盘剩余 ≥ 60GB"
+              "16GB 内存下建议页面文件设在高速 NVMe 盘（初始 32GB / 最大 64GB），并保证模型盘剩余 ≥ 60GB"
             ]
           },
           "hardware_profile": {
@@ -8719,8 +8937,9 @@
             "summary": "RTX 4080 SUPER · 16.0 GB 显存 · 32.0 GB 内存"
           },
           "reference_machine": {
-            "vram_gb": 8,
-            "ram_gb": 16
+            "vram_gb": 8.0,
+            "ram_gb": 16.0,
+            "vram_cap_mode": "detected_vram_uncapped"
           },
           "all_local_roster": [],
           "all_local_total_gb": 0

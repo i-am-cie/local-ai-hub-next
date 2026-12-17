@@ -15,9 +15,9 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
+from local_ai_hub import scanner
 from local_ai_hub.catalog import ModelCatalog
 from local_ai_hub.config import package_root
-from local_ai_hub import scanner
 
 # Lower the 10 MB weight threshold for this offline demo only.
 scanner.MIN_WEIGHT_BYTES = 1
@@ -55,7 +55,7 @@ def main() -> None:
 
         if matched["installed"]:
             print("命中目录模型：")
-            for model_id, info in matched["installed"].items():
+            for _model_id, info in matched["installed"].items():
                 files = info["matched_files"]
                 print(f"  ✓ {info['model_name']}  ({info['local_size_gb']} GB, {len(files)} 个文件)")
                 for f in files:

@@ -105,19 +105,24 @@ local-ai-hub tiers --tier extreme --json
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `LAH_DATA_DIR` | `~/.local-ai-hub` | 运行时数据目录 |
-| `LAH_MODEL_ROOTS` | 内置默认根目录 | 追加扫描根目录，Windows 用 `;` 分隔，POSIX 用 `:` |
-| `COMFYUI_DIR` / `COMFYUI_MODELS_DIR` | 自动探测 | ComfyUI 根目录 / models 目录 |
-| `LLAMA_CPP_DIR` | 自动探测 | llama.cpp 可执行文件目录 |
+| `LAH_MODEL_ROOTS` | 空 | 追加扫描根目录，仅按 `os.pathsep` 分隔（Windows `;`，POSIX `:`） |
+| `COMFYUI_DIR` / `COMFYUI_MODELS_DIR` | 自动探测/用户目录 | ComfyUI 根目录 / models 目录 |
+| `LLAMA_CPP_DIR` | 自动探测 | llama.cpp 可执行文件目录，同时用于解析目录里的 `{LLAMA_CPP_DIR}` 占位符 |
+| `LAH_TOOLS_ROOT` | 空 | 解析目录里的 `{TOOLS_ROOT}` 占位符（如启动脚本、TTS/3D 工具目录） |
 | `SUPABASE_URL` | 空 | Supabase 项目 URL（优先于设置文件） |
 | `SUPABASE_ANON_KEY` | 空 | 只读 anon key（也兼容 `SUPABASE_KEY`） |
 | `SUPABASE_TABLE` | `model_catalog` | 目录表名 |
 | `SUPABASE_CATALOG_ID` | `latest` | 目录行 id |
-| `SUPABASE_AUTO_SYNC` | 空 | `true/1/yes` 时启动自动检查远程目录（目前 CLI 与显式调用为主） |
+| `SUPABASE_AUTO_SYNC` | 空 | `true/1/yes` 时应用启动自动同步一次远程目录（失败不阻塞启动） |
+| `LAH_DISABLE_NETWORK` | 空 | `1/true` 时禁止所有 Supabase 外呼（CI 默认开启） |
+
+本机专属路径推荐写到 `~/.local-ai-hub/local_overrides.json`（示例见 [`examples/local_overrides.example.json`](../examples/local_overrides.example.json)），支持 `model_roots`（数组）、`comfyui_dir`、`llama_cpp_dir`；源码与内置目录数据不包含任何作者机器盘符路径。
 
 示例（PowerShell）：
 
 ```powershell
 $env:LAH_MODEL_ROOTS = "D:\models;E:\llm\models"
+$env:LAH_TOOLS_ROOT = "D:\llm"
 $env:SUPABASE_URL = "https://xxxxx.supabase.co"
 $env:SUPABASE_ANON_KEY = "eyJhbGciOi..."
 local-ai-hub scan
@@ -169,7 +174,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/local-models/sc
 
 1. 先把页面文件设在装有模型的 NVMe 盘（建议初始 32GB / 最大 64GB），保证该盘剩余 ≥ 60GB；
 2. 关闭浏览器硬件加速、游戏、录屏、其他 ComfyUI / llama-server 实例；
-3. 文本：`powershell -ExecutionPolicy Bypass -File D:\llm\start-llama-server.ps1`，确认 `http://127.0.0.1:8081/health` 返回 200、`/props` 的 `model_alias` 为 `qwen4-35b`；客户端地址 `http://127.0.0.1:8081/v1`；
+3. 文本：`powershell -ExecutionPolicy Bypass -File {TOOLS_ROOT}/start-llama-server.ps1`（按你配置的 `LAH_TOOLS_ROOT` 展开），确认 `http://127.0.0.1:8081/health` 返回 200、`/props` 的 `model_alias` 为 `qwen4-35b`；客户端地址 `http://127.0.0.1:8081/v1`；
 4. 图像 / 图像编辑 / 视频 / 3D：一次只开一个 ComfyUI 工作流，用完释放显存再切下一个；
 5. 超分：960×540 ×2 → 1920×1080 优先 SeedVR2；追求速度用 RelayVSR；单图 4× 用 RealESRGAN/UltraSharp；最后用 RIFE 4.7 补帧；
 6. 语音：IndexTTS 2.5 与 CosyVoice3 不要同时加载；转写优先 faster-whisper small（快），精修字幕用 medium。
@@ -179,7 +184,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/local-models/sc
 | 现象 | 原因与处理 |
 | --- | --- |
 | 首页显示「无法连接到 Local AI Hub 服务」 | 服务未启动或端口被占用；重新运行 `local-ai-hub serve`，检查 `--port` |
-| 扫描结果为空 | 模型不在默认根目录；用 `LAH_MODEL_ROOTS` 或 `local-ai-hub scan --roots ...` 指定 |
+| 扫描结果为空 | 模型不在默认根目录；在 `local_overrides.json` 配置 `model_roots`，或用 `LAH_MODEL_ROOTS` / `local-ai-hub scan --roots ...` 指定 |
 | 某些模型没被识别 | 文件名与 `local_match.patterns` 不一致，或缺少某个配套文件（如 `mmproj`）；运行 `local-ai-hub scan --json` 查看未匹配项 |
 | 本机有 8GB 显存但识别成 8.0GB / 15.7GB 内存 | 正常：显存/MiB 与内存 GiB 换算后的真实值；低配警告阈值已按 7.5GB / 15GB 放宽 |
 | `local-ai-hub sync` 返回 `not_configured` | 未设置 `SUPABASE_URL` 与 `SUPABASE_ANON_KEY`，或设置文件里没有保存 |
@@ -187,14 +192,18 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/local-models/sc
 | 同步返回 `error`：没有 id='latest' 的记录 | 先运行 `python scripts/publish_catalog.py` 发布目录 |
 | 同步返回 `stale` | 远程版本号没有提高；更新 `model_catalog.json` 的 `version` 后重新发布 |
 | 同步返回 `invalid` | 远程 payload 缺字段/重复 id/未知分类；先本地 `validate_catalog` 检查 |
-| 榨干档跑 Qwen4 很慢 | 确认模型在 E 盘 NVMe、`ncmoe=38`、`-c 131072` 与脚本一致；D 盘 QLC 或 WSL 读盘会明显降速 |
+| 榨干档跑 Qwen4 很慢 | 确认模型在 NVMe SSD（低速 QLC/机械盘或 WSL 读盘会明显降速）、`ncmoe=38`、`-c 131072` 与启动脚本一致 |
 | ComfyUI 报 OOM | 关掉 llama-server/浏览器硬件加速；降低分辨率/帧数；把 `ram_offload` 类工作流分阶段执行 |
 | Qwen4 传图报 `image input is not supported` | 启动时缺少 `--mmproj`；用 `start-llama-server.ps1` 默认参数即可 |
-| 端口 8080 被占 | 本机 Qwen4 默认已改 8081；ComfyUI 默认 8188 |
+| 端口 8080 被占 | Qwen4 条目默认用 8081；ComfyUI 默认 8188 |
+| HTTP 写请求返回 403 | 本地服务只允许同源写请求，且 Host 必须是 `127.0.0.1 / localhost / ::1`；不要从其他网页跨域调用 |
+| HTTP 扫描返回 403 | `roots` 必须是已配置模型根目录（`local_overrides.json` / `LAH_MODEL_ROOTS`）的子路径；CLI `--roots` 不受此限 |
+| HTTP 返回 400 Invalid host | 通过非回环 Host 访问被 `TrustedHostMiddleware` 拒绝，请使用 `http://127.0.0.1:8765` |
 
 ## 8. 数据与隐私
 
-- 运行时文件只在 `~/.local-ai-hub/`（或 `--data-dir`）；
-- 不上传本机扫描结果；
+- 运行时文件只在 `~/.local-ai-hub/`（或 `--data-dir`）；`settings.json` 原子写入并在 POSIX 下设为 `0600`；
+- 不上传本机扫描结果；`/api/v1/hardware` 与 `/api/v1/dashboard` 不返回主机名；
+- 不启用通配 CORS；写接口校验同源 Origin/Referer，防任意网页操控本地服务；
 - `export` 的 JSON 含本机路径，分享前请自行脱敏；
 - 模型许可证以各自模型卡为准，特别是 MiniMax H3（地区限制）与 Gemma 4（以模型卡为准）。
