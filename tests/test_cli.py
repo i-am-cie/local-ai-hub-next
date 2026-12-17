@@ -11,6 +11,19 @@ import pytest
 from local_ai_hub.cli import main
 
 
+def test_main_module_entrypoint(monkeypatch: pytest.MonkeyPatch) -> None:
+    import runpy
+
+    import local_ai_hub.cli as cli
+
+    called: list[object] = []
+    monkeypatch.setattr(cli, "main", lambda argv=None: called.append(argv) or 0)
+    with pytest.raises(SystemExit) as exc:
+        runpy.run_module("local_ai_hub.__main__", run_name="__main__")
+    assert exc.value.code == 0
+    assert called == [None]
+
+
 def test_cli_tiers_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     rc = main(["--data-dir", str(tmp_path), "tiers", "--json"])
     assert rc == 0
@@ -355,7 +368,8 @@ def test_cli_sync_text_and_export(tmp_path: Path, capsys, monkeypatch) -> None:
         def scan_local(self):
             calls["scan"] += 1
 
-        def write_plan(self, output):
+        def write_plan(self, output, redact=True):
+            calls["redact"] = redact
             return str(tmp_path / output)
 
     import local_ai_hub.cli as cli
@@ -364,7 +378,11 @@ def test_cli_sync_text_and_export(tmp_path: Path, capsys, monkeypatch) -> None:
     target = tmp_path / "plan-out.json"
     assert main(["--data-dir", str(tmp_path), "export", "--scan", "--output", str(target)]) == 0
     assert calls["scan"] == 1
-    assert "已导出完整配置方案" in capsys.readouterr().out
+    assert calls["redact"] is True
+    assert "已导出脱敏配置方案" in capsys.readouterr().out
+    assert main(["--data-dir", str(tmp_path), "export", "--raw", "--output", str(target)]) == 0
+    assert calls["redact"] is False
+    assert "未脱敏" in capsys.readouterr().out
 
 
 def test_cli_serve_host_guard_and_uvicorn(tmp_path: Path, capsys, monkeypatch) -> None:

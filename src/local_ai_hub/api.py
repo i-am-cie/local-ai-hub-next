@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -18,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .catalog import RUNTIME_IDS, TIER_IDS
 from .config import APP_NAME, APP_VERSION, AppPaths
 from .service import HubService
+from .supabase_sync import SupabaseError, validate_supabase_url
 
 API_PREFIX = "/api/v1"
 LOCAL_HOSTNAMES = ("127.0.0.1", "localhost", "::1")
@@ -61,27 +61,10 @@ def _host_allowed(hostname: str, patterns: Sequence[str]) -> bool:
 
 
 def _validate_supabase_url(url: str) -> None:
-    parsed = urlsplit(url)
-    host = (parsed.hostname or "").lower()
-    if parsed.scheme not in {"http", "https"} or not host:
-        raise HTTPException(status_code=422, detail="url must start with http:// or https:// and include a host")
-    if parsed.username or parsed.password:
-        raise HTTPException(status_code=422, detail="Supabase URL must not include credentials")
-    if parsed.scheme == "http" and host not in LOCAL_HOSTNAMES:
-        raise HTTPException(
-            status_code=422,
-            detail="Supabase URL must use https:// (http:// is only allowed for localhost)",
-        )
-    is_supabase_host = host == "supabase.co" or host.endswith(".supabase.co")
-    allow_custom = os.environ.get("LAH_ALLOW_CUSTOM_SUPABASE", "").strip().lower() in {"1", "true", "yes", "on"}
-    if not is_supabase_host and host not in LOCAL_HOSTNAMES and not allow_custom:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "Supabase URL host must be *.supabase.co (or localhost); "
-                "set LAH_ALLOW_CUSTOM_SUPABASE=1 to explicitly allow a self-hosted host"
-            ),
-        )
+    try:
+        validate_supabase_url(url)
+    except SupabaseError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 class ApiModel(BaseModel):
@@ -400,9 +383,7 @@ def create_app(
     def local_models(
         include_items: bool = Query(default=False, description="Include full scanned items array"),
     ) -> dict:
-        data = get_service().local_inventory()
-        if not include_items:
-            data.pop("items", None)
+        data = get_service().local_inventory(include_items=include_items)
         return data
 
     @app.post(f"{API_PREFIX}/local-models/scan", tags=["scanner"], response_model=LocalInventoryResponse)
@@ -444,13 +425,16 @@ def create_app(
             raise HTTPException(status_code=422, detail="Cannot provide both url and clear_url=true")
         if url:
             _validate_supabase_url(url)
-        return get_service().update_supabase_config(
-            url=url or None,
-            anon_key=payload.anon_key or None,
-            auto_sync=payload.auto_sync,
-            clear_anon_key=payload.clear_anon_key,
-            clear_url=payload.clear_url,
-        )
+        try:
+            return get_service().update_supabase_config(
+                url=url or None,
+                anon_key=payload.anon_key or None,
+                auto_sync=payload.auto_sync,
+                clear_anon_key=payload.clear_anon_key,
+                clear_url=payload.clear_url,
+            )
+        except SupabaseError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     static_dir: Path = svc.paths.static_dir
     if static_dir.is_dir():

@@ -136,6 +136,8 @@ def test_catalog_has_no_author_machine_paths_or_bad_workflows(catalog: ModelCata
 def test_stats_shape(catalog: ModelCatalog) -> None:
     stats = catalog.stats()
     assert stats["total"] == 29
+    assert stats["downloadable"] + stats["local_only"] == stats["total"]
+    assert stats["local_only"] > 0 and stats["downloadable"] > 0
     assert stats["by_category"]
     assert stats["by_runtime"]
     assert stats["by_tier"]
@@ -193,6 +195,17 @@ def test_load_tiers_rejects_non_numeric_budget(tmp_path) -> None:
     bad.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(TierConfigError, match="ram_gb"):
         load_tiers(bad)
+
+
+def test_remote_snapshot_uses_trusted_https_sources(catalog: ModelCatalog) -> None:
+    # Built-in catalog must already comply with the remote trust policy.
+    assert validate_catalog(catalog.data, trusted_sources=True) == []
+    payload = _base_payload(catalog)
+    payload["models"][0]["source_url"] = "https://evil.example/model"
+    assert any("trusted host" in issue for issue in validate_catalog(payload, trusted_sources=True))
+    assert validate_catalog(payload) == []
+    payload["models"][0]["source_url"] = "https://huggingface.co/org/repo"
+    assert validate_catalog(payload, trusted_sources=True) == []
 
 
 def test_source_url_and_list_element_types_validated(catalog: ModelCatalog) -> None:

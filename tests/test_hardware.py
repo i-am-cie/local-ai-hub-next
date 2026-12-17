@@ -138,6 +138,16 @@ def test_disk_for_path_matches_the_model_drive() -> None:
     assert _disk_for_path("E:\\models", disks) is None
 
 
+def test_disk_for_path_matches_linux_root_mount() -> None:
+    disks = [
+        {"mount": "/", "free_gb": 50.0},
+        {"mount": "/mnt/models", "free_gb": 200.0},
+    ]
+    assert _disk_for_path("/home/user/models", disks) == disks[0]
+    assert _disk_for_path("/mnt/models/qwen", disks) == disks[1]
+    assert _disk_for_path("relative/path", disks) is None
+
+
 def test_disk_usage_for_path_prefers_actual_volume(monkeypatch, tmp_path: Path) -> None:
     fake_disks = [
         {"mount": "D:\\", "free_gb": 21.9},
@@ -271,6 +281,26 @@ def test_find_comfyui_and_llama_cpp_overrides(tmp_path: Path, monkeypatch) -> No
     assert tools["comfyui"]["path"] == str((comfy / "ComfyUI").resolve())
     assert tools["llama.cpp"]["status"] == "missing"
     assert tools["cuda"]["status"] == "missing"
+
+
+def test_detect_environment_tolerates_custom_nodes_iterdir_oserror(tmp_path: Path, monkeypatch) -> None:
+    comfy = tmp_path / "ComfyUI"
+    comfy.mkdir()
+    (comfy / "main.py").write_text("", encoding="utf-8")
+    (comfy / "custom_nodes").mkdir()
+    original_iterdir = Path.iterdir
+
+    def flaky_iterdir(self: Path):
+        if self.name == "custom_nodes":
+            raise PermissionError("access denied")
+        return original_iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", flaky_iterdir)
+    monkeypatch.setattr(hw, "_find_llama_cpp", lambda overrides=None: None)
+    env = hw.detect_environment(gpu={"has_cuda": False}, overrides={"comfyui_dir": str(comfy)})
+    tools = {t["id"]: t for t in env["tools"]}
+    assert tools["comfyui"]["status"] == "ready"
+    assert tools["comfyui"]["custom_nodes"] == []
 
 
 def test_detect_environment_ready_llama_and_binaries(tmp_path: Path, monkeypatch) -> None:

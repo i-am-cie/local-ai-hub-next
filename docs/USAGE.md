@@ -85,7 +85,7 @@ local-ai-hub [-h] [--version] [--data-dir DATA_DIR] <command> ...
 | `tiers` | 输出四档位方案（含规划基准与每条 fit 警告） | `--tier easy\|balanced\|hard\|extreme` `--json` |
 | `models` | 列出/搜索目录 | `--category` `--query` `--tier easy\|balanced\|hard\|extreme` `--installed-only` `--json` |
 | `sync` | 从 Supabase 拉取目录 | `--force` `--json` |
-| `export` | 导出完整 JSON 方案 | `--output` `--scan` |
+| `export` | 导出 JSON 方案（默认脱敏） | `--output` `--scan` `--raw` |
 
 示例：
 
@@ -96,7 +96,7 @@ local-ai-hub doctor
 # 扫描并只看汇总
 local-ai-hub scan
 
-# 导出完整方案给同事/排错
+# 导出方案给同事/排错（默认脱敏；需要完整本机路径时加 --raw）
 local-ai-hub export --scan --output plan.json
 
 # 只看榨干档 JSON
@@ -214,5 +214,5 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/local-models/sc
 - 不上传本机扫描结果；`/api/v1/hardware` 与 `/api/v1/dashboard` 不返回主机名；
 - 不启用通配 CORS；写接口强制校验同源 Origin/Referer，防任意网页操控本地服务；`--allow-host` 只接受明确主机名/IP，不接受通配符；非 `/static/` 响应带 `Cache-Control: no-store`；
 - 非回环（`--host` + `--allow-host`）模式下 GET 仍会返回本机绝对路径（可能含系统用户名），请只在可信局域网使用；
-- `export` 的 JSON 含本机路径，分享前请自行脱敏；
+- `export` 默认脱敏（主机名置空、绝对路径替换为 basename，体积与档位信息保留）；不要随意加 `--raw` 分享含本机路径的完整 JSON；
 - 模型许可证以各自模型卡为准，特别是 MiniMax H3（地区限制）与 Gemma 4（以模型卡为准）。

@@ -1,10 +1,11 @@
 {
   "schema_version": 1,
   "name": "Local AI Hub 2026-12 精选目录",
-  "version": 4,
+  "version": 5,
   "updated_at": "2026-12-17",
   "disclaimer": "模型时效性极强：release 与量化体积以 2026-12-17 可核实资料和本机实测文件为准，下载/部署前请以模型卡与上游仓库最新说明为准。标有「本机」的条目对应本机已有权重，路径通过 local_match 自动匹配。",
   "changelog": [
+    "2026-12-17 v5：所有 source_url 统一到模型官方/托管一手来源（HuggingFace / GitHub / Ollama），远程目录仅接受受信任域名的 HTTPS 链接；目录统计区分可下载与本机专属条目。",
     "2026-12-17 v4：为语音/超分/3D 补充可下载条目（faster-whisper medium、RealESRGAN x4plus、TRELLIS 2、TripoSR），修复 faster-whisper 无法执行的入口命令，补充 ComfyUI 随包工作流模板。",
     "2026-12-17 v3：本机专用条目增加 downloadable=false 语义；Qwen4 本机启动命令的 --host 默认改为 127.0.0.1（不再默认暴露到局域网）。",
     "2026-12-17 v2：修正 faster-whisper 启动命令占位符为 {MODEL_DIR}；目录数据变更按规则升版，避免远程 v1 客户端误判 up_to_date。",
@@ -90,7 +91,7 @@
       ],
       "quality_score": 8.3,
       "speed_score": 9.2,
-      "source_url": "https://qwen3lm.com/qwen3.5/",
+      "source_url": "https://ollama.com/library/qwen3.5",
       "tier_tags": [
         "easy",
         "balanced"
@@ -242,7 +243,7 @@
       ],
       "quality_score": 9.0,
       "speed_score": 8.2,
-      "source_url": "https://qwen3lm.com/qwen3.5/",
+      "source_url": "https://ollama.com/library/qwen3.5",
       "tier_tags": [
         "balanced",
         "hard"
@@ -290,7 +291,7 @@
       ],
       "quality_score": 9.1,
       "speed_score": 7.2,
-      "source_url": "https://apidog.com/blog/best-local-llm-for-coding-vram/",
+      "source_url": "https://ollama.com/library/gemma4",
       "tier_tags": [
         "hard"
       ],
@@ -339,7 +340,7 @@
       ],
       "quality_score": 9.4,
       "speed_score": 6.0,
-      "source_url": "https://apidog.com/blog/best-local-llm-for-coding-vram/",
+      "source_url": "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF",
       "tier_tags": [
         "hard",
         "extreme"
@@ -395,7 +396,7 @@
       ],
       "quality_score": 9.2,
       "speed_score": 7.0,
-      "source_url": "https://dev.to/projedefteri/best-local-llm-for-coding-in-2026-by-vram-43hl",
+      "source_url": "https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF",
       "tier_tags": [
         "hard",
         "extreme"
@@ -868,7 +869,7 @@
       ],
       "quality_score": 9.6,
       "speed_score": 4.0,
-      "source_url": "https://comfyui-wiki.com/es/news/2026-08-10-unsloth-minimax-h3-gguf",
+      "source_url": "https://huggingface.co/unsloth/MiniMax-H3-GGUF",
       "tier_tags": [
         "extreme"
       ],

@@ -174,7 +174,7 @@ local-ai-hub serve --host 0.0.0.0 --port 8765 --allow-host 192.168.1.50
 # --data-dir 放在子命令前或后都可以
 local-ai-hub scan --data-dir ~/.local-ai-hub
 
-# 导出完整 JSON 方案（含硬件、档位、本机资产、推荐）
+# 导出 JSON 方案（默认脱敏：主机名置空、绝对路径只留 basename；--raw 才导出完整内容）
 local-ai-hub export --scan --output local-ai-hub-plan.json
 ```
 
@@ -327,7 +327,7 @@ powershell -ExecutionPolicy Bypass -File scripts/doctor.ps1
 
 - **Bug / 功能建议**：使用 [GitHub Issues](https://github.com/i-am-cie/local-ai-hub-next/issues/new/choose)（已配置 Bug Report / Feature Request 模板）。
 - **发 PR 前**：请阅读 [`CONTRIBUTING.md`](CONTRIBUTING.md) 与 [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md)，并确保本地验证命令与 CI 完全一致：`ruff check .`、`ruff format --check .`、`mypy`、`node --check src/local_ai_hub/static/app.js` 与 `pytest -q`（CI 还会跑覆盖率门禁与 Windows 冒烟 job，后者同样运行 `mypy`）。
-- **不想用 GitHub**：把 `local-ai-hub export --scan --output plan.json` 的脱敏输出（不要包含路径中的用户名与 key）连同问题描述提交，见 [`docs/FEEDBACK.md`](docs/FEEDBACK.md)。
+- **不想用 GitHub**：把 `local-ai-hub export --scan --output plan.json` 的默认脱敏输出（主机名置空、绝对路径仅保留 basename，不含 key）连同问题描述提交，见 [`docs/FEEDBACK.md`](docs/FEEDBACK.md)。
 
 ---
 

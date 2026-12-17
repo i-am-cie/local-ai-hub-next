@@ -53,6 +53,42 @@ def test_dashboard(client: TestClient) -> None:
     assert "new_recommendations" in body
 
 
+def test_corrupt_scan_cache_does_not_break_core_endpoints(
+    tmp_path: Path, reference_hardware: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service_module, "detect_hardware", lambda: reference_hardware)
+    monkeypatch.setattr(service_module, "disk_usage_for_path", lambda path, disks=None: reference_hardware["data_disk"])
+    monkeypatch.setattr(
+        service_module,
+        "detect_environment",
+        lambda gpu=None, overrides=None: {"accelerator": gpu or {}, "tools": [], "ready_count": 0},
+    )
+
+    def fake_scan_local(roots=None, overrides=None):
+        return {
+            "scanned_at": "2026-12-17T00:00:00+00:00",
+            "duration_ms": 0.1,
+            "roots": [],
+            "count": 0,
+            "truncated": False,
+            "total_size_gb": 0.0,
+            "by_category": {},
+            "items": [],
+            "errors": [],
+        }
+
+    monkeypatch.setattr(service_module, "scan_local", fake_scan_local)
+    paths = AppPaths.resolve(data_dir=tmp_path / "data")
+    paths.scan_cache_file.parent.mkdir(parents=True, exist_ok=True)
+    paths.scan_cache_file.write_text('{"items": "oops"}', encoding="utf-8")
+    svc = HubService(paths=paths)
+    app = create_app(service=svc)
+    with TestClient(app, base_url="http://127.0.0.1", headers={"Origin": "http://127.0.0.1"}) as client:
+        for endpoint in ("/api/v1/local-models", "/api/v1/tiers", "/api/v1/dashboard"):
+            resp = client.get(endpoint)
+            assert resp.status_code == 200, endpoint
+
+
 def test_tiers_list(client: TestClient) -> None:
     resp = client.get("/api/v1/tiers")
     assert resp.status_code == 200

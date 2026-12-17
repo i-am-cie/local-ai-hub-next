@@ -188,8 +188,11 @@ def cmd_export(args: argparse.Namespace) -> int:
     svc = HubService(paths=AppPaths.resolve(data_dir=args.data_dir) if args.data_dir else None)
     if args.scan:
         svc.scan_local()
-    out = svc.write_plan(args.output)
-    print(f"已导出完整配置方案：{out}")
+    out = svc.write_plan(args.output, redact=not args.raw)
+    if args.raw:
+        print(f"已导出完整配置方案（未脱敏，含主机名与绝对路径）：{out}")
+    else:
+        print(f"已导出脱敏配置方案（主机名/绝对路径已替换为 basename；--raw 可导出完整内容）：{out}")
     return 0
 
 
@@ -239,9 +242,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_sync)
 
-    p = sub.add_parser("export", help="导出完整 JSON 配置方案")
+    p = sub.add_parser("export", help="导出 JSON 配置方案（默认脱敏）")
     p.add_argument("--output", default="local-ai-hub-plan.json")
     p.add_argument("--scan", action="store_true")
+    p.add_argument("--raw", action="store_true", help="导出未脱敏的完整内容（含主机名与绝对路径）")
     p.set_defaults(func=cmd_export)
     # Accept --data-dir either before or after the subcommand without letting
     # a subparser default overwrite an explicit top-level value.

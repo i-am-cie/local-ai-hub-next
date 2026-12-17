@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The project follows
 
 ### Fixed
 
+- Validate `scan_cache.json` with `schema_version` and structural checks; corrupt or outdated caches now return `None` and trigger an automatic rescan instead of causing 500 responses on inventory/tier/dashboard endpoints.
+- Scan Ollama's manifest tree and map model/projector layers to blob sizes; fix the generic scanner depth boundary so directories exactly at depth 4 are included, and tolerate `custom_nodes.iterdir()` permission errors during environment probing.
+- Enforce the Supabase URL allowlist in `resolve_config()` and `SupabaseCatalogClient.__init__` (not only the HTTP settings route), serialize `update_config` read-modify-write, and report invalid environment config as `config_error` without blocking startup.
+- Make `export` redact hostname and absolute paths to basenames by default (`--raw` opt-in); only deep-copy inventory summaries for `GET /api/v1/local-models` unless `include_items=true`; move startup `auto_sync` to a background daemon thread.
+- Validate remote catalog snapshots against trusted HTTPS `source_url` hosts, report added/removed/changed diff summaries, and bump the catalog to v5 with first-party source URLs plus `downloadable`/`local_only` stats in the dashboard tag.
+- Use `local_size_gb` for installed models in tier planning, inject detected launch context (including `{COMFYUI_DIR}`) into placeholders, make ComfyUI launch commands cross-platform, and fix Linux `/` mount matching in `_disk_for_path`.
 - Parse current `nvidia-smi -q` headers (driver annotation suffixes, `GPU`
   casing, `CUDA Version : Not Found`) with a CSV fallback for missing metrics.
 - Use `{MODEL_DIR}` in faster-whisper launch commands instead of `{MODEL_ROOT}`.
