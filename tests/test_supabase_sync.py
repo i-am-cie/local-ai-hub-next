@@ -179,9 +179,7 @@ def test_network_kill_switch_blocks_client(monkeypatch: pytest.MonkeyPatch) -> N
         _make_client(_handler(200, None))
 
 
-def test_row_version_payload_version_mismatch_rejected(
-    catalog: ModelCatalog, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_row_version_payload_version_mismatch_rejected(catalog: ModelCatalog, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("LAH_DISABLE_NETWORK", raising=False)
     payload = _valid_payload(catalog, 1)
     client = _make_client(
@@ -200,9 +198,7 @@ def test_oversized_response_rejected(catalog: ModelCatalog) -> None:
         client.fetch_latest()
 
 
-def test_apply_snapshot_force_updates_same_version(
-    catalog: ModelCatalog, tmp_paths: AppPaths
-) -> None:
+def test_apply_snapshot_force_updates_same_version(catalog: ModelCatalog, tmp_paths: AppPaths) -> None:
     payload = _valid_payload(catalog, catalog.version)
     payload["changed"] = "forced"
     snapshot = {"version": catalog.version, "updated_at": payload["updated_at"], "payload": payload}
@@ -217,6 +213,24 @@ def test_apply_snapshot_version_mismatch_invalid(catalog: ModelCatalog, tmp_path
     result = apply_snapshot(catalog, tmp_paths, {"version": catalog.version + 1, "payload": payload})
     assert result["status"] == "invalid"
     assert result["updated"] is False
+
+
+def test_apply_snapshot_cache_write_failure_leaves_catalog_unchanged(
+    catalog: ModelCatalog, tmp_paths: AppPaths, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_ai_hub.supabase_sync as sync_module
+
+    def broken_save(paths, snapshot) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(sync_module, "save_remote_cache", broken_save)
+    original_version = catalog.version
+    payload = _valid_payload(catalog, original_version + 1)
+    result = apply_snapshot(catalog, tmp_paths, {"version": payload["version"], "payload": payload})
+    assert result["status"] == "error"
+    assert result["updated"] is False
+    assert "无法写入" in result["message"]
+    assert catalog.version == original_version
 
 
 def test_remote_cache_invalid_payload_returns_none(tmp_paths: AppPaths) -> None:

@@ -176,3 +176,161 @@ def test_classify_path_categories() -> None:
     assert scanner.classify_path("trellis_2_shape_vae") == "3d"
     assert scanner.classify_path("cosyvoice3.yaml") == "audio"
     assert scanner.classify_path("random.bin") == "other"
+
+
+def test_folder_category_component_upscale_and_fallback() -> None:
+    component = next(iter(scanner.COMPONENT_DIRS))
+    assert scanner._folder_category(component, "whatever.safetensors") == "component"
+    assert scanner._folder_category("upscale_models", "random.safetensors") == "upscale"
+    assert scanner._folder_category("frame_interpolation", "random.safetensors") == "upscale"
+    assert scanner._folder_category("diffusion_models", "random.safetensors") == "image"
+    assert scanner._folder_category("checkpoints", "flux-dev.safetensors") == "image"
+
+
+def test_iter_generic_hf_lmstudio_and_gguf_roots(tmp_path: Path, monkeypatch) -> None:
+    # HF cache snapshot layout (models--org--name) aggregated without descending into blobs/snapshots.
+    hf = tmp_path / "hub" / "models--Qwen--Qwen3.5-4B"
+    (hf / "snapshots" / "abc").mkdir(parents=True)
+    (hf / "snapshots" / "abc" / "model-00001-of-00001.safetensors").write_bytes(b"x")
+    (hf / "config.json").write_text("{}", encoding="utf-8")
+
+    # Diffusers-style HF directory with model_index.json and direct weights.
+    diffusers = tmp_path / "diffusers" / "Qwen-Image-2.1-Int8"
+    diffusers.mkdir(parents=True)
+    (diffusers / "model_index.json").write_text("{}", encoding="utf-8")
+    (diffusers / "qwen_image_2.1_int8.safetensors").write_bytes(b"x")
+
+    # LM Studio / plain GGUF folder layout.
+    lmstudio = tmp_path / "lmstudio" / "Qwen3.5-9B-GGUF"
+    lmstudio.mkdir(parents=True)
+    (lmstudio / "model.gguf").write_bytes(b"x")
+
+    # Unknown name with GGUF still classified as text via fallback.
+    unnamed = tmp_path / "lmstudio" / "mystery-bundle"
+    unnamed.mkdir(parents=True)
+    (unnamed / "weights.gguf").write_bytes(b"x")
+
+    # Ollama-style manifest tree contains no weight files and must be ignored.
+    (tmp_path / "ollama" / "manifests" / "registry.ollama.ai" / "library" / "qwen3").mkdir(parents=True)
+
+    # Too-deep nested weight directory beyond depth 4 is skipped.
+    deep = tmp_path / "a" / "b" / "c" / "d" / "e"
+    deep.mkdir(parents=True)
+    (deep / "model.gguf").write_bytes(b"x")
+
+    def fake_dir_total(directory, max_depth=4):
+        files = [str(p) for p in directory.rglob("*") if p.is_file()]
+        return 5.0, files
+
+    monkeypatch.setattr(scanner, "_dir_total", fake_dir_total)
+    items = scanner._iter_generic(tmp_path, "huggingface")
+    names = {item["name"] for item in items}
+    assert "models--Qwen--Qwen3.5-4B" in names
+    assert "Qwen-Image-2.1-Int8" in names
+    assert "Qwen3.5-9B-GGUF" in names
+    assert "mystery-bundle" in names
+    assert all(item["name"] != "e" for item in items)
+
+    by_name = {item["name"]: item for item in items}
+    assert by_name["Qwen-Image-2.1-Int8"]["category"] == "image"
+    assert by_name["Qwen3.5-9B-GGUF"]["runtime"] == "gguf"
+    assert by_name["Qwen3.5-9B-GGUF"]["category"] == "text"
+    assert by_name["mystery-bundle"]["category"] == "text"
+    assert by_name["models--Qwen--Qwen3.5-4B"]["folder"] is None
+
+
+def test_dir_total_collects_config_and_ignores_small_weights(tmp_path: Path, monkeypatch) -> None:
+    model = tmp_path / "model"
+    (model / "run-temp").mkdir(parents=True)
+    (model / "nested").mkdir()
+    (model / "config.json").write_text("{}", encoding="utf-8")
+    (model / "cosyvoice3.yaml").write_text("x", encoding="utf-8")
+    (model / "tiny.safetensors").write_bytes(b"x" * 10)
+    (model / "nested" / "big.bin").write_bytes(b"x" * 64)
+    (model / "nested" / "deeper").mkdir()
+    (model / "nested" / "deeper" / "deep.bin").write_bytes(b"x" * 64)
+    (model / "nested" / "ignore.txt").write_bytes(b"x" * 64)
+    (model / "run-temp" / "ignored.safetensors").write_bytes(b"x" * 64)
+    monkeypatch.setattr(scanner, "MIN_WEIGHT_BYTES", 32)
+    gb, files = scanner._dir_total(model)
+    assert gb > 0
+    names = {Path(f).name for f in files}
+    assert {"config.json", "cosyvoice3.yaml", "big.bin", "deep.bin"} <= names
+    assert "tiny.safetensors" not in names
+    assert "ignore.txt" not in names
+    assert "ignored.safetensors" not in names
+
+    # Depth limit stops descending into grandchildren.
+    _, files_shallow = scanner._dir_total(model, max_depth=1)
+    shallow_names = {Path(f).name for f in files_shallow}
+    assert "config.json" in shallow_names
+    assert "big.bin" in shallow_names
+    assert "deep.bin" not in shallow_names
+
+
+def test_scan_local_roots_dict_error_and_dedupe(tmp_path: Path, monkeypatch) -> None:
+    root_a = tmp_path / "models_a"
+    root_b = tmp_path / "models_b"
+    root_a.mkdir()
+    root_b.mkdir()
+
+    calls = []
+
+    def fake_iter(root, origin):
+        calls.append((root.name, origin))
+        if root == root_b:
+            raise RuntimeError("permission denied")
+        return [
+            {
+                "kind": "directory",
+                "name": "qwen3.5-4b",
+                "path": str(root / "same.safetensors"),
+                "size_gb": 3.0,
+                "category": "text",
+                "runtime": "local",
+                "files": [],
+            },
+            {
+                "kind": "directory",
+                "name": "dup",
+                "path": str(root / "same.safetensors"),
+                "size_gb": 1.0,
+                "category": "text",
+                "runtime": "local",
+                "files": [],
+            },
+        ]
+
+    monkeypatch.setattr(scanner, "_iter_generic", fake_iter)
+    monkeypatch.setattr(scanner, "_comfy_models_dir", lambda root: False)
+    result = scanner.scan_local(
+        roots=[
+            {"path": str(root_a), "origin": "huggingface"},
+            {"path": "", "origin": "custom"},
+            {"path": str(root_b), "origin": "custom"},
+        ],
+        max_items=10,
+    )
+    assert result["count"] == 1  # duplicate paths deduped case-insensitively
+    assert result["roots"][0]["origin"] == "huggingface"
+    assert result["roots"][0]["disk"]
+    assert result["items"][0]["root"] == str(root_a)
+    assert result["items"][0]["disk"]
+    assert result["errors"] and "permission denied" in result["errors"][0]
+    assert calls == [("models_a", "huggingface"), ("models_b", "custom")]
+
+
+def test_default_model_roots_respects_overrides_and_missing_dirs(tmp_path: Path, monkeypatch) -> None:
+    model_root = tmp_path / "models"
+    model_root.mkdir()
+    comfy = tmp_path / "ComfyUI"
+    (comfy / "models").mkdir(parents=True)
+    monkeypatch.setenv("LAH_MODEL_ROOTS", str(model_root))
+    monkeypatch.setenv("COMFYUI_MODELS_DIR", str(comfy / "models"))
+    roots = scanner.default_model_roots({"model_roots": ["ignored-by-env"], "comfyui_dir": str(comfy)})
+    paths = [r["path"] for r in roots]
+    assert str(model_root.resolve()) in paths
+    assert str((comfy / "models").resolve()) in paths
+    origins = {r["path"]: r["origin"] for r in roots}
+    assert origins[str(model_root.resolve())] == "env"
+    assert str(tmp_path / "does-not-exist") not in paths

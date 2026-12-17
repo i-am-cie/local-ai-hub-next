@@ -75,9 +75,7 @@ def _validate_deploy(label: str, runtime: Any, deploy: Any, issues: list[str]) -
             issues.append(f"{label}: deploy.ollama.pull must be a non-empty string")
     elif runtime == "llama.cpp":
         args = spec.get("args")
-        if args is not None and (
-            not isinstance(args, list) or not all(isinstance(a, (str, int, float)) for a in args)
-        ):
+        if args is not None and (not isinstance(args, list) or not all(isinstance(a, (str, int, float)) for a in args)):
             issues.append(f"{label}: deploy.llama_cpp.args must be a list of strings/numbers")
         if not any(isinstance(spec.get(k), str) and spec[k].strip() for k in ("repo", "model")):
             issues.append(f"{label}: deploy.llama_cpp requires 'repo' or 'model'")

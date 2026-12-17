@@ -22,7 +22,6 @@ FIT_LABELS = {
 }
 CUDA_ONLY_CATEGORIES = {"image", "video", "upscale", "3d"}
 CPU_ONLY_MAX_TEXT_SIZE_GB = 9.0
-TIER_ORDER_CHOICES = TIER_ORDER
 
 
 def _fit_label(fit: str, needs_offload: bool, cpu_only: bool) -> str:
@@ -61,7 +60,25 @@ def load_tiers(tiers_file: Path | str) -> dict[str, Any]:
     return data
 
 
-def hardware_metrics(hardware: dict[str, Any]) -> dict[str, float]:
+def _effective_disk(hardware: dict[str, Any], installed: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Pick the disk that actually holds the model (installed > model root > largest)."""
+
+    if installed and isinstance(installed.get("disk"), dict) and installed["disk"].get("free_gb") is not None:
+        return installed["disk"]
+    for key in ("model_disk", "data_disk"):
+        candidate = hardware.get(key)
+        if isinstance(candidate, dict) and candidate.get("free_gb") is not None:
+            return candidate
+    disks = hardware.get("disks") or []
+    if disks:
+        return max(disks, key=lambda d: float(d.get("free_gb") or 0.0))
+    return {}
+
+
+def hardware_metrics(
+    hardware: dict[str, Any],
+    disk: dict[str, Any] | None = None,
+) -> dict[str, float]:
     accelerator = hardware.get("accelerator") or {}
     memory = hardware.get("memory") or {}
     gpus = hardware.get("gpus") or []
@@ -69,12 +86,8 @@ def hardware_metrics(hardware: dict[str, Any]) -> dict[str, float]:
     if vram <= 0 and gpus:
         vram = max(float(g.get("vram_total_gb") or 0.0) for g in gpus)
     ram = float(memory.get("total_gb") or 0.0)
-    disk_free = 0.0
-    data_disk = hardware.get("data_disk") or {}
-    if data_disk.get("free_gb") is not None:
-        disk_free = float(data_disk["free_gb"])
-    elif hardware.get("disks"):
-        disk_free = max(float(d.get("free_gb") or 0.0) for d in hardware["disks"])
+    disk_info = disk or _effective_disk(hardware)
+    disk_free = float(disk_info.get("free_gb") or 0.0) if disk_info else 0.0
     return {
         "vram_gb": round(vram, 2),
         "ram_gb": round(ram, 2),
@@ -87,14 +100,17 @@ def evaluate_model(
     model: dict[str, Any],
     hardware: dict[str, Any],
     tier: dict[str, Any],
+    installed: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Evaluate whether ``model`` fits the machine under a tier's offload policy."""
 
-    metrics = hardware_metrics(hardware)
+    disk = _effective_disk(hardware, installed)
+    metrics = hardware_metrics(hardware, disk=disk)
     budgets = tier["budgets"]
     vram = metrics["vram_gb"]
     ram = metrics["ram_gb"]
     disk_free = metrics["disk_free_gb"]
+    disk_mount = str(disk.get("mount") or "") or None
     has_cuda = metrics["has_cuda"] >= 1
     cpu_only = not has_cuda
 
@@ -118,7 +134,6 @@ def evaluate_model(
         # No CUDA: SSD streaming and GPU offload are meaningless. Plan against
         # system RAM only (required <= 90% of usable RAM is "resident").
         usable = max(0.0, ram - reserve)
-        vram_ideal = 0.0
         max_size = float(budgets.get("max_model_size_gb") or 999.0)
         if category in CUDA_ONLY_CATEGORIES:
             fit = "insufficient"
@@ -154,16 +169,20 @@ def evaluate_model(
             "needs_offload": False,
             "uses_disk_streaming": False,
             "cpu_only": True,
+            "disk_mount": None,
+            "disk_free_gb": 0.0,
             "reasons": reasons,
             "warnings": warnings,
         }
 
     ram_offload = min(float(budgets.get("ram_offload_gb") or 0.0), max(0.0, ram - reserve))
     disk_cap = float(budgets.get("disk_stream_gb") or 0.0)
-    disk_ok = disk_free >= size * 1.15 + 8.0 if size else True
+    disk_min_gb = size * 1.15 + 8.0 if size else 0.0
+    disk_ok = disk_free >= disk_min_gb if size else True
     disk_stream = disk_cap if (disk_cap > 0 and disk_ok) else 0.0
     usable = vram_cap + ram_offload + disk_stream
     vram_ideal = vram_cap * 0.9
+    disk_label = f"{disk_mount or '未知盘'}（剩余 {disk_free:.1f} GB）"
 
     max_size = float(budgets.get("max_model_size_gb") or 999.0)
     too_large_for_tier = size > max_size
@@ -184,22 +203,21 @@ def evaluate_model(
         fit = "extreme"
         reasons.append(
             f"工作集约 {required:g} GB，超出显存+内存可承载范围，需启用 SSD mmap/页面文件流式加载"
-            f"（余量 {max(0.0, usable - required):.1f} GB）"
+            f"（余量 {max(0.0, usable - required):.1f} GB；判定基于 {disk_label}）"
         )
     elif not disk_ok and disk_cap > 0:
         fit = "insufficient"
         reasons.append(
-            f"磁盘剩余 {disk_free:.1f} GB，不足以支撑 {size:g} GB 模型流式加载"
-            f"（至少需 {size * 1.15 + 8:.1f} GB）"
+            f"工作集约 {required:g} GB，超过显存+内存可承载范围，且 {disk_mount or '目标盘'} 剩余 {disk_free:.1f} GB，"
+            f"不足以支撑 {size:g} GB 模型流式加载（至少需 {disk_min_gb:.1f} GB；判定基于 {disk_label}）"
         )
-    elif required <= usable:
-        fit = "tight"
-        reasons.append(f"工作集约 {required:g} GB，接近可用上限 {usable:g} GB，需要关闭其他程序")
     else:
         fit = "insufficient"
-        reasons.append(f"工作集约 {required:g} GB，超过本档位可用内存上限 {usable:g} GB")
+        reasons.append(f"工作集约 {required:g} GB，超过本档位可用内存上限 {usable:g} GB（磁盘判定基于 {disk_label}）")
 
-    needs_offload = fit in {"extreme", "tight"} or (fit == "good" and required > vram_cap)
+    if not any("判定基于" in reason for reason in reasons):
+        reasons.append(f"磁盘判定基于 {disk_label}")
+    needs_offload = fit == "extreme" or (fit == "good" and required > vram_cap)
     if fit != "insufficient":
         if needs_offload and vram_free_low(hardware):
             warnings.append("当前空闲显存偏低，运行前请关闭浏览器硬件加速、游戏和 ComfyUI 等占用显存的程序")
@@ -222,6 +240,8 @@ def evaluate_model(
         "needs_offload": needs_offload,
         "uses_disk_streaming": fit == "extreme",
         "cpu_only": False,
+        "disk_mount": disk_mount,
+        "disk_free_gb": round(disk_free, 2),
         "reasons": reasons,
         "warnings": warnings,
     }
@@ -370,7 +390,8 @@ def build_tier_plan(
         for model in catalog.models(category=cat_id):
             if tier["id"] not in (model.get("tier_tags") or []):
                 continue
-            fit = evaluate_model(model, hardware, tier)
+            local = installed.get(model["id"]) or {}
+            fit = evaluate_model(model, hardware, tier, installed=local)
             candidates.append({"model": model, "fit": fit})
         usable = [c for c in candidates if c["fit"]["usable"]]
         usable.sort(key=lambda c: _candidate_sort_key(c["model"], c["fit"], preferred_rank))
@@ -453,7 +474,7 @@ def build_tier_plan(
                 local = installed.get(model["id"]) or {}
                 if not local.get("installed"):
                     continue
-                fit = evaluate_model(model, hardware, tier)
+                fit = evaluate_model(model, hardware, tier, installed=local)
                 all_local_roster.append(
                     {
                         "category": cat["id"],

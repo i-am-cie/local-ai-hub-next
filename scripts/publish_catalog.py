@@ -14,13 +14,14 @@
     * 密钥只从环境变量读取，不会写进脚本、日志或报错信息。
     * 使用 service_role 密钥发起 UPSERT（``on_conflict=id``，
       ``Prefer: resolution=merge-duplicates,return=representation``）；anon 端只有只读权限。
-    * 发布前用内置 ``validate_catalog`` 校验，并读取远程当前版本：低于本地时拒绝回滚，
-      确需覆盖旧版本必须显式加 ``--force``。
+    * 发布前用内置 ``validate_catalog`` 校验，并读取远程当前版本与 payload：低于本地时拒绝回滚；
+      同版本但 payload 摘要不同也拒绝（必须先提升 ``version``），确需覆盖必须显式加 ``--force``。
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -40,9 +41,7 @@ DEFAULT_ID = "latest"
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="将本地模型目录 UPSERT 到 Supabase model_catalog 表"
-    )
+    parser = argparse.ArgumentParser(description="将本地模型目录 UPSERT 到 Supabase model_catalog 表")
     parser.add_argument(
         "--file",
         type=Path,
@@ -101,6 +100,13 @@ def build_record(catalog: dict[str, Any], record_id: str) -> dict[str, Any]:
     }
 
 
+def catalog_digest(payload: dict[str, Any]) -> str:
+    """Canonical SHA-256 over a catalog payload (stable across key order)."""
+
+    canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def _mask(value: str) -> str:
     """脱敏：只保留首尾各 2 个字符，避免日志里泄露完整密钥。"""
     if not value:
@@ -117,11 +123,7 @@ def main(argv: list[str] | None = None) -> int:
     record = build_record(catalog, args.id)
 
     url = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
-    key = (
-        os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
-        or os.environ.get("SERVICE_ROLE_KEY")
-        or ""
-    ).strip()
+    key = (os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or os.environ.get("SERVICE_ROLE_KEY") or "").strip()
 
     if args.dry_run:
         print("[dry-run] 即将发布的记录（不含密钥）:")
@@ -158,23 +160,38 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     try:
-        # Read the current remote version first: never silently roll it back.
+        # Read the current remote row first: never silently roll it back, and
+        # never overwrite a same-version payload that differs from local data.
         existing = httpx.get(
             f"{url}/rest/v1/{args.table}",
-            params={"id": f"eq.{args.id}", "select": "version", "limit": "1"},
+            params={"id": f"eq.{args.id}", "select": "version,payload", "limit": "1"},
             headers=headers,
             timeout=30.0,
         )
         existing.raise_for_status()
         rows = existing.json()
-        remote_version = rows[0].get("version") if isinstance(rows, list) and rows and isinstance(rows[0], dict) else None
+        row = rows[0] if isinstance(rows, list) and rows and isinstance(rows[0], dict) else None
+        remote_version = row.get("version") if row else None
         if isinstance(remote_version, int) and remote_version > record["version"] and not args.force:
             print(
-                f"错误: 远程目录已是 v{remote_version}，高于本地 v{record['version']}；"
-                "如确认覆盖请加 --force",
+                f"错误: 远程目录已是 v{remote_version}，高于本地 v{record['version']}；如确认覆盖请加 --force",
                 file=sys.stderr,
             )
             return 1
+        if isinstance(remote_version, int) and remote_version == record["version"] and row and not args.force:
+            remote_payload = row.get("payload")
+            if isinstance(remote_payload, str):
+                try:
+                    remote_payload = json.loads(remote_payload)
+                except json.JSONDecodeError:
+                    remote_payload = None
+            if isinstance(remote_payload, dict) and catalog_digest(remote_payload) != catalog_digest(record["payload"]):
+                print(
+                    f"错误: 远程 v{remote_version} 的 payload 与本地内容不一致（摘要不同）；"
+                    "目录数据有变更时必须先提升 version，确需覆盖同版本请加 --force",
+                    file=sys.stderr,
+                )
+                return 1
         resp = httpx.post(endpoint, headers=headers, json=record, timeout=30.0)
         resp.raise_for_status()
     except httpx.HTTPError as exc:

@@ -99,6 +99,9 @@ def test_reload_and_sync_invalidate_installed_cache(tmp_path: Path, monkeypatch)
     result = svc.sync_catalog()
     assert result["status"] == "updated"
     assert svc.catalog.version == snapshot["version"]
+    assert result["local_version"] == snapshot["version"]
+    assert result["local_updated_at"] == snapshot["updated_at"]
+    assert result["remote_version"] == snapshot["version"]
     assert svc._installed_cache is None
     assert svc._inventory_cache is None
 
@@ -116,17 +119,18 @@ def test_auto_sync_runs_on_startup(tmp_path: Path, monkeypatch) -> None:
         def fetch_latest(self):
             catalog_data = json.loads(paths.catalog_file.read_text(encoding="utf-8"))
             payload = copy.deepcopy(catalog_data)
-            payload["version"] = 2
-            return {"version": 2, "updated_at": "2026-12-17", "payload": payload}
+            payload["version"] = catalog_data["version"] + 1
+            return {"version": payload["version"], "updated_at": "2026-12-17", "payload": payload}
 
     def fake_client(cfg):
         calls.append(cfg.url)
         return FakeClient(cfg)
 
+    expected = json.loads(paths.catalog_file.read_text(encoding="utf-8"))["version"] + 1
     monkeypatch.setattr(service_module, "SupabaseCatalogClient", fake_client)
     svc = HubService(paths=paths)
     assert calls == ["https://demo.supabase.co"]
-    assert svc.catalog.version == 2
+    assert svc.catalog.version == expected
 
 
 def test_failed_auto_sync_does_not_block_startup(tmp_path: Path, monkeypatch) -> None:
@@ -137,9 +141,10 @@ def test_failed_auto_sync_does_not_block_startup(tmp_path: Path, monkeypatch) ->
         def __init__(self, cfg):
             raise RuntimeError("network down")
 
+    expected = json.loads(paths.catalog_file.read_text(encoding="utf-8"))["version"]
     monkeypatch.setattr(service_module, "SupabaseCatalogClient", BrokenClient)
     svc = HubService(paths=paths)
-    assert svc.catalog.version == 1
+    assert svc.catalog.version == expected
 
 
 def test_is_new_date_compare_and_dynamic_reason(tmp_path: Path) -> None:
@@ -156,6 +161,8 @@ def test_is_new_date_compare_and_dynamic_reason(tmp_path: Path) -> None:
     for item in recs["items"]:
         assert item["why"]
         assert "2026 下半年" not in item["why"]
+        # Local-only entries must never be advertised as downloadable models.
+        assert not item["model"].get("local_match")
 
 
 def test_local_overrides_drive_scanner_roots(tmp_path: Path) -> None:
@@ -174,7 +181,7 @@ def test_local_overrides_drive_scanner_roots(tmp_path: Path) -> None:
     assert svc.configured_roots()
 
 
-def test_local_inventory_cached_until_scan_or_catalog_changes(tmp_path: Path) -> None:
+def test_local_inventory_cached_until_catalog_changes(tmp_path: Path) -> None:
     svc = HubService(paths=AppPaths.resolve(data_dir=tmp_path))
     first = svc.local_inventory()
     key = svc._inventory_cache_key
@@ -182,8 +189,45 @@ def test_local_inventory_cached_until_scan_or_catalog_changes(tmp_path: Path) ->
     assert svc._inventory_cache_key == key
     assert first == second
     assert first is not second
+    # A partial scan is a preview: it must not invalidate or overwrite the full cache.
     svc.scan_local(roots=[str(tmp_path)])
-    assert svc._inventory_cache_key != key
+    assert svc._inventory_cache_key == key
+    assert not svc.paths.scan_cache_file.exists()
+    svc.reload_catalog()
+    assert svc._inventory_cache_key is None
+
+
+def test_partial_scan_does_not_overwrite_full_cache(tmp_path: Path, monkeypatch) -> None:
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    svc = HubService(paths=paths)
+    full_scan = {
+        "scanned_at": "2026-12-17T00:00:00+00:00",
+        "duration_ms": 1.0,
+        "roots": [{"path": str(tmp_path), "origin": "custom"}],
+        "count": 2,
+        "total_size_gb": 12.0,
+        "by_category": {"text": 2},
+        "items": [
+            {"name": "a", "path": str(tmp_path / "a"), "size_gb": 6.0, "category": "text", "files": []},
+            {"name": "b", "path": str(tmp_path / "b"), "size_gb": 6.0, "category": "text", "files": []},
+        ],
+        "errors": [],
+    }
+    partial_scan = {**full_scan, "count": 0, "total_size_gb": 0.0, "by_category": {}, "items": []}
+
+    def fake_scan(roots=None, overrides=None):
+        return partial_scan if roots is not None else full_scan
+
+    monkeypatch.setattr(service_module, "scan_local", fake_scan)
+    svc.scan_local()
+    before = svc.local_inventory()
+    assert before["count"] == 2
+    cached_before = paths.scan_cache_file.read_text(encoding="utf-8")
+
+    preview = svc.scan_local(roots=[str(tmp_path)])
+    assert preview["count"] == 0
+    assert svc.local_inventory()["count"] == 2
+    assert paths.scan_cache_file.read_text(encoding="utf-8") == cached_before
 
 
 @pytest.mark.parametrize("bad_root", ["", "   "])

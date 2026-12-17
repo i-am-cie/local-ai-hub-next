@@ -20,9 +20,9 @@ from pathlib import Path
 from typing import Any
 
 try:  # optional, present in requirements.txt
-    import psutil  # type: ignore
+    import psutil
 except Exception:  # pragma: no cover - exercised only without psutil
-    psutil = None  # type: ignore
+    psutil = None
 
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 PROBE_TIMEOUT = 4.0
@@ -54,37 +54,13 @@ def _to_float(value: Any) -> float | None:
         return None
 
 
-def parse_nvidia_smi(output: str) -> list[dict[str, Any]]:
-    """Parse ``--query-gpu=... --format=csv,noheader,nounits`` output."""
+def _extract_version(value: str | None) -> str | None:
+    """Extract a dotted numeric version, ignoring suffixes like ``[Deprecated; ...]``."""
 
-    gpus: list[dict[str, Any]] = []
-    for line in (output or "").splitlines():
-        parts = [p.strip() for p in line.split(",")]
-        if len(parts) < 5:
-            continue
-        total_mb = _to_float(parts[2])
-        free_mb = _to_float(parts[3])
-        used_mb = _to_float(parts[4])
-        if total_mb is None:
-            continue
-        # 8151 MiB on an "8 GB" laptop GPU: snap to the marketed half-GB class.
-        vram_total = round(round((total_mb / 1024.0) * 2) / 2, 2)
-        raw_index = _to_float(parts[0])
-        gpus.append(
-            {
-                "index": int(raw_index) if raw_index is not None else len(gpus),
-                "name": parts[1],
-                "vendor": "nvidia",
-                "vram_total_gb": vram_total,
-                "vram_free_gb": round(free_mb / 1024.0, 2) if free_mb is not None else None,
-                "vram_used_gb": round(used_mb / 1024.0, 2) if used_mb is not None else None,
-                "driver_version": parts[5] if len(parts) > 5 else None,
-                "temperature_c": _to_float(parts[6]) if len(parts) > 6 else None,
-                "utilization_percent": _to_float(parts[7]) if len(parts) > 7 else None,
-                "source": "nvidia-smi",
-            }
-        )
-    return gpus
+    if not value:
+        return None
+    match = re.search(r"\d+(?:\.\d+)*", value)
+    return match.group(0) if match else None
 
 
 def _snap_vram_gb(total_mb: float | None) -> float | None:
@@ -98,8 +74,13 @@ def parse_nvidia_smi_q(output: str) -> tuple[list[dict[str, Any]], str | None]:
     """Parse ``nvidia-smi -q`` into GPU records plus the driver's CUDA version."""
 
     text = output or ""
-    cuda_match = re.search(r"CUDA Version\s*:\s*([\d.]+)", text)
+    # Newer drivers may print "CUDA Version : Not Found"; only numeric versions count.
+    cuda_match = re.search(r"CUDA Version\s*:\s*(\d+(?:\.\d+)*)", text)
     cuda_version = cuda_match.group(1) if cuda_match else None
+    # The header carries the driver version in every nvidia-smi generation;
+    # newer drivers append annotations such as "[Deprecated; ...]".
+    driver_header = re.search(r"Driver Version\s*:\s*([^\n]+)", text)
+    header_driver = _extract_version(driver_header.group(1)) if driver_header else None
     blocks = re.split(r"(?m)^\s*GPU\s+(?:\d+\s*:|[0-9A-Fa-f]{4,}:)", text)
     gpus: list[dict[str, Any]] = []
     for block in blocks[1:]:
@@ -120,9 +101,12 @@ def parse_nvidia_smi_q(output: str) -> tuple[list[dict[str, Any]], str | None]:
             continue
         free_mb = _mb("Free")
         used_mb = _mb("Used")
-        driver_m = re.search(r"Driver Version\s*:\s*([\w.]+)", block)
+        driver_m = re.search(r"Driver Version\s*:\s*([^\n]+)", block)
+        driver_version = _extract_version(driver_m.group(1)) if driver_m else None
+        driver_version = driver_version or header_driver
         temp_m = re.search(r"GPU Current Temp\s*:\s*(-?[\d.]+)\s*C", block)
-        util_m = re.search(r"Utilization\s*\n\s*Gpu\s*:\s*([\d.]+)\s*%", block)
+        # Newer output spells the key "GPU" (all caps); match case-insensitively.
+        util_m = re.search(r"Utilization\s*\n\s*GPU\s*:\s*([\d.]+)\s*%", block, re.I)
         gpus.append(
             {
                 "index": len(gpus),
@@ -131,7 +115,7 @@ def parse_nvidia_smi_q(output: str) -> tuple[list[dict[str, Any]], str | None]:
                 "vram_total_gb": vram_total,
                 "vram_free_gb": round(free_mb / 1024.0, 2) if free_mb is not None else None,
                 "vram_used_gb": round(used_mb / 1024.0, 2) if used_mb is not None else None,
-                "driver_version": driver_m.group(1) if driver_m else None,
+                "driver_version": driver_version,
                 "temperature_c": _to_float(temp_m.group(1)) if temp_m else None,
                 "utilization_percent": _to_float(util_m.group(1)) if util_m else None,
                 "source": "nvidia-smi",
@@ -140,8 +124,30 @@ def parse_nvidia_smi_q(output: str) -> tuple[list[dict[str, Any]], str | None]:
     return gpus, cuda_version
 
 
+def _fill_nvidia_metrics(smi: str, gpus: list[dict[str, Any]]) -> None:
+    """Fallback CSV query for driver/utilization fields missing from ``-q``."""
+
+    need_driver = any(not g.get("driver_version") for g in gpus)
+    need_util = any(g.get("utilization_percent") is None for g in gpus)
+    if not (need_driver or need_util):
+        return
+    rc, out, _ = _run(
+        [smi, "--query-gpu=driver_version,utilization.gpu", "--format=csv,noheader,nounits"],
+        timeout=PROBE_TIMEOUT,
+    )
+    if rc != 0 or not out:
+        return
+    rows = [[part.strip() for part in line.split(",")] for line in out.splitlines() if line.strip()]
+    for gpu, row in zip(gpus, rows, strict=False):
+        if len(row) >= 2:
+            if not gpu.get("driver_version"):
+                gpu["driver_version"] = _extract_version(row[0]) or (row[0] or None)
+            if gpu.get("utilization_percent") is None:
+                gpu["utilization_percent"] = _to_float(row[1])
+
+
 def _detect_nvidia() -> tuple[list[dict[str, Any]], str | None]:
-    """Single ``nvidia-smi -q`` invocation for metrics, driver and CUDA version."""
+    """``nvidia-smi -q`` snapshot with a CSV fallback for missing metrics."""
 
     smi = shutil.which("nvidia-smi")
     if not smi and os.name == "nt":
@@ -155,6 +161,8 @@ def _detect_nvidia() -> tuple[list[dict[str, Any]], str | None]:
     if rc != 0 or not out:
         return [], None
     gpus, cuda_version = parse_nvidia_smi_q(out)
+    if gpus:
+        _fill_nvidia_metrics(smi, gpus)
     return gpus, cuda_version
 
 
@@ -371,6 +379,62 @@ def _detect_disks() -> list[dict[str, Any]]:
     return disks
 
 
+def _disk_for_path(path_str: str, disks: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Return the disk record whose mount point contains ``path_str``."""
+
+    path = str(path_str).replace("\\", "/").lower()
+    best: dict[str, Any] | None = None
+    best_len = -1
+    for disk in disks:
+        mount_raw = str(disk.get("mount") or "").replace("\\", "/").lower()
+        prefix = "/" if mount_raw == "/" else mount_raw.rstrip("/")
+        if not prefix:
+            continue
+        if (path == prefix or path.startswith(prefix + "/")) and len(prefix) > best_len:
+            best = disk
+            best_len = len(prefix)
+    return best
+
+
+def disk_usage_for_path(
+    path: str | Path,
+    disks: list[dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Live free-space snapshot for the volume that owns ``path``.
+
+    The nearest existing ancestor is probed, so a not-yet-created model
+    directory still resolves to its drive/mount instead of falling back to the
+    machine-wide largest disk.
+    """
+
+    raw = str(path)
+    probe = Path(raw).expanduser()
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    usage: Any = None
+    if probe.exists() and psutil is not None:
+        try:
+            usage = psutil.disk_usage(str(probe))
+        except Exception:  # noqa: BLE001 - permission/unsupported mounts degrade to metadata
+            usage = None
+    if usage is None and probe.exists():
+        try:
+            usage = shutil.disk_usage(str(probe))
+        except Exception:  # noqa: BLE001
+            usage = None
+    if usage is None:
+        matched = _disk_for_path(raw, disks or [])
+        return dict(matched) if matched else None
+    matched = _disk_for_path(raw, disks or [])
+    mount = matched.get("mount") if matched else (probe.anchor or str(probe))
+    return {
+        "mount": mount,
+        "total_gb": round(usage.total / 1024**3, 1),
+        "free_gb": round(usage.free / 1024**3, 1),
+        "used_percent": round(usage.percent, 1) if getattr(usage, "percent", None) is not None else None,
+    }
+
+
 def detect_hardware() -> dict[str, Any]:
     """Collect a fresh hardware snapshot as a JSON-serialisable dict."""
 
@@ -380,11 +444,7 @@ def detect_hardware() -> dict[str, Any]:
     gpus, cuda_version = _detect_nvidia()
     if not gpus:
         gpus = _detect_other_gpus()
-    primary = (
-        max(gpus, key=lambda g: (g.get("vendor") == "nvidia", g.get("vram_total_gb") or 0))
-        if gpus
-        else None
-    )
+    primary = max(gpus, key=lambda g: (g.get("vendor") == "nvidia", g.get("vram_total_gb") or 0)) if gpus else None
     vram = float(primary.get("vram_total_gb") or 0.0) if primary else 0.0
     ram = float(memory.get("total_gb") or 0.0)
     has_cuda = any(g.get("vendor") == "nvidia" and float(g.get("vram_total_gb") or 0) > 0 for g in gpus)

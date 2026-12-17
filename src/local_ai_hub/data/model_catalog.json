@@ -1,10 +1,11 @@
 {
   "schema_version": 1,
   "name": "Local AI Hub 2026-12 精选目录",
-  "version": 1,
+  "version": 2,
   "updated_at": "2026-12-17",
   "disclaimer": "模型时效性极强：release 与量化体积以 2026-12-17 可核实资料和本机实测文件为准，下载/部署前请以模型卡与上游仓库最新说明为准。标有「本机」的条目对应本机已有权重，路径通过 local_match 自动匹配。",
   "changelog": [
+    "2026-12-17 v2：修正 faster-whisper 启动命令占位符为 {MODEL_DIR}；目录数据变更按规则升版，避免远程 v1 客户端误判 up_to_date。",
     "2026-12-17 v1：首版目录，纳入 Qwen4-35B-A3B、Qwen3.8-27B、Qwen3.5-9B、Gemma 4、Qwen-Image 2.1、MiniMax H3、SeedVR2、TRELLIS 2、Hunyuan3D 2.1、IndexTTS 2.5、CosyVoice3。",
     "四档位（轻松/中等/吃力/榨干）按 8GB 显存 + 16GB 内存参考机标定，榨干档位直接复用本机现有模型。"
   ],
@@ -615,7 +616,7 @@
       "local_match": {
         "patterns": ["*faster-whisper-medium*"]
       },
-      "deploy": {"python": {"repo": "faster-whisper", "entry": "faster-whisper-medium --model-dir {MODEL_ROOT}", "port": null}}
+      "deploy": {"python": {"repo": "faster-whisper", "entry": "faster-whisper-medium --model-dir {MODEL_DIR}", "port": null}}
     },
     {
       "id": "trellis-2-int8-local",
@@ -709,7 +710,7 @@
       "source_url": "https://huggingface.co/Systran/faster-whisper-small",
       "tier_tags": ["easy", "balanced", "hard", "extreme"],
       "local_match": {"patterns": ["*faster-whisper-small*"]},
-      "deploy": {"python": {"repo": "faster-whisper", "entry": "faster-whisper-small --model-dir {MODEL_ROOT}", "port": null}}
+      "deploy": {"python": {"repo": "faster-whisper", "entry": "faster-whisper-small --model-dir {MODEL_DIR}", "port": null}}
     },
     {
       "id": "realesrgan-x4plus-local",

@@ -49,6 +49,7 @@ scan_cache.json
 local-ai-hub-plan.json
 export_*.json
 *.export.json
+examples/output/
 
 # ---- IDE 配置 ----
 .vscode/

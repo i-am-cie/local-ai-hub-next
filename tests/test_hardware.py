@@ -1,48 +1,50 @@
-"""nvidia-smi CSV output parsing."""
+"""nvidia-smi parsing, disk ownership and environment helpers."""
 
 from __future__ import annotations
 
-from local_ai_hub.hardware import gpu_vendor, parse_nvidia_smi, parse_nvidia_smi_q
+from pathlib import Path
+
+import local_ai_hub.hardware as hw
+from local_ai_hub.hardware import _disk_for_path, disk_usage_for_path, gpu_vendor, parse_nvidia_smi_q
+
+# Captured shape of nvidia-smi -q on a 616.x driver: the header carries the
+# driver annotation, CUDA reports "Not Found" on consumer cards, and the
+# utilization key is uppercase "GPU".
+NEW_FORMAT_OUTPUT = (
+    "NVIDIA-SMI 616.92                 Driver Version: 616.92 "
+    "[Deprecated; use nvidia-smi --query-gpu=driver_version]   CUDA Version: Not Found\n"
+    "+-----------------------------------------------------------------------------------------+\n"
+    "| NVIDIA-SMI 616.92              Driver Version: 616.92 [Deprecated]     CUDA Version: Not Found |\n"
+    "|-----------------------------------------+------------------------+----------------------+\n"
+    "| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |\n"
+    "| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |\n"
+    "|=========================================+========================+======================|\n"
+    "|   0  NVIDIA GeForce RTX 5060 Laptop GPU   Off |   00000000:01:00.0 Off |                  N/A |\n"
+    "+-----------------------------------------+------------------------+----------------------+\n"
+    "\n"
+    "GPU 00000000:01:00.0\n"
+    "    Product Name                          : NVIDIA GeForce RTX 5060 Laptop GPU\n"
+    "    FB Memory Usage\n"
+    "        Total                             : 8151 MiB\n"
+    "        Used                              : 1151 MiB\n"
+    "        Free                              : 7000 MiB\n"
+    "    Utilization\n"
+    "        GPU                               : 14 %\n"
+    "    GPU Current Temp                      : 55 C\n"
+)
 
 
-def test_8gb_laptop_vram_snaps_to_8_0() -> None:
-    # 8151 MiB on an "8 GB" laptop GPU must normalize to the marketed 8.0 GB class.
-    output = "0, NVIDIA GeForce RTX 5060 Laptop GPU, 8151, 7000, 1151, 572.83, 55, 12"
-    gpus = parse_nvidia_smi(output)
+def test_parse_nvidia_smi_q_new_driver_format() -> None:
+    gpus, cuda_version = parse_nvidia_smi_q(NEW_FORMAT_OUTPUT)
+    assert cuda_version is None  # "Not Found" is not a version
     assert len(gpus) == 1
     gpu = gpus[0]
     assert gpu["name"] == "NVIDIA GeForce RTX 5060 Laptop GPU"
     assert gpu["vram_total_gb"] == 8.0
     assert gpu["vram_free_gb"] == round(7000 / 1024.0, 2)
-    assert gpu["vram_used_gb"] == round(1151 / 1024.0, 2)
-    assert gpu["driver_version"] == "572.83"
+    assert gpu["driver_version"] == "616.92"
     assert gpu["temperature_c"] == 55.0
-    assert gpu["utilization_percent"] == 12.0
-    assert gpu["source"] == "nvidia-smi"
-
-
-def test_16gb_card_parses_full() -> None:
-    output = "0, NVIDIA GeForce RTX 5090, 16384, 14000, 2384, 576.02, 60, 30"
-    gpus = parse_nvidia_smi(output)
-    assert gpus[0]["vram_total_gb"] == 16.0
-
-
-def test_empty_and_bad_lines_skipped() -> None:
-    assert parse_nvidia_smi("") == []
-    assert parse_nvidia_smi("garbage line\n0, only-three, 1024") == []
-    # Unknown total is dropped.
-    gpus = parse_nvidia_smi("0, Mystery GPU, N/A, 500, 100, 572.83")
-    assert gpus == []
-
-
-def test_multiple_gpus_indexed() -> None:
-    output = (
-        "0, First GPU, 8151, 7000, 1151, 572.83, 55, 12\n"
-        "1, Second GPU, 8151, 6500, 1651, 572.83, 58, 18"
-    )
-    gpus = parse_nvidia_smi(output)
-    assert [g["index"] for g in gpus] == [0, 1]
-    assert all(g["vram_total_gb"] == 8.0 for g in gpus)
+    assert gpu["utilization_percent"] == 14.0
 
 
 def test_parse_nvidia_smi_q_extracts_cuda_and_metrics() -> None:
@@ -79,6 +81,59 @@ def test_parse_nvidia_smi_q_handles_empty_output() -> None:
     assert parse_nvidia_smi_q("") == ([], None)
 
 
+def test_detect_nvidia_falls_back_to_csv_query(monkeypatch) -> None:
+    util_line = "    Utilization\n        GPU                               : 14 %\n"
+    block_without_util = NEW_FORMAT_OUTPUT.replace(util_line, "")
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], timeout: float = 0.0) -> tuple[int, str, str]:
+        calls.append(cmd)
+        if "-q" in cmd:
+            return 0, block_without_util, ""
+        return 0, "616.92, 21", ""
+
+    monkeypatch.setattr(hw.shutil, "which", lambda name: "nvidia-smi")
+    monkeypatch.setattr(hw, "_run", fake_run)
+    gpus, cuda_version = hw._detect_nvidia()
+    assert cuda_version is None
+    assert gpus[0]["utilization_percent"] == 21.0
+    assert gpus[0]["driver_version"] == "616.92"
+    assert any("--query-gpu=driver_version,utilization.gpu" in " ".join(c) for c in calls)
+
+
+def test_detect_nvidia_without_command_returns_empty(monkeypatch) -> None:
+    monkeypatch.setattr(hw.shutil, "which", lambda name: None)
+    monkeypatch.setattr(hw.os, "name", "posix")
+    assert hw._detect_nvidia() == ([], None)
+
+
+def test_disk_for_path_matches_the_model_drive() -> None:
+    disks = [
+        {"mount": "F:\\", "free_gb": 242.0},
+        {"mount": "D:\\", "free_gb": 21.9},
+    ]
+    assert _disk_for_path("D:\\ComfyUI\\models\\diffusion_models", disks) == disks[1]
+    assert _disk_for_path("F:\\models", disks) == disks[0]
+    assert _disk_for_path("E:\\models", disks) is None
+
+
+def test_disk_usage_for_path_prefers_actual_volume(monkeypatch, tmp_path: Path) -> None:
+    fake_disks = [
+        {"mount": "D:\\", "free_gb": 21.9},
+        {"mount": "F:\\", "free_gb": 242.0},
+    ]
+    missing = tmp_path / "not-created-yet"
+    # On POSIX tmp_path lives on "/", so the live probe resolves to that mount
+    # instead of the synthetic Windows drive list.
+    info = disk_usage_for_path(missing, fake_disks)
+    assert info is not None
+    assert info["free_gb"] >= 0
+
+    monkeypatch.setattr(hw.psutil, "disk_usage", None, raising=False)
+    monkeypatch.setattr(hw.shutil, "disk_usage", None, raising=False)
+    assert disk_usage_for_path("D:\\ComfyUI\\models", fake_disks) == fake_disks[0]
+
+
 def test_gpu_vendor_keeps_amd_intel_apple() -> None:
     assert gpu_vendor("NVIDIA GeForce RTX 5060") == "nvidia"
     assert gpu_vendor("AMD Radeon RX 7900 XTX") == "amd"
@@ -88,8 +143,6 @@ def test_gpu_vendor_keeps_amd_intel_apple() -> None:
 
 
 def test_detect_environment_uses_supplied_accelerator(monkeypatch) -> None:
-    import local_ai_hub.hardware as hw
-
     calls = {"nvidia": 0}
     monkeypatch.setattr(hw, "_detect_nvidia", lambda: calls.__setitem__("nvidia", calls["nvidia"] + 1) or ([], None))
     env = hw.detect_environment(gpu={"has_cuda": True, "backend": "cuda", "vram_total_gb": 8.0})
@@ -97,3 +150,163 @@ def test_detect_environment_uses_supplied_accelerator(monkeypatch) -> None:
     tools = {t["id"]: t for t in env["tools"]}
     assert tools["cuda"]["status"] == "ready"
     assert "python" in tools and "llama.cpp" in tools and "comfyui" in tools
+
+
+def test_other_gpus_registry_and_capped_adapter_ram(monkeypatch) -> None:
+    import json as _json
+
+    monkeypatch.setattr(hw.os, "name", "nt")
+    monkeypatch.setattr(hw.shutil, "which", lambda name: "powershell" if name == "powershell" else None)
+    payload = _json.dumps(
+        [
+            {
+                "Name": "AMD Radeon RX 7900 XTX",
+                "MemoryBytes": 16 * 1024**3,
+                "MemorySource": "registry",
+                "DriverVersion": "31.0.1",
+            },
+            {
+                "Name": "Intel(R) Arc(TM) A770",
+                "MemoryBytes": 8 * 1024**3,
+                "MemorySource": "adapter_ram",
+                "DriverVersion": "32.0.1",
+            },
+            {
+                "Name": "Microsoft Basic Display Adapter",
+                "MemoryBytes": 0,
+                "MemorySource": "adapter_ram",
+                "DriverVersion": "1",
+            },
+        ]
+    )
+    monkeypatch.setattr(hw, "_run", lambda cmd, timeout=0: (0, payload, ""))
+    gpus = hw._detect_other_gpus()
+    assert [g["vendor"] for g in gpus] == ["amd", "intel"]
+    assert gpus[0]["vram_total_gb"] == 16.0 and gpus[0]["memory_source"] == "registry"
+    assert gpus[1]["vram_total_gb"] is None and gpus[1]["memory_source"] == "adapter_ram_capped"
+
+    # No PowerShell available -> no adapters.
+    monkeypatch.setattr(hw.shutil, "which", lambda name: None)
+    assert hw._detect_other_gpus() == []
+    # Invalid JSON and command failure also degrade to an empty list.
+    monkeypatch.setattr(hw.shutil, "which", lambda name: "powershell" if name == "powershell" else None)
+    monkeypatch.setattr(hw, "_run", lambda cmd, timeout=0: (0, "not json", ""))
+    assert hw._detect_other_gpus() == []
+    monkeypatch.setattr(hw, "_run", lambda cmd, timeout=0: (1, "", "error"))
+    assert hw._detect_other_gpus() == []
+
+
+def test_detect_disks_dedupes_and_falls_back(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    usage = SimpleNamespace(total=100 * 1024**3, free=40 * 1024**3, used=60 * 1024**3, percent=60.0)
+    parts = [
+        SimpleNamespace(mountpoint="/", opts="rw", fstype="ext4"),
+        SimpleNamespace(mountpoint="/", opts="rw", fstype="ext4"),
+        SimpleNamespace(mountpoint="/broken", opts="rw", fstype="ext4"),
+    ]
+    monkeypatch.setattr(hw.psutil, "disk_partitions", lambda all=False: parts)
+
+    def fake_usage(mount):
+        if mount == "/broken":
+            raise OSError("denied")
+        return usage
+
+    monkeypatch.setattr(hw.psutil, "disk_usage", fake_usage)
+    disks = hw._detect_disks()
+    assert len(disks) == 1 and disks[0]["mount"] == "/" and disks[0]["free_gb"] == 40.0
+
+    # Empty partition list falls back to shutil.disk_usage on the filesystem root.
+    monkeypatch.setattr(hw.psutil, "disk_partitions", lambda all=False: [])
+    monkeypatch.setattr(hw.shutil, "disk_usage", lambda path: usage)
+    fallback = hw._detect_disks()
+    assert len(fallback) == 1 and fallback[0]["total_gb"] == 100.0
+
+
+def test_find_comfyui_and_llama_cpp_overrides(tmp_path: Path, monkeypatch) -> None:
+    comfy = tmp_path / "ComfyUI"
+    (comfy / "ComfyUI").mkdir(parents=True)
+    (comfy / "ComfyUI" / "main.py").write_text("", encoding="utf-8")
+    assert hw._find_comfyui_roots({"comfyui_dir": str(comfy)}) == [(comfy / "ComfyUI").resolve()]
+
+    direct = tmp_path / "direct_comfy"
+    direct.mkdir()
+    (direct / "main.py").write_text("", encoding="utf-8")
+    assert hw._find_comfyui_roots({"comfyui_dir": str(direct)}) == [direct.resolve()]
+
+    llama = tmp_path / "llama.cpp"
+    llama.mkdir()
+    (llama / "llama-server.exe").write_text("", encoding="utf-8")
+    monkeypatch.setattr(hw.shutil, "which", lambda name: None)
+    assert hw._find_llama_cpp({"llama_cpp_dir": str(llama)}) == llama.resolve()
+
+    empty_home = tmp_path / "home"
+    empty_home.mkdir()
+    monkeypatch.setattr(hw.Path, "home", classmethod(lambda cls: cls(str(empty_home))))
+    monkeypatch.setattr(hw, "_find_llama_cpp", lambda overrides=None: None)
+    env = hw.detect_environment(gpu={"has_cuda": False}, overrides={"comfyui_dir": str(comfy)})
+    tools = {t["id"]: t for t in env["tools"]}
+    assert tools["comfyui"]["status"] == "ready"
+    assert tools["comfyui"]["path"] == str((comfy / "ComfyUI").resolve())
+    assert tools["llama.cpp"]["status"] == "missing"
+    assert tools["cuda"]["status"] == "missing"
+
+
+def test_detect_environment_ready_llama_and_binaries(tmp_path: Path, monkeypatch) -> None:
+    llama = tmp_path / "llama"
+    llama.mkdir()
+    (llama / "llama-server").write_text("", encoding="utf-8")
+
+    def fake_which(name):
+        return f"/usr/bin/{name}"
+
+    def fake_run(cmd, timeout=0):
+        if "llama" in cmd[0]:
+            return 0, "llama-server build 4321", ""
+        return 0, "git version 2.43.0", ""
+
+    monkeypatch.setattr(hw.shutil, "which", fake_which)
+    monkeypatch.setattr(hw, "_run", fake_run)
+    monkeypatch.setattr(hw, "_find_llama_cpp", lambda overrides=None: llama)
+    monkeypatch.setattr(hw, "_find_comfyui_roots", lambda overrides=None: [])
+    env = hw.detect_environment(gpu={"has_cuda": True, "cuda_version": "12.9"}, overrides={})
+    tools = {t["id"]: t for t in env["tools"]}
+    assert tools["git"]["status"] == "ready" and tools["git"]["version"] == "2.43.0"
+    assert tools["llama.cpp"]["status"] == "ready"
+    assert tools["llama.cpp"]["version"] == "4321"
+    assert tools["comfyui"]["status"] == "missing"
+
+
+def test_detect_hardware_profiles_and_backend_notes(monkeypatch) -> None:
+    monkeypatch.setattr(hw, "_detect_cpu", lambda: {"model": "CPU", "physical_cores": 4, "logical_cores": 8})
+    monkeypatch.setattr(hw, "_detect_memory", lambda: {"total_gb": 16.0, "available_gb": 8.0, "used_percent": 50.0})
+    monkeypatch.setattr(hw, "_detect_disks", lambda: [{"mount": "C:\\", "free_gb": 100.0}])
+    monkeypatch.setattr(hw, "_detect_other_gpus", lambda: [])
+
+    gpu = {
+        "index": 0,
+        "name": "RTX 4090",
+        "vendor": "nvidia",
+        "vram_total_gb": 24.0,
+        "vram_free_gb": 20.0,
+        "driver_version": "600.0",
+    }
+    monkeypatch.setattr(hw, "_detect_nvidia", lambda: ([gpu], "12.9"))
+    snap = hw.detect_hardware()
+    assert snap["accelerator"]["has_cuda"] is True
+    assert snap["profile"]["label"] == "旗舰级"
+    assert snap["accelerator"]["note"] is None
+
+    amd = {"index": 0, "name": "Radeon", "vendor": "amd", "vram_total_gb": 16.0}
+    monkeypatch.setattr(hw, "_detect_nvidia", lambda: ([], None))
+    monkeypatch.setattr(hw, "_detect_other_gpus", lambda: [amd])
+    snap_amd = hw.detect_hardware()
+    assert snap_amd["accelerator"]["has_cuda"] is False
+    assert "检测到 amd 显卡" in snap_amd["accelerator"]["note"]
+    assert "仅支持 NVIDIA CUDA" in snap_amd["accelerator"]["note"]
+    assert snap_amd["profile"]["label"] == "非 CUDA 显卡 · CPU 模式"
+
+    monkeypatch.setattr(hw, "_detect_other_gpus", lambda: [])
+    snap_none = hw.detect_hardware()
+    assert snap_none["accelerator"]["note"] == "未检测到 NVIDIA CUDA GPU，规划按 CPU 模式处理"
+    assert snap_none["profile"]["label"] == "CPU 级"

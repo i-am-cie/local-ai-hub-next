@@ -85,37 +85,55 @@ async function init() {
   if (initialTier && ['easy', 'balanced', 'hard', 'extreme'].includes(initialTier)) {
     state.activeTier = initialTier;
   }
-  try {
-    const [dashboard, tiers, syncStatus] = await Promise.all([
-      api('/api/v1/dashboard'),
-      api('/api/v1/tiers'),
-      api('/api/v1/catalog/status'),
-    ]);
-    state.dashboard = dashboard;
-    state.tiers = tiers;
-    state.syncStatus = syncStatus;
+  const [dashboardRes, tiersRes, statusRes] = await Promise.allSettled([
+    api('/api/v1/dashboard'),
+    api('/api/v1/tiers'),
+    api('/api/v1/catalog/status'),
+  ]);
+  const failed = [];
+  if (dashboardRes.status === 'fulfilled') {
+    state.dashboard = dashboardRes.value;
+  } else {
+    failed.push('总览');
+  }
+  if (tiersRes.status === 'fulfilled') {
+    state.tiers = tiersRes.value;
+  } else {
+    failed.push('档位方案');
+  }
+  if (statusRes.status === 'fulfilled') {
+    state.syncStatus = statusRes.value;
+  } else {
+    failed.push('同步状态');
+  }
+  if (state.dashboard) {
+    const scan = state.dashboard.local_scan;
     state.local = {
-      scanned_at: dashboard.local_scan.scanned_at,
-      count: dashboard.local_scan.count,
-      total_size_gb: dashboard.local_scan.total_size_gb,
+      scanned_at: scan.scanned_at,
+      count: scan.count,
+      total_size_gb: scan.total_size_gb,
       by_category: {},
       items: [],
       installed_models: [],
       unmatched_count: 0,
       unmatched: [],
-      installed_count_hint: dashboard.local_scan.installed_models,
-      never_scanned: dashboard.local_scan.never_scanned,
+      installed_count_hint: scan.installed_models,
+      never_scanned: scan.never_scanned,
     };
     renderAll();
-    if (initialView && ['dashboard', 'tiers', 'models', 'local', 'sync'].includes(initialView) && initialView !== 'dashboard') {
-      switchView(initialView);
-    }
-    if (dashboard.local_scan.never_scanned) {
-      scanLocal({ silent: true });
-    }
-  } catch (err) {
-    toast('加载失败：' + err.message);
+  }
+  if (initialView && ['dashboard', 'tiers', 'models', 'local', 'sync'].includes(initialView)) {
+    switchView(initialView);
+  } else if (state.dashboard) {
+    syncUrl();
+  }
+  if (failed.length) {
+    toast(`部分数据加载失败：${failed.join('、')}，其余功能仍可使用`);
+  }
+  if (!state.dashboard) {
     $('#hero-title').textContent = '无法连接到 Local AI Hub 服务';
+  } else if (state.dashboard.local_scan.never_scanned) {
+    scanLocal({ silent: true });
   }
 }
 
@@ -173,13 +191,27 @@ function bindEvents() {
   $('#dialog-copy').addEventListener('click', copyDialogCode);
 }
 
+function syncUrl() {
+  const params = new URLSearchParams();
+  params.set('view', state.view);
+  if (state.view === 'tiers') params.set('tier', state.activeTier);
+  const next = `${window.location.pathname}?${params.toString()}${window.location.hash}`;
+  window.history.replaceState(null, '', next);
+}
+
 function switchView(view) {
   state.view = view;
-  $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+  $$('.nav-item').forEach((b) => {
+    const active = b.dataset.view === view;
+    b.classList.toggle('active', active);
+    if (active) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
   $$('.view').forEach((v) => v.classList.toggle('hidden', v.id !== `view-${view}`));
   const [title, subtitle] = PAGE_META[view] || ['', ''];
   $('#page-title').textContent = title;
   $('#page-subtitle').textContent = subtitle;
+  syncUrl();
   if (view === 'dashboard') renderDashboard();
   if (view === 'tiers') renderTiers();
   if (view === 'models') ensureModels();
@@ -340,6 +372,7 @@ function selectTier(tierId) {
   if (state.view !== 'tiers') {
     switchView('tiers');
   } else {
+    syncUrl();
     renderTiers();
   }
 }
@@ -355,10 +388,12 @@ function renderTiers() {
 
   $('#tier-tabs').innerHTML = plans.map((p) => {
     const t = p.tier;
-    return `<button class="tier-tab ${p.tier.id === state.activeTier ? 'active' : ''}" style="--tier-color:${esc(t.color)}" data-tier="${esc(t.id)}">
+    const active = p.tier.id === state.activeTier;
+    return `<button type="button" role="tab" id="tier-tab-${esc(t.id)}" aria-selected="${active ? 'true' : 'false'}" aria-controls="tier-banner" tabindex="${active ? '0' : '-1'}" class="tier-tab ${active ? 'active' : ''}" style="--tier-color:${esc(t.color)}" data-tier="${esc(t.id)}">
       <span><b>${esc(t.name)}</b><small>${esc(t.english)} · ${esc(t.risk)}风险</small></span><i></i>
     </button>`;
   }).join('');
+  $('#tier-banner').setAttribute('aria-labelledby', `tier-tab-${active.tier.id}`);
 
   const bannerStats = [
     [`${summary.covered_categories}/${summary.category_count}`, '品类覆盖'],
@@ -380,9 +415,9 @@ function renderTiers() {
     </div>`;
 
   const emptyHints = {
-    upscale: '此档位不安排超分；升级到「吃力」可用本机 RelayVSR / SeedVR2，榨干档再加 RealESRGAN 与 RIFE 补帧。',
-    '3d': '此档位不安排 3D；升级到「吃力」可用本机 TRELLIS 2 / Hunyuan3D 2.1。',
-    video: '此档位暂无满足条件的视频模型；可在更高档位使用 LTX / Wan 2.2 / MiniMax H3。',
+    upscale: '此档位未安排超分模型：当前档位预算不足，或没有满足条件的可用条目；可切换到更高档位查看可用方案。',
+    '3d': '此档位未安排 3D 生成模型：当前档位预算不足，或没有满足条件的可用条目；可切换到更高档位查看可用方案。',
+    video: '此档位暂无满足条件的视频模型；可切换到更高档位，或查看最接近的候选与原因。',
   };
 
   $('#plan-grid').innerHTML = active.categories.map((cat) => {

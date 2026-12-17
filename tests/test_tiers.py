@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from local_ai_hub.catalog import ModelCatalog
 from local_ai_hub.tiers import (
     TIER_ORDER,
@@ -36,9 +38,7 @@ def test_four_tiers_generated_on_high_end_machine(
     assert plans["extreme"]["hardware_profile"]["vram_gb"] == 16.0
 
 
-def test_extreme_preferred_models(
-    tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict
-) -> None:
+def test_extreme_preferred_models(tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict) -> None:
     extreme = build_tier_plan(
         next(t for t in tiers_data["tiers"] if t["id"] == "extreme"),
         reference_hardware,
@@ -51,9 +51,7 @@ def test_extreme_preferred_models(
     assert by_cat["3d"]["primary"]["model"]["id"] == "trellis-2-int8-local"
 
 
-def test_hard_preferred_models(
-    tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict
-) -> None:
+def test_hard_preferred_models(tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict) -> None:
     hard = build_tier_plan(
         next(t for t in tiers_data["tiers"] if t["id"] == "hard"),
         reference_hardware,
@@ -104,9 +102,7 @@ def test_easy_roster_is_not_all_local(
     assert easy["summary"]["all_local_count"] == 0
 
 
-def test_fit_judgement_levels(
-    tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict
-) -> None:
+def test_fit_judgement_levels(tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict) -> None:
     tiers = {t["id"]: t for t in tiers_data["tiers"]}
 
     # Small 4B ollama on easy: fully resident -> ideal.
@@ -134,9 +130,7 @@ def test_fit_judgement_levels(
     assert fit["usable"] is False
 
 
-def test_insufficient_on_cpu_only_machine_for_media_categories(
-    tiers_data: dict, catalog: ModelCatalog
-) -> None:
+def test_insufficient_on_cpu_only_machine_for_media_categories(tiers_data: dict, catalog: ModelCatalog) -> None:
     cpu_hw = {
         "accelerator": {"has_cuda": False, "vram_total_gb": 0.0},
         "memory": {"total_gb": 16.0},
@@ -158,9 +152,7 @@ def test_insufficient_on_cpu_only_machine_for_media_categories(
     assert fit["usable"] is True
 
 
-def test_16gb_card_runs_27b_fully_resident(
-    tiers_data: dict, catalog: ModelCatalog, high_end_hardware: dict
-) -> None:
+def test_16gb_card_runs_27b_fully_resident(tiers_data: dict, catalog: ModelCatalog, high_end_hardware: dict) -> None:
     tiers = {t["id"]: t for t in tiers_data["tiers"]}
     model = catalog.require("qwen3.8-27b")
     fit = evaluate_model(model, high_end_hardware, tiers["hard"])
@@ -171,9 +163,7 @@ def test_16gb_card_runs_27b_fully_resident(
     assert fit["needs_offload"] is False
 
 
-def test_cpu_only_16gb_machine_plans_are_sane(
-    tiers_data: dict, catalog: ModelCatalog
-) -> None:
+def test_cpu_only_16gb_machine_plans_are_sane(tiers_data: dict, catalog: ModelCatalog) -> None:
     cpu_hw = {
         "accelerator": {"has_cuda": False, "vram_total_gb": 0.0},
         "memory": {"total_gb": 16.0},
@@ -208,10 +198,8 @@ def test_cpu_only_16gb_machine_plans_are_sane(
     assert "卸载" not in whisper["fit_label"]
 
 
-def test_launch_commands_resolve_placeholders(
-    catalog: ModelCatalog, fake_installed_map: dict, monkeypatch
-) -> None:
-    from local_ai_hub.tiers import launch_for_model
+def test_launch_commands_resolve_placeholders(catalog: ModelCatalog, fake_installed_map: dict, monkeypatch) -> None:
+    from local_ai_hub.tiers import _placeholder_values, launch_for_model
 
     monkeypatch.setenv("LAH_TOOLS_ROOT", "D:/Tools")
     monkeypatch.setenv("LLAMA_CPP_DIR", "D:/Tools/llama.cpp")
@@ -228,6 +216,46 @@ def test_launch_commands_resolve_placeholders(
 
     ollama = launch_for_model(catalog.require("qwen3.5-4b"))
     assert ollama == ["ollama pull qwen3.5:4b", "ollama run qwen3.5:4b"]
+
+    # {MODEL_DIR}: file paths use the parent directory, directory paths use themselves.
+    file_values = _placeholder_values({"paths": ["E:/asr_models/faster-whisper-medium/model.bin"]})
+    assert file_values["{MODEL_DIR}"] == str(Path("E:/asr_models/faster-whisper-medium"))
+    dir_values = _placeholder_values({"paths": ["E:/asr_models/faster-whisper-medium"]})
+    assert dir_values["{MODEL_DIR}"] == str(Path("E:/asr_models/faster-whisper-medium"))
+    assert dir_values["{MODEL_ROOT}"] == str(Path("E:/asr_models"))
+
+    whisper = catalog.require("faster-whisper-medium-local")
+    whisper_cmds = launch_for_model(whisper, {"paths": ["E:/asr_models/faster-whisper-medium/model.bin"]})
+    assert whisper_cmds == [f"faster-whisper-medium --model-dir {Path('E:/asr_models/faster-whisper-medium')}"]
+    raw_entry = whisper["deploy"]["python"]["entry"]
+    assert "{MODEL_DIR}" in raw_entry and "{MODEL_ROOT}" not in raw_entry
+
+
+def test_disk_streaming_uses_model_disk_not_largest_free_disk(
+    tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict
+) -> None:
+    hw = reference_hardware
+    hw["disks"] = [
+        {"mount": "F:\\", "total_gb": 500.0, "free_gb": 242.0},
+        {"mount": "D:\\", "total_gb": 100.0, "free_gb": 21.9},
+    ]
+    hw["data_disk"] = hw["disks"][0]  # largest free disk (the old, wrong choice)
+    hw["model_disk"] = hw["disks"][1]  # configured model roots live on D:
+    tiers = {t["id"]: t for t in tiers_data["tiers"]}
+    model = catalog.require("qwen4-35b-a3b-local")
+    # No installed disk metadata: planner falls back to model_disk (D:), not F:.
+    fit = evaluate_model(model, hw, tiers["extreme"])
+    assert fit["fit"] == "insufficient"
+    assert fit["disk_mount"] == "D:\\"
+    assert fit["disk_free_gb"] == 21.9
+    assert any("D:" in reason for reason in fit["reasons"])
+
+    # Installed model carries its own disk and overrides the hardware-level disk.
+    installed = {"installed": True, "paths": ["F:/models/qwen.gguf"], "disk": hw["disks"][0]}
+    fit_installed = evaluate_model(model, hw, tiers["extreme"], installed=installed)
+    assert fit_installed["fit"] == "extreme"
+    assert fit_installed["disk_mount"] == "F:\\"
+    assert any("F:" in reason for reason in fit_installed["reasons"])
 
 
 def test_plan_marks_installed_models(

@@ -5,7 +5,8 @@ This example demonstrates two custom machines:
   * ``desktop_16gb_32gb`` — 16GB VRAM / 32GB RAM desktop
 
 The full four-tier plan for both machines is written to
-``examples/output/plan.example.json``. Everything stays offline.
+``examples/output/plan.generated.json`` (gitignored; CI uploads it as an
+artifact). Everything stays offline.
 
 Run:
 
@@ -23,7 +24,7 @@ from local_ai_hub.catalog import ModelCatalog
 from local_ai_hub.config import package_root
 from local_ai_hub.tiers import build_all_tiers, load_tiers
 
-OUTPUT_FILE = Path(__file__).parent / "output" / "plan.example.json"
+OUTPUT_FILE = Path(__file__).parent / "output" / "plan.generated.json"
 
 
 def laptop_8gb_16gb() -> dict:

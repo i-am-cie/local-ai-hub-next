@@ -1,0 +1,42 @@
+# Contributing
+
+Thanks for improving Local AI Hub! Please keep changes small, offline-safe, and
+focused.
+
+## Development setup
+
+```bash
+python -m venv .venv
+# Windows: .\.venv\Scripts\Activate.ps1
+source .venv/bin/activate
+python -m pip install --upgrade pip
+pip install -r requirements.txt -r requirements-dev.txt
+pip install -e .
+```
+
+## Required checks before opening a PR
+
+```bash
+ruff check .
+ruff format --check .
+mypy
+pytest -q --cov=local_ai_hub --cov-report=term-missing --cov-fail-under=85
+```
+
+- Keep tests deterministic and offline. Monkeypatch `detect_hardware` /
+  `detect_environment` in API tests; use `httpx.MockTransport` for Supabase and
+  `tmp_path` for all runtime data.
+- Do not commit model weights, caches, `.env` files, API keys, or real user
+  paths (use `{MODEL_ROOT}` / `{MODEL_DIR}` / `{TOOLS_ROOT}` / `{LLAMA_CPP_DIR}`
+  placeholders and `~/.local-ai-hub/local_overrides.json`).
+- Catalog data changes (`src/local_ai_hub/data/model_catalog.json`) **must**
+  increment `version` and add a `changelog` entry; CI runs
+  `scripts/check_catalog_bump.py` to enforce this.
+- ComfyUI workflow identifiers must be snake_case; `release` fields use
+  `YYYY-MM`.
+- Keep user-facing copy in Chinese and preserve dark-theme contrast.
+
+## Commit / PR style
+
+Use focused commits (`fix:`, `feat:`, `docs:`, `test:`, `chore:`). Fill in the
+PR template and mention any security-boundary or catalog-version impact.

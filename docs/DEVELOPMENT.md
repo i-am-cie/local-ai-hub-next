@@ -39,7 +39,7 @@ PYTHONPATH=src python -m local_ai_hub serve           # bash
 调试建议：
 
 - 用 `python -m local_ai_hub --data-dir .local-ai-hub-dev serve` 把运行时数据固定到仓库内（已在 `.gitignore` 屏蔽）。
-- `GET /docs` 可直接调 API；`GET /api/v1/hardware?refresh=true` 会跳过 45 秒缓存（`HubService` 的硬件与扫描缓存均带线程锁，首屏并发请求只探测一次）。
+- `GET /docs` 可直接调 API；`GET /api/v1/hardware?refresh=true` 会跳过 45 秒缓存（`HubService` 的硬件与扫描缓存均带线程锁；外部探测在锁外执行，避免首屏并发被串行阻塞）。
 - 前端是纯静态文件，改完刷新浏览器即可；若浏览器缓存了 `app.js`，用 `Ctrl+F5`。
 - 模拟无 GPU 机器：在测试里构造 `hardware` dict，或在单元测试中传自定义 `hardware` 给 planner，不要改全局。
 
@@ -47,20 +47,27 @@ PYTHONPATH=src python -m local_ai_hub serve           # bash
 
 ```bash
 ruff check .
+ruff format --check .
+mypy
 pytest -q
-# 与 CI 一致（覆盖率门禁 ≥75%，CI 还设置 LAH_DISABLE_NETWORK=1）
-pytest -q --cov=local_ai_hub --cov-report=term-missing --cov-fail-under=75
+# 与 CI 一致（覆盖率门禁 ≥85%，CI 还设置 LAH_DISABLE_NETWORK=1）
+pytest -q --cov=local_ai_hub --cov-report=term-missing --cov-fail-under=85
 ```
 
 测试必须离线、快速（目标 < 30 秒）且不触碰真实用户目录：
 
 - 用 `AppPaths.resolve(data_dir=tmp_path)` 创建临时运行时目录；
-- 用 `HubService(paths=paths)` 注入；
+- 用 `HubService(paths=paths)` 注入；`tests/test_api.py` 的 fixture 会用
+  `monkeypatch` 把 `local_ai_hub.service.detect_hardware` / `detect_environment`
+  替换为固定夹具，不会触发真实的 `nvidia-smi` / PowerShell / git / node / docker 探测；
+- `tests/conftest.py` 的 `_isolate_env` 会清理 `SUPABASE_*`、`LAH_MODEL_ROOTS`、
+  `LAH_TOOLS_ROOT`、`COMFYUI_DIR`、`LLAMA_CPP_DIR`、`LAH_DISABLE_NETWORK`、
+  `LAH_ALLOW_CUSTOM_SUPABASE` 等环境变量，避免宿主机配置渗入测试；
 - 用 `httpx.MockTransport` 模拟 Supabase 响应，不请求真实网络；需要构造客户端的测试先清掉 `LAH_DISABLE_NETWORK`，并另写用例验证该开关开启时客户端直接拒绝；
 - 扫描测试在 `tmp_path` 构造合成目录，必要时 monkeypatch `scanner.MIN_WEIGHT_BYTES`，不要依赖某个固定盘符目录是否存在；
 - 本机路径只放 `~/.local-ai-hub/local_overrides.json`（见 `examples/local_overrides.example.json`），不要把作者机器路径写进源码、目录数据或测试默认值。
 
-CI（`.github/workflows/ci.yml`）：Ubuntu 上 Python 3.11/3.12/3.13 执行 `ruff check .` 与带覆盖率门禁（`--cov-fail-under=75`）的 `pytest`，并设置 `LAH_DISABLE_NETWORK=1`；另有一个 `windows-latest` 冒烟 job 跑 `ruff` 与 hardware/tiers/api 测试。`release.yml` 发版前同样先跑版本一致性检查、`ruff check .`、`pytest` 与 `twine check`。
+CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上 Python 3.11/3.12/3.13 执行 `ruff check .`、`ruff format --check .`、`mypy`、PR 目录版本检查与带覆盖率门禁（`--cov-fail-under=85`）的 `pytest`，并设置 `LAH_DISABLE_NETWORK=1`；另有一个 `windows-latest` 冒烟 job 跑 `ruff` 与 hardware/tiers/api 测试；Python 3.12 会把 `examples/custom_hardware_plan.py` 的输出作为 CI artifact 上传（仓库不再跟踪生成的 JSON）。`release.yml` 发版前同样先跑版本一致性检查、`ruff check .`、`ruff format --check .`、`mypy`、`pytest` 与 `twine check`。所有 GitHub Actions 均固定到 commit SHA，并配置 Dependabot 每周更新。
 
 ## 4. 代码约定
 
@@ -98,8 +105,8 @@ CI（`.github/workflows/ci.yml`）：Ubuntu 上 Python 3.11/3.12/3.13 执行 `ru
 
 ## 7. 项目准入门槛（PR Checklist）
 
-- [ ] `ruff check .` 通过（与 CI 完全一致，不要只跑子目录）
-- [ ] `pytest -q` 全绿；改动核心逻辑时本地跑 `--cov=local_ai_hub --cov-fail-under=75`
+- [ ] `ruff check .`、`ruff format --check .` 与 `mypy` 通过（与 CI 完全一致，不要只跑子目录）
+- [ ] `pytest -q` 全绿；改动核心逻辑时本地跑 `--cov=local_ai_hub --cov-fail-under=85`
 - [ ] 新增/修改接口有对应 API 与安全边界测试（跨源写拒绝、Host 校验、路径白名单）
 - [ ] 新增模型通过 `validate_catalog`，并填写真实 `source_url` 与许可证；`release` 使用 `YYYY-MM`；ComfyUI `workflow` 为 snake_case id
 - [ ] 不提交任何权重、缓存、`.env`、私钥或真实用户路径

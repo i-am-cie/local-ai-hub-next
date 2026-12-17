@@ -111,7 +111,7 @@ src/local_ai_hub/
 
 `hardware.detect_hardware()` 返回纯 JSON：
 
-- GPU：优先**单次** `nvidia-smi -q`（`parse_nvidia_smi_q` 解析型号、显存 Total/Free/Used、驱动、CUDA Version、温度、利用率；8151 MiB 归一到市场口径 8.0 GB）；同时保留旧 CSV 解析 `parse_nvidia_smi` 兼容已有测试。非 NVIDIA GPU（AMD/Intel/Apple）仍保留在 `gpus` 列表中并标注 `vendor`，但 `has_cuda=false`、`backend="cpu"` 并附说明「本版仅支持 NVIDIA CUDA」；Windows 兜底读取 64 位注册表 `HardwareInformation.qwMemorySize`，避免 `AdapterRAM` 32 位把 8GB 卡读成 4GB。
+- GPU：优先**单次** `nvidia-smi -q`（`parse_nvidia_smi_q` 解析型号、显存 Total/Free/Used、驱动、CUDA Version、温度、利用率；8151 MiB 归一到市场口径 8.0 GB）；从 `-q` 文件头解析驱动/CUDA 并兼容 `[Deprecated; …]` 后缀、大小写不敏感的 `GPU` 利用率键以及 `CUDA Version : Not Found`；驱动或利用率缺失时回退 `nvidia-smi --query-gpu=driver_version,utilization.gpu --format=csv,noheader,nounits`。非 NVIDIA GPU（AMD/Intel/Apple）仍保留在 `gpus` 列表中并标注 `vendor`，但 `has_cuda=false`、`backend="cpu"` 并附说明「本版仅支持 NVIDIA CUDA」；Windows 兜底读取 64 位注册表 `HardwareInformation.qwMemorySize`，避免 `AdapterRAM` 32 位把 8GB 卡读成 4GB。
 - CPU / 内存：`psutil` 优先，缺失时回退 `/proc` 或 Win32 API。
 - 磁盘：所有分区，选剩余空间最大的作为 `data_disk`（用于流式预算）。
 - 画像：`vram_gb`、`ram_gb`、`label`（旗舰级 / 高性能级 / 8GB 级笔记本 / 入门级 / CPU 级）。
@@ -149,21 +149,22 @@ usable        = vram_cap + ram_offload + disk_stream
 
 **纯 CPU 分支（无 CUDA）**：`vram_cap = 0`、`ram_offload = 0`、`disk_stream = 0`、`usable = max(0, ram_total - reserve)`；文本/音频模型满足 `required <= 0.9 * usable` 判为 `ideal`（文案为「可驻留内存」），体积 > 9GB 直接 `insufficient`；图像/视频/超分/3D 一律 `insufficient`。这样 16GB 无 GPU 机器上轻松档不会全灭、吃力/榨干档也不会靠虚假的 SSD 流式推荐 27B/35B。
 
-判定顺序：
+判定顺序（CUDA 路径）：
 
 1. `size > budgets.max_model_size_gb` → `insufficient`（纯 CPU 还受 9GB 上限约束）
-2. `required <= 0.9 * vram_cap` → `ideal`（全量驻留 / 纯 CPU 为可驻留内存）
+2. `required <= 0.9 * vram_cap` → `ideal`（全量驻留 / 纯 CPU 为可驻留内存；CPU 路径另有 `tight`，即 `required <= usable` 但接近内存上限）
 3. `required <= vram_cap + ram_offload` → `good`（需内存卸载；`needs_offload=false` 时文案不带「需卸载」）
 4. `required <= usable and disk_stream > 0` → `extreme`（SSD mmap / 页面文件流式）
-5. `required <= usable` → `tight`
-6. 否则 → `insufficient`
+5. 否则 → `insufficient`（若磁盘容量不足，会在原因里写明目标盘与所需空间）
+
+磁盘判定使用模型实际所在盘：已安装模型取扫描命中路径所在盘（`installed.disk`），未安装模型取已配置模型根目录（`hardware.model_disk`）中可用空间最大的盘，取不到才回退 `data_disk`，并在 fit 的 `reasons` 与 `disk_mount/disk_free_gb` 字段中写明。
 
 例外与警告：
 
 - 图像/视频/超分/3D 在无 CUDA 时为 `insufficient`。
-- `fit in {good, extreme}` 且空闲显存 < 45% 时提示关闭后台程序。
+- `needs_offload` 为真（`extreme`，或 `good` 且 `required > vram_cap`）且空闲显存 < 45% 时提示关闭后台程序。
 - `extreme` 追加页面文件与 OOM 风险提示；`requires_pagefile_gb` 写入具体建议值。
-- 档位 `allowed_fits` 决定该 fit 是否「可用」；例如 `balanced`（中等）只接受 `ideal/good`，`hard` 接受 `ideal/good/tight/extreme`（因为 hard 有 12GB SSD 流式预算），`extreme` 全接受。
+- 档位 `allowed_fits` 决定该 fit 是否「可用」；例如 `balanced`（中等）只接受 `ideal/good`，`hard` 接受 `ideal/good/extreme`（因为 hard 有 12GB SSD 流式预算；纯 CPU 时仍允许 `tight`），`extreme` 全接受。
 
 **候选选择**：先在 `model.tier_tags` 包含当前档位的模型中过滤，只保留 `fit.usable=True`；排序键为 `(preferred 排名, -fit 等级, -quality_score, -speed_score, id)`。`tiers.json` 的 `preferred[category]` 保证「本机已装/指定模型」优先，未列出的模型按 fit 与质量分竞争——新目录条目无需改代码即可进入方案。
 
@@ -176,9 +177,9 @@ usable        = vram_cap + ram_offload + disk_stream
 `tiers.launch_for_model()` 不执行任何命令，只生成可复制文本：
 
 - `ollama`：`ollama pull <model>` + `ollama run <model>`。
-- `llama.cpp`：优先用 `local_match` 命中的主分片与 `mmproj` 路径替换占位符；目录里使用 `{MODEL_ROOT}` / `{TOOLS_ROOT}` / `{LLAMA_CPP_DIR}` 占位符，运行时由环境变量与命中路径解析，仓库数据不写死作者机器路径；若 `deploy.llama_cpp.script` 存在（本机 Qwen4），先输出一键 PowerShell 脚本，再输出等价参数命令。
+- `llama.cpp`：优先用 `local_match` 命中的主分片与 `mmproj` 路径替换占位符；目录里使用 `{MODEL_ROOT}` / `{MODEL_DIR}` / `{TOOLS_ROOT}` / `{LLAMA_CPP_DIR}` 占位符（`{MODEL_DIR}` 对文件型路径取所在目录、目录型路径取自身），运行时由环境变量与命中路径解析，仓库数据不写死作者机器路径；若 `deploy.llama_cpp.script` 存在（本机 Qwen4），先输出一键 PowerShell 脚本，再输出等价参数命令。
 - `comfyui`：ComfyUI 启动命令 + 工作流提示 + 本机命中权重路径。
-- `python`：项目入口命令。
+- `python`：项目入口命令（如 faster-whisper 用 `--model-dir {MODEL_DIR}` 指向具体模型目录）。
 
 ### 4.6 新模型推荐
 
@@ -269,7 +270,7 @@ POST /api/v1/catalog/sync
       "include_all_local": true,
       "budgets": { "reference_vram_gb": 8, "reference_ram_gb": 16, "ram_offload_gb": 12.5,
                    "disk_stream_gb": 48, "max_model_size_gb": 80, "reserve_ram_gb": 2.5 },
-      "allowed_fits": ["ideal", "good", "tight", "extreme"],
+      "allowed_fits": ["ideal", "good", "extreme"],
       "preferred": { "text": ["qwen4-35b-a3b-local", "..."], "...": [] },
       "warnings": ["..."]
     }
@@ -313,7 +314,7 @@ POST /api/v1/catalog/sync
 | 恶意/损坏远程目录 | `validate_catalog` 严格校验再替换；版本必须更高且行/payload 版本一致；响应上限 2MB；失败保持原目录并写 `invalid` 结果；`publish_catalog.py` 发布前校验并默认拒绝版本回滚 |
 | 任意网页操控本机服务 | 不启用通配 CORS；`TrustedHostMiddleware` 仅允许回环主机（防 DNS rebinding）；写接口校验同源 Origin/Referer；`scan` 的 `roots` 白名单；`hardware` 主机名脱敏 |
 | 扫描越权或破坏文件 | 扫描只读元数据，不打开权重内容；不跟随符号链接目录；跳过系统/缓存目录；HTTP 传 roots 仅限已配置根目录；结果仅本地缓存 |
-| 配置/缓存损坏 | 所有 JSON 落盘走 `atomic_write_text/json`（临时文件 + `os.replace`）；`settings.json` 权限 `0600` |
+| 配置/缓存损坏 | 所有 JSON 落盘走 `atomic_write_text/json`（临时文件 + `os.replace`）；`settings.json` 在 POSIX 下权限 `0600`（Windows 不改变 ACL） |
 | 外呼滥用 | `LAH_DISABLE_NETWORK=1` 在客户端构造阶段硬拒绝所有 Supabase 请求，CI 默认启用 |
 | 路径/模型名 XSS | 前端所有动态值 `esc()` 转义 |
 | 命令注入 | 后端只生成命令文本，不执行、不拼 shell；前端只展示/复制 |

@@ -86,7 +86,7 @@
         "max_model_size_gb": 28.0,
         "reserve_ram_gb": 2.5
       },
-      "allowed_fits": ["ideal", "good", "tight", "extreme"],
+      "allowed_fits": ["ideal", "good", "extreme"],
       "preferred": {
         "text": ["qwen3.8-27b", "qwen3.6-35b-a3b", "gemma4-12b", "qwen3.5-9b"],
         "image": ["qwen-image-2.1-int8-local", "qwen-image-edit-2511-local", "sdxl-base-1.0"],
@@ -121,7 +121,7 @@
         "max_model_size_gb": 80.0,
         "reserve_ram_gb": 2.5
       },
-      "allowed_fits": ["ideal", "good", "tight", "extreme"],
+      "allowed_fits": ["ideal", "good", "extreme"],
       "preferred": {
         "text": ["qwen4-35b-a3b-local", "qwen4-35b-a3b", "qwen3.6-35b-a3b", "qwen3.8-27b"],
         "image": ["qwen-image-2.1-int8-local", "qwen-image-edit-2511-local", "sdxl-base-1.0"],

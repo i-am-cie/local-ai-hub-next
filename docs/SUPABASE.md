@@ -76,7 +76,7 @@ python scripts/publish_catalog.py
 - 勾选「应用启动时自动检查更新」（可选；写入 `auto_sync: true`，之后每次 `HubService` 启动自动同步一次，失败不阻塞启动）
 - 保存配置 → 立即拉取最新目录
 
-保存后以原子写方式写入 `~/.local-ai-hub/settings.json`（POSIX 权限 `0600`）；再次打开时输入框留空表示保持原 key；GET 接口只返回 `anon_key_masked`。API 层的 `PUT /api/v1/settings/supabase` 仅接受同源写请求，且远程 URL 必须是 `https://`（localhost 可例外）。
+保存后以原子写方式写入 `~/.local-ai-hub/settings.json`（POSIX 权限 `0600`）；再次打开时输入框留空表示保持原 key；GET 接口只返回 `anon_key_masked`。API 层的 `PUT /api/v1/settings/supabase` 仅接受同源写请求，远程 URL 必须使用 `https://`（localhost 例外），且主机默认只允许 `*.supabase.co`（自建兼容服务需显式设置 `LAH_ALLOW_CUSTOM_SUPABASE=1`）。同版本的远程 payload 若与本地摘要不同，`scripts/publish_catalog.py` 会拒绝发布（除非 `--force` 或先提升 `version`）。
 
 ### B. 环境变量
 
@@ -136,7 +136,7 @@ CLI `local-ai-hub sync` 仅 `updated / up_to_date / stale / not_configured` 退�
 
 `model_catalog.json` 里新模型只要满足：
 
-- 不在本机扫描命中列表（`installed = false`）；
+- 不在本机扫描命中列表（`installed = false`），且不是带 `local_match` 的本机专属条目；
 - `badge == "new"` 或 `release` 落在目录 `updated_at` 往前 6 个月内；
 - 按它所属的最高档位计算 fit 为可用（`usable = true`）；
 
@@ -148,7 +148,7 @@ CLI `local-ai-hub sync` 仅 `updated / up_to_date / stale / not_configured` 退�
 
 - **千万不要把 `service_role` key 写进 `settings.json`、前端、Dockerfile 或 GitHub Secrets 以外的任何地方。** 发布脚本只从环境变量读取。
 - `anon` key 是公开客户端 key，安全性依赖 RLS：本表只开 `SELECT`。不要为方便给 `anon` 加 `INSERT/UPDATE` 策略。
-- 可用 Supabase 的 `enabled = false` 快速下架某个快照；客户端查询未过滤 `enabled`，如需下架可把行 id 改掉或删除（`service_role` 操作）。
+- 可用 Supabase 的 `enabled = false` 快速下架某个快照：`scripts/supabase_schema.sql` 的 anon/authenticated SELECT 策略带 `using (enabled = true)`，客户端（anon key）会立即读不到该行并保留本地目录；`service_role` 绕过 RLS，仍可查看并重新启用。发布前建议先确认所有客户端已升级到会区分「无记录/下架」的版本。
 - v1 尚未做签名；如果目录将托管在公共 Supabase 项目，建议后续在 payload 上加 Ed25519 签名并在客户端离线验签（见 `docs/ARCHITECTURE.md` 扩展点）。
 - 不要将本机绝对路径写进远程 payload 的公开字段之外；`local_match.patterns` 只包含文件名，不含用户名；目录命令中使用 `{MODEL_ROOT}` / `{TOOLS_ROOT}` / `{LLAMA_CPP_DIR}` 占位符，不写死作者机器路径。
 - 客户端读取响应体上限 2MB，行 `version` 与 payload `version` 必须一致，否则判 `invalid`。

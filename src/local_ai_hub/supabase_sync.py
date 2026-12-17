@@ -7,11 +7,10 @@ service-role key from a local script and never ships with the app.
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -91,16 +90,16 @@ def resolve_config(paths: AppPaths) -> SupabaseConfig:
     settings = read_settings(paths).get("supabase") or {}
     url = str(os.environ.get("SUPABASE_URL") or settings.get("url") or "").strip()
     anon_key = str(
-        os.environ.get("SUPABASE_ANON_KEY")
-        or os.environ.get("SUPABASE_KEY")
-        or settings.get("anon_key")
-        or ""
+        os.environ.get("SUPABASE_ANON_KEY") or os.environ.get("SUPABASE_KEY") or settings.get("anon_key") or ""
     ).strip()
     table = str(os.environ.get("SUPABASE_TABLE") or settings.get("table") or DEFAULT_TABLE).strip()
     catalog_id = str(os.environ.get("SUPABASE_CATALOG_ID") or settings.get("catalog_id") or DEFAULT_CATALOG_ID).strip()
-    auto_sync = str(
-        os.environ.get("SUPABASE_AUTO_SYNC") or settings.get("auto_sync") or ""
-    ).lower() in {"1", "true", "yes", "on"}
+    auto_sync = str(os.environ.get("SUPABASE_AUTO_SYNC") or settings.get("auto_sync") or "").lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
     return SupabaseConfig(
         url=url.rstrip("/"),
         anon_key=anon_key,
@@ -178,9 +177,7 @@ class SupabaseCatalogClient:
                 "请先在 Supabase SQL Editor 执行 scripts/supabase_schema.sql"
             )
         if response.status_code == 401 or response.status_code == 403:
-            raise SupabaseError(
-                f"Supabase 拒绝访问（HTTP {response.status_code}）：请检查 anon key 与 RLS 只读策略"
-            )
+            raise SupabaseError(f"Supabase 拒绝访问（HTTP {response.status_code}）：请检查 anon key 与 RLS 只读策略")
         if response.status_code >= 400:
             raise SupabaseError(f"Supabase 返回 HTTP {response.status_code}：{response.text[:200]}")
         if len(response.content) > MAX_REMOTE_BYTES:
@@ -201,6 +198,8 @@ class SupabaseCatalogClient:
                 payload = json.loads(payload)
             except json.JSONDecodeError as exc:
                 raise SupabaseError("payload 不是合法 JSON 字符串") from exc
+        if not isinstance(payload, dict):
+            raise SupabaseError("远程目录 payload 必须是 JSON 对象")
         issues = validate_catalog(payload)
         if issues:
             raise SupabaseError("远程目录校验失败：" + "; ".join(issues[:5]))
@@ -238,7 +237,7 @@ def load_remote_cache(paths: AppPaths) -> dict[str, Any] | None:
     if not isinstance(envelope, dict):
         return None
     payload = envelope.get("payload")
-    if validate_catalog(payload):
+    if not isinstance(payload, dict) or validate_catalog(payload):
         return None
     if envelope.get("version") != payload.get("version"):
         return None
@@ -291,6 +290,37 @@ def apply_snapshot(
             "local_version": current_version,
             "remote_version": remote_version,
         }
+    if not isinstance(payload, dict):
+        return {
+            "status": "invalid",
+            "updated": False,
+            "message": "远程目录 payload 必须是 JSON 对象",
+            "local_version": current_version,
+            "remote_version": remote_version,
+        }
+    issues = validate_catalog(payload)
+    if issues:
+        return {
+            "status": "invalid",
+            "updated": False,
+            "message": "远程目录校验失败：" + "; ".join(issues[:5]),
+            "local_version": current_version,
+            "remote_version": remote_version,
+        }
+    envelope = dict(snapshot)
+    envelope.setdefault("fetched_at", _now())
+    # Persist the snapshot before mutating memory: if the disk write fails the
+    # in-memory catalog stays at the old version and nothing diverges silently.
+    try:
+        save_remote_cache(paths, envelope)
+    except OSError as exc:
+        return {
+            "status": "error",
+            "updated": False,
+            "message": f"无法写入远程目录缓存：{exc}",
+            "local_version": current_version,
+            "remote_version": remote_version,
+        }
     try:
         catalog.replace(payload)
     except CatalogError as exc:
@@ -301,10 +331,6 @@ def apply_snapshot(
             "local_version": current_version,
             "remote_version": remote_version,
         }
-    envelope = dict(snapshot)
-    envelope.setdefault("fetched_at", _now())
-    with contextlib.suppress(OSError):
-        save_remote_cache(paths, envelope)
     return {
         "status": "updated",
         "updated": True,
@@ -317,19 +343,3 @@ def apply_snapshot(
         "updated_at": snapshot.get("updated_at") or catalog.updated_at,
         "source": snapshot.get("source"),
     }
-
-
-def config_public(paths: AppPaths) -> dict[str, Any]:
-    cfg = resolve_config(paths)
-    public = cfg.masked()
-    cache = load_remote_cache(paths)
-    public["last_sync"] = (
-        {"version": cache.get("version"), "fetched_at": cache.get("fetched_at"), "source": cache.get("source")}
-        if cache
-        else None
-    )
-    return public
-
-
-def config_as_dict(cfg: SupabaseConfig) -> dict[str, Any]:
-    return asdict(cfg)
