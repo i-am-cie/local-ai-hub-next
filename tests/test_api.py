@@ -21,6 +21,7 @@ def client(
 ) -> TestClient:
     # Fully offline: never invoke real nvidia-smi / PowerShell / git / node / docker probes.
     monkeypatch.setattr(service_module, "detect_hardware", lambda: reference_hardware)
+    monkeypatch.setattr(service_module, "disk_usage_for_path", lambda path, disks=None: reference_hardware["data_disk"])
     monkeypatch.setattr(
         service_module,
         "detect_environment",

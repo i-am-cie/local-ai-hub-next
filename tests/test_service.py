@@ -372,6 +372,7 @@ def test_hardware_probe_is_single_flight_under_concurrency(tmp_path: Path, monke
 def test_model_card_uses_best_fit_across_all_tier_tags(tmp_path: Path, monkeypatch) -> None:
     paths = AppPaths.resolve(data_dir=tmp_path)
     monkeypatch.setattr(service_module, "detect_hardware", _sample_hardware)
+    monkeypatch.setattr(service_module, "disk_usage_for_path", lambda path, disks=None: _sample_hardware()["data_disk"])
     svc = HubService(paths=paths)
     view = svc.get_model("qwen-image-edit-2511-local")
     assert view is not None
