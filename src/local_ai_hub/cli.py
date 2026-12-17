@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -61,9 +62,18 @@ def cmd_serve(args: argparse.Namespace) -> int:
     allowed_hosts = None
     if extra_hosts:
         allowed_hosts = list(dict.fromkeys([*LOCAL_HOSTNAMES, args.host, *extra_hosts]))
-    app = create_app(service=svc, allowed_hosts=allowed_hosts)
+    token = (getattr(args, "token", None) or os.environ.get("LAH_API_TOKEN") or "").strip()
+    if args.host not in LOCAL_HOSTNAMES and not token:
+        print(
+            "警告: 当前绑定非回环地址且未设置 --token / LAH_API_TOKEN；"
+            "--allow-host 只限制 Host 头，不能阻止局域网内其他客户端伪造 Host/Origin 调用 API。",
+            file=sys.stderr,
+        )
+    app = create_app(service=svc, allowed_hosts=allowed_hosts, auth_token=token)
     host_display = f"[{args.host}]" if ":" in args.host and not args.host.startswith("[") else args.host
     print(f"{APP_NAME} v{APP_VERSION} → http://{host_display}:{args.port}")
+    if token:
+        print("API 令牌已启用：请求需携带 Authorization: Bearer <token> 或 X-API-Token 头")
     try:
         uvicorn.run(app, host=args.host, port=args.port, log_level=args.log_level)
     finally:
@@ -227,7 +237,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--allow-host",
         action="append",
         default=[],
-        help="允许的 Host 头（绑定非回环地址时必填，可重复；只支持明确主机名/IP，不支持通配符）",
+        help="允许的 Host 头（绑定非回环地址时必填，可重复；不支持通配符；仅防 DNS rebinding，不是访问控制）",
+    )
+    p.add_argument(
+        "--token",
+        default=None,
+        help="可选 API 访问令牌（也可用环境变量 LAH_API_TOKEN）；启用后 /api/*（除 /api/health）需携带 Bearer 令牌",
     )
     p.add_argument("--scan", action="store_true", help="启动前扫描一次本机模型")
     p.set_defaults(func=cmd_serve)

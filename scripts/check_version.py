@@ -18,11 +18,14 @@ def main(argv: list[str] | None = None) -> int:
     config_text = (ROOT / "src" / "local_ai_hub" / "config.py").read_text(encoding="utf-8")
     match = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', config_text)
     app_version = match.group(1) if match else None
-    versions = {"tag": tag, "pyproject": py_version, "config.APP_VERSION": app_version}
-    if not tag or len(set(versions.values())) != 1 or app_version is None:
+    versions = {"pyproject": py_version, "config.APP_VERSION": app_version}
+    if tag:
+        versions["tag"] = tag
+    if len(set(versions.values())) != 1 or app_version is None:
         print("版本不一致: " + ", ".join(f"{k}={v}" for k, v in versions.items()), file=sys.stderr)
         return 1
-    print(f"版本一致: {py_version}")
+    suffix = f"（tag v{tag}）" if tag else ""
+    print(f"版本一致: {py_version}{suffix}")
     return 0
 
 

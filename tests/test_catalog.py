@@ -164,25 +164,17 @@ def test_deploy_field_types_validated(catalog: ModelCatalog) -> None:
     assert any("port" in issue for issue in issues)
 
 
-def test_bundled_workflows_match_comfyui_models(catalog: ModelCatalog) -> None:
-    import json
+def test_bundled_workflows_are_not_empty_placeholders(catalog: ModelCatalog) -> None:
     from pathlib import Path
 
+    # v7: no empty-node workflow files are shipped; catalog still validates
+    # snake_case workflow ids and tells users to prepare their own graph.
     workflows_dir = Path(__file__).resolve().parent.parent / "src/local_ai_hub/data/workflows"
-    workflow_models: dict[str, set[str]] = {}
+    assert not workflows_dir.exists()
     for model in catalog.models():
-        deploy = model.get("deploy") or {}
-        comfy = deploy.get("comfyui")
-        if isinstance(comfy, dict):
-            workflow_models.setdefault(comfy["workflow"], set()).add(model["id"])
-    assert workflow_models
-    for workflow_id, model_ids in workflow_models.items():
-        path = workflows_dir / f"{workflow_id}.json"
-        assert path.exists(), path
-        data = json.loads(path.read_text(encoding="utf-8"))
-        assert data["extra"]["workflow_id"] == workflow_id
-        assert data["extra"]["model_id"] in model_ids
-        assert isinstance(data["nodes"], list)
+        if model.get("runtime") == "comfyui":
+            workflow = model["deploy"]["comfyui"]["workflow"]
+            assert workflow.replace("_", "").isalnum() and workflow.islower()
 
 
 def test_load_tiers_rejects_non_numeric_budget(tmp_path) -> None:
@@ -198,12 +190,76 @@ def test_load_tiers_rejects_non_numeric_budget(tmp_path) -> None:
         load_tiers(bad)
 
 
-def test_workflow_id_must_have_bundled_placeholder_file(catalog: ModelCatalog) -> None:
+def test_optional_field_types_are_strictly_validated(catalog: ModelCatalog) -> None:
+    # Malformed optional fields used to pass validation and then crash
+    # ``/api/v1/models?q=`` (e.g. tags=[1] -> TypeError in join).
+    cases: list[tuple[str, object]] = [
+        ("tags", [1]),
+        ("tags", "qwen"),
+        ("description", 42),
+        ("badge", ["new"]),
+        ("requires_pagefile_gb", "48"),
+        ("requires_pagefile_gb", True),
+        ("tier_tags", [{"x": 1}]),
+        ("local_match", "not-an-object"),
+        ("name", 123),
+        ("vendor", ["x"]),
+    ]
+    for field, value in cases:
+        payload = _base_payload(catalog)
+        payload["models"][0][field] = value
+        issues = validate_catalog(payload, trusted_sources=True)
+        assert issues, f"{field}={value!r} should be rejected"
+        with pytest.raises(CatalogError):
+            catalog.replace(payload)
+
+    top = _base_payload(catalog)
+    top["changelog"] = ["ok", 1]
+    assert any("changelog" in issue for issue in validate_catalog(top, trusted_sources=True))
+    top = _base_payload(catalog)
+    top["categories"][0]["id"] = ["text"]
+    top["categories"][0]["name"] = 3
+    assert any("categories[0]" in issue for issue in validate_catalog(top, trusted_sources=True))
+    note_payload = _base_payload(catalog)
+    comfy = next(m for m in note_payload["models"] if m["runtime"] == "comfyui")
+    comfy["deploy"]["comfyui"]["note"] = 123
+    assert any("comfyui.note" in issue for issue in validate_catalog(note_payload, trusted_sources=True))
+
+
+def test_random_malformed_optional_field_mutations_never_pass(catalog: ModelCatalog) -> None:
+    import random
+
+    rng = random.Random(7)
+    fields = ["tags", "description", "badge", "requires_pagefile_gb", "tier_tags", "local_match", "name", "vendor"]
+    bad_values: list[object] = [None, 3.14, "oops", [1], {"bad": True}, True]
+    for _ in range(40):
+        payload = _base_payload(catalog)
+        field = rng.choice(fields)
+        value = rng.choice(bad_values)
+        payload["models"][rng.randrange(len(payload["models"]))][field] = value
+        issues = validate_catalog(payload, trusted_sources=True)
+        if not issues:
+            # Optional fields may explicitly be null, positive numbers are
+            # valid for requires_pagefile_gb, and plain strings are valid for
+            # string-typed fields; everything else must be rejected.
+            ok = (
+                value is None
+                or (field == "requires_pagefile_gb" and isinstance(value, float) and value >= 0)
+                or (field in {"description", "badge", "name", "vendor"} and value == "oops")
+            )
+            assert ok, (field, value)
+            continue
+        with pytest.raises(CatalogError):
+            catalog.replace(payload)
+
+
+def test_empty_workflow_files_removed_but_id_shape_validated(catalog: ModelCatalog) -> None:
     payload = _base_payload(catalog)
     comfy_model = next(m for m in payload["models"] if m["runtime"] == "comfyui")
-    comfy_model["deploy"]["comfyui"]["workflow"] = "missing_workflow"
-    issues = validate_catalog(payload)
-    assert any("has no placeholder file" in issue for issue in issues)
+    comfy_model["deploy"]["comfyui"]["workflow"] = "Bad Workflow"
+    assert any("snake_case workflow" in issue for issue in validate_catalog(payload))
+    comfy_model["deploy"]["comfyui"]["workflow"] = "custom_workflow"
+    assert validate_catalog(payload, trusted_sources=True) == []
 
 
 def test_catalog_has_no_dead_fields_or_local_urls(catalog: ModelCatalog) -> None:

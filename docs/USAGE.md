@@ -7,7 +7,6 @@
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-pip install -e .
 local-ai-hub serve --port 8765
 ```
 
@@ -15,7 +14,6 @@ local-ai-hub serve --port 8765
 # macOS / Linux
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-pip install -e .
 local-ai-hub serve --port 8765
 ```
 
@@ -42,22 +40,25 @@ local-ai-hub serve --port 8765
 - 策略、风险、耗时、覆盖品类数、方案体积、待下载体积、本机就绪数；顶部显示规划基准（\u300c按总内存规划\u300d与\u300c判定基于 X 盘\u300d）；
 - 逐品类卡片：首选模型、量化、运行时、许可证、fit 说明（工作集 / 可用内存 / 显存 / 内存卸载 / SSD 流式）、本机命中路径、备选与未入选原因；fit 的全部警告换行展示；
 - 空品类卡片优先显示后端根据真实原因生成的说明（目录里没有该品类、只有未安装的本机专属条目、当前档位无候选或候选 fit 不满足），最高档不会再提示\u300c切换到更高档位\u300d；
-- 「启动命令」按钮：弹窗展示可复制命令（不自动执行）；
+- 「启动命令」按钮：弹窗展示可复制命令（不自动执行）；顶部还提供「复制本档全部命令」按钮（仅汇总当前档位各品类首选命令）；
 - 「来源」按钮：打开模型的上游页面；
-- **榨干档专属**：页面底部「本机全资产上阵」列出所有已命中的本机模型及各自命令。
+- **榨干档专属**：页面底部「本机全资产上阵」列出所有已命中的本机模型及各自命令；
+- 页面顶部明确提示已知限制：本版仅支持 NVIDIA CUDA、AMD/Intel 按 CPU 模式规划、多 GPU 只取显存最大的一张；
+- ComfyUI 品类不再随包附带空节点工作流 JSON，命令中会显示「工作流 `<id>`：需自备工作流（在 ComfyUI 中按模型说明导入或搭建后运行）」，需要用户在 ComfyUI 里准备节点图。
 
 ### 2.3 模型目录
 
 - 分类 chip：全部 / 文本 / 图像 / 视频 / 语音 / 超分 / 3D；
 - 搜索框：对名称、厂商、量化、描述、标签做多关键词 AND 过滤；
 - 「只看本机已有」开关；
-- 模型卡片：本机/NEW/仅本机权重/fit 徽标（遍历全部档位标签取最佳 fit，并标注「按 X 档最佳评估」与逐档 `fit_by_tier`，同时展示全部 fit 警告）、关键参数、3 条亮点、质量/速度分、启动命令与来源；
+- 模型卡片：本机/NEW/仅本机权重/fit 徽标（遍历全部档位标签取最佳 fit，并标注「按 X 档最佳评估」与逐档 `fit_by_tier`，同时展示全部 fit 警告）、四档适配矩阵（轻松/中等/吃力/榨干各自 fit）、关键参数、3 条亮点、质量/速度分（界面明确标注为「编辑打分」，非厂商实测）、启动命令与来源；
 - 带 `local_match` 的本机专属条目在未命中时显示「仅本机权重」，不会进入档位首选或下载量。
 
 ### 2.4 本机扫描
 
-- 顶部「模型与工具目录配置」表单：填写模型根目录（每行一个）、ComfyUI / llama.cpp / 工具根目录，点击「保存并重扫」写入 `local_overrides.json`、热重载配置并立即重新扫描；已由环境变量指定的字段会提示覆盖关系；
-- 显示扫描单元数、总体积、命中目录的模型数、未匹配组件数；结果超过单次 800 项上限时按体积保留最大的 800 项并标注「结果已截断」；
+- 顶部「模型与工具目录配置」表单：填写模型根目录（每行一个，最多 16 个，目录必须已存在）、ComfyUI / llama.cpp / 工具根目录（也必须已存在），点击「保存并重扫」写入 `local_overrides.json`、热重载配置并立即重新扫描；已由环境变量指定的字段会提示覆盖关系；API 可传 `rescan:false` 拆分为仅保存；
+- 显示扫描单元数、总体积、命中目录的模型数、未匹配组件数；结果超过单次 800 项上限时按体积保留最大的 800 项并标注「结果已截断」；扫描默认最长 20 秒，超时会返回已发现结果并标注 `timed_out`，提示缩小根目录范围；
+- 首次使用（从未扫描）时总览会提示先在本页配置模型根目录或设置 `LAH_MODEL_ROOTS`；
 - 「已命中目录的模型」：模型名、匹配文件路径、体积；
 - 「未匹配的模型文件 / 组件」：列出 LoRA、VAE、文本编码器、旧模型等未归入目录条目的资产；
 - 点击「开始扫描」重新扫描（只读，不修改/移动/删除任何文件）。
@@ -80,7 +81,7 @@ local-ai-hub [-h] [--version] [--data-dir DATA_DIR] <command> ...
 
 | 命令 | 作用 | 常用参数 |
 | --- | --- | --- |
-| `serve` | 启动 Web 服务与控制台 | `--host` `--port` `--log-level` `--scan` `--allow-host` |
+| `serve` | 启动 Web 服务与控制台 | `--host` `--port` `--log-level` `--scan` `--allow-host` `--token` |
 | `doctor` | 检测硬件与工具链 | `--json` |
 | `scan` | 扫描本机模型目录并匹配目录（写入 `scan_cache.json`，`--roots` 也持久化） | `--json` `--roots D:\models E:\llm\models` |
 | `tiers` | 输出四档位方案（含规划基准与每条 fit 警告） | `--tier easy\|balanced\|hard\|extreme` `--json` |
@@ -113,6 +114,7 @@ local-ai-hub tiers --tier extreme --json
 | `COMFYUI_DIR` / `COMFYUI_MODELS_DIR` | 自动探测/用户目录 | ComfyUI 根目录 / models 目录 |
 | `LLAMA_CPP_DIR` | 自动探测 | llama.cpp 可执行文件目录，同时用于解析目录里的 `{LLAMA_CPP_DIR}` 占位符 |
 | `LAH_TOOLS_ROOT` | 空 | 解析目录里的 `{TOOLS_ROOT}` 占位符（如启动脚本、TTS/3D 工具目录）；未设置时使用 `local_overrides.json` 的 `tools_root` |
+| `LAH_API_TOKEN` | 空 | 等价于 `serve --token`；设置后除 `/api/health` 外的 `/api/*` 需携带 `Authorization: Bearer <token>` / `X-API-Token` / `lah_api_token` cookie |
 | `SUPABASE_URL` | 空 | Supabase 项目 URL（优先于设置文件） |
 | `SUPABASE_ANON_KEY` | 空 | 只读 anon key（也兼容 `SUPABASE_KEY`） |
 | `SUPABASE_TABLE` | `model_catalog` | 目录表名 |
@@ -160,10 +162,13 @@ curl -X PUT http://127.0.0.1:8765/api/v1/settings/supabase \
   -H "Origin: http://127.0.0.1:8765" -H "Content-Type: application/json" \
   -d '{"url":"https://xxxxx.supabase.co","anon_key":"eyJ...","auto_sync":true}'
 
-# 保存模型/工具目录配置并热重载重扫（空字符串清除可选项；省略字段保持原值）
+# 保存模型/工具目录配置并热重载重扫（目录必须已存在；空字符串清除可选项；省略字段保持原值；rescan:false 可只保存不重扫）
 curl -X PUT http://127.0.0.1:8765/api/v1/settings/roots \
   -H "Origin: http://127.0.0.1:8765" -H "Content-Type: application/json" \
   -d '{"model_roots":["D:\\models"],"comfyui_dir":"D:\\ComfyUI","llama_cpp_dir":"D:\\llama.cpp"}'
+
+# 若启动时设置了 --token / LAH_API_TOKEN，所有 /api/*（/api/health 除外）需附加令牌头
+curl -H "Authorization: Bearer <token>" http://127.0.0.1:8765/api/v1/dashboard
 ```
 
 PowerShell：
@@ -208,17 +213,18 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/local-models/sc
 | ComfyUI 报 OOM | 关掉 llama-server/浏览器硬件加速；降低分辨率/帧数；把 `ram_offload` 类工作流分阶段执行 |
 | Qwen4 传图报 `image input is not supported` | 启动时缺少 `--mmproj`；用 `start-llama-server.ps1` 默认参数即可 |
 | 端口 8080 被占 | Qwen4 条目默认用 8081；ComfyUI 默认 8188 |
-| HTTP 写请求返回 403 | 写请求必须带与请求 `Host` 同源（netloc 一致、主机名在允许列表）的 `Origin/Referer`；不要从其他网页跨域调用。CLI/curl 写接口也需带 `Origin: http://127.0.0.1:8765` |
+| HTTP 写请求返回 403 | 写请求必须带与请求 `Host` 同源（netloc 一致、主机名在允许列表）的 `Origin/Referer`；不要从其他网页跨域调用。CLI/curl 写接口也需带 `Origin: http://127.0.0.1:8765`；带 `Sec-Fetch-Site: cross-site` 的浏览器请求一律 403 |
+| HTTP 返回 401 API token required | 服务启动时设置了 `--token` / `LAH_API_TOKEN`；API 请求加 `Authorization: Bearer <token>` 或 `X-API-Token: <token>`，浏览器控制台可打开一次 `http://host:8765/?token=<token>` 写入会话 |
 | HTTP 扫描返回 403 | `roots` 必须是已配置模型根目录（`local_overrides.json` / `LAH_MODEL_ROOTS`）的子路径；CLI `--roots` 不受此限 |
 | HTTP 返回 400 Invalid host | 通过非回环 Host 访问但该 Host 不在 `--allow-host` 列表，或 `--allow-host` 传了 `*`/通配模式被拒；启动时只填明确的局域网 IP/主机名（可重复 `--allow-host`），或改用 `http://127.0.0.1:8765` 或 `http://[::1]:8765`（IPv6 回环已支持） |
-| 局域网访问时写接口可用但暴露了本机路径 | `--allow-host` 列出的主机同时拥有读写权限，且 GET 返回本机模型/工具链路径；只在可信局域网使用，不要映射到公网 |
+| 局域网访问时写接口可用但暴露了本机路径 / 担心局域网伪造 Host | `--allow-host` 只校验请求自带的 Host 头，不是访问控制，局域网客户端可伪造 Host/Origin；请只在可信局域网使用并启用 `--token`，不要映射到公网。GET 仍返回本机模型/工具链路径（可能含用户名） |
 | 总览「可用磁盘」或档位规划盘符不对 | 总览仪表优先显示 `model_disk`（判定盘）；未配置模型目录时先按用户目录所在盘，再退回最大空闲盘，界面与 `planning_basis.disk_note` 会写明。如需固定判定盘，在 `local_overrides.json` 写 `model_roots` 或设 `LAH_MODEL_ROOTS` |
 
 ## 8. 数据与隐私
 
 - 运行时文件只在 `~/.local-ai-hub/`（或 `--data-dir`）；`settings.json` 原子写入并在 POSIX 下设为 `0600`；
 - 不上传本机扫描结果；`/api/v1/hardware` 与 `/api/v1/dashboard` 不返回主机名；
-- 不启用通配 CORS；写接口强制校验同源 Origin/Referer，防任意网页操控本地服务；`--allow-host` 只接受明确主机名/IP，不接受通配符；非 `/static/` 响应带 `Cache-Control: no-store`；
+- 不启用通配 CORS；写接口强制校验同源 Origin/Referer，带 `Sec-Fetch-Site: cross-site` 的 `/api/*` 请求直接 403，防任意网页操控本地服务或触发昂贵探针；`--allow-host` 只接受明确主机名/IP（仅 Host 头校验，不是访问控制），非回环绑定推荐配合 `--token` / `LAH_API_TOKEN`；非 `/static/` 响应带 `Cache-Control: no-store`；
 - 非回环（`--host` + `--allow-host`）模式下 GET 仍会返回本机绝对路径（可能含系统用户名），请只在可信局域网使用；
-- `export` 默认脱敏（主机名置空、绝对路径/盘符/POSIX/UNC 路径替换为 basename，`disk_mount/mount` 仅留盘符或共享名，体积与档位信息保留）；不要随意加 `--raw` 分享含本机路径的完整 JSON；
+- `export` 默认脱敏（主机名置空；任意盘符、任意挂载点 POSIX 路径、UNC 路径统一替换为 basename；`llama_cpp_dir / comfyui_roots / tools_root / disk_mount / mount` 等字段仅留 basename 或盘符/共享名；URL 不误伤；体积与档位信息保留）；不要随意加 `--raw` 分享含本机路径的完整 JSON；
 - 模型许可证以各自模型卡为准，特别是 MiniMax H3（地区限制）与 Gemma 4（以模型卡为准）。

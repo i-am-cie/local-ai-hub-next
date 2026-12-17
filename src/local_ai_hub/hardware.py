@@ -16,6 +16,8 @@ import shutil
 import socket
 import subprocess
 import sys
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -534,15 +536,31 @@ def disk_usage_for_path(
     }
 
 
+def _safe_call(func: Callable[[], Any], default: Any) -> Any:
+    try:
+        return func()
+    except Exception:  # noqa: BLE001 - every probe degrades independently
+        return default
+
+
 def detect_hardware() -> dict[str, Any]:
     """Collect a fresh hardware snapshot as a JSON-serialisable dict."""
 
-    cpu = _detect_cpu()
-    memory = _detect_memory()
-    disks = _detect_disks()
-    gpus, cuda_version = _detect_nvidia()
+    # CPU, memory, disk and GPU probes mostly wait on subprocesses; run them
+    # concurrently so the first-screen request pays the slowest probe, not the sum.
+    with ThreadPoolExecutor(max_workers=4, thread_name_prefix="lah-hw") as pool:
+        cpu_future = pool.submit(_safe_call, _detect_cpu, {"model": "unknown", "physical_cores": 0, "logical_cores": 0})
+        memory_future = pool.submit(
+            _safe_call, _detect_memory, {"total_gb": 0.0, "available_gb": 0.0, "used_percent": 0.0}
+        )
+        disks_future = pool.submit(_safe_call, _detect_disks, [])
+        nvidia_future = pool.submit(_safe_call, _detect_nvidia, ([], None))
+        cpu = cpu_future.result()
+        memory = memory_future.result()
+        disks = disks_future.result()
+        gpus, cuda_version = nvidia_future.result()
     if not gpus:
-        gpus = _detect_other_gpus()
+        gpus = _safe_call(_detect_other_gpus, [])
     primary = max(gpus, key=lambda g: (g.get("vendor") == "nvidia", g.get("vram_total_gb") or 0)) if gpus else None
     vram = float(primary.get("vram_total_gb") or 0.0) if primary else 0.0
     ram = float(memory.get("total_gb") or 0.0)
@@ -683,35 +701,31 @@ def detect_environment(
         }
     )
 
-    def add_binary(tool_id: str, name: str, cmd: str, version_args: list[str], pattern: str, hint: str) -> None:
+    binary_specs = [
+        ("git", "Git", "git", ["--version"], r"git version\s+([\w.]+)", "版本管理与开源协作"),
+        ("node", "Node.js", "node", ["--version"], r"v?([\d.]+)", "前端构建与 TypeScript 工具"),
+        ("uv", "uv", "uv", ["--version"], r"uv\s+([\w.]+)", "高速 Python 环境管理"),
+        ("docker", "Docker", "docker", ["--version"], r"Docker version\s+([\w.]+)", "容器化部署可选"),
+        ("ollama", "Ollama", "ollama", ["--version"], r"([\d.]+)", "文本模型一键拉取/运行（可选）"),
+    ]
+
+    def probe_binary(spec: tuple[str, str, str, list[str], str, str]) -> dict[str, Any]:
+        tool_id, name, cmd, version_args, pattern, hint = spec
         path = shutil.which(cmd)
         if not path:
-            tools.append(
-                {"id": tool_id, "name": name, "status": "missing", "path": None, "version": None, "hint": hint}
-            )
-            return
-        tools.append(
-            {
-                "id": tool_id,
-                "name": name,
-                "status": "ready",
-                "path": path,
-                "version": _version_of([path, *version_args], pattern),
-                "hint": hint,
-            }
-        )
+            return {"id": tool_id, "name": name, "status": "missing", "path": None, "version": None, "hint": hint}
+        version = _safe_call(lambda: _version_of([path, *version_args], pattern), None)
+        return {"id": tool_id, "name": name, "status": "ready", "path": path, "version": version, "hint": hint}
 
-    add_binary("git", "Git", "git", ["--version"], r"git version\s+([\w.]+)", "版本管理与开源协作")
-    add_binary("node", "Node.js", "node", ["--version"], r"v?([\d.]+)", "前端构建与 TypeScript 工具")
-    add_binary("uv", "uv", "uv", ["--version"], r"uv\s+([\w.]+)", "高速 Python 环境管理")
-    add_binary("docker", "Docker", "docker", ["--version"], r"Docker version\s+([\w.]+)", "容器化部署可选")
-    add_binary("ollama", "Ollama", "ollama", ["--version"], r"([\d.]+)", "文本模型一键拉取/运行（可选）")
+    # Tool version probes each spawn a subprocess; run them concurrently.
+    with ThreadPoolExecutor(max_workers=len(binary_specs), thread_name_prefix="lah-env") as pool:
+        tools.extend(pool.map(probe_binary, binary_specs))
 
     llama_dir = _find_llama_cpp(overrides)
     if llama_dir:
         llama_names = ("llama-server.exe", "llama-server", "llama-cli.exe", "llama-cli")
         exe = next((llama_dir / n for n in llama_names if (llama_dir / n).exists()), None)
-        version = _version_of([str(exe), "--version"], r"build\s+(\d+)") if exe else None
+        version = _safe_call(lambda: _version_of([str(exe), "--version"], r"build\s+(\d+)"), None) if exe else None
         tools.append(
             {
                 "id": "llama.cpp",

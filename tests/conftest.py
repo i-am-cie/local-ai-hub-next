@@ -205,6 +205,7 @@ def _isolate_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "LLAMA_CPP_DIR",
         "LAH_DISABLE_NETWORK",
         "LAH_ALLOW_CUSTOM_SUPABASE",
+        "LAH_API_TOKEN",
     )
     for var in env_vars:
         monkeypatch.delenv(var, raising=False)

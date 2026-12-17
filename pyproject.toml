@@ -52,7 +52,6 @@ where = ["src"]
 [tool.setuptools.package-data]
 local_ai_hub = [
     "data/*.json",
-    "data/workflows/*.json",
     "static/*",
     "static/vendor/*",
     "py.typed",

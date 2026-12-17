@@ -13,17 +13,17 @@ cd local-ai-hub-next
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
-pip install -r requirements.txt -r requirements-dev.txt
-pip install -e .
+pip install -r requirements-dev.txt
 ```
 
 ```bash
 # macOS / Linux
 python3 -m venv .venv && source .venv/bin/activate
 python -m pip install --upgrade pip
-pip install -r requirements.txt -r requirements-dev.txt
-pip install -e .
+pip install -r requirements-dev.txt
 ```
+
+依赖以 `pyproject.toml` 为单一来源；`uv.lock` 提供可复现解析（可用 `uv sync --extra dev` 代替上面的 pip 安装，CI 仍使用 pip + requirements-dev）。
 
 ## 2. 运行与调试
 
@@ -39,7 +39,7 @@ PYTHONPATH=src python -m local_ai_hub serve           # bash
 调试建议：
 
 - 用 `python -m local_ai_hub --data-dir .local-ai-hub-dev serve` 或 `python -m local_ai_hub serve --data-dir .local-ai-hub-dev` 把运行时数据固定到仓库内（已在 `.gitignore` 屏蔽）。
-- `GET /docs`、`GET /redoc` 可直接调 API（Swagger UI / ReDoc 资源自托管在 `static/vendor/`，不访问外部 CDN；`static/vendor/*`、`data/workflows/*` 与 `py.typed` 已包含在 wheel/sdist 包数据中）；`GET /api/v1/hardware?refresh=true` 会跳过 45 秒缓存（`HubService` 的硬件/环境探测带 single-flight 锁与返回深拷贝，扫描与档位缓存也有线程锁；档位结果按目录/硬件时间戳/扫描快照缓存）。
+- `GET /docs`、`GET /redoc` 可直接调 API（Swagger UI / ReDoc 资源自托管在 `static/vendor/`，不访问外部 CDN；`static/vendor/*` 与 `py.typed` 已包含在 wheel/sdist 包数据中；v7 起不再随包附带空节点 ComfyUI 工作流文件）；`GET /api/v1/hardware?refresh=true` 会跳过 45 秒缓存（`HubService` 的硬件/环境探测带 single-flight 锁与返回深拷贝，扫描与档位缓存也有线程锁；档位结果按显式依赖 `catalog.version / hardware.captured_at / hardware_revision / scan.scanned_at / config_revision / env_revision / installed_signature` 缓存）。硬件与工具链探针并行执行。
 - 前端是纯静态文件，改完刷新浏览器即可；若浏览器缓存了 `app.js`，用 `Ctrl+F5`。
 - 模拟无 GPU 机器：在测试里构造 `hardware` dict，或在单元测试中传自定义 `hardware` 给 planner，不要改全局。
 
@@ -51,7 +51,9 @@ ruff format --check .
 mypy
 pytest -q
 # 与 CI 一致（覆盖率门禁 ≥85%，CI 还设置 LAH_DISABLE_NETWORK=1）
-pytest -q --cov=local_ai_hub --cov-report=term-missing --cov-fail-under=85
+pytest -q --cov-branch
+# 与 CI 一致（分支覆盖率门禁 ≥85%，CI 还设置 LAH_DISABLE_NETWORK=1）
+pytest -q --cov=local_ai_hub --cov-branch --cov-report=term-missing --cov-fail-under=85
 ```
 
 测试必须离线、快速（目标 < 30 秒）且不触碰真实用户目录：
@@ -68,7 +70,7 @@ pytest -q --cov=local_ai_hub --cov-report=term-missing --cov-fail-under=85
 - 扫描测试在 `tmp_path` 构造合成目录，必要时 monkeypatch `scanner.MIN_WEIGHT_BYTES`，不要依赖某个固定盘符目录是否存在；
 - 本机路径只放 `~/.local-ai-hub/local_overrides.json`（见 `examples/local_overrides.example.json`），不要把作者机器路径写进源码、目录数据或测试默认值。
 
-CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上 Python 3.11/3.12/3.13 执行 `ruff check .`、`ruff format --check .`、`mypy`（检查 `src/local_ai_hub` 与 `scripts`）、`node --check src/local_ai_hub/static/app.js`（Python 3.12 矩阵）、PR 目录版本检查与带覆盖率门禁（`--cov-fail-under=85`）的 `pytest`，并设置 `LAH_DISABLE_NETWORK=1`；另有一个 `windows-latest` 冒烟 job 跑 `ruff`、`mypy` 与**全量** `pytest`；Python 3.12 会把 `examples/custom_hardware_plan.py` 的输出作为 CI artifact 上传（仓库不再跟踪生成的 JSON）。`release.yml` 发版前同样先跑版本一致性检查、`ruff check .`、`ruff format --check .`、`mypy`、带 ≥85% 覆盖率门禁的 `pytest` 与 `twine check`。所有 GitHub Actions 均固定到 commit SHA，并配置 Dependabot 每周更新。
+CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上 Python 3.11/3.12/3.13 执行 `scripts/check_version.py`（无 tag 模式校验 pyproject 与 config，PR 也跑）、`ruff check .`、`ruff format --check .`、`mypy`（检查 `src/local_ai_hub` 与 `scripts`）、`node --check src/local_ai_hub/static/app.js`（Python 3.12 矩阵）、PR 目录版本检查与带分支覆盖率门禁（`--cov-branch --cov-fail-under=85`）的 `pytest`，并设置 `LAH_DISABLE_NETWORK=1`；另有 `windows-latest` 与 `macos-latest` 冒烟 job；Python 3.12 会把 `examples/custom_hardware_plan.py` 的输出作为 CI artifact 上传（仓库不再跟踪生成的 JSON）。依赖只维护 `pyproject.toml` 一处，`requirements.txt`/`requirements-dev.txt` 仅用 `-e .` / `-e .[dev]` 引用它，`uv.lock` 固定解析结果（需要 `uv sync --extra dev` 时使用）。`release.yml` 发版前同样先跑版本一致性检查、`ruff check .`、`ruff format --check .`、`mypy`、带 ≥85% 分支覆盖率门禁的 `pytest` 与 `twine check`。所有 GitHub Actions 均固定到 commit SHA，并配置 Dependabot 每周更新。
 
 ## 4. 代码约定
 
@@ -85,7 +87,7 @@ CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上
    - 在 `models` 追加完整条目（参考现有模型，22 个必填字段缺一不可）；
    - 选定 `category`、`runtime`、`tier_tags`；社区估算体积标注为估算，官方数据标注来源；
    - 本机已有模型加 `local_match.patterns`（要求每个 pattern 都能命中一个文件/路径；尽量使用独特文件名）；其他用户可在 `local_overrides.json` 的 `local_match` 中用自定义文件名覆盖；
-   - 写 `deploy`（ollama / llama.cpp / comfyui / python）；ComfyUI 条目同时新增/更新 `src/local_ai_hub/data/workflows/<workflow>.json` **工作流占位说明**（节点图为空，含 `extra.workflow_id` 与 `extra.model_id`，需在 ComfyUI 中补全；`validate_catalog` 会校验该文件存在），否则目录校验/回归测试会失败；
+   - 写 `deploy`（ollama / llama.cpp / comfyui / python）；ComfyUI 条目只需 `workflow` 为 snake_case id，不再新增占位 JSON 文件（v7 已删除全部空节点占位文件；启动提示会明确要求用户自备工作流），`validate_catalog` 仍校验可选字段类型；
    - `source_url` 必须可核验的一手官方或托管页面（HTTPS；内置目录已不使用 `local://`，远程快照还要求域名属于受信任列表），找不到可靠来源就不要编造第三方博客链接；
 2. 如需让它在某档位优先，将它加入 `tiers.json` 的 `preferred[category]`（可多个，按顺序）；否则它仍会按 fit + `quality_score` 参与竞争。干净机器可下载条目不足时优先补充可下载模型，而不是把本机专属条目排进首选。
 3. 本地验证：
@@ -101,7 +103,7 @@ CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上
 ## 6. 新增/调整一个档位
 
 - `tiers.json` 的档位顺序被 `load_tiers()` 固定为 `easy/balanced/hard/extreme`；新增档位需同时更新 `TIER_ORDER`、后端 `pressure_percent` 压力值计算、前端渲染与文档（前端不再维护 `meterMap` 假数据）。
-- 调整预算时注意几个变量互相制约：`ram_offload_gb`（最多借多少内存；规划基准是稳定的总内存 `ram_planning_gb`，实际取 `min(budget, ram_planning - reserve_ram_gb)`，当前可用内存只用于低内存警告）、`disk_stream_gb`（是否允许 SSD 流式：未安装模型需要 `disk_free >= size*1.15 + 8`，已安装模型只要求 8GB 页面文件/临时余量；实际流式预算为 `min(budget, disk_free - disk_min)`）、`max_model_size_gb`（档位体积上限）。`reference_vram_gb / reference_ram_gb` 只用于低配警告，不封顶实际显存；纯 CPU 机器自动忽略卸载与磁盘流式，并按规划内存驻留与 9GB 体积上限评估。`summary.planning_basis` 必须保留，CLI/UI 都会展示。
+- 调整预算时注意几个变量互相制约：`ram_offload_gb`（最多借多少内存；规划基准是稳定的总内存 `ram_planning_gb`，实际取 `min(budget, ram_planning - reserve_ram_gb)`，当前可用内存只用于低内存警告）、`disk_stream_gb`（是否允许 SSD 流式：未安装模型需要 `disk_free >= size*1.15 + 8`，已安装模型只要求 8GB 页面文件/临时余量；实际流式预算为 `min(budget, disk_free - disk_min)`）、`max_model_size_gb`（档位体积上限；CUDA 下实际上限为 `max(max_model_size_gb, vram_total * 0.9)`，避免大显存卡被参考机档位上限误杀）。`reference_vram_gb / reference_ram_gb` 只用于低配警告，不封顶实际显存；纯 CPU 机器自动忽略卸载与磁盘流式，并按规划内存驻留与 9GB 体积上限评估。`summary.planning_basis` 必须保留，CLI/UI 都会展示。
 - 改完后跑 `pytest -q`，并用 `local-ai-hub tiers` 检查四档位覆盖与警告是否符合预期。
 
 ## 7. 项目准入门槛（PR Checklist）
@@ -109,7 +111,7 @@ CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上
 - [ ] `ruff check .`、`ruff format --check .` 与 `mypy` 通过（与 CI 完全一致，不要只跑子目录）
 - [ ] `pytest -q` 全绿；改动核心逻辑时本地跑 `--cov=local_ai_hub --cov-fail-under=85`
 - [ ] 新增/修改接口有对应 API 与安全边界测试（跨源写拒绝、Host 校验、路径白名单）
-- [ ] 新增模型通过 `validate_catalog`，并填写真实 `source_url` 与许可证；`release` 使用 `YYYY-MM`；ComfyUI `workflow` 为 snake_case id 且有对应 `data/workflows/<workflow>.json` 占位说明文件
+- [ ] 新增模型通过 `validate_catalog`，并填写真实 `source_url` 与许可证；`release` 使用 `YYYY-MM`；ComfyUI `workflow` 为 snake_case id；可选字段（`tags` / `description` / `badge` / `requires_pagefile_gb` / `changelog` / `deploy`）类型也需通过校验
 - [ ] 前端 `node --check src/local_ai_hub/static/app.js` 通过
 - [ ] 不提交任何权重、缓存、`.env`、私钥或真实用户路径
 - [ ] 用户可见文案为中文、深色模式对比度达标
@@ -118,8 +120,8 @@ CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上
 ## 8. 发布流程
 
 1. 更新 `pyproject.toml` 与 `src/local_ai_hub/config.py` 的版本号（当前 `0.3.0`）。
-2. 本地 `scripts/build_dist.ps1` 或 `python -m build` 验证 sdist/wheel（确认 `data/workflows/*.json`、`static/vendor/*` 与 `py.typed` 入包）。
-3. 打标签并推送：`git tag v0.3.0 && git push origin v0.3.0`；`python scripts/check_version.py v0.3.0` 会校验 tag、`pyproject.toml` 与 `config.APP_VERSION` 三处一致。
+2. 本地 `scripts/build_dist.ps1` 或 `python -m build` 验证 sdist/wheel（确认 `data/*.json`、`static/vendor/*` 与 `py.typed` 入包；不再有 `data/workflows/`）。
+3. 打标签并推送：`git tag v0.3.0 && git push origin v0.3.0`；`python scripts/check_version.py v0.3.0` 会校验 tag、`pyproject.toml` 与 `config.APP_VERSION` 三处一致（不带参数时只比较后两处，PR CI 每次都会运行）。
 4. `.github/workflows/release.yml` 先执行版本校验、`ruff check .`、`ruff format --check .`、`mypy`、带覆盖率门禁的 `pytest`、`python -m build`、`twine check dist/*`，全部通过后才创建 GitHub Release 并附加构建产物。
 5. 若模型目录有更新，单独执行 `publish_catalog.py` 推到 Supabase，不需要发新版应用。
 

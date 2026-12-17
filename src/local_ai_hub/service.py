@@ -38,12 +38,38 @@ from .tiers import (
 
 HARDWARE_TTL = 45.0
 ENV_TTL = 60.0
-_PATH_STR_KEYS = {"path", "root", "mount", "disk_mount", "model_disk_root", "models_dir"}
-_PATH_LIST_KEYS = {"paths", "files", "matched_files", "local_paths", "matches", "roots"}
+MAX_MODEL_ROOTS = 16
+_PATH_STR_KEYS = {
+    "path",
+    "root",
+    "mount",
+    "disk_mount",
+    "model_disk_root",
+    "models_dir",
+    "config_file",
+    "llama_cpp_dir",
+    "comfyui_dir",
+    "tools_root",
+    "model_root",
+    "workspace",
+}
+_PATH_LIST_KEYS = {
+    "paths",
+    "files",
+    "matched_files",
+    "local_paths",
+    "matches",
+    "roots",
+    "model_roots",
+    "comfyui_roots",
+}
+# Absolute POSIX paths on arbitrary mount points (/ssd2/..., /usr/local/...)
+# plus Windows drive paths and UNC shares. The lookbehind keeps URLs such as
+# https://host/org/repo and ratios like 3/4 untouched.
 _WIN_OR_POSIX_PATH_RE = re.compile(
     r"(?<![\w:/])("
     r"[A-Za-z]:[\\/](?:[^\\/\s\"'<>|,;]+[\\/])*[^\\/\s\"'<>|,;]+"
-    r"|/(?:home|Users|root|opt|mnt|media|var|tmp|data|srv|workspace|models|model|Volumes)(?:/[^\s\"'<>|,;]+)+"
+    r"|/(?:[^\s\"'<>|,;()\[\]{}]+/)*[^\s\"'<>|,;()\[\]{}]+"
     r"|\\\\[^\\\s\"'<>|,;]+(?:\\[^\\\s\"'<>|,;]+)+"
     r")"
 )
@@ -76,7 +102,7 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def _normalize_config_path(raw: str, *, label: str) -> str:
+def _normalize_config_path(raw: str, *, label: str, require_exists: bool = True) -> str:
     text = str(raw or "").strip()
     if not text:
         return ""
@@ -84,10 +110,14 @@ def _normalize_config_path(raw: str, *, label: str) -> str:
         raise ValueError(f"{label} 不能包含 NUL 字符")
     path = Path(text).expanduser()
     try:
-        if path.exists() and not path.is_dir():
-            raise ValueError(f"{label} 不是目录: {text}")
-    except OSError:
-        pass
+        exists = path.exists()
+        is_dir = path.is_dir()
+    except OSError as exc:
+        raise ValueError(f"{label} 无法访问: {text}（{exc}）") from exc
+    if require_exists and not exists:
+        raise ValueError(f"{label} 不存在: {text}")
+    if exists and not is_dir:
+        raise ValueError(f"{label} 不是目录: {text}")
     return str(path.resolve())
 
 
@@ -125,6 +155,9 @@ class HubService:
         self._tiers_cache_key: tuple[Any, ...] | None = None
         self._tiers_cache: dict[str, Any] | None = None
         self._tier_cache: dict[str, tuple[tuple[Any, ...], dict[str, Any]]] = {}
+        self._hardware_revision = 0
+        self._env_revision = 0
+        self._config_revision = 0
         self._auto_sync_thread: threading.Thread | None = None
         self._apply_remote_cache()
         if (auto_scan or (had_scan_cache and self._scan_cache is None)) and not self._scan_cache:
@@ -187,12 +220,13 @@ class HubService:
 
     # ------------------------------------------------------------- lifecycle
     def _invalidate_derived_caches(self) -> None:
-        self._installed_cache = None
-        self._inventory_cache_key = None
-        self._inventory_cache = None
-        self._tiers_cache_key = None
-        self._tiers_cache = None
-        self._tier_cache.clear()
+        with self._lock:
+            self._installed_cache = None
+            self._inventory_cache_key = None
+            self._inventory_cache = None
+            self._tiers_cache_key = None
+            self._tiers_cache = None
+            self._tier_cache.clear()
 
     def _apply_remote_cache(self) -> None:
         cache = load_remote_cache(self.paths)
@@ -268,6 +302,7 @@ class HubService:
             with self._lock:
                 self._hardware_cache = snap
                 self._hardware_at = time.monotonic()
+                self._hardware_revision += 1
                 return copy.deepcopy(snap)
 
     def environment(self, refresh: bool = False) -> dict[str, Any]:
@@ -285,6 +320,7 @@ class HubService:
             with self._lock:
                 self._env_cache = env
                 self._env_at = time.monotonic()
+                self._env_revision += 1
                 return copy.deepcopy(env)
 
     # ------------------------------------------------------------------ scan
@@ -320,11 +356,14 @@ class HubService:
         comfyui_dir: str | None = None,
         llama_cpp_dir: str | None = None,
         tools_root: str | None = None,
+        rescan: bool = True,
     ) -> dict[str, Any]:
-        """Persist local_overrides.json, hot-reload it and rescan models."""
+        """Persist local_overrides.json, hot-reload it and optionally rescan."""
 
         updates: dict[str, Any] = {}
         if model_roots is not None:
+            if len(model_roots) > MAX_MODEL_ROOTS:
+                raise ValueError(f"模型根目录最多 {MAX_MODEL_ROOTS} 个")
             cleaned: list[str] = []
             for raw in model_roots:
                 if not isinstance(raw, str):
@@ -349,6 +388,7 @@ class HubService:
                     data[key] = value
             atomic_write_json(self.paths.local_overrides_file, data)
             self.overrides = data
+            self._config_revision += 1
             self._env_cache = None
             self._env_at = 0.0
             if self._hardware_cache is not None:
@@ -356,9 +396,10 @@ class HubService:
                     self._hardware_cache.pop(key, None)
                 self._attach_model_disk(self._hardware_cache)
             self._invalidate_derived_caches()
-        inventory = self.scan_local()
         status = self.roots_status()
-        status["scan"] = self._inventory_summary(inventory)
+        if rescan:
+            inventory = self.scan_local()
+            status["scan"] = self._inventory_summary(inventory)
         return status
 
     def _inventory_summary(self, inventory: dict[str, Any]) -> dict[str, Any]:
@@ -369,6 +410,7 @@ class HubService:
             "installed_models": len(inventory.get("installed_models") or []),
             "never_scanned": bool(inventory.get("never_scanned")),
             "truncated": bool(inventory.get("truncated")),
+            "timed_out": bool(inventory.get("timed_out")),
             "errors": list(inventory.get("errors") or []),
         }
 
@@ -442,14 +484,21 @@ class HubService:
             return self._installed_cache
 
     # ------------------------------------------------------------------ tiers
+    def _installed_signature(self) -> tuple[tuple[str, Any], ...]:
+        installed = self.installed_map()
+        return tuple(sorted((str(mid), info.get("local_size_gb")) for mid, info in installed.items()))
+
     def _tiers_cache_token(self, hardware: dict[str, Any]) -> tuple[Any, ...]:
         scan = self._scan_cache or {}
         return (
             self.catalog.version,
             self.catalog.updated_at,
-            round(self._hardware_at, 6),
+            hardware.get("captured_at"),
+            self._hardware_revision,
             scan.get("scanned_at"),
-            len(self.installed_map()),
+            self._config_revision,
+            self._env_revision,
+            self._installed_signature(),
         )
 
     def tiers(self) -> dict[str, Any]:
@@ -781,6 +830,7 @@ class HubService:
                 ],
                 "never_scanned": bool(inventory.get("never_scanned")),
                 "truncated": bool(inventory.get("truncated")),
+                "timed_out": bool(inventory.get("timed_out")),
             },
             "planning_basis": tiers["tiers"][0]["summary"].get("planning_basis") if tiers["tiers"] else {},
             "supabase": self.sync_status(),

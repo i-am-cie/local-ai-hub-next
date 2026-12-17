@@ -28,6 +28,9 @@ SIZE_OVERHEAD_FACTOR = 1.05
 SIZE_OVERHEAD_GB = 0.6
 RESIDENT_RATIO = 0.9
 VRAM_IDEAL_RATIO = 0.9
+# Hard-size guard for CUDA tiers scales with detected VRAM: a 24GB card should
+# not be blocked from resident models by an 8GB reference-machine tier cap.
+VRAM_MAX_MODEL_RATIO = 0.9
 DISK_MODEL_FACTOR = 1.15
 DISK_HEADROOM_GB = 8.0
 PRESSURE_BASE = 18
@@ -334,6 +337,8 @@ def evaluate_model(
     disk_label = f"{disk_mount or '未知盘'}（剩余 {disk_free:.1f} GB）"
 
     max_size = float(budgets.get("max_model_size_gb") or 999.0)
+    if vram > 0:
+        max_size = max(max_size, round(vram * VRAM_MAX_MODEL_RATIO, 2))
     too_large_for_tier = size > max_size
 
     if too_large_for_tier:
@@ -584,15 +589,12 @@ def _launch_for_model(
             cmds.append(f"cd <ComfyUI 根目录> && python main.py --port {port}")
         if workflow:
             extras = []
-            template = Path(__file__).parent / "data" / "workflows" / f"{workflow}.json"
-            if template.exists():
-                extras.append(f"占位说明：{template}（仅元数据，节点图为空，需在 ComfyUI 中补全节点）")
             if note:
                 extras.append(str(note))
             if port:
                 extras.append(f"服务端口 {port}")
             suffix = f"（{'；'.join(extras)}）" if extras else ""
-            cmds.append(f"# 工作流 {workflow}：占位说明，需在 ComfyUI 中按模型说明补全节点后再运行{suffix}")
+            cmds.append(f"# 工作流 {workflow}：需自备工作流（在 ComfyUI 中按模型说明导入或搭建后运行）{suffix}")
         if installed and installed.get("paths"):
             main = next((p for p in installed["paths"] if p.lower().endswith((".safetensors", ".gguf", ".ckpt"))), None)
             if main:

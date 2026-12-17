@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ipaddress
+import os
+import secrets
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -268,6 +270,7 @@ class LocalInventoryResponse(ApiModel):
     errors: list[str] = Field(default_factory=list)
     never_scanned: bool | None = None
     truncated: bool | None = None
+    timed_out: bool | None = None
     installed_models: list[dict[str, Any]] = Field(default_factory=list)
     unmatched_count: int | None = None
     unmatched: list[dict[str, Any]] = Field(default_factory=list)
@@ -289,6 +292,7 @@ class RootsSettingsRequest(BaseModel):
     comfyui_dir: str | None = Field(default=None, description="ComfyUI directory; omit to keep, empty to clear")
     llama_cpp_dir: str | None = Field(default=None, description="llama.cpp directory; omit to keep, empty to clear")
     tools_root: str | None = Field(default=None, description="{TOOLS_ROOT}; omit to keep, empty to clear")
+    rescan: bool = Field(default=True, description="Rescan configured roots after saving; set false to save only")
 
 
 class RootsSettingsResponse(ApiModel):
@@ -319,8 +323,10 @@ def create_app(
     paths: AppPaths | None = None,
     auto_scan: bool = False,
     allowed_hosts: list[str] | None = None,
+    auth_token: str | None = None,
 ) -> FastAPI:
     svc = service or HubService(paths=paths, auto_scan=auto_scan)
+    expected_token = (auth_token if auth_token is not None else os.environ.get("LAH_API_TOKEN", "")).strip()
     host_allowlist = [h for h in (allowed_hosts or LOCAL_HOSTNAMES) if str(h or "").strip() and str(h).strip() != "*"]
     if not host_allowlist:
         host_allowlist = list(LOCAL_HOSTNAMES)
@@ -356,12 +362,38 @@ def create_app(
         )
 
     @app.middleware("http")
-    async def reject_cross_origin_writes(request: Request, call_next):
+    async def security_guard(request: Request, call_next):
         # No CORS is enabled: same-origin only. Browser writes must carry an
         # Origin/Referer whose netloc matches Host and whose hostname is in the
         # configured allowlist (loopback plus explicitly allowed LAN hosts).
         # Missing headers are rejected too so a cross-site form/fetch can never
         # bypass the check by omitting them.
+        path = request.url.path
+        if path.startswith("/api/") and request.headers.get("sec-fetch-site", "").strip().lower() == "cross-site":
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Cross-site API request rejected"},
+                headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+            )
+        if expected_token and path.startswith("/api/") and path != "/api/health":
+            authorization = request.headers.get("authorization", "")
+            provided = ""
+            if authorization.lower().startswith("bearer "):
+                provided = authorization[7:].strip()
+            if not provided:
+                provided = request.headers.get("x-api-token", "").strip()
+            if not provided:
+                provided = request.cookies.get("lah_api_token", "").strip()
+            if not provided or not secrets.compare_digest(provided, expected_token):
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "API token required"},
+                    headers={
+                        "WWW-Authenticate": "Bearer",
+                        "Cache-Control": "no-store",
+                        "X-Content-Type-Options": "nosniff",
+                    },
+                )
         if request.method in MUTATING_METHODS:
             host_netloc = request.headers.get("host", "").strip().lower()
             host_hostname = urlsplit(f"//{host_netloc}").hostname or ""
@@ -514,7 +546,12 @@ def create_app(
     def roots_settings() -> dict:
         return get_service().roots_status()
 
-    @app.put(f"{API_PREFIX}/settings/roots", tags=["settings"], response_model=RootsSettingsResponse)
+    @app.put(
+        f"{API_PREFIX}/settings/roots",
+        tags=["settings"],
+        response_model=RootsSettingsResponse,
+        response_model_exclude_none=True,
+    )
     def update_roots_settings(payload: RootsSettingsRequest) -> dict:
         try:
             return get_service().update_roots_config(
@@ -522,6 +559,7 @@ def create_app(
                 comfyui_dir=payload.comfyui_dir,
                 llama_cpp_dir=payload.llama_cpp_dir,
                 tools_root=payload.tools_root,
+                rescan=payload.rescan,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc

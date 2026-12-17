@@ -17,7 +17,6 @@ SUPPORTED_SCHEMA_VERSION = 1
 RELEASE_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 WORKFLOW_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_]*$")
 TRUSTED_SOURCE_HOSTS = ("huggingface.co", "github.com", "ollama.com")
-WORKFLOWS_DIR = Path(__file__).resolve().parent / "data" / "workflows"
 REQUIRED_MODEL_FIELDS = (
     "id",
     "name",
@@ -52,6 +51,18 @@ def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def _is_non_empty_str(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _is_string_list(value: Any, *, allow_empty: bool = True) -> bool:
+    return (
+        isinstance(value, list)
+        and (allow_empty or bool(value))
+        and all(isinstance(item, str) and item.strip() for item in value)
+    )
+
+
 def _valid_iso_datetime(value: Any) -> bool:
     if not isinstance(value, str) or not value.strip():
         return False
@@ -84,28 +95,35 @@ def _validate_deploy(label: str, runtime: Any, deploy: Any, issues: list[str]) -
             issues.append(f"{label}: deploy.ollama.context_length must be a positive integer")
     elif runtime == "llama.cpp":
         args = spec.get("args")
-        if args is not None and (not isinstance(args, list) or not all(isinstance(a, (str, int, float)) for a in args)):
+        if args is not None and (
+            not isinstance(args, list)
+            or not all(isinstance(a, (str, int, float)) and not isinstance(a, bool) for a in args)
+        ):
             issues.append(f"{label}: deploy.llama_cpp.args must be a list of strings/numbers")
         if not any(isinstance(spec.get(k), str) and spec[k].strip() for k in ("repo", "model")):
             issues.append(f"{label}: deploy.llama_cpp requires 'repo' or 'model'")
-        if "file" in spec and (not isinstance(spec["file"], str) or not spec["file"].strip()):
-            issues.append(f"{label}: deploy.llama_cpp.file must be a non-empty string when provided")
+        for field in ("repo", "model", "file", "exe", "script", "mmproj"):
+            if field in spec and spec[field] is not None and not _is_non_empty_str(spec[field]):
+                issues.append(f"{label}: deploy.llama_cpp.{field} must be a non-empty string when provided")
     elif runtime == "comfyui":
         workflow = spec.get("workflow")
         if not isinstance(workflow, str) or not WORKFLOW_ID_RE.match(workflow):
             issues.append(f"{label}: deploy.comfyui.workflow must be a snake_case workflow id")
-        elif not (WORKFLOWS_DIR / f"{workflow}.json").is_file():
-            issues.append(f"{label}: deploy.comfyui.workflow '{workflow}' has no placeholder file under data/workflows")
+        if "note" in spec and spec["note"] is not None and not isinstance(spec["note"], str):
+            issues.append(f"{label}: deploy.comfyui.note must be a string when provided")
     elif runtime == "python":
-        if not isinstance(spec.get("entry"), str) or not spec["entry"].strip():
+        if not _is_non_empty_str(spec.get("entry")):
             issues.append(f"{label}: deploy.python.entry must be a non-empty string")
+        for field in ("repo",):
+            if field in spec and spec[field] is not None and not _is_non_empty_str(spec[field]):
+                issues.append(f"{label}: deploy.python.{field} must be a non-empty string when provided")
         download = spec.get("download")
         if download is not None:
             if isinstance(download, str):
                 if not download.strip():
                     issues.append(f"{label}: deploy.python.download must not be empty")
             elif isinstance(download, dict):
-                if not isinstance(download.get("repo"), str) or not download["repo"].strip():
+                if not _is_non_empty_str(download.get("repo")):
                     issues.append(f"{label}: deploy.python.download.repo must be a non-empty string")
                 if "file" in download and not isinstance(download["file"], str):
                     issues.append(f"{label}: deploy.python.download.file must be a string")
@@ -140,6 +158,11 @@ def validate_catalog(data: Any, *, trusted_sources: bool = False) -> list[str]:
         issues.append("version must be a positive integer")
     if not _valid_iso_datetime(data.get("updated_at")):
         issues.append("updated_at must be a valid ISO datetime string")
+    for field in ("name", "disclaimer"):
+        if field in data and data[field] is not None and not isinstance(data[field], str):
+            issues.append(f"{field} must be a string when provided")
+    if "changelog" in data and data["changelog"] is not None and not _is_string_list(data["changelog"]):
+        issues.append("changelog must be a list of non-empty strings")
 
     categories = data.get("categories")
     models = data.get("models")
@@ -152,14 +175,22 @@ def validate_catalog(data: Any, *, trusted_sources: bool = False) -> list[str]:
 
     category_ids: set[str] = set()
     for idx, cat in enumerate(categories):
-        if not isinstance(cat, dict) or not cat.get("id") or not cat.get("name"):
+        if not isinstance(cat, dict):
+            issues.append(f"categories[{idx}] must be an object")
+            continue
+        cat_id = cat.get("id")
+        cat_name = cat.get("name")
+        if not isinstance(cat_id, str) or not cat_id.strip() or not isinstance(cat_name, str) or not cat_name.strip():
             issues.append(f"categories[{idx}] requires id and name")
             continue
-        if cat["id"] not in CATEGORY_IDS:
-            issues.append(f"categories[{idx}]: unknown category id '{cat['id']}'")
-        if cat["id"] in category_ids:
-            issues.append(f"duplicate category id: {cat['id']}")
-        category_ids.add(cat["id"])
+        for field in ("name_en", "icon", "description"):
+            if field in cat and cat[field] is not None and not isinstance(cat[field], str):
+                issues.append(f"categories[{idx}].{field} must be a string when provided")
+        if cat_id not in CATEGORY_IDS:
+            issues.append(f"categories[{idx}]: unknown category id '{cat_id}'")
+        if cat_id in category_ids:
+            issues.append(f"duplicate category id: {cat_id}")
+        category_ids.add(cat_id)
 
     seen: set[str] = set()
     for idx, model in enumerate(models):
@@ -177,9 +208,22 @@ def validate_catalog(data: Any, *, trusted_sources: bool = False) -> list[str]:
         for field in REQUIRED_MODEL_FIELDS:
             if field not in model or model[field] is None:
                 issues.append(f"{label}: missing field '{field}'")
+        for field in ("name", "vendor", "quant", "license", "description"):
+            if field in model and model[field] is not None and not _is_non_empty_str(model[field]):
+                issues.append(f"{label}: '{field}' must be a non-empty string")
         category = model.get("category")
-        if category not in category_ids:
+        if not isinstance(category, str) or category not in category_ids:
             issues.append(f"{label}: unknown category '{category}'")
+        if "tags" in model and model["tags"] is not None and not _is_string_list(model["tags"]):
+            issues.append(f"{label}: tags must be a list of non-empty strings")
+        if "badge" in model and model["badge"] is not None and not _is_non_empty_str(model["badge"]):
+            issues.append(f"{label}: badge must be a non-empty string when provided")
+        if (
+            "requires_pagefile_gb" in model
+            and model["requires_pagefile_gb"] is not None
+            and (not _is_number(model["requires_pagefile_gb"]) or model["requires_pagefile_gb"] < 0)
+        ):
+            issues.append(f"{label}: 'requires_pagefile_gb' must be a non-negative number")
         release = model.get("release")
         if not isinstance(release, str) or not RELEASE_RE.match(release):
             issues.append(f"{label}: release must use YYYY-MM format")
@@ -227,8 +271,8 @@ def validate_catalog(data: Any, *, trusted_sources: bool = False) -> list[str]:
                         f"({', '.join(TRUSTED_SOURCE_HOSTS)})"
                     )
         tier_tags = model.get("tier_tags")
-        if not isinstance(tier_tags, list) or not tier_tags:
-            issues.append(f"{label}: tier_tags must be a non-empty list")
+        if not isinstance(tier_tags, list) or not tier_tags or not all(isinstance(tag, str) for tag in tier_tags):
+            issues.append(f"{label}: tier_tags must be a non-empty list of strings")
         else:
             invalid_tags = [tag for tag in tier_tags if tag not in TIER_IDS]
             if invalid_tags:
@@ -238,11 +282,14 @@ def validate_catalog(data: Any, *, trusted_sources: bool = False) -> list[str]:
         _validate_deploy(label, runtime, model.get("deploy"), issues)
         match = model.get("local_match")
         if match is not None:
-            patterns = match.get("patterns") if isinstance(match, dict) else None
-            if not isinstance(patterns, list) or not patterns:
-                issues.append(f"{label}: local_match.patterns must be a non-empty list")
-            elif not all(isinstance(p, str) and p.strip() for p in patterns):
-                issues.append(f"{label}: local_match.patterns entries must be non-empty strings")
+            if not isinstance(match, dict):
+                issues.append(f"{label}: local_match must be an object")
+            else:
+                patterns = match.get("patterns")
+                if not isinstance(patterns, list) or not patterns:
+                    issues.append(f"{label}: local_match.patterns must be a non-empty list")
+                elif not all(isinstance(p, str) and p.strip() for p in patterns):
+                    issues.append(f"{label}: local_match.patterns entries must be non-empty strings")
     return issues
 
 
@@ -309,6 +356,8 @@ class ModelCatalog:
             tokens = query.lower().split()
 
             def matches(model: dict[str, Any]) -> bool:
+                tags = model.get("tags")
+                capabilities = model.get("capabilities")
                 haystack = " ".join(
                     str(part)
                     for part in (
@@ -319,8 +368,10 @@ class ModelCatalog:
                         model.get("category"),
                         model.get("runtime"),
                         model.get("quant"),
-                        " ".join(model.get("tags") or []),
-                        " ".join(model.get("capabilities") or []),
+                        " ".join(item for item in tags if isinstance(item, str)) if isinstance(tags, list) else "",
+                        " ".join(item for item in capabilities if isinstance(item, str))
+                        if isinstance(capabilities, list)
+                        else "",
                     )
                 ).lower()
                 return all(token in haystack for token in tokens)

@@ -10,9 +10,10 @@ python -m venv .venv
 # Windows: .\.venv\Scripts\Activate.ps1
 source .venv/bin/activate
 python -m pip install --upgrade pip
-pip install -r requirements.txt -r requirements-dev.txt
-pip install -e .
+pip install -r requirements-dev.txt
 ```
+
+`requirements-dev.txt` 通过 `-e .[dev]` 引用 `pyproject.toml`，依赖以 `pyproject.toml` 为单一来源。
 
 ## Required checks before opening a PR
 
@@ -20,7 +21,7 @@ pip install -e .
 ruff check .
 ruff format --check .
 mypy
-pytest -q --cov=local_ai_hub --cov-report=term-missing --cov-fail-under=85
+pytest -q --cov=local_ai_hub --cov-branch --cov-report=term-missing --cov-fail-under=85
 ```
 
 - Keep tests deterministic and offline. Monkeypatch `detect_hardware` /
@@ -32,8 +33,9 @@ pytest -q --cov=local_ai_hub --cov-report=term-missing --cov-fail-under=85
 - Catalog data changes (`src/local_ai_hub/data/model_catalog.json`) **must**
   increment `version` and add a `changelog` entry; CI runs
   `scripts/check_catalog_bump.py` to enforce this.
-- ComfyUI workflow identifiers must be snake_case; `release` fields use
-  `YYYY-MM`.
+- ComfyUI workflow identifiers must be snake_case and no empty-node workflow
+  JSON files are shipped (v7+; commands tell users to supply their own graph).
+  `release` fields use `YYYY-MM`.
 - Keep user-facing copy in Chinese and preserve dark-theme contrast.
 
 ## Commit / PR style
