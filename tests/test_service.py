@@ -236,3 +236,59 @@ def test_blank_override_roots_ignored(tmp_path: Path, bad_root: str) -> None:
     paths.local_overrides_file.write_text(json.dumps({"model_roots": [bad_root]}), encoding="utf-8")
     svc = HubService(paths=paths)
     assert bad_root not in svc.configured_roots()
+
+
+def test_local_overrides_can_add_custom_local_match_patterns(tmp_path: Path) -> None:
+    from local_ai_hub.scanner import save_scan_cache
+
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    paths.local_overrides_file.write_text(
+        json.dumps({"local_match": {"qwen3.5-4b": ["my-qwen35-q4.gguf"]}}),
+        encoding="utf-8",
+    )
+    scan = {
+        "scanned_at": "2026-12-17T00:00:00+00:00",
+        "duration_ms": 1.0,
+        "roots": [],
+        "count": 1,
+        "truncated": False,
+        "total_size_gb": 2.5,
+        "by_category": {"text": 1},
+        "items": [
+            {
+                "name": "my-qwen35-q4.gguf",
+                "path": str(tmp_path / "my-qwen35-q4.gguf"),
+                "size_gb": 2.5,
+                "category": "text",
+                "files": [str(tmp_path / "my-qwen35-q4.gguf")],
+            }
+        ],
+        "errors": [],
+    }
+    save_scan_cache(scan, paths.scan_cache_file)
+    svc = HubService(paths=paths)
+    inv = svc.local_inventory()
+    assert any(m["model_id"] == "qwen3.5-4b" for m in inv["installed_models"])
+    assert svc.installed_map()["qwen3.5-4b"]["installed"] is True
+
+
+def test_tiers_cache_returns_deep_copies_and_invalidates_on_reload(tmp_path: Path, monkeypatch) -> None:
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    monkeypatch.setattr(service_module, "detect_hardware", _sample_hardware)
+    svc = HubService(paths=paths)
+    first = svc.tiers()
+    assert len(first["tiers"]) == 4
+    first["tiers"].clear()
+    second = svc.tiers()
+    assert len(second["tiers"]) == 4
+    assert svc._tiers_cache_key is not None
+
+    one = svc.tier("extreme")
+    one["categories"].clear()
+    again = svc.tier("extreme")
+    assert again["categories"]
+    assert svc._tier_cache["extreme"][0] == svc._tiers_cache_key
+
+    svc.reload_catalog()
+    assert svc._tiers_cache is None
+    assert svc._tier_cache == {}

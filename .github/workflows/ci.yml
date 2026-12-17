@@ -94,7 +94,7 @@ jobs:
       - name: Ruff format check
         run: ruff format --check .
 
-      - name: Pytest smoke (hardware / tiers / api)
-        run: pytest -q tests/test_hardware.py tests/test_tiers.py tests/test_api.py
+      - name: Pytest
+        run: pytest -q --cov=local_ai_hub --cov-report=term-missing --cov-fail-under=85
         env:
           LAH_DISABLE_NETWORK: "1"

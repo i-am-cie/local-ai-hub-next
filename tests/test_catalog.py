@@ -139,3 +139,21 @@ def test_stats_shape(catalog: ModelCatalog) -> None:
     assert stats["by_runtime"]
     assert stats["by_tier"]
     assert stats["version"] == catalog.version
+
+
+def test_source_url_and_list_element_types_validated(catalog: ModelCatalog) -> None:
+    payload = _base_payload(catalog)
+    payload["models"][0]["source_url"] = "javascript:alert(1)"
+    payload["models"][1]["source_url"] = ""
+    payload["models"][2]["highlights"] = ["ok", 42]
+    payload["models"][3]["capabilities"] = [{"text": "object"}]
+    issues = "\n".join(validate_catalog(payload))
+    assert "source_url must be an http(s)" in issues
+    assert "source_url must be a non-empty string" in issues
+    assert "highlights must be a list of non-empty strings" in issues
+    assert "capabilities must be a list of non-empty strings" in issues
+
+    # local:// references are accepted for local-only bundles.
+    local_payload = _base_payload(catalog)
+    local_payload["models"][0]["source_url"] = "local://relayvsr-x2"
+    assert validate_catalog(local_payload) == []

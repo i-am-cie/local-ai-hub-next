@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -114,12 +115,15 @@ def update_config(
     url: str | None = None,
     anon_key: str | None = None,
     auto_sync: bool | None = None,
+    clear_anon_key: bool = False,
 ) -> SupabaseConfig:
     settings = read_settings(paths)
     current = dict(settings.get("supabase") or {})
     if url is not None:
         current["url"] = url.strip().rstrip("/")
-    if anon_key is not None and anon_key.strip():
+    if clear_anon_key:
+        current.pop("anon_key", None)
+    elif anon_key is not None and anon_key.strip():
         current["anon_key"] = anon_key.strip()
     if auto_sync is not None:
         current["auto_sync"] = bool(auto_sync)
@@ -155,36 +159,64 @@ class SupabaseCatalogClient:
         }
 
     def fetch_latest(self) -> dict[str, Any]:
-        endpoint = f"{self.config.url}/rest/v1/{self.config.table}"
+        table_path = quote(self.config.table, safe="")
+        endpoint = f"{self.config.url}/rest/v1/{table_path}"
         params = {
             "id": f"eq.{self.config.catalog_id}",
             "select": "id,version,updated_at,payload",
             "limit": "1",
         }
+        body = bytearray()
         try:
             if self.client_factory is not None:
-                client = self.client_factory(timeout=self.config.timeout_seconds, transport=self.transport)
+                client = self.client_factory(
+                    timeout=self.config.timeout_seconds,
+                    transport=self.transport,
+                    follow_redirects=False,
+                )
             else:
-                client = httpx.Client(timeout=self.config.timeout_seconds, transport=self.transport)
-            with client:
-                response = client.get(endpoint, params=params, headers=self._headers())
+                client = httpx.Client(
+                    timeout=self.config.timeout_seconds,
+                    transport=self.transport,
+                    follow_redirects=False,
+                )
+            with client, client.stream("GET", endpoint, params=params, headers=self._headers()) as response:
+                status = response.status_code
+                if 300 <= status < 400:
+                    raise SupabaseError(f"Supabase 返回重定向（HTTP {status}），已拒绝跟随")
+                if status == 404:
+                    raise SupabaseError(
+                        f"表 '{self.config.table}' 不存在（HTTP 404）。"
+                        "请先在 Supabase SQL Editor 执行 scripts/supabase_schema.sql"
+                    )
+                if status == 401 or status == 403:
+                    raise SupabaseError(f"Supabase 拒绝访问（HTTP {status}）：请检查 anon key 与 RLS 只读策略")
+                if status >= 400:
+                    snippet = bytearray()
+                    for chunk in response.iter_bytes():
+                        snippet.extend(chunk)
+                        if len(snippet) >= 512:
+                            break
+                    text = bytes(snippet[:200]).decode("utf-8", errors="replace")
+                    raise SupabaseError(f"Supabase 返回 HTTP {status}：{text}")
+                content_length = response.headers.get("content-length")
+                if content_length:
+                    try:
+                        declared = int(content_length)
+                    except ValueError:
+                        declared = 0
+                    if declared > MAX_REMOTE_BYTES:
+                        raise SupabaseError(f"远程目录响应超过 {MAX_REMOTE_BYTES // 1024 // 1024} MB 上限，已拒绝")
+                for chunk in response.iter_bytes():
+                    body.extend(chunk)
+                    if len(body) > MAX_REMOTE_BYTES:
+                        raise SupabaseError(f"远程目录响应超过 {MAX_REMOTE_BYTES // 1024 // 1024} MB 上限，已拒绝")
         except httpx.HTTPError as exc:
             raise SupabaseError(f"无法连接 Supabase：{exc}") from exc
 
-        if response.status_code == 404:
-            raise SupabaseError(
-                f"表 '{self.config.table}' 不存在（HTTP 404）。"
-                "请先在 Supabase SQL Editor 执行 scripts/supabase_schema.sql"
-            )
-        if response.status_code == 401 or response.status_code == 403:
-            raise SupabaseError(f"Supabase 拒绝访问（HTTP {response.status_code}）：请检查 anon key 与 RLS 只读策略")
-        if response.status_code >= 400:
-            raise SupabaseError(f"Supabase 返回 HTTP {response.status_code}：{response.text[:200]}")
-        if len(response.content) > MAX_REMOTE_BYTES:
-            raise SupabaseError(f"远程目录响应超过 {MAX_REMOTE_BYTES // 1024 // 1024} MB 上限，已拒绝")
         try:
-            rows = response.json()
-        except ValueError as exc:
+            rows = json.loads(bytes(body).decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
             raise SupabaseError("Supabase 返回的不是合法 JSON") from exc
         if not isinstance(rows, list) or not rows:
             raise SupabaseError(
@@ -222,7 +254,7 @@ class SupabaseCatalogClient:
             "updated_at": row.get("updated_at") or payload.get("updated_at"),
             "payload": payload,
             "fetched_at": _now(),
-            "source": f"{self.config.url}/rest/v1/{self.config.table}",
+            "source": f"{self.config.url}/rest/v1/{table_path}",
         }
 
 

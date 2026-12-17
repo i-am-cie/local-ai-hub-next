@@ -4,6 +4,7 @@ const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
 const CATEGORY_LABELS = { text: '文本', image: '图像', video: '视频', audio: '语音', upscale: '超分', '3d': '3D' };
 const CATEGORY_ORDER = ['all', 'text', 'image', 'video', 'audio', 'upscale', '3d'];
+const TIER_LABELS = { easy: '轻松', balanced: '中等', hard: '吃力', extreme: '榨干' };
 const PAGE_META = {
   dashboard: ['总览', '本机硬件、四档位推荐与模型目录实时状态'],
   tiers: ['四档位方案', '轻松 / 中等 / 吃力 / 榨干 —— 逐品类模型与可复现启动命令'],
@@ -154,6 +155,25 @@ function bindEvents() {
   $('#btn-quick-sync').addEventListener('click', () => syncCatalog());
   $('#btn-sync-manual').addEventListener('click', () => syncCatalog());
   $('#sync-form').addEventListener('submit', saveSupabase);
+  $('#tier-tabs').addEventListener('keydown', (event) => {
+    if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return;
+    const tabs = $$('[role="tab"]', $('#tier-tabs'));
+    if (!tabs.length) return;
+    const current = tabs.findIndex((t) => t.dataset.tier === state.activeTier);
+    let next = current < 0 ? 0 : current;
+    if (event.key === 'ArrowRight') next = (current + 1) % tabs.length;
+    else if (event.key === 'ArrowLeft') next = (current - 1 + tabs.length) % tabs.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = tabs.length - 1;
+    event.preventDefault();
+    const tierId = tabs[next].dataset.tier;
+    selectTier(tierId);
+    const focusEl = document.getElementById(`tier-tab-${tierId}`);
+    if (focusEl) focusEl.focus();
+  });
+  $('#sb-clear-key').addEventListener('change', (event) => {
+    if (event.target.checked) $('#sb-key').value = '';
+  });
 
   // Event delegation for dynamic buttons
   document.addEventListener('click', (event) => {
@@ -248,7 +268,7 @@ function renderDashboard() {
   const hw = d.hardware;
   const acc = hw.accelerator || {};
   const mem = hw.memory || {};
-  const disk = hw.data_disk || {};
+  const disk = hw.model_disk || hw.data_disk || {};
   const env = d.environment || {};
 
   const title = acc.primary_gpu
@@ -260,15 +280,20 @@ function renderDashboard() {
     `<span class="tag accent">${esc(hw.profile.label)}</span>`,
     `<span class="tag">${esc(hw.cpu.model)} · ${hw.cpu.physical_cores || '?'}C/${hw.cpu.logical_cores}T</span>`,
     acc.cuda_version ? `<span class="tag">CUDA ${esc(acc.cuda_version)}</span>` : '',
-    disk.free_gb != null ? `<span class="tag">SSD 可用 ${disk.free_gb} GB</span>` : '',
+    disk.free_gb != null ? `<span class="tag">${hw.model_disk ? '模型盘' : 'SSD'} 可用 ${disk.free_gb} GB</span>` : '',
     `<span class="tag">目录 v${d.catalog.version} · ${d.catalog.total} 模型</span>`,
   ].filter(Boolean);
   $('#hero-tags').innerHTML = tags.join('');
 
+  const niceMax = (value, floor, step) => Math.max(floor, Math.ceil((Number(value) || 0) / step) * step);
+  const vramTotal = Number(acc.vram_total_gb) || 0;
+  const ramTotal = Number(mem.total_gb) || 0;
+  const diskFree = Number(disk.free_gb) || 0;
+  const diskTotal = Number(disk.total_gb) || 0;
   const gauges = [
-    { label: '显存', value: acc.vram_total_gb || 0, max: 24, color: 'var(--cyan)', sub: acc.vram_free_gb != null ? `空闲 ${acc.vram_free_gb}G` : '显存总量' },
-    { label: '内存', value: mem.total_gb || 0, max: 64, color: 'var(--lime)', sub: `可用 ${mem.available_gb ?? '—'}G` },
-    { label: '可用磁盘', value: disk.free_gb || 0, max: 150, color: 'var(--violet)', sub: disk.mount ? `${disk.mount}` : '数据盘' },
+    { label: '显存', value: vramTotal, max: niceMax(vramTotal, 8, 8), color: 'var(--cyan)', sub: acc.vram_free_gb != null ? `空闲 ${acc.vram_free_gb}G` : '显存总量' },
+    { label: '内存', value: ramTotal, max: niceMax(ramTotal, 16, 16), color: 'var(--lime)', sub: `可用 ${mem.available_gb ?? '—'}G` },
+    { label: '可用磁盘', value: diskFree, max: diskTotal > 0 ? Math.max(diskTotal, diskFree) : niceMax(diskFree, 100, 50), color: 'var(--violet)', sub: disk.mount ? `${disk.mount}${hw.model_disk ? ' · 模型盘' : ''}` : '数据盘' },
   ];
   $('#hero-gauges').innerHTML = gauges.map((g) => {
     const pct = Math.max(4, Math.min(100, (Number(g.value) / g.max) * 100));
@@ -540,10 +565,11 @@ function renderModels() {
   $('#model-grid').innerHTML = list.length ? list.map((m) => {
     state.launchMap[m.id] = { title: m.name, commands: m.launch || [] };
     const badges = [
-      m.installed ? '<span class="badge local">本机已有</span>' : '',
+      m.installed ? '<span class="badge local">本机已有</span>' : (m.downloadable === false ? '<span class="badge">仅本机权重</span>' : ''),
       m.is_new ? '<span class="badge new">NEW</span>' : '',
       `<span class="badge ${fitClass(m.fit)}">${esc(m.fit.fit_label)}</span>`,
     ].filter(Boolean).join(' ');
+    const evalTier = TIER_LABELS[m.fit.evaluated_in_tier] || m.fit.evaluated_in_tier || '';
     return `<div class="card model-card">
       <div class="model-card-top">
         <div>
@@ -561,7 +587,7 @@ function renderModels() {
       </div>
       <ul class="model-highlights">${(m.highlights || []).slice(0, 3).map((h) => `<li>${esc(h)}</li>`).join('')}</ul>
       <div class="model-foot">
-        <div class="model-score">质量 <b>${m.quality_score}</b> · 速度 <b>${m.speed_score}</b> · ${esc(m.fit.fit_label)}</div>
+        <div class="model-score">质量 <b>${m.quality_score}</b> · 速度 <b>${m.speed_score}</b> · ${esc(m.fit.fit_label)}${evalTier ? ` · 按${esc(evalTier)}档评估` : ''}</div>
         <div class="model-links">${commandButton(m)}${sourceLink(m.source_url)}</div>
       </div>
     </div>`;
@@ -593,7 +619,7 @@ function renderLocal() {
     [`${installed.length}`, '命中目录的模型', installed.length ? 'good' : 'warn'],
     [`${loc.unmatched_count ?? 0}`, '未匹配组件 / 文件', ''],
   ];
-  $('#local-stats').innerHTML = stats.map(([v, l, cls]) => `<div class="card stat"><div class="stat-label">${l}</div><div class="stat-value">${esc(v)}</div><div class="stat-foot ${cls}">${loc.scanned_at ? `扫描于 ${new Date(loc.scanned_at).toLocaleString('zh-CN', { hour12: false })}` : '尚未扫描'}</div></div>`).join('');
+  $('#local-stats').innerHTML = stats.map(([v, l, cls]) => `<div class="card stat"><div class="stat-label">${l}</div><div class="stat-value">${esc(v)}</div><div class="stat-foot ${cls}">${loc.scanned_at ? `扫描于 ${new Date(loc.scanned_at).toLocaleString('zh-CN', { hour12: false })}${loc.truncated ? ' · 结果已截断' : ''}` : '尚未扫描'}</div></div>`).join('');
 
   $('#local-installed').innerHTML = installed.length ? installed.map((m) => `
     <div class="local-row">
@@ -628,7 +654,7 @@ async function scanLocal(opts = {}) {
     state.tiers = tiers;
     state.syncStatus = await api('/api/v1/catalog/status');
     renderAll();
-    if (!opts.silent) toast(`扫描完成：${local.count} 个单元 / ${local.total_size_gb} GB / 命中 ${(local.installed_models || []).length} 个目录模型`);
+    if (!opts.silent) toast(`扫描完成：${local.count} 个单元 / ${local.total_size_gb} GB / 命中 ${(local.installed_models || []).length} 个目录模型${local.truncated ? '（结果已截断）' : ''}`);
   } catch (err) {
     toast('扫描失败：' + err.message);
   } finally {
@@ -701,16 +727,21 @@ async function saveSupabase(event) {
   event.preventDefault();
   const url = $('#sb-url').value.trim();
   const anonKey = $('#sb-key').value.trim();
+  const clearAnonKey = $('#sb-clear-key').checked;
   const autoSync = $('#sb-auto').checked;
-  if (!url) { toast('请填写 Supabase Project URL'); return; }
+  const payload = { auto_sync: autoSync, clear_anon_key: clearAnonKey };
+  if (url) payload.url = url;
+  if (anonKey) payload.anon_key = anonKey;
   try {
     const res = await api('/api/v1/settings/supabase', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url, anon_key: anonKey, auto_sync: autoSync }),
+      body: JSON.stringify(payload),
     });
     state.syncStatus = res;
     $('#sb-key').value = '';
+    $('#sb-clear-key').checked = false;
+    if (res.url) $('#sb-url').value = res.url;
     state.syncResult = { status: 'saved', updated: false, message: 'Supabase 配置已保存到本地（~/.local-ai-hub/settings.json，anon key 不会回显）。现在可以点击「立即拉取最新目录」。' };
     renderSync();
     renderSidebar();
@@ -727,32 +758,40 @@ async function syncCatalog() {
   const old = btn.textContent;
   btn.disabled = true;
   btn.textContent = '同步中…';
+  let res;
   try {
-    const res = await api('/api/v1/catalog/sync', { method: 'POST' });
-    state.syncResult = res;
-    toast(res.message);
-    if (res.updated) {
-      state.modelsLoaded = false;
-      state.fullRecs = null;
-    }
-    const [dashboard, tiers, status] = await Promise.all([
-      api('/api/v1/dashboard'),
-      api('/api/v1/tiers'),
-      api('/api/v1/catalog/status'),
-    ]);
-    state.dashboard = dashboard;
-    state.tiers = tiers;
-    state.syncStatus = status;
-    renderAll();
-    if (state.view === 'sync') ensureSyncView();
+    res = await api('/api/v1/catalog/sync', { method: 'POST' });
   } catch (err) {
     state.syncResult = { status: 'error', updated: false, message: '同步失败：' + err.message };
     toast('同步失败：' + err.message);
     renderSync();
+    return;
   } finally {
     btn.disabled = false;
     btn.textContent = old;
   }
+  state.syncResult = res;
+  toast(res.message);
+  if (res.updated) {
+    state.modelsLoaded = false;
+    state.fullRecs = null;
+  }
+  // Refresh failures must never overwrite an already-completed sync result.
+  const [dashboardRes, tiersRes, statusRes] = await Promise.allSettled([
+    api('/api/v1/dashboard'),
+    api('/api/v1/tiers'),
+    api('/api/v1/catalog/status'),
+  ]);
+  const failed = [];
+  if (dashboardRes.status === 'fulfilled') state.dashboard = dashboardRes.value;
+  else failed.push('总览');
+  if (tiersRes.status === 'fulfilled') state.tiers = tiersRes.value;
+  else failed.push('档位方案');
+  if (statusRes.status === 'fulfilled') state.syncStatus = statusRes.value;
+  else failed.push('同步状态');
+  renderAll();
+  if (state.view === 'sync') ensureSyncView();
+  if (failed.length) toast(`目录同步已完成，但刷新${failed.join('、')}失败，请稍后重试`);
 }
 
 /* ------------------------------------------------------------- dialog */

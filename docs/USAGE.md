@@ -19,7 +19,7 @@ pip install -e .
 local-ai-hub serve --port 8765
 ```
 
-打开 <http://127.0.0.1:8765>。API 文档在 <http://127.0.0.1:8765/docs>。
+打开 <http://127.0.0.1:8765>。API 文档在 <http://127.0.0.1:8765/docs>（ReDoc 在 `/redoc`；Swagger UI/ReDoc 资源随包自托管，离线可用）。
 
 > 依赖只有 `fastapi`、`uvicorn[standard]`、`httpx`、`psutil`；不需要 Node.js，不需要数据库。
 
@@ -28,7 +28,7 @@ local-ai-hub serve --port 8765
 ### 2.1 总览
 
 - **Hero**：本机 GPU、显存、内存、CPU、目录版本。
-- **仪表盘**：显存总量、内存总量、可用磁盘（取剩余空间最大的盘）。
+- **仪表盘**：显存总量、内存总量、可用磁盘（按模型实际所在盘 `model_disk` 展示，取不到才回退数据盘；上限随本机容量自适应）。
 - **统计卡**：本机已匹配模型数、目录模型数、最高档位覆盖、目录版本。
 - **四档位速览**：轻松 / 中等 / 吃力 / 榨干，点击任一卡片进入方案。
 - **本机模型资产 / 2026 新模型推荐 / 本机工具链**。
@@ -50,11 +50,12 @@ local-ai-hub serve --port 8765
 - 分类 chip：全部 / 文本 / 图像 / 视频 / 语音 / 超分 / 3D；
 - 搜索框：对名称、厂商、量化、描述、标签做多关键词 AND 过滤；
 - 「只看本机已有」开关；
-- 模型卡片：本机/NEW/fit 徽标、关键参数、3 条亮点、质量/速度分、启动命令与来源。
+- 模型卡片：本机/NEW/仅本机权重/fit 徽标（fit 按该模型最低档位标签评估，并标注「按 X 档评估」）、关键参数、3 条亮点、质量/速度分、启动命令与来源；
+- 带 `local_match` 的本机专属条目在未命中时显示「仅本机权重」，不会进入档位首选或下载量。
 
 ### 2.4 本机扫描
 
-- 显示扫描单元数、总体积、命中目录的模型数、未匹配组件数；
+- 显示扫描单元数、总体积、命中目录的模型数、未匹配组件数；结果超过单次 800 项上限会标注「结果已截断」；
 - 「已命中目录的模型」：模型名、匹配文件路径、体积；
 - 「未匹配的模型文件 / 组件」：列出 LoRA、VAE、文本编码器、旧模型等未归入目录条目的资产；
 - 点击「开始扫描」重新扫描（只读，不修改/移动/删除任何文件）。
@@ -62,8 +63,9 @@ local-ai-hub serve --port 8765
 ### 2.5 在线更新
 
 - 填写 Supabase Project URL 与 **anon key**（只读）；anon key 保存后不回显；
+- 只修改「应用启动时自动检查更新」开关时可以留空 URL/Key（沿用已保存配置）；勾选「清除已保存的 Anon Key」可显式删除本地保存的 key；
 - 「保存配置」写入 `~/.local-ai-hub/settings.json`；
-- 「立即拉取最新目录」调用 `POST /api/v1/catalog/sync`，在下方显示 `updated / up_to_date / stale / invalid / error / not_configured` 结果；
+- 「立即拉取最新目录」调用 `POST /api/v1/catalog/sync`，在下方显示 `updated / up_to_date / stale / invalid / error / not_configured` 结果；同步成功后即使界面刷新失败，同步结果也不会被覆盖为失败；
 - 下方「值得升级的新模型」列出未安装、硬件可跑的新模型以及可替换的旧模型。
 
 ## 3. 命令行
@@ -72,15 +74,15 @@ local-ai-hub serve --port 8765
 local-ai-hub [-h] [--version] [--data-dir DATA_DIR] <command> ...
 ```
 
-> `--data-dir` 是全局参数，需放在子命令前，例如 `local-ai-hub --data-dir .local-ai-hub-dev tiers`。
+> `--data-dir` 是全局参数，放在子命令前或后都可以，例如 `local-ai-hub --data-dir .local-ai-hub-dev tiers` 或 `local-ai-hub scan --data-dir .local-ai-hub-dev`。
 
 | 命令 | 作用 | 常用参数 |
 | --- | --- | --- |
-| `serve` | 启动 Web 服务与控制台 | `--host` `--port` `--log-level` `--scan` |
+| `serve` | 启动 Web 服务与控制台 | `--host` `--port` `--log-level` `--scan` `--allow-host` |
 | `doctor` | 检测硬件与工具链 | `--json` |
 | `scan` | 扫描本机模型目录并匹配目录 | `--json` `--roots D:\models E:\llm\models` |
 | `tiers` | 输出四档位方案 | `--tier easy\|balanced\|hard\|extreme` `--json` |
-| `models` | 列出/搜索目录 | `--category` `--query` `--tier` `--installed-only` `--json` |
+| `models` | 列出/搜索目录 | `--category` `--query` `--tier easy\|balanced\|hard\|extreme` `--installed-only` `--json` |
 | `sync` | 从 Supabase 拉取目录 | `--force` `--json` |
 | `export` | 导出完整 JSON 方案 | `--output` `--scan` |
 
@@ -116,7 +118,7 @@ local-ai-hub tiers --tier extreme --json
 | `SUPABASE_AUTO_SYNC` | 空 | `true/1/yes` 时应用启动自动同步一次远程目录（失败不阻塞启动） |
 | `LAH_DISABLE_NETWORK` | 空 | `1/true` 时禁止所有 Supabase 外呼（CI 默认开启） |
 
-本机专属路径推荐写到 `~/.local-ai-hub/local_overrides.json`（示例见 [`examples/local_overrides.example.json`](../examples/local_overrides.example.json)），支持 `model_roots`（数组）、`comfyui_dir`、`llama_cpp_dir`；源码与内置目录数据不包含任何作者机器盘符路径。
+本机专属路径推荐写到 `~/.local-ai-hub/local_overrides.json`（示例见 [`examples/local_overrides.example.json`](../examples/local_overrides.example.json)），支持 `model_roots`（数组）、`comfyui_dir`、`llama_cpp_dir`，以及可选的 `local_match`（`{"<model-id>": ["my-file.gguf"]}`，整体覆盖该模型的目录匹配 patterns，适配不同文件名/量化版本）；源码与内置目录数据不包含任何作者机器盘符路径。
 
 示例（PowerShell）：
 
@@ -141,16 +143,16 @@ curl http://127.0.0.1:8765/api/v1/tiers/extreme
 # 只搜索本机已安装的视频/图像模型
 curl "http://127.0.0.1:8765/api/v1/models?installed_only=true&category=image&q=qwen"
 
-# 触发扫描
+# 触发扫描（写接口必须带同源 Origin）
 curl -X POST http://127.0.0.1:8765/api/v1/local-models/scan \
-  -H "Content-Type: application/json" -d "{}"
+  -H "Origin: http://127.0.0.1:8765" -H "Content-Type: application/json" -d "{}"
 
 # 在线同步
-curl -X POST http://127.0.0.1:8765/api/v1/catalog/sync
+curl -X POST http://127.0.0.1:8765/api/v1/catalog/sync -H "Origin: http://127.0.0.1:8765"
 
-# 保存 Supabase 配置
+# 保存 Supabase 配置（只改 auto_sync 时 url/anon_key 可省略；清除 key 用 clear_anon_key:true）
 curl -X PUT http://127.0.0.1:8765/api/v1/settings/supabase \
-  -H "Content-Type: application/json" \
+  -H "Origin: http://127.0.0.1:8765" -H "Content-Type: application/json" \
   -d '{"url":"https://xxxxx.supabase.co","anon_key":"eyJ...","auto_sync":true}'
 ```
 
@@ -158,7 +160,7 @@ PowerShell：
 
 ```powershell
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/local-models/scan `
-  -ContentType 'application/json' -Body '{}'
+  -Headers @{ Origin = 'http://127.0.0.1:8765' } -ContentType 'application/json' -Body '{}'
 ```
 
 ## 6. 四档位怎么选
@@ -196,14 +198,16 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/local-models/sc
 | ComfyUI 报 OOM | 关掉 llama-server/浏览器硬件加速；降低分辨率/帧数；把 `ram_offload` 类工作流分阶段执行 |
 | Qwen4 传图报 `image input is not supported` | 启动时缺少 `--mmproj`；用 `start-llama-server.ps1` 默认参数即可 |
 | 端口 8080 被占 | Qwen4 条目默认用 8081；ComfyUI 默认 8188 |
-| HTTP 写请求返回 403 | 本地服务只允许同源写请求，且 Host 必须是 `127.0.0.1 / localhost / ::1`；不要从其他网页跨域调用 |
+| HTTP 写请求返回 403 | 写请求必须带与请求 `Host` 同源（netloc 一致、主机名在允许列表）的 `Origin/Referer`；不要从其他网页跨域调用。CLI/curl 写接口也需带 `Origin: http://127.0.0.1:8765` |
 | HTTP 扫描返回 403 | `roots` 必须是已配置模型根目录（`local_overrides.json` / `LAH_MODEL_ROOTS`）的子路径；CLI `--roots` 不受此限 |
-| HTTP 返回 400 Invalid host | 通过非回环 Host 访问被 `TrustedHostMiddleware` 拒绝，请使用 `http://127.0.0.1:8765` |
+| HTTP 返回 400 Invalid host | 通过非回环 Host 访问但该 Host 不在 `--allow-host` 列表；启动时加 `--allow-host <局域网 IP/主机名>`，或改用 `http://127.0.0.1:8765` |
+| 局域网访问时写接口可用但暴露了本机路径 | `--allow-host` 列出的主机同时拥有读写权限，且 GET 返回本机模型/工具链路径；只在可信局域网使用，不要映射到公网 |
 
 ## 8. 数据与隐私
 
 - 运行时文件只在 `~/.local-ai-hub/`（或 `--data-dir`）；`settings.json` 原子写入并在 POSIX 下设为 `0600`；
 - 不上传本机扫描结果；`/api/v1/hardware` 与 `/api/v1/dashboard` 不返回主机名；
-- 不启用通配 CORS；写接口校验同源 Origin/Referer，防任意网页操控本地服务；
+- 不启用通配 CORS；写接口强制校验同源 Origin/Referer，防任意网页操控本地服务；
+- 非回环（`--host` + `--allow-host`）模式下 GET 仍会返回本机绝对路径（可能含系统用户名），请只在可信局域网使用；
 - `export` 的 JSON 含本机路径，分享前请自行脱敏；
 - 模型许可证以各自模型卡为准，特别是 MiniMax H3（地区限制）与 Gemma 4（以模型卡为准）。

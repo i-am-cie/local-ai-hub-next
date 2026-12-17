@@ -169,11 +169,12 @@
             <p class="muted small">把目录快照存到 Supabase 的 <code>model_catalog</code> 表；客户端只读（RLS + anon key），新模型发布后更新远程版本号即可自动推送。旧版本会被拒绝，不会回滚。</p>
             <form id="sync-form" class="form">
               <label>Project URL
-                <input class="input" type="url" id="sb-url" placeholder="https://xxxxx.supabase.co" required />
+                <input class="input" type="url" id="sb-url" placeholder="https://xxxxx.supabase.co" />
               </label>
               <label>Anon Key（只读，留空表示保持已保存的 Key）
                 <input class="input" type="password" id="sb-key" placeholder="eyJhbGciOi…" autocomplete="off" />
               </label>
+              <label class="switch"><input type="checkbox" id="sb-clear-key" /><span>清除已保存的 Anon Key</span></label>
               <label class="switch"><input type="checkbox" id="sb-auto" /><span>应用启动时自动检查更新</span></label>
               <div class="form-actions">
                 <button type="submit" class="btn primary">保存配置</button>

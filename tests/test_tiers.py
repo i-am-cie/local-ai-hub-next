@@ -38,11 +38,14 @@ def test_four_tiers_generated_on_high_end_machine(
     assert plans["extreme"]["hardware_profile"]["vram_gb"] == 16.0
 
 
-def test_extreme_preferred_models(tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict) -> None:
+def test_extreme_preferred_models(
+    tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict, fake_installed_map: dict
+) -> None:
     extreme = build_tier_plan(
         next(t for t in tiers_data["tiers"] if t["id"] == "extreme"),
         reference_hardware,
         catalog,
+        installed=fake_installed_map,
     )
     by_cat = {c["category"]: c for c in extreme["categories"]}
     assert by_cat["text"]["primary"]["model"]["id"] == "qwen4-35b-a3b-local"
@@ -51,17 +54,114 @@ def test_extreme_preferred_models(tiers_data: dict, catalog: ModelCatalog, refer
     assert by_cat["3d"]["primary"]["model"]["id"] == "trellis-2-int8-local"
 
 
-def test_hard_preferred_models(tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict) -> None:
+def test_hard_preferred_models(
+    tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict, fake_installed_map: dict
+) -> None:
     hard = build_tier_plan(
         next(t for t in tiers_data["tiers"] if t["id"] == "hard"),
         reference_hardware,
         catalog,
+        installed=fake_installed_map,
     )
     by_cat = {c["category"]: c for c in hard["categories"]}
     assert by_cat["text"]["primary"]["model"]["id"] == "qwen3.8-27b"
     assert by_cat["image"]["primary"]["model"]["id"] == "qwen-image-2.1-int8-local"
     # Hard tier must include SSD streaming strategy.
     assert hard["summary"]["has_disk_streaming"] or hard["tier"]["budgets"]["disk_stream_gb"] > 0
+
+
+def test_non_author_machine_never_selects_uninstalled_local_only_models(
+    tiers_data: dict, catalog: ModelCatalog, high_end_hardware: dict
+) -> None:
+    """A clean 16GB/32GB desktop has none of the author's local_match files."""
+
+    for tier_id in TIER_ORDER:
+        plan = build_tier_plan(
+            next(t for t in tiers_data["tiers"] if t["id"] == tier_id),
+            high_end_hardware,
+            catalog,
+            installed={},
+        )
+        primaries = [c["primary"] for c in plan["categories"] if c["primary"]]
+        for primary in primaries:
+            assert not primary["model"].get("local_match")
+            assert primary["downloadable"] is True
+        expected_download = round(sum(p["model"]["size_gb"] for p in primaries), 2)
+        assert plan["summary"]["estimated_download_gb"] == expected_download
+
+    extreme = build_tier_plan(
+        next(t for t in tiers_data["tiers"] if t["id"] == "extreme"),
+        high_end_hardware,
+        catalog,
+        installed={},
+    )
+    by_cat = {c["category"]: c for c in extreme["categories"]}
+    assert by_cat["text"]["primary"]["model"]["id"] == "qwen4-35b-a3b"
+    assert by_cat["text"]["primary"]["downloadable"] is True
+    # Audio has no downloadable catalog entry on a clean machine; it must not
+    # silently fall back to an author-only local bundle.
+    assert by_cat["audio"]["primary"] is None
+
+
+def test_disk_stream_budget_limited_by_remaining_free_space(
+    tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict
+) -> None:
+    hw = reference_hardware
+    # qwen4 29.8GB needs 29.8*1.15+8 = 42.27GB baseline; 50GB leaves only 7.73GB
+    # of streaming headroom instead of granting the full 48GB tier allowance.
+    hw["data_disk"] = {"mount": "E:\\", "total_gb": 500.0, "free_gb": 50.0}
+    hw["model_disk"] = hw["data_disk"]
+    tiers = {t["id"]: t for t in tiers_data["tiers"]}
+    model = catalog.require("qwen4-35b-a3b-local")
+    fit = evaluate_model(model, hw, tiers["extreme"])
+    assert fit["disk_stream_gb"] == 7.73
+    assert fit["usable_memory_gb"] == 22.23
+    assert fit["fit"] == "insufficient"
+
+
+def test_ram_offload_uses_available_memory_and_warns_when_low(
+    tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict
+) -> None:
+    hw = reference_hardware
+    hw["memory"] = {"total_gb": 15.72, "available_gb": 1.03, "used_percent": 93.4}
+    tiers = {t["id"]: t for t in tiers_data["tiers"]}
+    model = catalog.require("qwen3.8-27b")
+    fit = evaluate_model(model, hw, tiers["hard"])
+    assert fit["ram_offload_gb"] == 0.0
+    assert fit["uses_disk_streaming"] is True
+    assert any("可用内存偏低" in warning for warning in fit["warnings"])
+
+
+def test_load_tiers_validates_budget_types(tmp_path: Path) -> None:
+    from local_ai_hub.config import AppPaths
+    from local_ai_hub.tiers import TierConfigError, load_tiers
+
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    import json
+
+    data = json.loads(paths.tiers_file.read_text(encoding="utf-8"))
+    data["tiers"][0]["budgets"]["ram_offload_gb"] = "8"
+    bad = tmp_path / "bad_tiers.json"
+    bad.write_text(json.dumps(data), encoding="utf-8")
+    import pytest
+
+    with pytest.raises(TierConfigError):
+        load_tiers(bad)
+
+
+def test_llama_launch_includes_repo_hint_and_binds_localhost(catalog: ModelCatalog) -> None:
+    from local_ai_hub.tiers import launch_for_model
+
+    commands = launch_for_model(catalog.require("qwen3.8-27b"), {"installed": False, "paths": []})
+    joined = "\n".join(commands)
+    assert "模型未安装" in joined
+    assert "huggingface.co/" in joined
+    assert "--model" in joined
+
+    local_cmds = launch_for_model(catalog.require("qwen4-35b-a3b-local"), {"installed": False, "paths": []})
+    local_joined = "\n".join(local_cmds)
+    assert "0.0.0.0" not in local_joined
+    assert "127.0.0.1" in local_joined
 
 
 def test_extreme_all_local_roster_includes_every_installed_model(

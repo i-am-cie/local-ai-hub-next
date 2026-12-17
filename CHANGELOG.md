@@ -27,6 +27,37 @@ All notable changes to this project are documented here. The project follows
 - Frontend: degrade individual bootstrap failures, sync view/tier to URL,
   neutral empty-tier copy, and accessibility improvements.
 - Docs: align README / ARCHITECTURE / SUPABASE / DEVELOPMENT with actual behavior.
+- Self-host Swagger UI / ReDoc under `static/vendor/` (packaged in the wheel) so
+  `/docs` and `/redoc` work under strict CSP without external CDNs.
+- Allow writes from hosts explicitly listed via `--allow-host` (same-origin
+  `Origin`/`Referer` whose netloc matches `Host`), keeping missing/cross-origin
+  writes rejected; document LAN read/write and path exposure.
+- Never pick uninstalled `local_match` entries as tier primaries or count them
+  in `estimated_download_gb`; expose `downloadable` and add a clean-machine
+  regression test.
+- Plan RAM offload from currently available memory and cap SSD streaming to the
+  space remaining after model files + headroom; add low-RAM warnings; use
+  `model_disk` in the dashboard gauges with dynamic capacity scales.
+- Catalog cards evaluate fit in the lowest listed tier (`evaluated_in_tier`),
+  and `models --tier` validates choices; `--data-dir` works before or after
+  subcommands.
+- Add llama.cpp download hints from `deploy.llama_cpp.repo`, default Qwen4
+  `--host` to `127.0.0.1`, parse `CUDA UMD Version`, and fall back to driver
+  family for CUDA version (`>=580` → `13.x`).
+- Supabase sync streams with a 2 MB cap, quotes table names, rejects redirects,
+  and supports explicit `clear_anon_key`; frontend can toggle auto-sync without
+  re-entering the URL and no longer loses a successful sync result when refresh
+  fails.
+- Scanner: recognize `sd_xl`/`sd-xl`, set `truncated` when the 800-item limit is
+  hit, and support user `local_match` pattern overrides in `local_overrides.json`.
+- Validate `source_url` / `highlights` / `capabilities` and tier budget types;
+  cache `/api/v1/tiers` results with deep copies; extract planner constants;
+  clean unused `AppPaths.root` / `project_root()` and tighten API errors.
+- Frontend: keyboard navigation for tier tabs, dynamic gauge maxima, self-hosted
+  docs, and clearer local-only/truncated states.
+- CI: mypy checks `scripts` too, Windows smoke runs the full test suite, and new
+  regression tests cover docs/CSP, LAN writes, clean-machine plans, budgets,
+  CUDA parsing, Supabase redirects/clearing, scanner truncation and CLI flags.
 
 ### Changed
 

@@ -142,16 +142,17 @@ CLI `local-ai-hub sync` 仅 `updated / up_to_date / stale / not_configured` 退�
 
 就会出现在 `/api/v1/recommendations/new` 与「在线更新」页；如果同品类已有本机旧模型且新模型 `quality_score` 更高，会附 `upgrade_from` 字段，例如「相比已安装的 Qwen3.5 9B 质量评分更高」。
 
-示例：把 Qwen4-35B-A3B 的更新量化版本加进目录，`version` 提到 2，重新发布；客户端点一次同步，无需重启即可在推荐里看到。
+示例：把 Qwen4-35B-A3B 的更新量化版本加进目录，`version` 再提高一位（例如从 v2 到 v3），重新发布；客户端点一次同步，无需重启即可在推荐里看到。
 
 ## 7. RLS 与安全注意事项
 
 - **千万不要把 `service_role` key 写进 `settings.json`、前端、Dockerfile 或 GitHub Secrets 以外的任何地方。** 发布脚本只从环境变量读取。
 - `anon` key 是公开客户端 key，安全性依赖 RLS：本表只开 `SELECT`。不要为方便给 `anon` 加 `INSERT/UPDATE` 策略。
 - 可用 Supabase 的 `enabled = false` 快速下架某个快照：`scripts/supabase_schema.sql` 的 anon/authenticated SELECT 策略带 `using (enabled = true)`，客户端（anon key）会立即读不到该行并保留本地目录；`service_role` 绕过 RLS，仍可查看并重新启用。发布前建议先确认所有客户端已升级到会区分「无记录/下架」的版本。
-- v1 尚未做签名；如果目录将托管在公共 Supabase 项目，建议后续在 payload 上加 Ed25519 签名并在客户端离线验签（见 `docs/ARCHITECTURE.md` 扩展点）。
+- **目录尚未做签名**；如果目录将托管在公共 Supabase 项目，建议后续在 payload 上加 Ed25519 签名并在客户端离线验签（见 `docs/ARCHITECTURE.md` 扩展点）。
 - 不要将本机绝对路径写进远程 payload 的公开字段之外；`local_match.patterns` 只包含文件名，不含用户名；目录命令中使用 `{MODEL_ROOT}` / `{TOOLS_ROOT}` / `{LLAMA_CPP_DIR}` 占位符，不写死作者机器路径。
-- 客户端读取响应体上限 2MB，行 `version` 与 payload `version` 必须一致，否则判 `invalid`。
+- 客户端以流式读取响应体并限制 2MB（有 `Content-Length` 时先判再读，累计超限立即中止）；拒绝跟随重定向（3xx 直接报错，避免 `apikey`/`Authorization` 头被带到其他域）；表名路径片段做 URL quote；行 `version` 与 payload `version` 必须一致，否则判 `invalid`。
+- 控制台保存配置时 `anon_key` 留空会保留已保存的 key；如需删除已保存的 key，勾选「清除已保存的 Anon Key」（API 字段 `"clear_anon_key": true`），URL 与 `auto_sync` 不受影响。
 - CI 与离线环境可设置 `LAH_DISABLE_NETWORK=1`：客户端构造时直接抛错，不发任何外呼。
 
 ## 8. 排错速查
