@@ -57,7 +57,7 @@ def laptop_8gb_16gb() -> dict:
         "profile": {
             "vram_gb": 8.0,
             "ram_gb": 15.7,
-            "label": "8GB 级笔记本",
+            "label": "8GB 主流级",
             "summary": "RTX 5060 Laptop · 8.0 GB 显存 · 15.7 GB 内存",
         },
     }
@@ -93,7 +93,7 @@ def desktop_16gb_32gb() -> dict:
         "profile": {
             "vram_gb": 16.0,
             "ram_gb": 32.0,
-            "label": "高性能级",
+            "label": "16GB 高端级",
             "summary": "RTX 4080 SUPER · 16.0 GB 显存 · 32.0 GB 内存",
         },
     }

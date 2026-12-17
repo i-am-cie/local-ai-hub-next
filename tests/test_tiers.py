@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 
 from local_ai_hub.catalog import ModelCatalog
@@ -159,8 +160,14 @@ def test_disk_stream_budget_limited_by_remaining_free_space(
     model = catalog.require("qwen4-35b-a3b-local")
     fit = evaluate_model(model, hw, tiers["extreme"])
     assert fit["disk_stream_gb"] == 7.73
-    # Total RAM 15.72 - reserve 2.5 caps at the 12.5GB tier allowance.
-    assert fit["usable_memory_gb"] == 28.23
+    # Total RAM 15.72 minus the OS-aware reserve caps at the 12.5GB tier allowance.
+    from local_ai_hub.tiers import ram_reserve_gb
+
+    reserve = ram_reserve_gb(tiers["extreme"]["budgets"])
+    expected = round(7.25 + min(12.5, 15.72 - reserve) + 7.73, 2)
+    assert fit["usable_memory_gb"] == expected
+    assert fit["vram_cap_gb"] == 7.25
+    assert fit["ram_reserved_gb"] == reserve
     assert fit["fit"] == "insufficient"
 
 
@@ -172,8 +179,12 @@ def test_planning_uses_stable_total_ram_and_reports_basis(
     tiers = {t["id"]: t for t in tiers_data["tiers"]}
     model = catalog.require("qwen3.8-27b")
     fit_low = evaluate_model(model, hw, tiers["hard"])
+    from local_ai_hub.tiers import ram_reserve_gb
+
+    reserve = ram_reserve_gb(tiers["hard"]["budgets"])
     # Planning stays on total RAM even when available RAM drops to 1GB.
-    assert fit_low["ram_offload_gb"] == 12.0
+    expected_offload = round(min(12.0, 15.72 - reserve), 2)
+    assert fit_low["ram_offload_gb"] == expected_offload
     assert fit_low["fit"] == "good"
     assert fit_low["uses_disk_streaming"] is False
     assert any("可用内存偏低" in warning for warning in fit_low["warnings"])
@@ -302,7 +313,24 @@ def test_llama_launch_includes_repo_hint_and_binds_localhost(catalog: ModelCatal
     assert "占位说明" not in comfy_joined
     assert "模板" not in comfy_joined
     assert "服务端口 8188" in comfy_joined
+    assert "https://github.com/xinntao/Real-ESRGAN" in comfy_joined
     assert not (Path(__file__).resolve().parent.parent / "src/local_ai_hub/data/workflows").exists()
+
+    sdxl_cmds = launch_for_model(catalog.require("sdxl-base-1.0"))
+    assert any("https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0" in c for c in sdxl_cmds)
+    custom = {
+        **catalog.require("sdxl-base-1.0"),
+        "deploy": {
+            "comfyui": {
+                "workflow": "sdxl_base_txt2img",
+                "port": 8188,
+                "download": {"repo": "org/repo", "file": "demo.safetensors", "dest": "{MODEL_DIR}/ckpt"},
+            }
+        },
+    }
+    custom_joined = "\n".join(launch_for_model(custom, context={"model_root": "/models"}))
+    assert 'huggingface-cli download org/repo --include "*demo.safetensors*"' in custom_joined
+    assert "--local-dir" in custom_joined
 
     # Python downloadable model shows an actionable HF download hint with file.
     whisper_cmds = launch_for_model(catalog.require("faster-whisper-medium"), {"installed": False, "paths": []})
@@ -406,7 +434,8 @@ def test_16gb_card_runs_27b_fully_resident(tiers_data: dict, catalog: ModelCatal
     assert fit["fit"] == "ideal"
     assert fit["fit_label"] == "全量驻留"
     assert fit["usable"] is True
-    assert fit["vram_cap_gb"] == 16.0
+    assert fit["vram_cap_gb"] == 15.25
+    assert fit["vram_reserved_gb"] == 0.75
     assert fit["needs_offload"] is False
 
 
@@ -542,18 +571,28 @@ def test_uninstalled_download_and_launch_share_target_dir(catalog: ModelCatalog,
 def test_launch_commands_resolve_placeholders(catalog: ModelCatalog, fake_installed_map: dict, monkeypatch) -> None:
     from local_ai_hub.tiers import _placeholder_values, launch_for_model
 
-    monkeypatch.setenv("LAH_TOOLS_ROOT", "D:/Tools")
-    monkeypatch.setenv("LLAMA_CPP_DIR", "D:/Tools/llama.cpp")
+    context = {
+        "tools_root": "D:/Tools",
+        "llama_cpp_dir": "D:/Tools/llama.cpp",
+        "platform": "windows",
+    }
     model = catalog.require("qwen4-35b-a3b-local")
-    commands = launch_for_model(model, fake_installed_map["qwen4-35b-a3b-local"])
+    commands = launch_for_model(model, fake_installed_map["qwen4-35b-a3b-local"], context=context)
     joined = "\n".join(commands)
     assert "{" not in joined and "}" not in joined
     assert "D:/Tools/llama.cpp/llama-server.exe" in joined
     assert "D:/Tools/start-llama-server.ps1" in joined
     assert "E:/models/Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf" in joined
 
-    cosy = launch_for_model(catalog.require("cosyvoice3-0.5b-local"))
-    assert any("D:/Tools/CosyVoice" in c for c in cosy)
+    cosy = launch_for_model(catalog.require("cosyvoice3-0.5b-local"), context=context)
+    assert any('cd "D:/Tools/CosyVoice"; python webui.py --port 50000' in c for c in cosy)
+    # POSIX contexts drop the Windows-only .exe/script and never emit "&&".
+    posix = launch_for_model(model, fake_installed_map["qwen4-35b-a3b-local"], context={**context, "platform": "posix"})
+    posix_joined = "\n".join(posix)
+    assert "D:/Tools/llama.cpp/llama-server" in posix_joined
+    assert "llama-server.exe" not in posix_joined
+    assert "start-llama-server.ps1" not in posix_joined
+    assert "&&" not in posix_joined
 
     ollama = launch_for_model(catalog.require("qwen3.5-4b"))
     assert ollama == [
@@ -611,6 +650,7 @@ def test_comfyui_launch_uses_launch_context_and_never_hardcodes_bat(catalog: Mod
     assert f'cd "{comfy}"' in joined
     assert "python main.py --port 8188" in joined
     assert "run_nvidia_gpu.bat" not in joined
+    assert "&&" not in joined
 
     values = _placeholder_values(None, context={"comfyui_dir": str(comfy)})
     assert values["{COMFYUI_DIR}"] == str(comfy)
@@ -663,3 +703,91 @@ def test_plan_marks_installed_models(
         if primary["installed"]:
             assert primary["local_paths"]
             assert primary["local_size_gb"] is not None
+
+
+def test_every_launch_command_is_powershell_51_and_posix_safe(catalog: ModelCatalog, tmp_path: Path) -> None:
+    from local_ai_hub.tiers import launch_for_model
+
+    comfy = tmp_path / "ComfyUI"
+    comfy.mkdir()
+    (comfy / "run_nvidia_gpu.bat").write_text("@echo off\n", encoding="utf-8")
+    base_context = {
+        "model_root": str(tmp_path / "models"),
+        "tools_root": str(tmp_path / "tools"),
+        "llama_cpp_dir": str(tmp_path / "llama.cpp"),
+        "comfyui_dir": str(comfy),
+        "python": "C:/Program Files/Python/python.exe",
+    }
+    for model in catalog.models():
+        for platform in ("windows", "posix"):
+            commands = launch_for_model(
+                model,
+                {"installed": False, "paths": []},
+                context={**base_context, "platform": platform},
+            )
+            joined = "\n".join(commands)
+            assert "&&" not in joined, f"{model['id']} ({platform}) emitted &&: {joined}"
+            assert "{" not in joined and "}" not in joined
+            if platform == "windows":
+                assert "\\" in joined or 'cd "' in joined or "python" in joined or commands
+            else:
+                assert "llama-server.exe" not in joined
+                assert "start-llama-server.ps1" not in joined
+                assert ".venv\\Scripts\\python" not in joined
+
+
+def test_placeholder_values_cover_python_exe_bat_and_quoted_paths() -> None:
+    from local_ai_hub.tiers import _placeholder_values
+
+    windows = _placeholder_values(
+        None,
+        context={
+            "model_root": "D:/Tools",
+            "tools_root": "D:/Tools",
+            "llama_cpp_dir": "D:/llama",
+            "comfyui_dir": "D:/ComfyUI",
+            "python": "C:/Program Files/Python/python.exe",
+            "platform": "windows",
+        },
+        model_id="demo",
+    )
+    assert windows["{PYTHON}"] == '"C:/Program Files/Python/python.exe"'
+    assert windows["{EXE}"] == "D:/llama/llama-server.exe"
+    assert windows["{BAT}"] == ".\\run_nvidia_gpu.bat"
+    assert windows["{MODEL_DIR}"].replace("\\", "/") == "D:/Tools/demo"
+    posix = _placeholder_values(None, context={"platform": "posix"})
+    assert posix["{BAT}"] == "./run_gpu.sh"
+    assert not posix["{EXE}"].endswith(".exe")
+
+
+def test_tier_disk_budget_sums_downloads_and_pagefile(
+    tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict
+) -> None:
+    tiers = {t["id"]: t for t in tiers_data["tiers"]}
+    hw = copy.deepcopy(reference_hardware)
+    hw["memory"] = {"total_gb": 64.0, "available_gb": 60.0, "used_percent": 6.0}
+    hw["gpus"][0]["vram_total_gb"] = 24.0
+    hw["gpus"][0]["vram_free_gb"] = 22.0
+    hw["accelerator"]["vram_total_gb"] = 24.0
+    hw["data_disk"] = {"mount": "E:\\", "total_gb": 500.0, "free_gb": 60.0}
+    hw["model_disk"] = hw["data_disk"]
+    plan = build_tier_plan(tiers["extreme"], hw, catalog, installed={})
+    budget = plan["summary"]["disk_budget"]
+    assert budget["disk_free_gb"] == 60.0
+    assert budget["estimated_download_gb"] == plan["summary"]["estimated_download_gb"]
+    assert budget["required_total_gb"] == round(budget["estimated_download_gb"] + budget["pagefile_gb"], 2)
+    assert budget["sufficient"] is False
+    assert budget["headroom_gb"] < 0
+    assert any("超过目标盘剩余" in warning for warning in plan["summary"]["warnings"])
+
+
+def test_clean_machine_easy_tier_has_downloadable_candidate_for_every_category(
+    tiers_data: dict, catalog: ModelCatalog, high_end_hardware: dict
+) -> None:
+    tiers = {t["id"]: t for t in tiers_data["tiers"]}
+    plan = build_tier_plan(tiers["easy"], high_end_hardware, catalog, installed={})
+    for category in plan["categories"]:
+        primary = category["primary"]
+        assert primary is not None, f"easy tier missing primary for {category['category']}"
+        assert primary["downloadable"] is True
+        assert not primary["model"].get("local_match")

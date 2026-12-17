@@ -38,9 +38,9 @@ local-ai-hub serve --port 8765
 
 顶部四个 tab 切换档位，每个档位展示：
 
-- 策略、风险、耗时、覆盖品类数、方案体积、待下载体积、本机就绪数；顶部显示规划基准（\u300c按总内存规划\u300d与\u300c判定基于 X 盘\u300d）；
+- 策略、风险、耗时、覆盖品类数、方案体积、待下载体积、本机就绪数；顶部显示规划基准（「按总内存规划」与「判定基于 X 盘」）；
 - 逐品类卡片：首选模型、量化、运行时、许可证、fit 说明（工作集 / 可用内存 / 显存 / 内存卸载 / SSD 流式）、本机命中路径、备选与未入选原因；fit 的全部警告换行展示；
-- 空品类卡片优先显示后端根据真实原因生成的说明（目录里没有该品类、只有未安装的本机专属条目、当前档位无候选或候选 fit 不满足），最高档不会再提示\u300c切换到更高档位\u300d；
+- 空品类卡片优先显示后端根据真实原因生成的说明（目录里没有该品类、只有未安装的本机专属条目、当前档位无候选或候选 fit 不满足），最高档不会再提示「切换到更高档位」；
 - 「启动命令」按钮：弹窗展示可复制命令（不自动执行）；顶部还提供「复制本档全部命令」按钮（仅汇总当前档位各品类首选命令）；
 - 「来源」按钮：打开模型的上游页面；
 - **榨干档专属**：页面底部「本机全资产上阵」列出所有已命中的本机模型及各自命令；
@@ -219,7 +219,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/local-models/sc
 | Qwen4 传图报 `image input is not supported` | 启动时缺少 `--mmproj`；用 `start-llama-server.ps1` 默认参数即可 |
 | 端口 8080 被占 | Qwen4 条目默认用 8081；ComfyUI 默认 8188 |
 | HTTP 写请求返回 403 | 写请求必须带与请求 `Host` 同源（netloc 一致、主机名在允许列表）的 `Origin/Referer`；不要从其他网页跨域调用。CLI/curl 写接口也需带 `Origin: http://127.0.0.1:8765`；带 `Sec-Fetch-Site: cross-site` 的浏览器请求一律 403 |
-| HTTP 返回 401 API token required | 服务启动时设置了 `--token` / `LAH_API_TOKEN`；API 请求加 `Authorization: Bearer <token>` 或 `X-API-Token: <token>`，浏览器控制台可打开一次 `http://host:8765/?token=<token>` 写入会话 |
+| HTTP 返回 401 API token required | 服务启动时设置了 `--token` / `LAH_API_TOKEN`；API 请求加 `Authorization: Bearer <token>` 或 `X-API-Token: <token>`，浏览器控制台可打开一次 `http://host:8765/#token=<token>` 写入会话 |
 | HTTP 扫描返回 403 | `roots` 必须是已配置模型根目录（`local_overrides.json` / `LAH_MODEL_ROOTS`）的子路径；CLI `--roots` 不受此限 |
 | HTTP 返回 400 Invalid host | 通过非回环 Host 访问但该 Host 不在 `--allow-host` 列表，或 `--allow-host` 传了 `*`/通配模式被拒；启动时只填明确的局域网 IP/主机名（可重复 `--allow-host`），或改用 `http://127.0.0.1:8765` 或 `http://[::1]:8765`（IPv6 回环已支持） |
 | 局域网访问时写接口可用但暴露了本机路径 / 担心局域网伪造 Host | `--allow-host` 只校验请求自带的 Host 头，不是访问控制，局域网客户端可伪造 Host/Origin；请只在可信局域网使用并启用 `--token`，不要映射到公网。GET 仍返回本机模型/工具链路径（可能含用户名） |

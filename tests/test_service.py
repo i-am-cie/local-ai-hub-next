@@ -34,7 +34,7 @@ def _sample_hardware() -> dict:
             "vram_free_gb": 6.0,
             "primary_gpu": "NVIDIA GeForce RTX 5060 Laptop GPU",
         },
-        "profile": {"vram_gb": 8.0, "ram_gb": 16.0, "label": "8GB 级笔记本", "summary": "RTX 5060 · 8GB"},
+        "profile": {"vram_gb": 8.0, "ram_gb": 16.0, "label": "8GB 主流级", "summary": "RTX 5060 · 8GB"},
     }
 
 
@@ -218,7 +218,22 @@ def test_failed_auto_sync_does_not_block_startup(tmp_path: Path, monkeypatch) ->
     assert svc.catalog.version == expected
 
 
-def test_is_new_date_compare_and_dynamic_reason(tmp_path: Path) -> None:
+def test_is_new_date_compare_and_dynamic_reason(
+    tmp_path: Path,
+    reference_hardware: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(service_module, "detect_hardware", lambda: reference_hardware)
+    monkeypatch.setattr(
+        service_module,
+        "disk_usage_for_path",
+        lambda path, disks=None: reference_hardware["data_disk"],
+    )
+    monkeypatch.setattr(
+        service_module,
+        "detect_environment",
+        lambda gpu=None, overrides=None: {"accelerator": gpu or {}, "tools": [], "ready_count": 0},
+    )
     svc = HubService(paths=AppPaths.resolve(data_dir=tmp_path))
     assert svc._is_new({"release": "2026-12", "badge": None}) is True
     assert svc._is_new({"release": "2025-01", "badge": None}) is False
@@ -799,3 +814,109 @@ def test_launch_context_resolves_first_configured_model_root(tmp_path: Path) -> 
     target = root / "qwen3.8-27b"
     assert f'--local-dir "{target}"' in joined
     assert f'--model "{target / "UD-IQ3_S.gguf"}"' in joined
+
+
+def test_family_dedupe_suppresses_paired_download_recommendations(
+    tmp_path: Path,
+    reference_hardware: dict,
+    fake_installed_map: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(service_module, "detect_hardware", lambda: reference_hardware)
+    monkeypatch.setattr(
+        service_module,
+        "disk_usage_for_path",
+        lambda path, disks=None: reference_hardware["data_disk"],
+    )
+    monkeypatch.setattr(
+        service_module,
+        "detect_environment",
+        lambda gpu=None, overrides=None: {"accelerator": gpu or {}, "tools": [], "ready_count": 0},
+    )
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    svc = HubService(paths=paths)
+    installed = {key: fake_installed_map[key] for key in ("qwen4-35b-a3b-local", "trellis-2-int8-local")}
+    monkeypatch.setattr(svc, "installed_map", lambda: installed)
+    recs = svc.new_model_recommendations()
+    rec_ids = [item["model"]["id"] for item in recs["items"]]
+    assert "qwen4-35b-a3b" not in rec_ids
+    assert "trellis-2" not in rec_ids
+    assert recs["count"] >= 1
+    view = svc.model_view(svc.catalog.require("qwen4-35b-a3b"))
+    assert view["family"] == "qwen4-35b-a3b"
+    assert view["family_installed"] is True
+    assert svc.model_view(svc.catalog.require("qwen4-35b-a3b-local"))["installed"] is True
+
+    # Inventory dedupes synthetic duplicate installed entries by family.
+    scan = {
+        "scanned_at": "2026-12-17T00:00:00+00:00",
+        "duration_ms": 1.0,
+        "roots": [],
+        "count": 2,
+        "truncated": False,
+        "total_size_gb": 2.0,
+        "by_category": {"text": 2},
+        "items": [
+            {"name": "a", "path": "a.gguf", "size_gb": 1.0, "category": "text", "kind": "file", "files": []},
+            {"name": "b", "path": "b.gguf", "size_gb": 1.0, "category": "text", "kind": "file", "files": []},
+        ],
+        "errors": [],
+    }
+    matched = {
+        "installed": {
+            "qwen4-35b-a3b": {"installed": True, "model_id": "qwen4-35b-a3b", "local_size_gb": 1.0, "paths": ["a"]},
+            "qwen4-35b-a3b-local": {
+                "installed": True,
+                "model_id": "qwen4-35b-a3b-local",
+                "local_size_gb": 1.0,
+                "paths": ["b"],
+            },
+        },
+        "unmatched": [],
+    }
+    inventory = svc._inventory_from_scan(scan, matched)
+    assert len(inventory["installed_models"]) == 1
+    assert inventory["installed_families"] == ["qwen4-35b-a3b"]
+
+
+def test_new_cutoff_is_inclusive_six_month_window() -> None:
+    assert service_module._cutoff_month("2026-12-17T00:00:00+00:00", 6) == "2026-07"
+    assert service_module._cutoff_month("2026-02-01T00:00:00+00:00", 6) == "2025-09"
+
+
+def test_sensitive_query_filter_masks_tokens_and_attaches_to_uvicorn() -> None:
+    import logging
+
+    from local_ai_hub.config import SensitiveQueryFilter, configure_logging
+
+    record = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        '%s - "%s %s HTTP/%s" %d',
+        ("127.0.0.1:1", "GET", "/api/v1/dashboard?token=secret123&view=tiers", "1.1", 200),
+        None,
+    )
+    assert SensitiveQueryFilter().filter(record) is True
+    message = record.getMessage()
+    assert "secret123" not in message
+    assert "token=***" in message
+    assert "view=tiers" in message
+
+    configure_logging("INFO")
+    configure_logging("INFO")
+    filters = [f for f in logging.getLogger("uvicorn.access").filters if isinstance(f, SensitiveQueryFilter)]
+    assert len(filters) == 1
+
+
+def test_overlapping_scan_and_sync_raise_operation_busy(tmp_path: Path) -> None:
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    svc = HubService(paths=paths)
+    svc._active_ops.add("scan")
+    with pytest.raises(service_module.OperationBusyError):
+        svc.scan_local(roots=None, persist=False)
+    svc._active_ops.discard("scan")
+    svc._active_ops.add("sync")
+    with pytest.raises(service_module.OperationBusyError):
+        svc.sync_catalog()

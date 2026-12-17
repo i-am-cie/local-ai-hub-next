@@ -27,7 +27,7 @@ Local AI Hub is a localhost tool by default:
   `/api/health` then require `Authorization: Bearer <token>` or
   `X-API-Token` (401 otherwise). Legacy `lah_api_token` cookie transport was
   removed; the console keeps the token in `sessionStorage` and accepts
-  `?token=` once. Only bind to a non-loopback address on a trusted LAN.
+  `#token=` once. The frontend never reads `?token=` from the query string, and a logging filter masks token-like query parameters (`token=***`) on uvicorn access/error logs. Only bind to a non-loopback address on a trusted LAN.
 - Mutating HTTP methods require a same-origin `Origin` (or `Referer`) header
   whose netloc matches the request `Host` and whose hostname is in the allowed
   host list; missing or cross-origin headers are rejected with 403. There is no

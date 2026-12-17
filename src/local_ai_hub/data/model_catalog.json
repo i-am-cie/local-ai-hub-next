@@ -1,10 +1,11 @@
 {
   "schema_version": 1,
   "name": "Local AI Hub 2026-12 精选目录",
-  "version": 8,
+  "version": 9,
   "updated_at": "2026-12-17",
   "disclaimer": "模型时效性极强：release 与量化体积以 2026-12-17 可核实资料为准，下载/部署前请以模型卡与上游仓库最新说明为准。标有「本机专属」的条目仅在实际扫描命中对应权重时启用，未命中时不会作为可下载候选推荐。 quality_score / speed_score 为编辑主观打分（非厂商实测），仅供参考；ComfyUI 工作流需自备，本项目不再随包附带空节点模板。客户端会将 updated_at 超过 180 天的目录标记为「已过期」，过期目录不再凭 badge=new 推荐旧模型。",
   "changelog": [
+    "2026-12-17 v9：为 qwen4-35b-a3b / faster-whisper-medium / realesrgan-x4plus / trellis-2 的本地版与可下载版补充 family 字段用于推荐/统计/清单去重；quality_score/speed_score 校验限制在 0–10；启动命令模板改为平台占位符（{PYTHON}、PowerShell 5.1 兼容的 ; 分隔）；部分本地条目补充平台相关/ComfyUI 部署说明。",
     "2026-12-17 v8：配合 0.3.1 的客户端目录新鲜度策略（updated_at 超过 180 天在 API/UI 标注过期，过期目录不再凭 badge=new 推荐旧模型）；档位体积上限回归「档位定位/意图护栏」不再随显存放大；模型条目本身未变。",
     "2026-12-17 v7：移除 13 个空节点 ComfyUI 工作流占位文件，ComfyUI 启动命令改为明确提示「需自备工作流」；disclaimer 标明 quality_score / speed_score 为编辑主观打分；目录可选字段类型校验更严格（见 catalog 校验）。",
     "2026-12-17 v6：本机专属条目的描述改为「扫描命中时启用」口径（不再在干净机器上断言本机已有文件）；relayvsr-x2-local 的 source_url 改为官方托管页；移除未消费字段 workbench；ComfyUI 随包工作流明确标注为占位说明（节点图为空，需在 ComfyUI 中补全）。",
@@ -425,6 +426,7 @@
     },
     {
       "id": "qwen4-35b-a3b",
+      "family": "qwen4-35b-a3b",
       "name": "Qwen4 35B-A3B（下载版 AD-IQ2_XS）",
       "category": "text",
       "vendor": "Alibaba Qwen",
@@ -492,6 +494,7 @@
     },
     {
       "id": "qwen4-35b-a3b-local",
+      "family": "qwen4-35b-a3b",
       "name": "Qwen4 35B-A3B Uncensored（本机 AD-IQ3_S）",
       "category": "text",
       "vendor": "Alibaba Qwen / AtomicChat 社区",
@@ -545,7 +548,7 @@
       },
       "deploy": {
         "llama_cpp": {
-          "exe": "{LLAMA_CPP_DIR}/llama-server.exe",
+          "exe": "{EXE}",
           "script": "powershell -ExecutionPolicy Bypass -File {TOOLS_ROOT}/start-llama-server.ps1",
           "model": "{MODEL_ROOT}/Qwen4-35B-A3B-Uncensored-AD-IQ3_S/Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf",
           "mmproj": "{MODEL_ROOT}/Qwen4-35B-A3B-Uncensored-AD-IQ3_S/mmproj-Qwen4-35B-A3B-F16.gguf",
@@ -1042,7 +1045,7 @@
       "deploy": {
         "python": {
           "repo": "CosyVoice",
-          "entry": "cd {TOOLS_ROOT}/CosyVoice && python webui.py --port 50000",
+          "entry": "cd \"{TOOLS_ROOT}/CosyVoice\"; {PYTHON} webui.py --port 50000",
           "port": 50000
         }
       }
@@ -1096,13 +1099,14 @@
       "deploy": {
         "python": {
           "repo": "IndexTTS",
-          "entry": "cd {TOOLS_ROOT}/IndexTTS && .\\.venv\\Scripts\\python webui.py --port 7860",
+          "entry": "cd \"{TOOLS_ROOT}/IndexTTS\"; {PYTHON} webui.py --port 7860",
           "port": 7860
         }
       }
     },
     {
       "id": "faster-whisper-medium-local",
+      "family": "faster-whisper-medium",
       "name": "faster-whisper medium（本机）",
       "category": "audio",
       "vendor": "Systran / OpenAI Whisper",
@@ -1150,13 +1154,14 @@
       "deploy": {
         "python": {
           "repo": "faster-whisper",
-          "entry": "python -c \"from faster_whisper import WhisperModel; WhisperModel(r'{MODEL_DIR}')\"",
+          "entry": "{PYTHON} -c \"from faster_whisper import WhisperModel; WhisperModel(r'{MODEL_DIR}')\"",
           "port": null
         }
       }
     },
     {
       "id": "trellis-2-int8-local",
+      "family": "trellis-2",
       "name": "TRELLIS 2 INT8（本机）",
       "category": "3d",
       "vendor": "Microsoft Research",
@@ -1262,7 +1267,7 @@
       "deploy": {
         "python": {
           "repo": "Hunyuan3D-2.1",
-          "entry": "cd {TOOLS_ROOT}/HY3D2/Hunyuan3D2_WinPortable && python gradio_app.py --low_vram_mode",
+          "entry": "cd \"{TOOLS_ROOT}/HY3D2/Hunyuan3D2_WinPortable\"; {PYTHON} gradio_app.py --low_vram_mode",
           "port": 7860
         }
       }
@@ -1316,13 +1321,14 @@
       "deploy": {
         "python": {
           "repo": "faster-whisper",
-          "entry": "python -c \"from faster_whisper import WhisperModel; WhisperModel(r'{MODEL_DIR}')\"",
+          "entry": "{PYTHON} -c \"from faster_whisper import WhisperModel; WhisperModel(r'{MODEL_DIR}')\"",
           "port": null
         }
       }
     },
     {
       "id": "realesrgan-x4plus-local",
+      "family": "realesrgan-x4plus",
       "name": "RealESRGAN x4plus / 4x-UltraSharp（本机）",
       "category": "upscale",
       "vendor": "xinntao / 社区",
@@ -1426,6 +1432,7 @@
     },
     {
       "id": "faster-whisper-medium",
+      "family": "faster-whisper-medium",
       "name": "faster-whisper medium",
       "category": "audio",
       "vendor": "Systran / OpenAI Whisper",
@@ -1468,7 +1475,7 @@
       "deploy": {
         "python": {
           "repo": "faster-whisper",
-          "entry": "python -c \"from faster_whisper import WhisperModel; WhisperModel(r'{MODEL_DIR}')\"",
+          "entry": "{PYTHON} -c \"from faster_whisper import WhisperModel; WhisperModel(r'{MODEL_DIR}')\"",
           "download": {
             "repo": "Systran/faster-whisper-medium",
             "file": "model.bin"
@@ -1479,6 +1486,7 @@
     },
     {
       "id": "realesrgan-x4plus",
+      "family": "realesrgan-x4plus",
       "name": "RealESRGAN x4plus",
       "category": "upscale",
       "vendor": "xinntao / Real-ESRGAN",
@@ -1527,6 +1535,7 @@
     },
     {
       "id": "trellis-2",
+      "family": "trellis-2",
       "name": "TRELLIS 2",
       "category": "3d",
       "vendor": "Microsoft Research",

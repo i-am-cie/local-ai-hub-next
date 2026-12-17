@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,10 @@ VRAM_IDEAL_RATIO = 0.9
 # large resident models belong to the hard/extreme tiers they are tagged for.
 DISK_MODEL_FACTOR = 1.15
 DISK_HEADROOM_GB = 8.0
+# Desktop compositor/browser/driver overhead that is never available to a
+# model process even when the OS reports the full card as free.
+VRAM_PLANNING_RESERVE_GB = 0.75
+RAM_RESERVE_FLOOR_GB = {"windows": 4.0, "darwin": 3.5, "posix": 3.0}
 PRESSURE_BASE = 18
 PRESSURE_RAM_FACTOR = 2.6
 PRESSURE_DISK_FACTOR = 1.0
@@ -56,6 +61,15 @@ def _fit_label(fit: str, needs_offload: bool, cpu_only: bool) -> str:
     if fit == "good":
         return "可运行 · 需卸载" if needs_offload else "可运行 · 无需卸载"
     return FIT_LABELS[fit]
+
+
+def ram_reserve_gb(budgets: dict[str, Any], platform: str | None = None) -> float:
+    """OS-aware RAM reserve; never lower than the configured tier floor."""
+
+    if platform is None:
+        platform = "windows" if os.name == "nt" else ("darwin" if sys.platform == "darwin" else "posix")
+    floor = RAM_RESERVE_FLOOR_GB.get(platform, RAM_RESERVE_FLOOR_GB["posix"])
+    return max(float(budgets.get("reserve_ram_gb") or 2.0), floor)
 
 
 class TierConfigError(ValueError):
@@ -250,8 +264,9 @@ def evaluate_model(
 
     # vram_cap always uses every GB the machine actually has. A tier's
     # reference_vram_gb is only a reference-machine figure for low-spec warnings.
-    vram_cap = vram if has_cuda and vram > 0 else 0.0
-    reserve = float(budgets.get("reserve_ram_gb") or 2.0)
+    vram_reserved = min(vram, VRAM_PLANNING_RESERVE_GB) if has_cuda and vram > 0 else 0.0
+    vram_cap = max(0.0, vram - VRAM_PLANNING_RESERVE_GB) if has_cuda and vram > 0 else 0.0
+    reserve = ram_reserve_gb(budgets)
     installed_size = float(installed.get("local_size_gb") or 0.0) if is_installed and installed else 0.0
     size = installed_size if installed_size > 0 else float(model.get("size_gb") or 0.0)
     # Weights + KV cache / activations / VAE staging overhead.
@@ -305,6 +320,8 @@ def evaluate_model(
             "required_gb": required,
             "usable_memory_gb": round(usable, 2),
             "vram_cap_gb": 0.0,
+            "vram_reserved_gb": 0.0,
+            "ram_reserved_gb": round(reserve, 2),
             "ram_offload_gb": 0.0,
             "disk_stream_gb": 0.0,
             "needs_offload": False,
@@ -399,6 +416,8 @@ def evaluate_model(
         "required_gb": required,
         "usable_memory_gb": round(usable, 2),
         "vram_cap_gb": round(vram_cap, 2),
+        "vram_reserved_gb": round(vram_reserved, 2),
+        "ram_reserved_gb": round(reserve, 2),
         "ram_offload_gb": round(ram_offload, 2),
         "disk_stream_gb": round(disk_stream, 2),
         "needs_offload": needs_offload,
@@ -423,7 +442,7 @@ def vram_free_low(hardware: dict[str, Any]) -> bool:
     if total <= 0 or free is None:
         return False
     try:
-        return float(free) < total * 0.45
+        return float(free) < total * 0.55
     except (TypeError, ValueError):
         return False
 
@@ -475,6 +494,15 @@ def launch_for_model(
     return _launch_for_model(model, installed, context=context)
 
 
+def _launch_platform(context: dict[str, str] | None = None) -> str:
+    raw = str((context or {}).get("platform") or "").strip().lower()
+    if raw in {"windows", "win", "nt"}:
+        return "windows"
+    if raw in {"posix", "linux", "darwin", "macos", "unix"}:
+        return "posix"
+    return "windows" if os.name == "nt" else "posix"
+
+
 def _placeholder_values(
     installed: dict[str, Any] | None,
     context: dict[str, str] | None = None,
@@ -482,6 +510,7 @@ def _placeholder_values(
 ) -> dict[str, str]:
     paths = [str(p) for p in (installed or {}).get("paths") or [] if p]
     ctx = context or {}
+    platform = _launch_platform(ctx)
     model_dir: str | None = None
     if paths:
         first = Path(paths[0])
@@ -496,17 +525,28 @@ def _placeholder_values(
         else:
             model_root = "<MODEL_ROOT>"
             model_dir = f"<MODEL_ROOT>/{target_name}"
-    comfy_dir = str(ctx.get("comfyui_dir") or os.environ.get("COMFYUI_DIR") or "").strip()
-    tools_root = str(ctx.get("tools_root") or os.environ.get("LAH_TOOLS_ROOT") or "").strip()
+    comfy_dir = str(ctx.get("comfyui_dir") or "").strip()
+    tools_root = str(ctx.get("tools_root") or "").strip()
     if not tools_root:
         tools_root = str(Path(comfy_dir).parent) if comfy_dir else "<TOOLS_ROOT>"
-    llama_dir = str(ctx.get("llama_cpp_dir") or os.environ.get("LLAMA_CPP_DIR") or "").strip() or "<LLAMA_CPP_DIR>"
+    llama_dir = str(ctx.get("llama_cpp_dir") or "").strip() or "<LLAMA_CPP_DIR>"
+    llama_exe = str(ctx.get("llama_exe") or "").strip()
+    if not llama_exe:
+        suffix = ".exe" if platform == "windows" else ""
+        llama_exe = f"{llama_dir}/llama-server{suffix}"
+    python_cmd = str(ctx.get("python") or "python").strip() or "python"
+    if " " in python_cmd and not python_cmd.startswith('"'):
+        python_cmd = f'"{python_cmd}"'
+    bat_cmd = str(ctx.get("comfyui_launcher") or "").strip()
     return {
         "{MODEL_ROOT}": model_root,
         "{MODEL_DIR}": model_dir,
         "{TOOLS_ROOT}": tools_root,
         "{LLAMA_CPP_DIR}": llama_dir,
         "{COMFYUI_DIR}": comfy_dir or "<ComfyUI 根目录>",
+        "{PYTHON}": python_cmd,
+        "{EXE}": llama_exe,
+        "{BAT}": bat_cmd or (".\\run_nvidia_gpu.bat" if platform == "windows" else "./run_gpu.sh"),
     }
 
 
@@ -525,8 +565,10 @@ def _launch_for_model(
 
     deploy = model.get("deploy") or {}
     runtime = model.get("runtime")
+    platform = _launch_platform(context)
     placeholders = _placeholder_values(installed, context, model_id=str(model.get("id") or ""))
     target_dir = placeholders["{MODEL_DIR}"]
+    python_cmd = placeholders["{PYTHON}"]
     cmds: list[str] = []
     if runtime == "ollama":
         spec = deploy.get("ollama") or {}
@@ -577,30 +619,34 @@ def _launch_for_model(
             if not spec.get("model"):
                 cmds.append(f"# 下载后若实际文件名不同，请把 --model 指向 {target_dir} 下的 .gguf 文件")
         extra = spec.get("args") or ["--n-gpu-layers", "99", "--n-cpu-moe", "24", "-c", "8192", "--port", "8080"]
-        exe = _apply_placeholders(str(spec.get("exe") or "llama-server"), placeholders)
+        exe = _apply_placeholders(str(spec.get("exe") or "{EXE}"), placeholders)
+        if platform != "windows" and exe.lower().endswith(".exe"):
+            exe = exe[:-4]
         parts = [f'"{exe}"' if " " in exe else exe, "--model", f'"{model_path}"']
         if mmproj:
             parts += ["--mmproj", f'"{mmproj}"']
         parts += [str(a) for a in extra]
         script = spec.get("script")
-        if script:
+        if script and platform == "windows":
             script_text = _apply_placeholders(str(script), placeholders)
-            cmds.append(f"# 一键脚本（可选）：{script_text}")
+            cmds.append(f"# 一键脚本（可选，Windows PowerShell）：{script_text}")
         cmds.append(" ".join(parts))
     elif runtime == "comfyui":
         spec = deploy.get("comfyui") or {}
         workflow = spec.get("workflow")
         note = spec.get("note")
         port = spec.get("port") or 8188
-        comfy_root = str((context or {}).get("comfyui_dir") or os.environ.get("COMFYUI_DIR") or "").strip()
+        comfy_root = str((context or {}).get("comfyui_dir") or "").strip()
+        # Semicolon works in PowerShell 5.1, POSIX shells and modern cmd wrappers;
+        # avoid "&&" which PowerShell 5.1 cannot parse.
         if comfy_root:
-            root_path = Path(comfy_root)
-            if os.name == "nt" and (root_path / "run_nvidia_gpu.bat").is_file():
-                cmds.append(f'cd "{comfy_root}" && .\\run_nvidia_gpu.bat')
+            bat_path = Path(comfy_root) / "run_nvidia_gpu.bat"
+            if platform == "windows" and bat_path.is_file():
+                cmds.append(f'cd "{comfy_root}"; .\\run_nvidia_gpu.bat')
             else:
-                cmds.append(f'cd "{comfy_root}" && python main.py --port {port}')
+                cmds.append(f'cd "{comfy_root}"; {python_cmd} main.py --port {port}')
         else:
-            cmds.append(f"cd <ComfyUI 根目录> && python main.py --port {port}")
+            cmds.append(f'cd "<ComfyUI 根目录>"; {python_cmd} main.py --port {port}')
         if workflow:
             extras = []
             if note:
@@ -609,6 +655,23 @@ def _launch_for_model(
                 extras.append(f"服务端口 {port}")
             suffix = f"（{'；'.join(extras)}）" if extras else ""
             cmds.append(f"# 工作流 {workflow}：需自备工作流（在 ComfyUI 中按模型说明导入或搭建后运行）{suffix}")
+        has_local_paths = bool(installed and installed.get("paths"))
+        if not has_local_paths:
+            download = spec.get("download")
+            if isinstance(download, dict) and download.get("repo"):
+                repo = str(download["repo"])
+                file_hint = str(download.get("file") or "").strip()
+                dest = _apply_placeholders(
+                    str(download.get("dest") or "{COMFYUI_DIR}/models/checkpoints"),
+                    placeholders,
+                )
+                include = f' --include "*{file_hint}*"' if file_hint else ""
+                cmds.append(f'# 模型未安装：huggingface-cli download {repo}{include} --local-dir "{dest}"')
+            else:
+                source_url = str(model.get("source_url") or "").strip()
+                if source_url.startswith(("https://huggingface.co/", "https://github.com/")):
+                    dest_hint = note or "ComfyUI/models 对应子目录"
+                    cmds.append(f"# 模型未安装：从 {source_url} 下载权重并放入 {dest_hint}")
         if installed and installed.get("paths"):
             main = next((p for p in installed["paths"] if p.lower().endswith((".safetensors", ".gguf", ".ckpt"))), None)
             if main:
@@ -632,7 +695,8 @@ def _launch_for_model(
                     f'# 模型未安装：huggingface-cli download {repo}{include} --local-dir "{target_dir}"{quant_note}'
                 )
         if entry:
-            cmds.append(_apply_placeholders(str(entry), placeholders))
+            entry_cmd = _apply_placeholders(str(entry), placeholders)
+            cmds.append(entry_cmd)
     return cmds
 
 
@@ -787,6 +851,29 @@ def build_tier_plan(
         )
     ram_offload_budget = float(tier["budgets"].get("ram_offload_gb") or 0.0)
     disk_stream_budget = float(tier["budgets"].get("disk_stream_gb") or 0.0)
+    pagefile_gb = max(
+        (float(p["primary"]["model"].get("requires_pagefile_gb") or 0.0) for p in category_plans if p["primary"]),
+        default=0.0,
+    )
+    disk_required_total = total_download + pagefile_gb
+    disk_free = float(metrics["disk_free_gb"] or 0.0)
+    disk_known = disk_free > 0
+    disk_sufficient = (not disk_known) or disk_free >= disk_required_total
+    disk_mount = str((_effective_disk(hardware) or {}).get("mount") or "")
+    if disk_known and not disk_sufficient:
+        warnings.append(
+            f"本档计划下载 {total_download:.1f} GB + 页面文件 {pagefile_gb:.0f} GB，合计 "
+            f"{disk_required_total:.1f} GB，超过目标盘剩余 {disk_free:.1f} GB"
+            f"{f'（{disk_mount}）' if disk_mount else ''}；请分批下载/清理空间，或降低档位后重试"
+        )
+    disk_budget = {
+        "disk_free_gb": round(disk_free, 2),
+        "estimated_download_gb": round(total_download, 2),
+        "pagefile_gb": round(pagefile_gb, 2),
+        "required_total_gb": round(disk_required_total, 2),
+        "headroom_gb": round(disk_free - disk_required_total, 2) if disk_known else None,
+        "sufficient": disk_sufficient,
+    }
     pressure_percent = min(
         100,
         round(PRESSURE_BASE + ram_offload_budget * PRESSURE_RAM_FACTOR + disk_stream_budget * PRESSURE_DISK_FACTOR),
@@ -849,13 +936,15 @@ def build_tier_plan(
             "pressure_label": "档位固有压力",
             "pressure_basis": "tier_budget",
             "warnings": list(dict.fromkeys(warnings)),
+            "disk_budget": disk_budget,
             "planning_basis": planning_basis(hardware),
         },
         "hardware_profile": hardware.get("profile") or {},
         "reference_machine": {
             "vram_gb": reference_vram,
             "ram_gb": reference_ram,
-            "vram_cap_mode": "detected_vram_uncapped",
+            "vram_cap_mode": "detected_vram_minus_reserve",
+            "vram_reserve_gb": VRAM_PLANNING_RESERVE_GB,
         },
         "all_local_roster": all_local_roster,
         "all_local_total_gb": round(sum(float(x.get("local_size_gb") or 0) for x in all_local_roster), 2),

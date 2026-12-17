@@ -171,3 +171,18 @@ def test_vendor_manifest_and_license_files_are_valid(tmp_path: Path) -> None:
         assert module.main() == 1
     finally:
         module.VENDOR_DIR = original
+
+
+def test_docs_and_version_metadata_stay_in_sync() -> None:
+    root = Path(__file__).resolve().parent.parent
+    catalog = json.loads((root / "src/local_ai_hub/data/model_catalog.json").read_text(encoding="utf-8"))
+    version = catalog["version"]
+    usage = (root / "docs/USAGE.md").read_text(encoding="utf-8")
+    assert "\\u300c" not in usage and "\\u300d" not in usage
+    architecture = (root / "docs/ARCHITECTURE.md").read_text(encoding="utf-8")
+    supabase = (root / "docs/SUPABASE.md").read_text(encoding="utf-8")
+    assert f'"version": {version}' in architecture
+    assert f'"version": {version}' in supabase
+    form = (root / "src/local_ai_hub/static/app.js").read_text(encoding="utf-8")
+    assert "dialog-download" in form and "dialogReturnFocus" in form
+    assert (root / "requirements-dev.lock").is_file()

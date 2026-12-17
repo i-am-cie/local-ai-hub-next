@@ -70,6 +70,7 @@ def test_dashboard(client: TestClient) -> None:
         "pressure_label",
         "pressure_basis",
         "has_disk_streaming",
+        "disk_budget",
     }
     for tier in body["tiers"]:
         # The flat dashboard summary must not be padded with TierPlan defaults
@@ -214,9 +215,10 @@ def test_ipv6_loopback_host_is_accepted(
     )
     svc = HubService(paths=AppPaths.resolve(data_dir=tmp_path))
     app = create_app(service=svc)
-    with TestClient(app, base_url="http://[::1]:8765", headers={"Origin": "http://[::1]:8765"}) as ipv6_client:
-        assert ipv6_client.get("/api/health").status_code == 200
-        assert ipv6_client.get("/api/v1/tiers").status_code == 200
+    with TestClient(app, base_url="http://127.0.0.1:8765") as ipv6_client:
+        headers = {"Host": "[::1]:8765", "Origin": "http://[::1]:8765"}
+        assert ipv6_client.get("/api/health", headers=headers).status_code == 200
+        assert ipv6_client.get("/api/v1/tiers", headers=headers).status_code == 200
 
 
 def test_roots_settings_roundtrip_and_validation(client: TestClient, tmp_path: Path) -> None:
@@ -700,3 +702,26 @@ def test_model_view_reports_best_fit_and_fit_by_tier(client: TestClient) -> None
     assert edit["fit"]["usable"] is True
     assert edit["fit"]["fit"] in {"good", "extreme"}
     assert edit["fit_by_tier"]["extreme"]["usable"] is True
+
+
+def test_overlapping_scan_and_sync_api_return_409(client: TestClient) -> None:
+    svc = client.app.state.service
+    svc._active_ops.add("sync")
+    try:
+        resp = client.post("/api/v1/catalog/sync")
+        assert resp.status_code == 409
+        assert "正在进行中" in resp.json()["detail"]
+    finally:
+        svc._active_ops.discard("sync")
+    svc._active_ops.add("scan")
+    try:
+        resp = client.post("/api/v1/local-models/scan", json={})
+        assert resp.status_code == 409
+    finally:
+        svc._active_ops.discard("scan")
+
+
+def test_frontend_reads_token_only_from_url_fragment() -> None:
+    app_js = (Path(__file__).resolve().parent.parent / "src/local_ai_hub/static/app.js").read_text(encoding="utf-8")
+    assert "window.location.hash" in app_js
+    assert "params.get('token')" not in app_js

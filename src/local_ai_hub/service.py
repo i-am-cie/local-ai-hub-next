@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import logging
 import os
@@ -13,7 +14,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from .catalog import ModelCatalog
+from .catalog import ModelCatalog, model_family
 from .config import APP_NAME, APP_VERSION, AppPaths, env_list, get_paths, read_local_overrides
 from .fsutil import atomic_write_json
 from .hardware import detect_environment, detect_hardware, disk_usage_for_path
@@ -215,11 +216,21 @@ def _cutoff_month(updated_at: str, months: int = 6) -> str:
     except (ValueError, AttributeError):
         dt = datetime.now(UTC)
     year = dt.year
-    month = dt.month - months
+    # A 6-month inclusive window anchored at the current month covers the
+    # current month plus the previous 5 months (Jul–Dec = 6 months for Dec).
+    month = dt.month - max(0, months - 1)
     while month <= 0:
         month += 12
         year -= 1
     return f"{year:04d}-{month:02d}"
+
+
+class OperationBusyError(RuntimeError):
+    """Raised when an overlapping scan/sync request is already running."""
+
+    def __init__(self, operation: str):
+        super().__init__(f"{operation} 正在进行中，请稍后重试")
+        self.operation = operation
 
 
 class HubService:
@@ -229,6 +240,8 @@ class HubService:
         self.catalog = ModelCatalog(self.paths.catalog_file)
         self.tiers_data = load_tiers(self.paths.tiers_file)
         self._lock = threading.RLock()
+        self._ops_lock = threading.Lock()
+        self._active_ops: set[str] = set()
         self._hardware_probe_lock = threading.Lock()
         self._env_probe_lock = threading.Lock()
         self._hardware_cache: dict[str, Any] | None = None
@@ -293,10 +306,22 @@ class HubService:
         if thread is not None:
             thread.join(timeout)
 
+    @contextlib.contextmanager
+    def _operation(self, name: str):
+        with self._ops_lock:
+            if name in self._active_ops:
+                raise OperationBusyError(name)
+            self._active_ops.add(name)
+        try:
+            yield
+        finally:
+            with self._ops_lock:
+                self._active_ops.discard(name)
+
     def _launch_context(self) -> dict[str, str]:
         """Paths used to resolve launch placeholders without hardcoded drives."""
 
-        context: dict[str, str] = {}
+        context: dict[str, str] = {"platform": "windows" if os.name == "nt" else "posix"}
         roots = self._configured_root_candidates()
         if roots:
             context["model_root"] = str(roots[0])
@@ -525,16 +550,27 @@ class HubService:
         matched: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         matched = matched or match_catalog(self.catalog.models(), scan, overrides=self.overrides)
+        deduped_installed: dict[str, dict[str, Any]] = {}
+        for item in matched["installed"].values():
+            model_id = str(item.get("model_id") or item.get("id") or "")
+            model = self.catalog.get(model_id) or {}
+            family = model_family(model) if model else model_id
+            deduped_installed.setdefault(family, item)
         return {
             **{k: v for k, v in scan.items() if k not in {"items"}},
             "count": scan.get("count", len(scan.get("items") or [])),
             "items": scan.get("items") or [],
-            "installed_models": list(matched["installed"].values()),
+            "installed_models": list(deduped_installed.values()),
+            "installed_families": sorted(deduped_installed),
             "unmatched_count": len(matched["unmatched"]),
             "unmatched": matched["unmatched"][:50],
         }
 
     def scan_local(self, roots: list[str] | None = None, persist: bool = True) -> dict[str, Any]:
+        with self._operation("scan"):
+            return self._scan_local(roots=roots, persist=persist)
+
+    def _scan_local(self, roots: list[str] | None = None, persist: bool = True) -> dict[str, Any]:
         started = time.perf_counter()
         scan = (
             scan_local(roots=roots, overrides=self.overrides)
@@ -740,6 +776,14 @@ class HubService:
     ) -> dict[str, Any]:
         installed = self.installed_map().get(model["id"]) or {"installed": False, "paths": [], "matched_files": []}
         view = dict(model)
+        family = model_family(model)
+        installed_families = {
+            model_family(self.catalog.get(mid) or {"id": mid})
+            for mid, info in self.installed_map().items()
+            if info.get("installed")
+        }
+        view["family"] = family
+        view["family_installed"] = family in installed_families
         view["installed"] = bool(installed.get("installed"))
         view["downloadable"] = not bool(model.get("local_match"))
         view["local"] = {
@@ -791,9 +835,15 @@ class HubService:
     # -------------------------------------------------------- recommendations
     def new_model_recommendations(self) -> dict[str, Any]:
         installed = self.installed_map()
+        installed_families = {
+            model_family(self.catalog.get(mid) or {"id": mid})
+            for mid, info in installed.items()
+            if info.get("installed")
+        }
         freshness = self._catalog_freshness()
         cutoff = self._new_cutoff(freshness)
         items: list[dict[str, Any]] = []
+        seen_families: set[str] = set()
         for model in self.catalog.models():
             local = installed.get(model["id"]) or {}
             if local.get("installed"):
@@ -802,11 +852,17 @@ class HubService:
             # must not appear as downloadable recommendations on other machines.
             if model.get("local_match"):
                 continue
+            family = model_family(model)
+            # If a local-only (or differently named) sibling of the same family
+            # is already installed, recommending the download is misleading.
+            if family in installed_families or family in seen_families:
+                continue
             if not self._is_new(model):
                 continue
             fit = self._model_fit(model)
             if not fit["usable"]:
                 continue
+            seen_families.add(family)
             same_cat_installed = [
                 self.catalog.require(mid)
                 for mid, info in installed.items()
@@ -909,6 +965,10 @@ class HubService:
             self._last_sync_error = message
 
     def sync_catalog(self, force: bool = False) -> dict[str, Any]:
+        with self._operation("sync"):
+            return self._sync_catalog(force=force)
+
+    def _sync_catalog(self, force: bool = False) -> dict[str, Any]:
         started = time.perf_counter()
         base = {
             "local_version": self.catalog.version,
@@ -1001,6 +1061,7 @@ class HubService:
                     "pressure_label": p["summary"].get("pressure_label", "档位固有压力"),
                     "pressure_basis": p["summary"].get("pressure_basis", "tier_budget"),
                     "has_disk_streaming": p["summary"]["has_disk_streaming"],
+                    "disk_budget": p["summary"].get("disk_budget") or {},
                 }
                 for p in tiers["tiers"]
             ],

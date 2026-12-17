@@ -6,8 +6,42 @@ import contextlib
 import json
 import os
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
+
+REPLACE_RETRIES = 4
+REPLACE_BACKOFF_SECONDS = 0.05
+
+
+def _fsync_dir(path: Path) -> None:
+    """Best-effort directory fsync so the rename survives a crash on POSIX."""
+
+    if os.name == "nt":
+        return
+    try:
+        fd = os.open(str(path), os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _replace_with_retry(tmp_path: Path, target: Path) -> None:
+    """Replace ``target``; retry briefly when Windows AV/indexers hold a lock."""
+
+    for attempt in range(REPLACE_RETRIES):
+        try:
+            os.replace(tmp_path, target)
+            return
+        except PermissionError:
+            if attempt == REPLACE_RETRIES - 1:
+                raise
+            time.sleep(REPLACE_BACKOFF_SECONDS * (attempt + 1))
 
 
 def atomic_write_text(path: Path | str, text: str, mode: int | None = None) -> Path:
@@ -30,7 +64,8 @@ def atomic_write_text(path: Path | str, text: str, mode: int | None = None) -> P
         if mode is not None:
             with contextlib.suppress(OSError):
                 os.chmod(tmp_path, mode)
-        os.replace(tmp_path, target)
+        _replace_with_retry(tmp_path, target)
+        _fsync_dir(target.parent)
     except BaseException:
         with contextlib.suppress(OSError):
             tmp_path.unlink(missing_ok=True)

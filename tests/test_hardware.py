@@ -567,13 +567,24 @@ def test_detect_hardware_profiles_and_backend_notes(monkeypatch) -> None:
     monkeypatch.setattr(hw, "_detect_nvidia", lambda: ([gpu], "12.9"))
     snap = hw.detect_hardware()
     assert snap["accelerator"]["has_cuda"] is True
-    assert snap["profile"]["label"] == "旗舰级"
+    assert snap["profile"]["label"] == "24GB 旗舰级"
     assert snap["accelerator"]["note"] is None
 
     six_gb = {**gpu, "vram_total_gb": 6.0}
     monkeypatch.setattr(hw, "_detect_nvidia", lambda: ([six_gb], "12.9"))
     snap_six = hw.detect_hardware()
-    assert snap_six["profile"]["label"] == "6–8GB 独显级"
+    assert snap_six["profile"]["label"] == "6GB 入门级"
+
+    for raw_vram, expected in [
+        (8.0, "8GB 主流级"),
+        (12.0, "12GB 中高端级"),
+        (16.0, "16GB 高端级"),
+        (20.0, "20GB 高端级"),
+        (32.0, "32GB 旗舰级"),
+    ]:
+        card = {**gpu, "vram_total_gb": raw_vram}
+        monkeypatch.setattr(hw, "_detect_nvidia", lambda card=card: ([card], "12.9"))
+        assert hw.detect_hardware()["profile"]["label"] == expected
 
     amd = {"index": 0, "name": "Radeon", "vendor": "amd", "vram_total_gb": 16.0}
     monkeypatch.setattr(hw, "_detect_nvidia", lambda: ([], None))

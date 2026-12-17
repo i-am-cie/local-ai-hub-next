@@ -33,6 +33,7 @@ const state = {
   launchMap: {},
   syncFormInitialized: false,
   scanning: false,
+  dialogReturnFocus: null,
   toastTimer: null,
 };
 
@@ -87,14 +88,21 @@ function sourceLink(url, label = '来源 ↗') {
 
 /* ---------------------------------------------------------------- init */
 async function init() {
-  const params = new URLSearchParams(window.location.search);
-  const tokenParam = params.get('token');
+  // Tokens are accepted only in the URL fragment: fragments never leave the
+  // browser, so access logs/reverse proxies cannot record the secret.
+  const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  const tokenParam = hashParams.get('token');
   if (tokenParam) {
     try { sessionStorage.setItem('lah_api_token', tokenParam); } catch (_) { /* ignore */ }
-    params.delete('token');
-    const rest = params.toString();
-    window.history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash);
+    hashParams.delete('token');
+    const restHash = hashParams.toString();
+    window.history.replaceState(
+      null,
+      '',
+      window.location.pathname + window.location.search + (restHash ? `#${restHash}` : ''),
+    );
   }
+  const params = new URLSearchParams(window.location.search);
   bindEvents();
   const initialView = params.get('view');
   const initialTier = params.get('tier');
@@ -227,7 +235,13 @@ function bindEvents() {
   $('#command-dialog').addEventListener('click', (event) => {
     if (event.target === $('#command-dialog')) $('#command-dialog').close();
   });
+  $('#command-dialog').addEventListener('close', () => {
+    const target = state.dialogReturnFocus;
+    state.dialogReturnFocus = null;
+    if (target && typeof target.focus === 'function') target.focus();
+  });
   $('#dialog-copy').addEventListener('click', copyDialogCode);
+  $('#dialog-download').addEventListener('click', downloadDialogScript);
 }
 
 function syncUrl() {
@@ -294,11 +308,12 @@ function renderDashboard() {
     ? `${acc.primary_gpu} · ${acc.vram_total_gb} GB 显存 / ${Math.round(mem.total_gb)} GB 内存`
     : `CPU 模式 · ${Math.round(mem.total_gb || 0)} GB 内存`;
   $('#hero-title').textContent = title;
-  $('#hero-desc').textContent = `四档位按 8GB 显存 / 16GB 内存参考机标定；当前机器识别为「${hw.profile.label}」。每档列出跑什么模型、为什么能跑、需要付出什么代价 —— 榨干档会把本机已装模型全部压上。已知限制：本版仅支持 NVIDIA CUDA；AMD/Intel 按 CPU 模式规划；多 GPU 只取显存最大的一张，不合并显存。`;
+  $('#hero-desc').textContent = `四档位按 8GB 显存 / 16GB 内存参考机标定；当前机器识别为「${hw.profile.label}」。每档列出跑什么模型、为什么能跑、需要付出什么代价 —— 榨干档会把本机已装模型全部压上。已知限制：本版仅支持 NVIDIA CUDA；AMD/Intel 与 Apple Silicon（Metal/统一内存）按 CPU 模式规划，仅安排可驻留内存的模型；多 GPU 只取显存最大的一张，不合并显存。`;
   const tags = [
     `<span class="tag accent">${esc(hw.profile.label)}</span>`,
     `<span class="tag">${esc(hw.cpu.model)} · ${hw.cpu.physical_cores || '?'}C/${hw.cpu.logical_cores}T</span>`,
     acc.cuda_version ? `<span class="tag">CUDA ${esc(acc.cuda_version)}</span>` : '',
+    acc.note ? `<span class="tag" title="${esc(acc.note)}">${esc(acc.note)}</span>` : '',
     disk.free_gb != null ? `<span class="tag">${hw.model_disk ? '模型盘' : '磁盘'} ${esc(disk.mount || '')} 可用 ${disk.free_gb} GB</span>` : '',
     hw.model_disk_note && hw.model_disk_source && hw.model_disk_source !== 'configured_root'
       ? `<span class="tag" title="${esc(hw.model_disk_note)}">${esc(hw.model_disk_note)}</span>` : '',
@@ -317,9 +332,10 @@ function renderDashboard() {
     { label: '可用磁盘', value: diskFree, max: diskTotal > 0 ? Math.max(diskTotal, diskFree) : niceMax(diskFree, 100, 50), color: 'var(--violet)', sub: disk.mount ? `${disk.mount}${hw.model_disk ? ' · 模型盘' : ' · 数据盘'}${hw.model_disk_source === 'home' ? '（用户目录）' : hw.model_disk_source === 'largest_free_fallback' ? '（未配置，暂用最大空闲盘）' : ''}` : '数据盘' },
   ];
   $('#hero-gauges').innerHTML = gauges.map((g) => {
-    const pct = Math.max(4, Math.min(100, (Number(g.value) / g.max) * 100));
+    const rawPct = Math.max(0, Math.min(100, (Number(g.value) / g.max) * 100));
+    const pct = Math.max(4, rawPct);
     return `<div class="gauge">
-      <div class="gauge-ring" style="--value:${pct.toFixed(0)};--color:${g.color}">
+      <div class="gauge-ring" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(rawPct)}" aria-label="${esc(g.label)}占用" style="--value:${pct.toFixed(0)};--color:${g.color}">
         <span class="gauge-num">${Number(g.value).toFixed(1)}G</span>
       </div>
       <div class="gauge-label">${g.label}</div>
@@ -356,14 +372,15 @@ function renderDashboard() {
 
   // Tier cards
   $('#tier-strip').innerHTML = d.tiers.map((t) => {
+    const pressure = Math.max(0, Math.min(100, Number(t.pressure_percent ?? 50)));
     return `<div class="card tier-card" style="--tier-color:${esc(t.color)}" data-tier="${esc(t.id)}">
       <div class="tier-card-top">
         <div><div class="tier-name">${esc(t.name)}</div><div class="tier-en">${esc(t.id)}</div></div>
         <span class="tier-risk">风险 ${esc(t.risk)}</span>
       </div>
       <div class="tier-tagline">${esc(t.tagline)}</div>
-      <div class="tier-meter" title="按档位预算推导的固有压力，不是本机实测负载"><i style="width:${Number(t.pressure_percent ?? 50)}%"></i></div>
-      <div class="tier-meta"><span>${esc(t.pressure_label || '档位固有压力')} ${Number(t.pressure_percent ?? 50)}%</span><span>覆盖 ${t.covered_categories}/${t.category_count} 类</span><span>本机 ${t.local_ready_count} 项</span></div>
+      <div class="tier-meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pressure)}" aria-label="${esc(t.name)}档位固有压力" title="按档位预算推导的固有压力，不是本机实测负载"><i style="width:${pressure}%"></i></div>
+      <div class="tier-meta"><span>${esc(t.pressure_label || '档位固有压力')} ${pressure}%</span><span>覆盖 ${t.covered_categories}/${t.category_count} 类</span><span>本机 ${t.local_ready_count} 项</span></div>
       <div class="tier-card-foot">
         <span class="tier-latency">${esc(t.latency)}</span>
         <span class="tier-go">查看方案 →</span>
@@ -946,9 +963,30 @@ function openCommandDialog(modelId) {
   const entry = state.launchMap[modelId];
   if (!entry) return;
   const dlg = $('#command-dialog');
+  state.dialogReturnFocus = document.activeElement;
   $('#dialog-title').textContent = entry.title;
   $('#dialog-code').textContent = (entry.commands || []).join('\n') || '暂无启动命令';
   if (typeof dlg.showModal === 'function') dlg.showModal();
+}
+
+function downloadDialogScript() {
+  const text = $('#dialog-code').textContent;
+  const platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || '';
+  const isWindows = /win/i.test(platform);
+  const ext = isWindows ? 'ps1' : 'sh';
+  const header = isWindows
+    ? '# Local AI Hub 启动脚本（PowerShell 5.1+）\n\n'
+    : '#!/usr/bin/env bash\nset -euo pipefail\n\n';
+  const blob = new Blob([header + text + '\n'], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `local-ai-hub-launch.${ext}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast(`已下载启动脚本（.${ext}）`);
 }
 
 async function copyDialogCode() {

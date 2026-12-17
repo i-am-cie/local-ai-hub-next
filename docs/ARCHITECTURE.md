@@ -90,7 +90,7 @@ src/local_ai_hub/
 ├── cli.py             # serve / doctor / scan / tiers / models / sync / export
 ├── py.typed           # PEP 561 类型标记（随包分发）
 ├── data/
-│   ├── model_catalog.json   # 29 个模型（2026-12-17 v8；ComfyUI 工作流需自备）
+│   ├── model_catalog.json   # 29 个模型 / 25 个 family（2026-12-17 v9；ComfyUI 工作流需自备）
 │   └── tiers.json           # 四档位预算、偏好与警告
 └── static/
     ├── index.html
@@ -115,7 +115,7 @@ src/local_ai_hub/
 - GPU：多 GPU 时只取显存最大的一张作为加速卡（不合并显存，属于当前版本的已知限制）；优先**单次** `nvidia-smi -q`（`parse_nvidia_smi_q` 解析型号、显存 Total/Free/Used、驱动、CUDA Version、温度、利用率；8151 MiB 归一到市场口径 8.0 GB）；从 `-q` 文件头解析驱动/CUDA 并兼容 `[Deprecated; …]` 后缀、大小写不敏感的 `GPU` 利用率键；`CUDA Version : Not Found` 时依次尝试 `CUDA UMD Version` 与驱动版本族回退（`>=580` → `13.x`、`525–579` → `12.x`、`450–524` → `11.x`）；驱动或利用率缺失时回退 `nvidia-smi --query-gpu=driver_version,utilization.gpu --format=csv,noheader,nounits`。非 NVIDIA GPU（AMD/Intel/Apple）仍保留在 `gpus` 列表中并标注 `vendor`，但 `has_cuda=false`、`backend="cpu"` 并附说明「本版仅支持 NVIDIA CUDA」；Windows 兜底读取 64 位注册表 `HardwareInformation.qwMemorySize`，避免 `AdapterRAM` 32 位把 8GB 卡读成 4GB；Linux 上通过 `lspci`（VGA/3D/Display controller）或 `/sys/class/drm/card*/device/vendor` 探测 AMD/Intel/NVIDIA，并读取 `device/mem_info_vram_total` 回填 VRAM（`memory_source="drm_sysfs"`）。macOS 通过 `system_profiler SPDisplaysDataType -json` 探测显示适配器：Apple Silicon 标为 `vendor="apple"`、`unified_memory=true`、`memory_source="unified_memory"`、`vram_total_gb=null`，并在 `accelerator.note` 明确说明「检测到 Apple 统一内存 GPU，但本版仅支持 NVIDIA CUDA，规划按 CPU 模式处理」。
 - CPU / 内存：`psutil` 优先，缺失时回退 `/proc`、Win32 API 或 macOS `sysctl`（CPU 用 `machdep.cpu.brand_string` / `hw.model`，内存用 `hw.memsize`）。
 - 磁盘：所有分区，`data_disk` 记录剩余空间最大的分区。`model_disk` 判定顺序：① 已配置模型根目录（`LAH_MODEL_ROOTS` / `local_overrides.json` 的 `model_roots` / `COMFYUI_MODELS_DIR`，即使目录尚未创建也按盘符解析）；② 用户目录所在盘；③ 退回 `data_disk`。对应写入 `model_disk_source`（`configured_root` / `home` / `largest_free_fallback`）、`model_disk_root` 与面向用户的 `model_disk_note`；前端总览「可用磁盘」仪表使用 `model_disk || data_disk`，与档位规划口径一致。
-- 画像：`vram_gb`、`ram_gb`、`label`（旗舰级 / 高性能级 / 6–8GB 独显级 / 入门级 / CPU 级）。
+- 画像：`vram_gb`、`ram_gb`、`label`（按 `round(vram)` 分桶：`≤6GB 入门级 / 7–9GB 主流级 / 10–13GB 中高端级 / 14–23GB 高端级 / ≥24GB 旗舰级`；非 CUDA 显卡为「非 CUDA 显卡 · CPU 模式」，无独显为「CPU 级」）。
 - 缓存：`HubService.hardware()` TTL 45 秒、`environment()` TTL 60 秒；`environment()` 复用已探测的 `accelerator`（`detect_environment(gpu=...)`），不再重复调用 `nvidia-smi`；`refresh=true` 主动刷新；两处探测均有 single-flight 锁并返回深拷贝。
 
 `detect_environment()` 探测 `python / git / node / uv / docker / ollama / llama.cpp / comfyui / cuda`，超时 3–4 秒，缺失或权限错误都不会抛错（`custom_nodes` 目录 `iterdir()` 的 `OSError` 同样降级为空列表）；5 个外部工具版本探测用 `ThreadPoolExecutor` 并行执行，最坏耗时不再逐个累加。硬件侧 CPU/内存/磁盘/GPU 探针也并行执行并按探针独立降级。路径由环境变量（`COMFYUI_DIR`、`LLAMA_CPP_DIR`、`LAH_TOOLS_ROOT`）与 `~/.local-ai-hub/local_overrides.json`（`comfyui_dir`、`llama_cpp_dir`、`tools_root`）驱动（环境变量优先），控制台 `PUT /api/v1/settings/roots` 可写入并热重载该文件；不在源码里硬编码某台机器的盘符。
@@ -141,8 +141,8 @@ src/local_ai_hub/
 ```text
 size          = installed.local_size_gb（已安装且有效时）否则 model.size_gb
 required      = size * 1.05 + 0.6                     # 权重 + KV/激活/VAE 暂存
-vram_cap      = vram_total                            # 检测到多少显存就用多少，档位预算不再封顶
-reserve       = budgets.reserve_ram_gb                # 默认 2.5 GB
+vram_cap      = max(0, vram_total - 0.75)             # 预留桌面/驱动/浏览器占用（VRAM_PLANNING_RESERVE_GB）
+reserve       = max(budgets.reserve_ram_gb, floor)    # 系统下限：Windows 4 / macOS 3.5 / Linux 3 GB
 ram_planning  = memory.total_gb（缺失时回退 available_gb）
 ram_offload   = min(budgets.ram_offload_gb, max(0, ram_planning - reserve))
 disk_min      = installed ? DISK_HEADROOM_GB (8) : size * 1.15 + 8
@@ -150,7 +150,7 @@ disk_stream   = min(budgets.disk_stream_gb, max(0, disk_free - disk_min)) if dis
 usable        = vram_cap + ram_offload + disk_stream
 ```
 
-以上阈值在 `tiers.py` 中提取为命名常量（`SIZE_OVERHEAD_FACTOR`、`SIZE_OVERHEAD_GB`、`RESIDENT_RATIO`、`VRAM_IDEAL_RATIO`、`DISK_MODEL_FACTOR`、`DISK_HEADROOM_GB`、`PRESSURE_*`）。**规划基准是稳定的总内存**（`ram_planning`），不再随当前打开的程序抖动；`memory.available_gb` 只用于「可用内存偏低」警告。`summary.planning_basis`（以及 `/api/v1/dashboard` 的 `planning_basis`）输出 `ram_total_gb / ram_available_gb / ram_planning_gb / ram_basis`、`disk_mount / disk_free_gb / disk_source` 以及中文 `ram_note / disk_note`，CLI `tiers` 与前端档位页都会展示。`disk_stream` 只使用扣除模型文件与 8GB 余量后真正的剩余空间：未安装模型要求 `size*1.15 + 8`，**已安装模型已落盘，只要求 8GB 页面文件/临时余量**（不再因重复计算模型体积把 50GB 空闲判成不足）。`tiers.json` 里的 `budgets.reference_vram_gb / reference_ram_gb` 只用于「低于参考配置」警告，不限制实际可用显存（`budgets.ram_gb` 死字段已移除）。`budgets.max_model_size_gb` 是**档位定位/意图护栏**，不再被检测到的显存放大：`easy=9 / balanced=12 / hard=28 / extreme=80 GB` 在 24GB 卡上仍保持同样的档位语义（12GB 的 Qwen3.8-27B 可进入 hard/extreme，但不会进入 easy/balanced）；超限文案为「超出档位定位上限 …（档位意图护栏，不随显存放大）」，fit 返回 `tier_size_cap_gb`。需求门槛比较带 3% 容差（`REQUIREMENT_TOLERANCE = 0.03`），避免硬件探测报告 GiB（16 GB 笔记本显示 15.72 GiB）对 16 GB 门槛产生自相矛盾的误报。因此 16GB 卡上的 27B（工作集约 13.2GB）会判为 `ideal` 全量驻留，而不是像 8GB 笔记本那样需要卸载。
+以上阈值在 `tiers.py` 中提取为命名常量（`SIZE_OVERHEAD_FACTOR`、`SIZE_OVERHEAD_GB`、`RESIDENT_RATIO`、`VRAM_IDEAL_RATIO`、`DISK_MODEL_FACTOR`、`DISK_HEADROOM_GB`、`VRAM_PLANNING_RESERVE_GB`、`RAM_RESERVE_FLOOR_GB`、`PRESSURE_*`）。`summary.disk_budget` 汇总整档 `disk_free_gb / estimated_download_gb / pagefile_gb / required_total_gb / headroom_gb / sufficient`，下载体积 + 最大页面文件超过目标盘剩余时写入 `warnings`。**规划基准是稳定的总内存**（`ram_planning`），不再随当前打开的程序抖动；`memory.available_gb` 只用于「可用内存偏低」警告。`summary.planning_basis`（以及 `/api/v1/dashboard` 的 `planning_basis`）输出 `ram_total_gb / ram_available_gb / ram_planning_gb / ram_basis`、`disk_mount / disk_free_gb / disk_source` 以及中文 `ram_note / disk_note`，CLI `tiers` 与前端档位页都会展示。`disk_stream` 只使用扣除模型文件与 8GB 余量后真正的剩余空间：未安装模型要求 `size*1.15 + 8`，**已安装模型已落盘，只要求 8GB 页面文件/临时余量**（不再因重复计算模型体积把 50GB 空闲判成不足）。`tiers.json` 里的 `budgets.reference_vram_gb / reference_ram_gb` 只用于「低于参考配置」警告，不限制实际可用显存（`budgets.ram_gb` 死字段已移除）。`budgets.max_model_size_gb` 是**档位定位/意图护栏**，不再被检测到的显存放大：`easy=9 / balanced=12 / hard=28 / extreme=80 GB` 在 24GB 卡上仍保持同样的档位语义（12GB 的 Qwen3.8-27B 可进入 hard/extreme，但不会进入 easy/balanced）；超限文案为「超出档位定位上限 …（档位意图护栏，不随显存放大）」，fit 返回 `tier_size_cap_gb`。需求门槛比较带 3% 容差（`REQUIREMENT_TOLERANCE = 0.03`），避免硬件探测报告 GiB（16 GB 笔记本显示 15.72 GiB）对 16 GB 门槛产生自相矛盾的误报。因此 16GB 卡上的 27B（工作集约 13.2GB）会判为 `ideal` 全量驻留，而不是像 8GB 笔记本那样需要卸载。
 
 **纯 CPU 分支（无 CUDA）**：`vram_cap = 0`、`ram_offload = 0`、`disk_stream = 0`、`usable = max(0, ram_planning - reserve)`；文本/音频模型满足 `required <= 0.9 * usable` 判为 `ideal`（文案为「可驻留内存」），体积 > 9GB 直接 `insufficient`；图像/视频/超分/3D 一律 `insufficient`。这样 16GB 无 GPU 机器上轻松档不会全灭、吃力/榨干档也不会靠虚假的 SSD 流式推荐 27B/35B。
 
@@ -168,13 +168,13 @@ usable        = vram_cap + ram_offload + disk_stream
 
 - 图像/视频/超分/3D 在无 CUDA 时为 `insufficient`。
 - 目录标注的 `min_vram_gb / recommended_vram_gb / min_ram_gb / recommended_ram_gb / min_disk_gb` 会接入诊断（带 3% GiB/GB 容差）：`fit.requirements` 给出各项门槛，低于最低门槛写入 `warnings` 开头并设 `below_min_requirements`，低于推荐配置追加参考警告并设 `below_recommended_requirements`（仍可运行，不直接判死）。
-- `needs_offload` 为真（`extreme`，或 `good` 且 `required > vram_cap`）且空闲显存 < 45% 时提示关闭后台程序；可用内存 < 总内存 45% 时追加「可用内存偏低」警告（纯 CPU 模式同样生效）。
+- `needs_offload` 为真（`extreme`，或 `good` 且 `required > vram_cap`）且空闲显存 < 55% 时提示关闭后台程序；可用内存 < 总内存 55% 时追加「可用内存偏低」警告（纯 CPU 模式同样生效）。
 - `extreme` 追加页面文件与 OOM 风险提示；`requires_pagefile_gb` 写入具体建议值。
 - 档位 `allowed_fits` 决定该 fit 是否「可用」：`easy` / `balanced` 接受 `ideal/good`，`hard` / `extreme` 接受 `ideal/good/extreme`；`tight`（纯 CPU 接近内存上限）会记录为诊断 fit，但当前不包含在任何档位的 `allowed_fits` 中，因此不会被选入方案。
 
 **候选选择**：先在 `model.tier_tags` 包含当前档位的模型中过滤；带 `local_match` 且当前**未安装**的本机专属条目不参与该档位候选（避免普通机器把作者本机包当首选并计入下载量，只有真实扫描命中后才重新进入），只保留 `fit.usable=True`；排序键为 `(is_extreme, preferred 排名, -fit 等级, -quality_score, -speed_score, id)`，其中 `is_extreme` 在 `extreme` 档固定为 0（保留策划的 SSD 流式首选），在 easy/balanced/hard 档对 `fit == "extreme"` 取 1：即低配机上只要存在 `ideal/good` 的常驻候选，就不会优先推荐只能走 SSD 流式的 `extreme` 候选（6GB 显存 / 8GB 内存的 hard 档会先选可卸载/常驻模型）。`tiers.json` 的 `preferred[category]` 在同一 residency 类别内保证「本机已装/指定模型」优先，未列出的模型按 fit 与质量分竞争——新目录条目无需改代码即可进入方案。每个候选/首选带 `downloadable` 字段（`local_match` 条目为 `false`），`estimated_download_gb` 只统计实际会下载的条目。空品类卡片由 `empty_note()` 按真实原因生成 `cat.note`（目录无条目 / 只有未安装的 local-only 条目 / 当前档位无候选但有更高档候选 / 有候选但 fit 不满足并附首个原因），最高档不会建议切换更高档。目录页的 `ModelView.fit` 遍历模型的全部 `tier_tags`，按 `(FIT_RANK, usable, -档位序号)` 选出最佳档位 fit（`evaluated_in_tier` 标明该档），逐档结果只放在顶层 `ModelView.fit_by_tier`（不再在 `fit` 内重复一份），`/api/v1/models` 支持可选 `limit/offset` 分页并返回 `total`；`new_model_recommendations` 复用同一套最佳 fit 判定。
 
-**工作流自备说明与部署诊断**：`deploy` 里的 `port`、`context_length`、`file`、`download` 都参与校验与启动提示——ollama 输出服务端口与建议上下文长度，llama.cpp 未安装提示拼上 `file` 量化文件名，python 支持 `deploy.python.download = {repo, file}` 并输出 `huggingface-cli download --include <file>`；ComfyUI 条目只校验 `workflow` 为 snake_case id，**不再随包分发空节点 JSON 占位文件**，启动输出明确写「需自备工作流（在 ComfyUI 中按模型说明导入或搭建后运行）」与默认端口 8188，不把任何路径当作可直接加载的模板。下载提示的 `--local-dir` 与启动命令的 `{MODEL_DIR}` 统一解析为同一目标目录（优先使用已配置的第一个模型根目录 `<MODEL_ROOT>/<model-id>`，否则保留 `<MODEL_ROOT>/<model-id>` 占位根），llama.cpp 的 `--model` 指向该目录下的量化文件（如 `<model-id>/UD-IQ3_S.gguf`），避免复制后路径错位。
+**工作流自备说明与部署诊断**：`deploy` 里的 `port`、`context_length`、`file`、`download` 都参与校验与启动提示——ollama 输出服务端口与建议上下文长度，llama.cpp 未安装提示拼上 `file` 量化文件名，python 支持 `deploy.python.download = {repo, file}` 并输出 `huggingface-cli download --include <file>`；ComfyUI 条目只校验 `workflow` 为 snake_case id 与可选 `download={repo,file,dest}`，**不再随包分发空节点 JSON 占位文件**，启动输出明确写「需自备工作流（在 ComfyUI 中按模型说明导入或搭建后运行）」与默认端口 8188，并在未安装时给出 HuggingFace/GitHub 权重来源与目标目录提示（不得把任何路径当作可直接加载的模板）。下载提示的 `--local-dir` 与启动命令的 `{MODEL_DIR}` 统一解析为同一目标目录（优先使用已配置的第一个模型根目录 `<MODEL_ROOT>/<model-id>`，否则保留 `<MODEL_ROOT>/<model-id>` 占位根），llama.cpp 的 `--model` 指向该目录下的量化文件（如 `<model-id>/UD-IQ3_S.gguf`），避免复制后路径错位。
 
 **all_local_roster**：`extreme` 配置了 `include_all_local: true`，planner 会把所有 `installed` 的目录模型逐项评估并输出 `all_local_roster`，这就是「本机全资产上阵」清单；每项带 `fit.usable`，`summary.all_local_count` 与 `summary.roster_count` 都等于 roster 长度，而 `summary.local_ready_count` 只统计六个品类里当前档位真正可用的本机首选数量（与其他三档含义一致）。
 
@@ -182,23 +182,25 @@ usable        = vram_cap + ram_offload + disk_stream
 
 ### 4.5 启动命令生成
 
-`tiers.launch_for_model()` 不执行任何命令，只生成可复制文本：
+`tiers.launch_for_model()` 不执行任何命令，只生成可复制/可下载文本（前端命令弹窗提供「复制命令」与「下载启动脚本」，按客户端平台生成 `.ps1` / `.sh`）：
 
 - `ollama`：`ollama pull <model>` + `# 服务端口 <port> · 建议上下文长度 <context_length>` + `ollama run <model>`。
-- `llama.cpp`：优先用 `local_match` 命中的主分片与 `mmproj` 路径替换占位符；未安装时下载提示的 `--local-dir` 与 `--model` 共用同一目标目录（`<MODEL_ROOT>/<model-id>`，已配置模型根目录时展开为真实路径）及 `file` 量化文件名，`--include` 仍用于 HuggingFace 过滤；`deploy.llama_cpp.script` 存在时先输出一键 PowerShell 脚本再输出等价参数命令。本机 Qwen4 的 `--host` 默认 `127.0.0.1`，不把无鉴权的 llama-server 暴露到局域网。
-- `comfyui`：优先使用 `launch_context` / 环境变量 / 检测到的 `COMFYUI_DIR` 生成可跨平台启动命令（Windows 下仅当 `run_nvidia_gpu.bat` 实际存在时才用它，否则统一 `python main.py --port <port>`），并输出「工作流 `<id>`：需自备工作流（在 ComfyUI 中按模型说明导入或搭建后运行）」+ 默认端口 8188 + 本机命中权重路径（不附带空节点模板文件）。启动占位符支持 `{MODEL_ROOT}/{MODEL_DIR}/{TOOLS_ROOT}/{LLAMA_CPP_DIR}/{COMFYUI_DIR}`；未配置 `LAH_TOOLS_ROOT` 时 `{TOOLS_ROOT}` 取检测到的 ComfyUI 目录父目录。
+- `llama.cpp`：优先用 `local_match` 命中的主分片与 `mmproj` 路径替换占位符；未安装时下载提示的 `--local-dir` 与 `--model` 共用同一目标目录（`<MODEL_ROOT>/<model-id>`，已配置模型根目录时展开为真实路径）及 `file` 量化文件名，`--include` 仍用于 HuggingFace 过滤；`deploy.llama_cpp.script` 仅在 Windows 上下文输出一键 PowerShell 脚本提示，POSIX 上下文不输出；exe 默认 `{EXE}` 且 POSIX 自动去掉 `.exe`。本机 Qwen4 的 `--host` 默认 `127.0.0.1`，不把无鉴权的 llama-server 暴露到局域网。
+- `comfyui`：优先使用 `launch_context` / 环境变量 / 检测到的 `COMFYUI_DIR` 生成可跨平台启动命令（Windows 下仅当 `run_nvidia_gpu.bat` 实际存在时才用它，否则统一 `python main.py --port <port>`），并输出「工作流 `<id>`：需自备工作流（在 ComfyUI 中按模型说明导入或搭建后运行）」+ 默认端口 8188 + 本机命中权重路径（不附带空节点模板文件）。启动占位符支持 `{MODEL_ROOT}/{MODEL_DIR}/{TOOLS_ROOT}/{LLAMA_CPP_DIR}/{COMFYUI_DIR}/{PYTHON}/{EXE}/{BAT}`，按 `context.platform`（windows/posix）生成、只使用分号 `;` 分隔，兼容 PowerShell 5.1 与 POSIX shell；`launch_for_model` 不回读 `os.environ`，上下文由 service 的 `_launch_context()` 一次性注入。
 - `python`：项目入口命令（faster-whisper 使用可执行的 `python -c "from faster_whisper import WhisperModel; WhisperModel(r'{MODEL_DIR}')"`，并为可下载条目输出带 `file` 的 HuggingFace 下载提示；未安装时 `{MODEL_DIR}` 与 `--local-dir` 使用同一 `<MODEL_ROOT>/<model-id>` 目标目录）。
 
 ### 4.6 新模型推荐
 
 `HubService.new_model_recommendations()`：
 
-1. 过滤 `installed` 的模型；
-2. `badge == "new"`，或 `release` 按 `date.fromisoformat` 解析后不早于新鲜度截止线；截止线通常为目录 `updated_at` 往前 6 个月，目录 `updated_at` 距当前日期超过 180 天（`CATALOG_STALE_AFTER_DAYS`）视为过期时改用当前日期往前 6 个月，并忽略 `badge == "new"`（避免半年未更新的快照持续把旧模型标成 NEW）；
+1. 过滤 `installed` 的模型，并按 `family`（目录新增可选字段；缺省为 `id`）去重：本机已安装某 family（如 `qwen4-35b-a3b-local` / `trellis-2-int8-local`）时，不再推荐同 family 的可下载条目；`local_inventory`、`model_view.family_installed` 同步按 family 去重；
+2. `badge == "new"`，或 `release` 按 `date.fromisoformat` 解析后不早于新鲜度截止线；截止线通常为目录 `updated_at` 含当月往前的 6 个月窗口（如 2026-12 → 2026-07），目录 `updated_at` 距当前日期超过 180 天（`CATALOG_STALE_AFTER_DAYS`）视为过期时改用当前日期往前 6 个月，并忽略 `badge == "new"`（避免半年未更新的快照持续把旧模型标成 NEW）；
 3. 用与模型卡相同的全档位最佳 fit（遍历 `tier_tags`，不再固定取最高档预算），只留 `usable`；
 4. 同品类已有本机模型且 `quality_score` 更低时附 `upgrade_from`；
 5. 排序：`is_new desc, quality_score desc, release desc`；推荐理由 `why` 中的截止月份由 `cutoff` 动态生成，不写死年份。
 6. 响应与 `/api/v1/catalog`、dashboard 目录摘要都带 `catalog_age_days / catalog_stale / catalog_stale_after_days`（catalog stats 用 `age_days / stale / stale_after_days`）；前端在目录过期时显示提示。
+
+**并发与安全补充**：`HubService.scan_local` / `sync_catalog` 通过非阻塞操作锁互斥，重复请求由 API 返回 409（`OperationBusyError`）；`save_scan_cache` 写失败记录 warning 而不静默吞错。API token 只从前端 URL fragment `#token=` 读取并立即写入 `sessionStorage` 后清理地址栏；`configure_logging()` 为 `uvicorn.access` / `uvicorn.error` 挂载 `SensitiveQueryFilter`，将日志里的 `token=` / `access_token=` / `api_key=` 查询参数替换为 `***`。目录 v9 校验 `family`（可选非空字符串）以及 `quality_score` / `speed_score` 必须在 0–10；`ModelCatalog.stats()` 新增 `families`；搜索 haystack 包含 `family`。当前画像标签按 `round(vram)` 分桶，`6GB 入门级 / 8GB 主流级 / 12GB 中高端级 / 16GB 高端级 / 24GB+ 旗舰级`。
 
 ### 4.7 Supabase 同步状态机
 
@@ -226,7 +228,7 @@ POST /api/v1/catalog/sync
 {
   "schema_version": 1,
   "name": "Local AI Hub 2026-12 精选目录",
-  "version": 7,
+  "version": 9,
   "updated_at": "2026-12-17",
   "disclaimer": "...",
   "changelog": ["..."],
