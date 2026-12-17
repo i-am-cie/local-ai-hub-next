@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 
 import local_ai_hub.service as service_module
 from local_ai_hub.api import create_app
+from local_ai_hub.catalog import CatalogError, validate_catalog
 from local_ai_hub.config import AppPaths
 from local_ai_hub.service import HubService
 
@@ -172,11 +174,15 @@ def test_roots_settings_roundtrip_and_validation(client: TestClient, tmp_path: P
     root_dir.mkdir()
     comfy_dir = tmp_path / "ComfyUI"
     comfy_dir.mkdir()
+    llama_dir = tmp_path / "llama.cpp"
+    llama_dir.mkdir()
+    tools_dir = tmp_path / "tools"
+    tools_dir.mkdir()
     payload = {
         "model_roots": [str(root_dir)],
         "comfyui_dir": str(comfy_dir),
-        "llama_cpp_dir": str(tmp_path / "llama.cpp"),
-        "tools_root": str(tmp_path / "tools"),
+        "llama_cpp_dir": str(llama_dir),
+        "tools_root": str(tools_dir),
     }
     saved = client.put("/api/v1/settings/roots", json=payload)
     assert saved.status_code == 200
@@ -194,6 +200,23 @@ def test_roots_settings_roundtrip_and_validation(client: TestClient, tmp_path: P
     file_path.write_text("x", encoding="utf-8")
     bad = client.put("/api/v1/settings/roots", json={"model_roots": [str(file_path)]})
     assert bad.status_code == 422
+
+    missing = client.put("/api/v1/settings/roots", json={"model_roots": [str(tmp_path / "missing-dir")]})
+    assert missing.status_code == 422
+    assert "不存在" in missing.json()["detail"]
+
+    too_many = []
+    for idx in range(17):
+        extra = tmp_path / f"root_{idx}"
+        extra.mkdir()
+        too_many.append(str(extra))
+    assert client.put("/api/v1/settings/roots", json={"model_roots": too_many}).status_code == 422
+
+    # Saving without rescan is supported: config changes, no scan summary is returned.
+    saved_only = client.put("/api/v1/settings/roots", json={"model_roots": [str(root_dir)], "rescan": False})
+    assert saved_only.status_code == 200
+    assert "scan" not in saved_only.json()
+    assert saved_only.json()["model_roots"] == [str(root_dir.resolve())]
 
 
 def test_model_detail(client: TestClient) -> None:
@@ -531,6 +554,74 @@ def test_clear_anon_key_and_toggle_auto_sync_without_resubmitting_url(client: Te
     rekeyed = client.put("/api/v1/settings/supabase", json={"anon_key": "new-key-123456"})
     assert rekeyed.status_code == 200
     assert rekeyed.json()["configured"] is True
+
+
+def test_malformed_optional_catalog_fields_are_rejected_without_breaking_search(client: TestClient) -> None:
+    svc = client.app.state.service
+    valid = copy.deepcopy(svc.catalog.data)
+    for mutation in (
+        lambda p: p["models"][0].__setitem__("tags", [1]),
+        lambda p: p["models"][0].__setitem__("description", {"bad": 1}),
+        lambda p: p["models"][0].__setitem__("requires_pagefile_gb", "16"),
+        lambda p: p["models"][0].__setitem__("tier_tags", [{"x": 1}]),
+    ):
+        payload = copy.deepcopy(valid)
+        mutation(payload)
+        assert validate_catalog(payload, trusted_sources=True)
+        with pytest.raises(CatalogError):
+            svc.catalog.replace(payload)
+        # The live catalog stays valid and every endpoint still works.
+        for endpoint in (
+            "/api/v1/models?q=qwen",
+            "/api/v1/models?limit=5",
+            "/api/v1/tiers",
+            "/api/v1/dashboard",
+            "/api/v1/local-models",
+        ):
+            resp = client.get(endpoint)
+            assert resp.status_code == 200, endpoint
+    assert client.get("/api/v1/models", params={"q": "qwen"}).status_code == 200
+
+
+def test_api_token_auth_and_cross_site_get_guard(
+    tmp_path: Path, reference_hardware: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service_module, "detect_hardware", lambda: reference_hardware)
+    monkeypatch.setattr(service_module, "disk_usage_for_path", lambda path, disks=None: reference_hardware["data_disk"])
+    monkeypatch.setattr(
+        service_module,
+        "detect_environment",
+        lambda gpu=None, overrides=None: {"accelerator": gpu or {}, "tools": [], "ready_count": 0},
+    )
+    svc = HubService(paths=AppPaths.resolve(data_dir=tmp_path))
+    app = create_app(
+        service=svc,
+        allowed_hosts=["127.0.0.1", "localhost", "::1", "192.168.1.50"],
+        auth_token="s3cret-token",
+    )
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        assert c.get("/api/health").status_code == 200
+        assert c.get("/api/v1/dashboard").status_code == 401
+        assert c.get("/api/v1/dashboard", headers={"Authorization": "Bearer wrong"}).status_code == 401
+        assert c.get("/api/v1/dashboard", headers={"Authorization": "Bearer s3cret-token"}).status_code == 200
+        assert c.get("/api/v1/dashboard", headers={"X-API-Token": "s3cret-token"}).status_code == 200
+        assert c.get("/api/v1/dashboard", headers={"Cookie": "lah_api_token=s3cret-token"}).status_code == 200
+
+        # A spoofed Host/Origin write is stopped by the token gate.
+        spoof_headers = {"Host": "127.0.0.1:8765", "Origin": "http://127.0.0.1:8765"}
+        assert c.post("/api/v1/catalog/sync", headers=spoof_headers).status_code == 401
+        ok = c.post("/api/v1/catalog/sync", headers={**spoof_headers, "Authorization": "Bearer s3cret-token"})
+        assert ok.status_code == 200
+
+        # Cross-site browser GETs cannot trigger expensive probes even with a token.
+        cross = c.get(
+            "/api/v1/hardware?refresh=true",
+            headers={"Sec-Fetch-Site": "cross-site", "Authorization": "Bearer s3cret-token"},
+        )
+        assert cross.status_code == 403
+        assert cross.headers["cache-control"] == "no-store"
+        # Top-level page navigation is still allowed; only /api/* is guarded.
+        assert c.get("/", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 200
 
 
 def test_model_view_reports_best_fit_and_fit_by_tier(client: TestClient) -> None:

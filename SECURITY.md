@@ -18,15 +18,21 @@ Local AI Hub is a localhost tool by default:
 
 - Host header validation restricts requests to loopback hosts unless the
   operator explicitly passes `--allow-host` when binding a non-loopback address.
-  Hosts listed in `--allow-host` are trusted for **both reads and writes**
-  (scan, catalog sync, settings). Only exact hostnames/IPs are accepted;
-  wildcard patterns such as `*` or `?` are rejected by the CLI and filtered
-  out by the API (if nothing remains, the loopback defaults are used). Only
-  bind to a non-loopback address on a trusted LAN.
+  **`--allow-host` is not authentication or access control**: it only checks
+  the request's own `Host` header (plus same-origin `Origin`/`Referer` for
+  writes), so any LAN client can spoof those headers. Only exact hostnames/IPs
+  are accepted; wildcard patterns such as `*` or `?` are rejected by the CLI
+  and filtered out by the API. Prefer binding loopback, and when binding a LAN
+  address enable `--token` / `LAH_API_TOKEN`: all `/api/*` routes except
+  `/api/health` then require `Authorization: Bearer <token>`, `X-API-Token`,
+  or the `lah_api_token` cookie (401 otherwise). Only bind to a non-loopback
+  address on a trusted LAN.
 - Mutating HTTP methods require a same-origin `Origin` (or `Referer`) header
   whose netloc matches the request `Host` and whose hostname is in the allowed
   host list; missing or cross-origin headers are rejected with 403. There is no
-  wildcard CORS.
+  wildcard CORS. API requests carrying `Sec-Fetch-Site: cross-site` (including
+  cheap-looking GETs such as `/api/v1/hardware?refresh=true`) are rejected with
+  403 before any probe runs.
 - In non-loopback (LAN) mode, GET responses still include absolute local model
   paths and tool paths (which may contain the OS username). Do not expose the
   service to the public internet; firewall it to trusted hosts or keep the
@@ -35,6 +41,10 @@ Local AI Hub is a localhost tool by default:
 - Partial scans via HTTP are restricted to configured model roots, never
   overwrite the full scan cache, and `roots: []` is rejected with 422. CLI
   `scan --roots` persists its result as the new local scan cache.
+  `PUT /api/v1/settings/roots` only accepts existing directories, caps model
+  roots at 16, can save without rescanning (`rescan: false`), and scanner runs
+  have a 20-second time budget plus item/root caps; truncated/timed-out scans
+  are marked in the response (`truncated` / `timed_out`).
 - The dashboard/API omit the machine hostname. `GET /api/v1/local-models`
   omits the full `items` array unless `include_items=true` is passed.
 - `/docs` and `/redoc` serve Swagger UI / ReDoc assets from `/static/vendor/`
@@ -43,9 +53,11 @@ Local AI Hub is a localhost tool by default:
 - Supabase sync streams responses with a 2 MB cap, refuses redirects
   (`follow_redirects=False`) so `apikey`/`Authorization` headers cannot follow a
   cross-origin redirect, and URL-quotes table names.
-- `scripts/publish_catalog.py` (which handles `service_role` keys) enforces
-  `https://` with no URL credentials, quotes table names, disables redirects,
-  and refuses 3xx responses on both GET and POST.
+- `scripts/publish_catalog.py` (which handles `service_role` keys) reuses the
+  same `validate_catalog(..., trusted_sources=True)` gate as the client, so it
+  cannot publish a snapshot that clients will reject; it enforces `https://`
+  with no URL credentials, quotes table names, disables redirects, and refuses
+  3xx responses on both GET and POST.
 - `LAH_DISABLE_NETWORK=1` blocks all outbound Supabase requests.
 - Supabase URL settings accept `https://*.supabase.co` (or localhost) by
   default; self-hosted hosts require `LAH_ALLOW_CUSTOM_SUPABASE=1`. The same
@@ -57,9 +69,14 @@ Local AI Hub is a localhost tool by default:
   to remove saved values (submitting a new value together with the
   corresponding clear flag is rejected with 422).
 - Remote catalog snapshots validate external `source_url` values as HTTPS links
-  on trusted hosts (`huggingface.co`, `github.com`, `ollama.com`) and report a
-  `changes` summary before/after updating. `local-ai-hub export` redacts the
-  hostname and absolute paths to basenames by default; `--raw` is opt-in.
+  on trusted hosts (`huggingface.co`, `github.com`, `ollama.com`) and all
+  optional field types; malformed payloads are rejected before replacement and
+  report a `changes` summary before/after updating. `local-ai-hub export`
+  redacts the hostname and arbitrary Windows/POSIX/UNC absolute paths to
+  basenames by default; `--raw` is opt-in. On Windows, `settings.json` keeps
+  the per-user profile ACL (POSIX files are `0600`); OS keyring/DPAPI storage
+  is not implemented, so protect the user profile and never use service_role
+  keys on clients.
 - `service_role` keys must never be stored in `settings.json`, shipped in the
   client, or committed. Only the publish script reads them from the environment.
 

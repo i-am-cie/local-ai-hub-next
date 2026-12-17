@@ -262,14 +262,15 @@ def test_llama_launch_includes_repo_hint_and_binds_localhost(catalog: ModelCatal
     assert "0.0.0.0" not in local_joined
     assert "127.0.0.1" in local_joined
 
-    # ComfyUI launch references a workflow placeholder that ships with the package.
+    # ComfyUI launch honestly says a workflow must be supplied by the user.
     comfy_cmds = launch_for_model(catalog.require("realesrgan-x4plus"))
     comfy_joined = "\n".join(comfy_cmds)
-    assert "realesrgan_x4plus.json" in comfy_joined
-    assert "占位说明" in comfy_joined and "需在 ComfyUI 中" in comfy_joined
+    assert "realesrgan_x4plus" in comfy_joined
+    assert "需自备工作流" in comfy_joined
+    assert "占位说明" not in comfy_joined
     assert "模板" not in comfy_joined
     assert "服务端口 8188" in comfy_joined
-    assert (Path(__file__).resolve().parent.parent / "src/local_ai_hub/data/workflows").is_dir()
+    assert not (Path(__file__).resolve().parent.parent / "src/local_ai_hub/data/workflows").exists()
 
     # Python downloadable model shows an actionable HF download hint with file.
     whisper_cmds = launch_for_model(catalog.require("faster-whisper-medium"), {"installed": False, "paths": []})
@@ -375,6 +376,51 @@ def test_16gb_card_runs_27b_fully_resident(tiers_data: dict, catalog: ModelCatal
     assert fit["usable"] is True
     assert fit["vram_cap_gb"] == 16.0
     assert fit["needs_offload"] is False
+
+
+def test_fit_invariants_ideal_is_usable_and_more_vram_never_hurts(
+    tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict, high_end_hardware: dict
+) -> None:
+    tiers = {t["id"]: t for t in tiers_data["tiers"]}
+    for model in catalog.models():
+        for tier in tiers.values():
+            low = evaluate_model(model, reference_hardware, tier)
+            high = evaluate_model(model, high_end_hardware, tier)
+            for fit in (low, high):
+                if fit["fit"] == "ideal":
+                    assert fit["usable"] is True, (model["id"], tier["id"], fit)
+            if low["usable"]:
+                assert high["usable"] is True, (model["id"], tier["id"])
+        # Already installed models still evaluate to a usable fit under the same tier when uninstalled fit is usable.
+        installed = {
+            model["id"]: {"installed": True, "local_size_gb": model["size_gb"], "paths": [], "matched_files": []}
+        }
+        for tier in (tiers["hard"], tiers["extreme"]):
+            base = evaluate_model(model, high_end_hardware, tier)
+            with_install = evaluate_model(model, high_end_hardware, tier, installed=installed)
+            assert isinstance(with_install["usable"], bool)
+            if base["fit"] == "ideal" and model["size_gb"] <= 8:
+                assert with_install["usable"] is True
+
+
+def test_24gb_card_is_not_blocked_by_reference_tier_size_caps(
+    tiers_data: dict, catalog: ModelCatalog, high_end_hardware: dict
+) -> None:
+    import copy
+
+    hw = copy.deepcopy(high_end_hardware)
+    hw["gpus"][0]["vram_total_gb"] = 24.0
+    hw["gpus"][0]["vram_free_gb"] = 22.0
+    hw["accelerator"]["vram_total_gb"] = 24.0
+    hw["accelerator"]["vram_free_gb"] = 22.0
+    hw["profile"]["vram_gb"] = 24.0
+    tiers = {t["id"]: t for t in tiers_data["tiers"]}
+    model = catalog.require("qwen3.8-27b")
+    for tier_id in ("easy", "balanced", "hard", "extreme"):
+        fit = evaluate_model(model, hw, tiers[tier_id])
+        assert fit["usable"] is True, (tier_id, fit["fit"], fit["warnings"])
+        assert not any("超出档位体积上限" in w for w in fit["warnings"]), tier_id
+        assert fit["fit"] in {"ideal", "good"}
 
 
 def test_cpu_only_16gb_machine_plans_are_sane(tiers_data: dict, catalog: ModelCatalog) -> None:

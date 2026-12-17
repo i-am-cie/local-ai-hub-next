@@ -58,6 +58,8 @@ MIN_WEIGHT_BYTES = 10 * 1024 * 1024
 MIN_GENERIC_GB = 0.005
 MAX_FILES_PER_DIR = 300
 MAX_ITEMS = 800
+MAX_SCAN_ROOTS = 16
+MAX_SCAN_SECONDS = 20.0
 SCAN_CACHE_SCHEMA_VERSION = 1
 
 
@@ -199,13 +201,15 @@ def default_model_roots(overrides: dict[str, Any] | None = None) -> list[dict[st
     return result
 
 
-def _iter_comfy(comfy_dir: Path) -> list[dict[str, Any]]:
+def _iter_comfy(comfy_dir: Path, deadline: float | None = None) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     for sub in COMFY_SUBDIRS:
         folder = comfy_dir / sub
         if not _is_dir(folder):
             continue
         for current, dirs, files in os.walk(folder, followlinks=False):
+            if deadline is not None and time.monotonic() >= deadline:
+                return items
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
             for fname in files:
                 p = Path(current) / fname
@@ -234,7 +238,7 @@ def _iter_comfy(comfy_dir: Path) -> list[dict[str, Any]]:
     return items
 
 
-def _iter_ollama(root: Path) -> list[dict[str, Any]]:
+def _iter_ollama(root: Path, deadline: float | None = None) -> list[dict[str, Any]]:
     """Scan Ollama's manifest tree and map model layers to blob sizes.
 
     Ollama stores weights as extension-less ``blobs/sha256-*`` files and keeps
@@ -249,11 +253,17 @@ def _iter_ollama(root: Path) -> list[dict[str, Any]]:
         return []
     items: list[dict[str, Any]] = []
     seen: set[str] = set()
+    manifest_files: list[Path] = []
     try:
-        manifest_files = [p for p in manifests_dir.rglob("*") if p.is_file()]
+        for current, _dirs, files in os.walk(manifests_dir, followlinks=False):
+            if deadline is not None and time.monotonic() >= deadline:
+                break
+            manifest_files.extend(Path(current) / name for name in files)
     except OSError:
         return []
     for manifest_path in manifest_files:
+        if deadline is not None and time.monotonic() >= deadline:
+            break
         try:
             raw = json.loads(manifest_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -321,11 +331,13 @@ def _iter_ollama(root: Path) -> list[dict[str, Any]]:
     return items
 
 
-def _dir_total(directory: Path, max_depth: int = 4) -> tuple[float, list[str]]:
+def _dir_total(directory: Path, max_depth: int = 4, deadline: float | None = None) -> tuple[float, list[str]]:
     total = 0
     files_out: list[str] = []
     base_depth = len(directory.parts)
     for current, dirs, files in os.walk(directory, followlinks=False):
+        if deadline is not None and time.monotonic() >= deadline:
+            break
         cur = Path(current)
         depth = len(cur.parts) - base_depth
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".") and not d.startswith("run-")]
@@ -348,10 +360,12 @@ def _dir_total(directory: Path, max_depth: int = 4) -> tuple[float, list[str]]:
     return total / 1024**3, files_out
 
 
-def _iter_generic(root: Path, origin: str) -> list[dict[str, Any]]:
+def _iter_generic(root: Path, origin: str, deadline: float | None = None) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     root_depth = len(root.parts)
     for current, dirs, files in os.walk(root, followlinks=False):
+        if deadline is not None and time.monotonic() >= deadline:
+            return items
         cur = Path(current)
         depth = len(cur.parts) - root_depth
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
@@ -370,7 +384,7 @@ def _iter_generic(root: Path, origin: str) -> list[dict[str, Any]]:
         if depth >= 4:
             dirs[:] = []
 
-        size_gb, weight_files = _dir_total(cur)
+        size_gb, weight_files = _dir_total(cur, deadline=deadline)
         if size_gb < MIN_GENERIC_GB:
             continue
         # Avoid recording child directories of a directory already aggregated.
@@ -401,10 +415,12 @@ def scan_local(
     roots: Sequence[str | dict[str, Any]] | None = None,
     max_items: int = MAX_ITEMS,
     overrides: dict[str, Any] | None = None,
+    max_seconds: float = MAX_SCAN_SECONDS,
 ) -> dict[str, Any]:
     """Scan local model roots and return an inventory summary."""
 
     started = time.perf_counter()
+    deadline = time.monotonic() + max_seconds if max_seconds and max_seconds > 0 else None
     resolved_roots: list[dict[str, Any]] = []
     if roots is None:
         resolved_roots = default_model_roots(overrides)
@@ -424,7 +440,16 @@ def scan_local(
 
     items: list[dict[str, Any]] = []
     errors: list[str] = []
+    timed_out = False
+    if len(resolved_roots) > MAX_SCAN_ROOTS:
+        errors.append(f"根目录数量超过上限 {MAX_SCAN_ROOTS}，仅扫描前 {MAX_SCAN_ROOTS} 个")
+        resolved_roots = resolved_roots[:MAX_SCAN_ROOTS]
+        timed_out = True
     for root_info in resolved_roots:
+        if deadline is not None and time.monotonic() >= deadline:
+            timed_out = True
+            errors.append(f"扫描达到时间上限 {max_seconds:g}s，结果可能不完整；请缩小根目录范围")
+            break
         root = Path(root_info["path"])
         disk = disk_usage_for_path(root)
         if disk:
@@ -432,11 +457,11 @@ def scan_local(
         try:
             is_comfy = _comfy_models_dir(root)
             if is_comfy:
-                found = _iter_comfy(root)
+                found = _iter_comfy(root, deadline=deadline)
             elif root_info["origin"] == "ollama":
-                found = _iter_ollama(root)
+                found = _iter_ollama(root, deadline=deadline)
             else:
-                found = _iter_generic(root, root_info["origin"])
+                found = _iter_generic(root, root_info["origin"], deadline=deadline)
             for item in found:
                 item["root"] = str(root)
                 if disk:
@@ -453,7 +478,11 @@ def scan_local(
         deduped.values(),
         key=lambda i: (-float(i.get("size_gb") or 0.0), str(i.get("name") or "").lower()),
     )
-    truncated = len(all_items) > max_items
+    truncated = len(all_items) > max_items or timed_out
+    if deadline is not None and not timed_out and time.monotonic() >= deadline:
+        timed_out = True
+        truncated = True
+        errors.append(f"扫描达到时间上限 {max_seconds:g}s，结果可能不完整；请缩小根目录范围")
     items = all_items[:max_items]
 
     by_category: dict[str, int] = {}
@@ -465,6 +494,7 @@ def scan_local(
         "roots": resolved_roots,
         "count": len(items),
         "truncated": truncated,
+        "timed_out": timed_out,
         "total_size_gb": round(sum(i["size_gb"] for i in items), 2),
         "by_category": by_category,
         "items": items,
@@ -602,6 +632,8 @@ def _valid_scan_cache(data: Any) -> bool:
     """Return True only when cached scan data matches the expected schema."""
 
     if not isinstance(data, dict):
+        return False
+    if data.get("timed_out") is not None and not isinstance(data.get("timed_out"), bool):
         return False
     if data.get("schema_version") != SCAN_CACHE_SCHEMA_VERSION:
         return False

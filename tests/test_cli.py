@@ -240,6 +240,8 @@ def test_version_script_matches_project_metadata(capsys: pytest.CaptureFixture[s
 
     assert module.main([APP_VERSION]) == 0
     assert "版本一致" in capsys.readouterr().out
+    assert module.main([]) == 0
+    assert "版本一致" in capsys.readouterr().out
     assert module.main(["9.9.9"]) == 1
 
 
@@ -417,9 +419,11 @@ def test_cli_serve_host_guard_and_uvicorn(tmp_path: Path, capsys, monkeypatch) -
 
     monkeypatch.setitem(sys.modules, "uvicorn", FakeUvicorn("uvicorn"))
     created = []
+    tokens = []
 
-    def fake_create_app(service=None, allowed_hosts=None):
+    def fake_create_app(service=None, allowed_hosts=None, auth_token=None):
         created.append(allowed_hosts)
+        tokens.append(auth_token)
         return object()
 
     monkeypatch.setattr(cli, "create_app", fake_create_app)
@@ -431,12 +435,37 @@ def test_cli_serve_host_guard_and_uvicorn(tmp_path: Path, capsys, monkeypatch) -
     assert main(["--data-dir", str(tmp_path), "serve", "--host", "127.0.0.1", "--port", "9999"]) == 0
     assert runs == [("127.0.0.1", 9999, "info")]
     assert created[-1] is None
+    assert tokens[-1] == ""
     capsys.readouterr()
 
     assert main(["--data-dir", str(tmp_path), "serve", "--host", "0.0.0.0", "--allow-host", "my-pc.local"]) == 0
     assert runs[-1][0] == "0.0.0.0"
     assert "my-pc.local" in created[-1] and "0.0.0.0" in created[-1]
+    warning = capsys.readouterr()
+    assert "不能阻止局域网" in warning.err
+    assert tokens[-1] == ""
     capsys.readouterr()
+
+    assert (
+        main(
+            [
+                "--data-dir",
+                str(tmp_path),
+                "serve",
+                "--host",
+                "0.0.0.0",
+                "--allow-host",
+                "my-pc.local",
+                "--token",
+                "cli-token-123",
+            ]
+        )
+        == 0
+    )
+    assert tokens[-1] == "cli-token-123"
+    out = capsys.readouterr()
+    assert "API 令牌已启用" in out.out
+    assert "cli-token-123" not in out.out
 
 
 def test_catalog_bump_checker() -> None:
@@ -469,6 +498,24 @@ def test_publish_catalog_digest_is_key_order_stable() -> None:
     spec.loader.exec_module(module)
     assert module.catalog_digest({"a": 1, "b": [2]}) == module.catalog_digest({"b": [2], "a": 1})
     assert module.catalog_digest({"a": 1}) != module.catalog_digest({"a": 2})
+
+
+def test_publish_catalog_load_rejects_untrusted_remote_sources(tmp_path: Path) -> None:
+    import importlib.util
+
+    script = Path(__file__).resolve().parent.parent / "scripts" / "publish_catalog.py"
+    spec = importlib.util.spec_from_file_location("publish_catalog_load", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    catalog = json.loads(Path(module.DEFAULT_CATALOG).read_text(encoding="utf-8"))
+    catalog["models"][0]["source_url"] = "http://huggingface.co/org/repo"
+    bad = tmp_path / "bad-catalog.json"
+    bad.write_text(json.dumps(catalog), encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        module.load_catalog(bad)
+    assert "https" in str(exc.value) or "trusted" in str(exc.value)
+    # The bundled catalog itself passes the same trusted-source gate.
+    assert module.load_catalog(Path(module.DEFAULT_CATALOG))["version"] >= 7
 
 
 def test_publish_catalog_refuses_same_version_payload_change(

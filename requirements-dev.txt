@@ -1,5 +1,2 @@
--r requirements.txt
-pytest>=8.0,<10
-pytest-cov>=6.0,<8
-ruff==0.17.*
-mypy>=1.10,<3
+# 开发依赖单一来源：pyproject.toml 的 [project.optional-dependencies].dev
+-e .[dev]

@@ -153,7 +153,7 @@
             <h3>模型与工具目录配置</h3>
             <span class="muted small" id="roots-config-source"></span>
           </div>
-          <p class="muted small">保存后写入 <code>local_overrides.json</code>，立即热重载并触发一次全量扫描；模型根目录可填多个（每行一个），ComfyUI / llama.cpp / 工具目录可留空。</p>
+          <p class="muted small">保存后写入 <code>local_overrides.json</code>，立即热重载并触发一次全量扫描；所列目录必须已存在，模型根目录最多 16 个（每行一个）；ComfyUI / llama.cpp / 工具目录可留空。扫描默认最长 20 秒，超时会返回已发现结果并提示缩小范围。</p>
           <form id="roots-form" class="form">
             <label>模型根目录（每行一个）
               <textarea class="input" id="roots-model" rows="3" placeholder="D:\models&#10;E:\ComfyUI\models"></textarea>

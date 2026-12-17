@@ -88,7 +88,11 @@ def test_scan_local_keeps_largest_items_across_roots(tmp_path: Path, monkeypatch
             },
         ],
     }
-    monkeypatch.setattr(scanner, "_iter_generic", lambda root, origin: by_root[str(root)] if origin != "skip" else [])
+    monkeypatch.setattr(
+        scanner,
+        "_iter_generic",
+        lambda root, origin, deadline=None: by_root[str(root)] if origin != "skip" else [],
+    )
     monkeypatch.setattr(scanner, "_comfy_models_dir", lambda root: False)
     monkeypatch.setattr(scanner, "default_model_roots", lambda: [])
     result = scanner.scan_local(
@@ -104,7 +108,7 @@ def test_generic_scanner_keeps_small_upscale_weights(tmp_path: Path, monkeypatch
     root.mkdir()
     small = root / "RealESRGAN_x4plus.pth"
     small.write_bytes(b"tiny")
-    monkeypatch.setattr(scanner, "_dir_total", lambda path: (0.01, [str(small)]))
+    monkeypatch.setattr(scanner, "_dir_total", lambda path, deadline=None: (0.01, [str(small)]))
     items = scanner._iter_generic(root, "custom")
     assert any(str(small) in item["files"] for item in items)
     assert scanner.MIN_GENERIC_GB == 0.005
@@ -349,7 +353,7 @@ def test_iter_generic_hf_lmstudio_and_gguf_roots(tmp_path: Path, monkeypatch) ->
     deep.mkdir(parents=True)
     (deep / "model.gguf").write_bytes(b"x")
 
-    def fake_dir_total(directory, max_depth=4):
+    def fake_dir_total(directory, max_depth=4, deadline=None):
         files = [str(p) for p in directory.rglob("*") if p.is_file()]
         return 5.0, files
 
@@ -447,7 +451,7 @@ def test_scan_local_roots_dict_error_and_dedupe(tmp_path: Path, monkeypatch) -> 
 
     calls = []
 
-    def fake_iter(root, origin):
+    def fake_iter(root, origin, deadline=None):
         calls.append((root.name, origin))
         if root == root_b:
             raise RuntimeError("permission denied")
@@ -490,6 +494,36 @@ def test_scan_local_roots_dict_error_and_dedupe(tmp_path: Path, monkeypatch) -> 
     assert result["items"][0]["disk"]
     assert result["errors"] and "permission denied" in result["errors"][0]
     assert calls == [("models_a", "huggingface"), ("models_b", "custom")]
+
+
+def test_scan_deadline_and_root_limit_are_reported(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "models"
+    root.mkdir()
+    monkeypatch.setattr(scanner, "default_model_roots", lambda: [])
+    ticks = iter([100.0, 101.0])
+    monkeypatch.setattr(scanner.time, "monotonic", lambda: next(ticks))
+    result = scanner.scan_local(roots=[{"path": str(root), "origin": "custom"}], max_seconds=0.5)
+    assert result["timed_out"] is True
+    assert result["truncated"] is True
+    assert result["count"] == 0
+    assert any("时间上限" in error for error in result["errors"])
+
+    roots = []
+    for idx in range(scanner.MAX_SCAN_ROOTS + 1):
+        extra = tmp_path / f"extra_{idx}"
+        extra.mkdir()
+        roots.append({"path": str(extra), "origin": "custom"})
+    monkeypatch.setattr(scanner.time, "monotonic", lambda: 0.0)
+    capped = scanner.scan_local(roots=roots, max_seconds=0)
+    assert capped["timed_out"] is True
+    assert len(capped["roots"]) == scanner.MAX_SCAN_ROOTS
+    assert any("根目录数量超过上限" in error for error in capped["errors"])
+
+    # Helpers also stop immediately when handed an expired deadline.
+    past = scanner.time.monotonic() - 1.0
+    assert scanner._iter_generic(root, "custom", deadline=past) == []
+    assert scanner._iter_comfy(root, deadline=past) == []
+    assert scanner._dir_total(root, deadline=past) == (0, [])
 
 
 def test_default_model_roots_respects_overrides_and_missing_dirs(tmp_path: Path, monkeypatch) -> None:

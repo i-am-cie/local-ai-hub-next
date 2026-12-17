@@ -82,7 +82,7 @@ def load_catalog(path: Path) -> dict[str, Any]:
         raise SystemExit(f"错误: 目录 JSON 解析失败: {exc}") from exc
     if not isinstance(data, dict):
         raise SystemExit("错误: 目录文件根节点必须是 JSON 对象")
-    issues = validate_catalog(data)
+    issues = validate_catalog(data, trusted_sources=True)
     if issues:
         raise SystemExit("错误: 目录校验失败，已中止发布：" + "; ".join(issues[:10]))
     return data

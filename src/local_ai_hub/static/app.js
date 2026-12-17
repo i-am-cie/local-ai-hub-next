@@ -44,7 +44,11 @@ const esc = (value) => String(value ?? '')
   .replaceAll("'", '&#39;');
 
 async function api(path, options = {}) {
-  const res = await fetch(path, options);
+  let token = '';
+  try { token = sessionStorage.getItem('lah_api_token') || ''; } catch (_) { /* storage unavailable */ }
+  const headers = { ...(options.headers || {}) };
+  if (token) headers['X-API-Token'] = token;
+  const res = await fetch(path, { ...options, headers });
   let body = null;
   try { body = await res.json(); } catch (_) { /* ignore */ }
   if (!res.ok) {
@@ -83,8 +87,15 @@ function sourceLink(url, label = '来源 ↗') {
 
 /* ---------------------------------------------------------------- init */
 async function init() {
-  bindEvents();
   const params = new URLSearchParams(window.location.search);
+  const tokenParam = params.get('token');
+  if (tokenParam) {
+    try { sessionStorage.setItem('lah_api_token', tokenParam); } catch (_) { /* ignore */ }
+    params.delete('token');
+    const rest = params.toString();
+    window.history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash);
+  }
+  bindEvents();
   const initialView = params.get('view');
   const initialTier = params.get('tier');
   if (initialTier && ['easy', 'balanced', 'hard', 'extreme'].includes(initialTier)) {
@@ -190,9 +201,9 @@ function bindEvents() {
       selectTier(tierEl.dataset.tier);
       return;
     }
-    const cmdEl = event.target.closest('[data-command-model]');
+    const cmdEl = event.target.closest('[data-command-model],[data-command-key]');
     if (cmdEl) {
-      openCommandDialog(cmdEl.dataset.commandModel);
+      openCommandDialog(cmdEl.dataset.commandModel || cmdEl.dataset.commandKey);
       return;
     }
   });
@@ -283,7 +294,7 @@ function renderDashboard() {
     ? `${acc.primary_gpu} · ${acc.vram_total_gb} GB 显存 / ${Math.round(mem.total_gb)} GB 内存`
     : `CPU 模式 · ${Math.round(mem.total_gb || 0)} GB 内存`;
   $('#hero-title').textContent = title;
-  $('#hero-desc').textContent = `四档位按 8GB 显存 / 16GB 内存参考机标定；当前机器识别为「${hw.profile.label}」。每档列出跑什么模型、为什么能跑、需要付出什么代价 —— 榨干档会把本机已装模型全部压上。`;
+  $('#hero-desc').textContent = `四档位按 8GB 显存 / 16GB 内存参考机标定；当前机器识别为「${hw.profile.label}」。每档列出跑什么模型、为什么能跑、需要付出什么代价 —— 榨干档会把本机已装模型全部压上。已知限制：本版仅支持 NVIDIA CUDA；AMD/Intel 按 CPU 模式规划；多 GPU 只取显存最大的一张，不合并显存。`;
   const tags = [
     `<span class="tag accent">${esc(hw.profile.label)}</span>`,
     `<span class="tag">${esc(hw.cpu.model)} · ${hw.cpu.physical_cores || '?'}C/${hw.cpu.logical_cores}T</span>`,
@@ -361,7 +372,7 @@ function renderDashboard() {
   // Local summary
   const ls = d.local_scan;
   if (ls.never_scanned) {
-    $('#dash-local-summary').innerHTML = `<div class="muted small">尚未扫描。点击右上角「扫描本机」发现已安装的 ComfyUI / GGUF / TTS / ASR 模型。</div>`;
+    $('#dash-local-summary').innerHTML = `<div class="muted small">尚未扫描。首次使用请先到「本机扫描」页的「模型与工具目录配置」填写模型根目录（或设置 <code>LAH_MODEL_ROOTS</code>），保存后会自动重扫；也可以直接点击右上角「扫描本机」发现默认目录里的 ComfyUI / GGUF / TTS / ASR 模型。</div>`;
   } else {
     const matched = ls.matched_model_names || [];
     const matchedText = matched.length
@@ -436,6 +447,17 @@ function renderTiers() {
     [`${summary.total_model_size_gb} GB`, '方案体积'],
     [`${summary.estimated_download_gb} GB`, '待下载'],
   ];
+  const tierCommands = [];
+  active.categories.forEach((cat) => {
+    const p = cat.primary;
+    if (p && p.launch && p.launch.length) {
+      tierCommands.push(`# ${cat.name} · ${p.model.name}`, ...p.launch, '');
+    }
+  });
+  state.launchMap[`tier:${active.tier.id}`] = {
+    title: `${active.tier.name}档 · 全部启动命令`,
+    commands: tierCommands.length ? tierCommands : ['# 当前档位暂无可执行命令'],
+  };
   $('#tier-banner').setAttribute('style', `--tier-color:${color}`);
   $('#tier-banner').innerHTML = `
     <div class="tier-banner-head">
@@ -446,6 +468,7 @@ function renderTiers() {
       </div>
       <div class="tier-banner-stats">
         ${bannerStats.map(([v, l]) => `<div class="tier-stat"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('')}
+        <button class="btn ghost" type="button" data-command-key="tier:${esc(active.tier.id)}">复制本档全部命令</button>
       </div>
     </div>`;
 
@@ -576,6 +599,11 @@ function renderModels() {
       `<span class="badge ${fitClass(m.fit)}">${esc(m.fit.fit_label)}</span>`,
     ].filter(Boolean).join(' ');
     const evalTier = TIER_LABELS[m.fit.evaluated_in_tier] || m.fit.evaluated_in_tier || '';
+    const tierMatrix = ['easy', 'balanced', 'hard', 'extreme'].map((tid) => {
+      const tf = (m.fit_by_tier || {})[tid];
+      if (!tf) return `<span class="tier-fit muted">${TIER_LABELS[tid]} 未评估</span>`;
+      return `<span class="tier-fit ${fitClass(tf)}" title="${esc((tf.reasons || []).join('；'))}">${TIER_LABELS[tid]} ${esc(tf.fit_label)}</span>`;
+    }).join('');
     return `<div class="card model-card">
       <div class="model-card-top">
         <div>
@@ -591,10 +619,11 @@ function renderModels() {
         <span class="tag">${esc(m.runtime)}</span>
         <span class="tag">${esc(m.license)}</span>
       </div>
+      <div class="tier-matrix">${tierMatrix}</div>
       <ul class="model-highlights">${(m.highlights || []).slice(0, 3).map((h) => `<li>${esc(h)}</li>`).join('')}</ul>
       ${(m.fit.warnings || []).length ? `<div class="model-desc" style="color:#e6b566">⚠ ${(m.fit.warnings || []).map((w) => esc(w)).join('；')}</div>` : ''}
       <div class="model-foot">
-        <div class="model-score">质量 <b>${m.quality_score}</b> · 速度 <b>${m.speed_score}</b> · ${esc(m.fit.fit_label)}${evalTier ? ` · 按${esc(evalTier)}档最佳评估` : ''}</div>
+        <div class="model-score">编辑打分：质量 <b>${m.quality_score}</b> · 速度 <b>${m.speed_score}</b> · ${esc(m.fit.fit_label)}${evalTier ? ` · 按${esc(evalTier)}档最佳评估` : ''}</div>
         <div class="model-links">${commandButton(m)}${sourceLink(m.source_url)}</div>
       </div>
     </div>`;

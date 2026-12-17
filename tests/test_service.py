@@ -558,6 +558,31 @@ def test_export_redacts_unc_paths_and_disk_mounts() -> None:
     assert "nas" not in json.dumps(redacted, ensure_ascii=False)
 
 
+def test_export_redacts_arbitrary_posix_mounts_and_engine_dirs() -> None:
+    redacted = service_module._redact_value(
+        {
+            "llama_cpp_dir": "/ssd2/tools/llama.cpp",
+            "comfyui_roots": ["/ssd2/ComfyUI", "/usr/local/ComfyUI"],
+            "tools_root": "/srv/custom-tools",
+            "model_roots": ["/mnt/custom/mount/models"],
+        }
+    )
+    assert redacted["llama_cpp_dir"] == "llama.cpp"
+    assert redacted["comfyui_roots"] == ["ComfyUI", "ComfyUI"]
+    assert redacted["tools_root"] == "custom-tools"
+    assert redacted["model_roots"] == ["models"]
+    assert "ssd2" not in json.dumps(redacted) and "usr" not in json.dumps(redacted)
+
+    text = service_module._redact_paths_in_text(
+        "cd /ssd2/ComfyUI && /usr/local/bin/llama-server --model /mnt/custom/models/x.gguf; "
+        "source https://huggingface.co/org/repo"
+    )
+    assert "ssd2" not in text and "/usr/local" not in text and "custom" not in text
+    assert "cd ComfyUI" in text and "llama-server" in text and "x.gguf" in text
+    assert "https://huggingface.co/org/repo" in text
+    assert service_module._redact_paths_in_text("ratio 3/4 and path /ssd2/ComfyUI") == "ratio 3/4 and path ComfyUI"
+
+
 def test_dashboard_uses_compact_inventory(tmp_path: Path, monkeypatch) -> None:
     paths = AppPaths.resolve(data_dir=tmp_path)
     monkeypatch.setattr(service_module, "detect_hardware", _sample_hardware)
@@ -615,11 +640,13 @@ def test_update_roots_config_hot_reloads_and_rescans(tmp_path: Path, monkeypatch
     root_dir.mkdir()
     comfy_dir = tmp_path / "ComfyUI"
     comfy_dir.mkdir()
+    tools_dir = tmp_path / "tools"
+    tools_dir.mkdir()
     result = svc.update_roots_config(
         model_roots=[str(root_dir), str(root_dir), "  "],
         comfyui_dir=str(comfy_dir),
         llama_cpp_dir="",
-        tools_root=str(tmp_path / "tools"),
+        tools_root=str(tools_dir),
     )
     saved_root = str(root_dir.resolve())
     assert result["model_roots"] == [saved_root]
@@ -633,7 +660,7 @@ def test_update_roots_config_hot_reloads_and_rescans(tmp_path: Path, monkeypatch
     assert overrides["model_roots"] == [saved_root]
     assert overrides["comfyui_dir"] == str(comfy_dir.resolve())
     assert "llama_cpp_dir" not in overrides
-    assert overrides["tools_root"] == str((tmp_path / "tools").resolve())
+    assert overrides["tools_root"] == str(tools_dir.resolve())
     assert saved_root in svc.configured_roots()
     assert str(comfy_dir.resolve()) in svc.configured_roots()
     assert svc._installed_cache == {}
@@ -645,6 +672,14 @@ def test_update_roots_config_hot_reloads_and_rescans(tmp_path: Path, monkeypatch
         svc.update_roots_config(model_roots=[str(file_path)])
     # Failed validation must leave persisted config untouched.
     assert json.loads(paths.local_overrides_file.read_text(encoding="utf-8"))["model_roots"] == [saved_root]
+
+    # Nonexistent dirs are rejected before any write.
+    with pytest.raises(ValueError, match="不存在"):
+        svc.update_roots_config(model_roots=[str(tmp_path / "missing")])
+    # Saving without rescan persists config but does not scan.
+    scans.clear()
+    saved_only = svc.update_roots_config(model_roots=[str(root_dir)], rescan=False)
+    assert "scan" not in saved_only and scans == []
 
 
 def test_launch_context_resolves_first_configured_model_root(tmp_path: Path) -> None:
