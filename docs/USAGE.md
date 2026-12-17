@@ -39,8 +39,9 @@ local-ai-hub serve --port 8765
 
 顶部四个 tab 切换档位，每个档位展示：
 
-- 策略、风险、耗时、覆盖品类数、方案体积、待下载体积、本机就绪数；
-- 逐品类卡片：首选模型、量化、运行时、许可证、fit 说明（工作集 / 可用内存 / 显存 / 内存卸载 / SSD 流式）、本机命中路径、备选与未入选原因；
+- 策略、风险、耗时、覆盖品类数、方案体积、待下载体积、本机就绪数；顶部显示规划基准（\u300c按总内存规划\u300d与\u300c判定基于 X 盘\u300d）；
+- 逐品类卡片：首选模型、量化、运行时、许可证、fit 说明（工作集 / 可用内存 / 显存 / 内存卸载 / SSD 流式）、本机命中路径、备选与未入选原因；fit 的全部警告换行展示；
+- 空品类卡片优先显示后端根据真实原因生成的说明（目录里没有该品类、只有未安装的本机专属条目、当前档位无候选或候选 fit 不满足），最高档不会再提示\u300c切换到更高档位\u300d；
 - 「启动命令」按钮：弹窗展示可复制命令（不自动执行）；
 - 「来源」按钮：打开模型的上游页面；
 - **榨干档专属**：页面底部「本机全资产上阵」列出所有已命中的本机模型及各自命令。
@@ -50,12 +51,12 @@ local-ai-hub serve --port 8765
 - 分类 chip：全部 / 文本 / 图像 / 视频 / 语音 / 超分 / 3D；
 - 搜索框：对名称、厂商、量化、描述、标签做多关键词 AND 过滤；
 - 「只看本机已有」开关；
-- 模型卡片：本机/NEW/仅本机权重/fit 徽标（fit 按该模型最低档位标签评估，并标注「按 X 档评估」）、关键参数、3 条亮点、质量/速度分、启动命令与来源；
+- 模型卡片：本机/NEW/仅本机权重/fit 徽标（遍历全部档位标签取最佳 fit，并标注「按 X 档最佳评估」与逐档 `fit_by_tier`，同时展示全部 fit 警告）、关键参数、3 条亮点、质量/速度分、启动命令与来源；
 - 带 `local_match` 的本机专属条目在未命中时显示「仅本机权重」，不会进入档位首选或下载量。
 
 ### 2.4 本机扫描
 
-- 显示扫描单元数、总体积、命中目录的模型数、未匹配组件数；结果超过单次 800 项上限会标注「结果已截断」；
+- 显示扫描单元数、总体积、命中目录的模型数、未匹配组件数；结果超过单次 800 项上限时按体积保留最大的 800 项并标注「结果已截断」；
 - 「已命中目录的模型」：模型名、匹配文件路径、体积；
 - 「未匹配的模型文件 / 组件」：列出 LoRA、VAE、文本编码器、旧模型等未归入目录条目的资产；
 - 点击「开始扫描」重新扫描（只读，不修改/移动/删除任何文件）。
@@ -63,7 +64,7 @@ local-ai-hub serve --port 8765
 ### 2.5 在线更新
 
 - 填写 Supabase Project URL 与 **anon key**（只读）；anon key 保存后不回显；
-- 只修改「应用启动时自动检查更新」开关时可以留空 URL/Key（沿用已保存配置）；勾选「清除已保存的 Anon Key」可显式删除本地保存的 key；
+- 只修改「应用启动时自动检查更新」开关时可以留空 URL/Key（沿用已保存配置）；勾选「清除已保存的 Anon Key」可显式删除本地保存的 key；勾选「清除已保存的 URL」可显式清空 URL（若同时填写新 URL 会被拒绝并返回 422）；
 - 「保存配置」写入 `~/.local-ai-hub/settings.json`；
 - 「立即拉取最新目录」调用 `POST /api/v1/catalog/sync`，在下方显示 `updated / up_to_date / stale / invalid / error / not_configured` 结果；同步成功后即使界面刷新失败，同步结果也不会被覆盖为失败；
 - 下方「值得升级的新模型」列出未安装、硬件可跑的新模型以及可替换的旧模型。
@@ -80,8 +81,8 @@ local-ai-hub [-h] [--version] [--data-dir DATA_DIR] <command> ...
 | --- | --- | --- |
 | `serve` | 启动 Web 服务与控制台 | `--host` `--port` `--log-level` `--scan` `--allow-host` |
 | `doctor` | 检测硬件与工具链 | `--json` |
-| `scan` | 扫描本机模型目录并匹配目录 | `--json` `--roots D:\models E:\llm\models` |
-| `tiers` | 输出四档位方案 | `--tier easy\|balanced\|hard\|extreme` `--json` |
+| `scan` | 扫描本机模型目录并匹配目录（写入 `scan_cache.json`，`--roots` 也持久化） | `--json` `--roots D:\models E:\llm\models` |
+| `tiers` | 输出四档位方案（含规划基准与每条 fit 警告） | `--tier easy\|balanced\|hard\|extreme` `--json` |
 | `models` | 列出/搜索目录 | `--category` `--query` `--tier easy\|balanced\|hard\|extreme` `--installed-only` `--json` |
 | `sync` | 从 Supabase 拉取目录 | `--force` `--json` |
 | `export` | 导出完整 JSON 方案 | `--output` `--scan` |
@@ -143,14 +144,17 @@ curl http://127.0.0.1:8765/api/v1/tiers/extreme
 # 只搜索本机已安装的视频/图像模型
 curl "http://127.0.0.1:8765/api/v1/models?installed_only=true&category=image&q=qwen"
 
-# 触发扫描（写接口必须带同源 Origin）
+# 触发扫描（写接口必须带同源 Origin；HTTP 带 roots 时为预览不覆盖缓存，roots:[] 返回 422）
 curl -X POST http://127.0.0.1:8765/api/v1/local-models/scan \
   -H "Origin: http://127.0.0.1:8765" -H "Content-Type: application/json" -d "{}"
+
+# 本机资产摘要默认省略 items；需要完整明细时显式加 include_items=true
+curl "http://127.0.0.1:8765/api/v1/local-models?include_items=true"
 
 # 在线同步
 curl -X POST http://127.0.0.1:8765/api/v1/catalog/sync -H "Origin: http://127.0.0.1:8765"
 
-# 保存 Supabase 配置（只改 auto_sync 时 url/anon_key 可省略；清除 key 用 clear_anon_key:true）
+# 保存 Supabase 配置（只改 auto_sync 时 url/anon_key 可省略；清除 key 用 clear_anon_key:true，清除 URL 用 clear_url:true，二者不可与新值同时提交）
 curl -X PUT http://127.0.0.1:8765/api/v1/settings/supabase \
   -H "Origin: http://127.0.0.1:8765" -H "Content-Type: application/json" \
   -d '{"url":"https://xxxxx.supabase.co","anon_key":"eyJ...","auto_sync":true}'
@@ -186,7 +190,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/local-models/sc
 | 现象 | 原因与处理 |
 | --- | --- |
 | 首页显示「无法连接到 Local AI Hub 服务」 | 服务未启动或端口被占用；重新运行 `local-ai-hub serve`，检查 `--port` |
-| 扫描结果为空 | 模型不在默认根目录；在 `local_overrides.json` 配置 `model_roots`，或用 `LAH_MODEL_ROOTS` / `local-ai-hub scan --roots ...` 指定 |
+| 扫描结果为空 | 模型不在默认根目录；在 `local_overrides.json` 配置 `model_roots`，或用 `LAH_MODEL_ROOTS` / `local-ai-hub scan --roots ...` 指定（CLI 会落盘缓存，并在空结果时打印配置提示） |
 | 某些模型没被识别 | 文件名与 `local_match.patterns` 不一致，或缺少某个配套文件（如 `mmproj`）；运行 `local-ai-hub scan --json` 查看未匹配项 |
 | 本机有 8GB 显存但识别成 8.0GB / 15.7GB 内存 | 正常：显存/MiB 与内存 GiB 换算后的真实值；低配警告阈值已按 7.5GB / 15GB 放宽 |
 | `local-ai-hub sync` 返回 `not_configured` | 未设置 `SUPABASE_URL` 与 `SUPABASE_ANON_KEY`，或设置文件里没有保存 |
@@ -200,14 +204,15 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/local-models/sc
 | 端口 8080 被占 | Qwen4 条目默认用 8081；ComfyUI 默认 8188 |
 | HTTP 写请求返回 403 | 写请求必须带与请求 `Host` 同源（netloc 一致、主机名在允许列表）的 `Origin/Referer`；不要从其他网页跨域调用。CLI/curl 写接口也需带 `Origin: http://127.0.0.1:8765` |
 | HTTP 扫描返回 403 | `roots` 必须是已配置模型根目录（`local_overrides.json` / `LAH_MODEL_ROOTS`）的子路径；CLI `--roots` 不受此限 |
-| HTTP 返回 400 Invalid host | 通过非回环 Host 访问但该 Host 不在 `--allow-host` 列表；启动时加 `--allow-host <局域网 IP/主机名>`，或改用 `http://127.0.0.1:8765` |
+| HTTP 返回 400 Invalid host | 通过非回环 Host 访问但该 Host 不在 `--allow-host` 列表，或 `--allow-host` 传了 `*`/通配模式被拒；启动时只填明确的局域网 IP/主机名（可重复 `--allow-host`），或改用 `http://127.0.0.1:8765` |
 | 局域网访问时写接口可用但暴露了本机路径 | `--allow-host` 列出的主机同时拥有读写权限，且 GET 返回本机模型/工具链路径；只在可信局域网使用，不要映射到公网 |
+| 总览「可用磁盘」或档位规划盘符不对 | 总览仪表优先显示 `model_disk`（判定盘）；未配置模型目录时先按用户目录所在盘，再退回最大空闲盘，界面与 `planning_basis.disk_note` 会写明。如需固定判定盘，在 `local_overrides.json` 写 `model_roots` 或设 `LAH_MODEL_ROOTS` |
 
 ## 8. 数据与隐私
 
 - 运行时文件只在 `~/.local-ai-hub/`（或 `--data-dir`）；`settings.json` 原子写入并在 POSIX 下设为 `0600`；
 - 不上传本机扫描结果；`/api/v1/hardware` 与 `/api/v1/dashboard` 不返回主机名；
-- 不启用通配 CORS；写接口强制校验同源 Origin/Referer，防任意网页操控本地服务；
+- 不启用通配 CORS；写接口强制校验同源 Origin/Referer，防任意网页操控本地服务；`--allow-host` 只接受明确主机名/IP，不接受通配符；非 `/static/` 响应带 `Cache-Control: no-store`；
 - 非回环（`--host` + `--allow-host`）模式下 GET 仍会返回本机绝对路径（可能含系统用户名），请只在可信局域网使用；
 - `export` 的 JSON 含本机路径，分享前请自行脱敏；
 - 模型许可证以各自模型卡为准，特别是 MiniMax H3（地区限制）与 Gemma 4（以模型卡为准）。

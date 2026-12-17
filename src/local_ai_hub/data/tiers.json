@@ -26,14 +26,33 @@
         "max_model_size_gb": 9.0,
         "reserve_ram_gb": 2.5
       },
-      "allowed_fits": ["ideal", "good"],
+      "allowed_fits": [
+        "ideal",
+        "good"
+      ],
       "preferred": {
-        "text": ["qwen3.5-4b", "gemma4-e4b", "gemma4-e2b"],
-        "image": ["sdxl-base-1.0"],
-        "video": ["ltx-video-2b"],
-        "audio": ["cosyvoice3-0.5b-local", "faster-whisper-medium-local"],
-        "upscale": [],
-        "3d": []
+        "text": [
+          "qwen3.5-4b",
+          "gemma4-e4b",
+          "gemma4-e2b"
+        ],
+        "image": [
+          "sdxl-base-1.0"
+        ],
+        "video": [
+          "ltx-video-2b"
+        ],
+        "audio": [
+          "cosyvoice3-0.5b-local",
+          "faster-whisper-medium-local",
+          "faster-whisper-medium"
+        ],
+        "upscale": [
+          "realesrgan-x4plus"
+        ],
+        "3d": [
+          "triposr"
+        ]
       },
       "warnings": []
     },
@@ -56,14 +75,33 @@
         "max_model_size_gb": 12.0,
         "reserve_ram_gb": 2.5
       },
-      "allowed_fits": ["ideal", "good"],
+      "allowed_fits": [
+        "ideal",
+        "good"
+      ],
       "preferred": {
-        "text": ["qwen3.5-9b", "gemma4-e4b"],
-        "image": ["sdxl-base-1.0"],
-        "video": ["ltx-video-2b"],
-        "audio": ["cosyvoice3-0.5b-local", "faster-whisper-medium-local"],
-        "upscale": [],
-        "3d": []
+        "text": [
+          "qwen3.5-9b",
+          "gemma4-e4b"
+        ],
+        "image": [
+          "sdxl-base-1.0"
+        ],
+        "video": [
+          "ltx-video-2b"
+        ],
+        "audio": [
+          "cosyvoice3-0.5b-local",
+          "faster-whisper-medium-local",
+          "faster-whisper-medium"
+        ],
+        "upscale": [
+          "realesrgan-x4plus"
+        ],
+        "3d": [
+          "triposr",
+          "trellis-2"
+        ]
       },
       "warnings": []
     },
@@ -86,14 +124,44 @@
         "max_model_size_gb": 28.0,
         "reserve_ram_gb": 2.5
       },
-      "allowed_fits": ["ideal", "good", "extreme"],
+      "allowed_fits": [
+        "ideal",
+        "good",
+        "extreme"
+      ],
       "preferred": {
-        "text": ["qwen3.8-27b", "qwen3.6-35b-a3b", "gemma4-12b", "qwen3.5-9b"],
-        "image": ["qwen-image-2.1-int8-local", "qwen-image-edit-2511-local", "sdxl-base-1.0"],
-        "video": ["wan2.2-ti2v-5b", "ltx-video-2b"],
-        "audio": ["indextts-2.5-local", "cosyvoice3-0.5b-local", "faster-whisper-medium-local"],
-        "upscale": ["seedvr2-7b-int8-local", "relayvsr-x2-local"],
-        "3d": ["trellis-2-int8-local", "hunyuan3d-2.1-local"]
+        "text": [
+          "qwen3.8-27b",
+          "qwen3.6-35b-a3b",
+          "gemma4-12b",
+          "qwen3.5-9b"
+        ],
+        "image": [
+          "qwen-image-2.1-int8-local",
+          "qwen-image-edit-2511-local",
+          "sdxl-base-1.0"
+        ],
+        "video": [
+          "wan2.2-ti2v-5b",
+          "ltx-video-2b"
+        ],
+        "audio": [
+          "indextts-2.5-local",
+          "cosyvoice3-0.5b-local",
+          "faster-whisper-medium-local",
+          "faster-whisper-medium"
+        ],
+        "upscale": [
+          "seedvr2-7b-int8-local",
+          "relayvsr-x2-local",
+          "realesrgan-x4plus"
+        ],
+        "3d": [
+          "trellis-2-int8-local",
+          "hunyuan3d-2.1-local",
+          "trellis-2",
+          "triposr"
+        ]
       },
       "warnings": [
         "运行前关闭浏览器硬件加速、游戏、录屏和其他 ComfyUI / llama-server 实例，否则 8GB 显存容易 OOM",
@@ -121,14 +189,47 @@
         "max_model_size_gb": 80.0,
         "reserve_ram_gb": 2.5
       },
-      "allowed_fits": ["ideal", "good", "extreme"],
+      "allowed_fits": [
+        "ideal",
+        "good",
+        "extreme"
+      ],
       "preferred": {
-        "text": ["qwen4-35b-a3b-local", "qwen4-35b-a3b", "qwen3.6-35b-a3b", "qwen3.8-27b"],
-        "image": ["qwen-image-2.1-int8-local", "qwen-image-edit-2511-local", "sdxl-base-1.0"],
-        "video": ["minimax-h3-ref2va-local", "wan2.2-ti2v-5b", "ltx-video-2b"],
-        "audio": ["indextts-2.5-local", "cosyvoice3-0.5b-local", "faster-whisper-medium-local"],
-        "upscale": ["seedvr2-7b-int8-local", "relayvsr-x2-local", "realesrgan-x4plus-local", "rife47-local"],
-        "3d": ["trellis-2-int8-local", "hunyuan3d-2.1-local"]
+        "text": [
+          "qwen4-35b-a3b-local",
+          "qwen4-35b-a3b",
+          "qwen3.6-35b-a3b",
+          "qwen3.8-27b"
+        ],
+        "image": [
+          "qwen-image-2.1-int8-local",
+          "qwen-image-edit-2511-local",
+          "sdxl-base-1.0"
+        ],
+        "video": [
+          "minimax-h3-ref2va-local",
+          "wan2.2-ti2v-5b",
+          "ltx-video-2b"
+        ],
+        "audio": [
+          "indextts-2.5-local",
+          "cosyvoice3-0.5b-local",
+          "faster-whisper-medium-local",
+          "faster-whisper-medium"
+        ],
+        "upscale": [
+          "seedvr2-7b-int8-local",
+          "relayvsr-x2-local",
+          "realesrgan-x4plus-local",
+          "rife47-local",
+          "realesrgan-x4plus"
+        ],
+        "3d": [
+          "trellis-2-int8-local",
+          "hunyuan3d-2.1-local",
+          "trellis-2",
+          "triposr"
+        ]
       },
       "warnings": [
         "Qwen4 推荐启动参数：-ngl 99 -ncmoe 38 -c 131072 -b 4096 -ub 1024 -t 16 -tb 16 --reasoning-budget 0 --port 8081；模型建议放在高速 NVMe SSD（剩余空间 ≥ 60 GB），可按本机显存/内存微调 ncmoe 与上下文长度",

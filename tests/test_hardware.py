@@ -298,6 +298,48 @@ def test_detect_environment_ready_llama_and_binaries(tmp_path: Path, monkeypatch
     assert tools["comfyui"]["status"] == "missing"
 
 
+def test_linux_gpu_detection_from_lspci(monkeypatch) -> None:
+    import local_ai_hub.hardware as hw
+
+    lspci = "\n".join(
+        [
+            "00:02.0 VGA compatible controller: Intel Corporation UHD Graphics",
+            "03:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Navi 31",
+            "04:00.0 Display controller: Microsoft Basic Display Adapter",
+        ]
+    )
+    monkeypatch.setattr(hw.shutil, "which", lambda name: "/usr/bin/lspci")
+    monkeypatch.setattr(hw, "_run", lambda cmd, timeout=3.0: (0, lspci, ""))
+    gpus = hw._detect_linux_gpus()
+    assert [(g["vendor"], g["source"]) for g in gpus] == [("intel", "lspci"), ("amd", "lspci")]
+
+
+def test_linux_gpu_detection_from_drm_sysfs(tmp_path: Path, monkeypatch) -> None:
+    import local_ai_hub.hardware as hw
+
+    monkeypatch.setattr(hw.shutil, "which", lambda name: None)
+    for idx, vendor_id in enumerate(("0x1002", "0x8086")):
+        vendor = tmp_path / f"card{idx}" / "device" / "vendor"
+        vendor.parent.mkdir(parents=True)
+        vendor.write_text(vendor_id + "\n", encoding="utf-8")
+    # card control nodes without a device directory are ignored.
+    (tmp_path / "card9").mkdir()
+    gpus = hw._detect_linux_gpus(tmp_path)
+    assert [g["vendor"] for g in gpus] == ["amd", "intel"]
+    assert all(g["source"] == "drm_sysfs" for g in gpus)
+
+
+def test_other_gpus_uses_linux_probe(monkeypatch) -> None:
+    import local_ai_hub.hardware as hw
+
+    monkeypatch.setattr(hw.sys, "platform", "linux")
+    calls = []
+    monkeypatch.setattr(hw, "_detect_linux_gpus", lambda: calls.append(1) or [{"name": "AMD", "vendor": "amd"}])
+    monkeypatch.setattr(hw.os, "name", "posix")
+    assert hw._detect_other_gpus()[0]["vendor"] == "amd"
+    assert calls == [1]
+
+
 def test_detect_hardware_profiles_and_backend_notes(monkeypatch) -> None:
     monkeypatch.setattr(hw, "_detect_cpu", lambda: {"model": "CPU", "physical_cores": 4, "logical_cores": 8})
     monkeypatch.setattr(hw, "_detect_memory", lambda: {"total_gb": 16.0, "available_gb": 8.0, "used_percent": 50.0})

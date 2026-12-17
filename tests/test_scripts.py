@@ -1,0 +1,137 @@
+"""Offline tests for maintenance scripts (publish_catalog URL / redirect guards)."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+
+def _load_publish_module():
+    script = Path(__file__).resolve().parent.parent / "scripts" / "publish_catalog.py"
+    spec = importlib.util.spec_from_file_location("publish_catalog_guard", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _write_catalog(tmp_path: Path, module) -> Path:
+    catalog = json.loads(Path(module.DEFAULT_CATALOG).read_text(encoding="utf-8"))
+    path = tmp_path / "catalog.json"
+    path.write_text(json.dumps(catalog, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def test_publish_rejects_non_https_and_credentials(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    module = _load_publish_module()
+    path = _write_catalog(tmp_path, module)
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "service-role-key-123456")
+    for bad in ("http://demo.supabase.co", "https://user:pass@demo.supabase.co", "https:///missing-host"):
+        monkeypatch.setenv("SUPABASE_URL", bad)
+        with pytest.raises(SystemExit):
+            module.main(["--file", str(path)])
+        with pytest.raises(SystemExit):
+            module.main(["--file", str(path), "--dry-run"])
+
+
+def test_publish_refuses_redirects_and_disables_follow(tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch) -> None:
+    module = _load_publish_module()
+    path = _write_catalog(tmp_path, module)
+    calls: list[tuple[str, dict]] = []
+
+    class FakeResp:
+        status_code = 302
+
+        def raise_for_status(self):
+            raise AssertionError("redirect must be handled before raise_for_status")
+
+        def json(self):
+            return []
+
+    class FakeHttpx(types.ModuleType):
+        class HTTPError(Exception):
+            pass
+
+        @staticmethod
+        def get(*args, **kwargs):
+            calls.append(("get", kwargs))
+            return FakeResp()
+
+        @staticmethod
+        def post(*args, **kwargs):
+            calls.append(("post", kwargs))
+            return FakeResp()
+
+    monkeypatch.setitem(sys.modules, "httpx", FakeHttpx("httpx"))
+    monkeypatch.setenv("SUPABASE_URL", "https://demo.supabase.co")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "service-role-key-123456")
+
+    assert module.main(["--file", str(path)]) == 1
+    assert [name for name, _ in calls] == ["get"]
+    assert calls[0][1]["follow_redirects"] is False
+    assert "重定向" in capsys.readouterr().err
+
+    # A redirect on POST is rejected too, with headers never echoed.
+    class GetOk(FakeHttpx):
+        @staticmethod
+        def get(*args, **kwargs):
+            calls.append(("get", kwargs))
+
+            class Ok:
+                status_code = 200
+
+                def raise_for_status(self):
+                    return None
+
+                def json(self):
+                    return []
+
+            return Ok()
+
+    calls.clear()
+    monkeypatch.setitem(sys.modules, "httpx", GetOk("httpx"))
+    assert module.main(["--file", str(path)]) == 1
+    assert [name for name, _ in calls] == ["get", "post"]
+    assert calls[1][1]["follow_redirects"] is False
+    assert "重定向" in capsys.readouterr().err
+
+
+def test_publish_quotes_table_name_in_url(tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch) -> None:
+    module = _load_publish_module()
+    path = _write_catalog(tmp_path, module)
+    urls: list[str] = []
+
+    class Resp:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return []
+
+    class FakeHttpx(types.ModuleType):
+        class HTTPError(Exception):
+            pass
+
+        @staticmethod
+        def get(url, **kwargs):
+            urls.append(url)
+            return Resp()
+
+        @staticmethod
+        def post(url, **kwargs):
+            urls.append(url)
+            return Resp()
+
+    monkeypatch.setitem(sys.modules, "httpx", FakeHttpx("httpx"))
+    monkeypatch.setenv("SUPABASE_URL", "https://demo.supabase.co")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "service-role-key-123456")
+    assert module.main(["--file", str(path), "--table", "weird/table name"]) == 0
+    assert all("/rest/v1/weird%2Ftable%20name" in url for url in urls)
+    assert any("/rest/v1/weird%2Ftable%20name?on_conflict=id" in url for url in urls)
+    assert len(urls) == 2

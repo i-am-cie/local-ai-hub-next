@@ -28,6 +28,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, urlsplit
 
 SRC_DIR = Path(__file__).resolve().parent.parent / "src"
 if str(SRC_DIR) not in sys.path:
@@ -116,6 +117,14 @@ def _mask(value: str) -> str:
     return f"{value[:2]}…{value[-2:]}"
 
 
+def _validate_publish_url(url: str) -> None:
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise SystemExit("错误: 使用 service_role 发布时必须使用 https:// 且包含主机名的 SUPABASE_URL")
+    if parsed.username or parsed.password:
+        raise SystemExit("错误: SUPABASE_URL 不能包含用户名或密码")
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
 
@@ -131,12 +140,14 @@ def main(argv: list[str] | None = None) -> int:
         if not url:
             print("[dry-run] 未设置 SUPABASE_URL，跳过联网请求。")
         else:
-            print(f"[dry-run] 目标: {url}/rest/v1/{args.table}?on_conflict=id")
+            _validate_publish_url(url)
+            print(f"[dry-run] 目标: {url}/rest/v1/{quote(args.table, safe='')}?on_conflict=id")
         return 0
 
     if not url:
         print("错误: 未设置环境变量 SUPABASE_URL", file=sys.stderr)
         return 2
+    _validate_publish_url(url)
     if not key:
         print(
             "错误: 未设置环境变量 SUPABASE_SERVICE_ROLE_KEY（或 SERVICE_ROLE_KEY）",
@@ -144,7 +155,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
-    endpoint = f"{url}/rest/v1/{args.table}?on_conflict=id"
+    table_path = quote(args.table, safe="")
+    endpoint = f"{url}/rest/v1/{table_path}?on_conflict=id"
     headers = {
         "apikey": key,
         "Authorization": f"Bearer {key}",
@@ -163,11 +175,15 @@ def main(argv: list[str] | None = None) -> int:
         # Read the current remote row first: never silently roll it back, and
         # never overwrite a same-version payload that differs from local data.
         existing = httpx.get(
-            f"{url}/rest/v1/{args.table}",
+            f"{url}/rest/v1/{table_path}",
             params={"id": f"eq.{args.id}", "select": "version,payload", "limit": "1"},
             headers=headers,
             timeout=30.0,
+            follow_redirects=False,
         )
+        if 300 <= existing.status_code < 400:
+            print("错误: 发布端点返回重定向，已拒绝跟随（请检查 SUPABASE_URL）", file=sys.stderr)
+            return 1
         existing.raise_for_status()
         rows = existing.json()
         row = rows[0] if isinstance(rows, list) and rows and isinstance(rows[0], dict) else None
@@ -192,7 +208,10 @@ def main(argv: list[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 return 1
-        resp = httpx.post(endpoint, headers=headers, json=record, timeout=30.0)
+        resp = httpx.post(endpoint, headers=headers, json=record, timeout=30.0, follow_redirects=False)
+        if 300 <= resp.status_code < 400:
+            print("错误: 发布端点返回重定向，已拒绝跟随（请检查 SUPABASE_URL）", file=sys.stderr)
+            return 1
         resp.raise_for_status()
     except httpx.HTTPError as exc:
         # 只记录异常类型与脱敏后的密钥指纹，绝不打印完整 key 或 Authorization 头

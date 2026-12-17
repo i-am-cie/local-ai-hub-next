@@ -98,9 +98,21 @@ def test_non_author_machine_never_selects_uninstalled_local_only_models(
     by_cat = {c["category"]: c for c in extreme["categories"]}
     assert by_cat["text"]["primary"]["model"]["id"] == "qwen4-35b-a3b"
     assert by_cat["text"]["primary"]["downloadable"] is True
-    # Audio has no downloadable catalog entry on a clean machine; it must not
-    # silently fall back to an author-only local bundle.
-    assert by_cat["audio"]["primary"] is None
+    assert by_cat["audio"]["primary"]["model"]["id"] == "faster-whisper-medium"
+    assert by_cat["upscale"]["primary"]["model"]["id"] == "realesrgan-x4plus"
+    assert by_cat["3d"]["primary"]["model"]["id"] == "trellis-2"
+    assert extreme["summary"]["covered_categories"] == 6
+
+    # On a clean 16GB/32GB desktop every tier covers all six categories now
+    # that downloadable audio/upscale/3D entries exist.
+    for tier_id in TIER_ORDER:
+        plan = build_tier_plan(
+            next(t for t in tiers_data["tiers"] if t["id"] == tier_id),
+            high_end_hardware,
+            catalog,
+            installed={},
+        )
+        assert plan["summary"]["covered_categories"] == 6, tier_id
 
 
 def test_disk_stream_budget_limited_by_remaining_free_space(
@@ -115,21 +127,106 @@ def test_disk_stream_budget_limited_by_remaining_free_space(
     model = catalog.require("qwen4-35b-a3b-local")
     fit = evaluate_model(model, hw, tiers["extreme"])
     assert fit["disk_stream_gb"] == 7.73
-    assert fit["usable_memory_gb"] == 22.23
+    # Total RAM 15.72 - reserve 2.5 caps at the 12.5GB tier allowance.
+    assert fit["usable_memory_gb"] == 28.23
     assert fit["fit"] == "insufficient"
 
 
-def test_ram_offload_uses_available_memory_and_warns_when_low(
+def test_planning_uses_stable_total_ram_and_reports_basis(
     tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict
 ) -> None:
     hw = reference_hardware
     hw["memory"] = {"total_gb": 15.72, "available_gb": 1.03, "used_percent": 93.4}
     tiers = {t["id"]: t for t in tiers_data["tiers"]}
     model = catalog.require("qwen3.8-27b")
-    fit = evaluate_model(model, hw, tiers["hard"])
-    assert fit["ram_offload_gb"] == 0.0
-    assert fit["uses_disk_streaming"] is True
-    assert any("可用内存偏低" in warning for warning in fit["warnings"])
+    fit_low = evaluate_model(model, hw, tiers["hard"])
+    # Planning stays on total RAM even when available RAM drops to 1GB.
+    assert fit_low["ram_offload_gb"] == 12.0
+    assert fit_low["fit"] == "good"
+    assert fit_low["uses_disk_streaming"] is False
+    assert any("可用内存偏低" in warning for warning in fit_low["warnings"])
+
+    hw["memory"]["available_gb"] = 14.0
+    fit_high = evaluate_model(model, hw, tiers["hard"])
+    assert fit_high["ram_offload_gb"] == fit_low["ram_offload_gb"]
+    assert fit_high["usable_memory_gb"] == fit_low["usable_memory_gb"]
+
+    plan = build_tier_plan(tiers["extreme"], hw, catalog)
+    basis = plan["summary"]["planning_basis"]
+    assert basis["ram_basis"] == "total"
+    assert basis["ram_total_gb"] == 15.72
+    assert basis["ram_available_gb"] == 14.0
+    assert basis["ram_planning_gb"] == 15.72
+    assert basis["disk_mount"] == "E:\\"
+
+
+def test_installed_model_only_needs_pagefile_headroom_on_disk(
+    tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict
+) -> None:
+    hw = reference_hardware
+    disk = {"mount": "E:\\", "total_gb": 500.0, "free_gb": 50.0}
+    hw["data_disk"] = disk
+    hw["model_disk"] = disk
+    tiers = {t["id"]: t for t in tiers_data["tiers"]}
+    model = catalog.require("qwen4-35b-a3b-local")
+    installed = {"installed": True, "paths": ["E:/models/qwen.gguf"], "disk": disk, "local_size_gb": 29.8}
+    fit = evaluate_model(model, hw, tiers["extreme"], installed=installed)
+    # 8GB headroom instead of 29.8*1.15+8=42.27 -> disk_ok, 42GB streaming budget.
+    assert fit["installed"] is True
+    assert fit["disk_stream_gb"] == 42.0
+    assert fit["fit"] == "extreme"
+    assert fit["usable"] is True
+
+
+def test_requirement_fields_are_surfaced_as_warnings(
+    tiers_data: dict, catalog: ModelCatalog, high_end_hardware: dict
+) -> None:
+    tiers = {t["id"]: t for t in tiers_data["tiers"]}
+    model = catalog.require("qwen4-35b-a3b")
+    # Force a machine with less VRAM than the catalog's minimum threshold.
+    hw = high_end_hardware
+    hw["gpus"][0]["vram_total_gb"] = 2.0
+    hw["accelerator"]["vram_total_gb"] = 2.0
+    fit = evaluate_model(model, hw, tiers["extreme"])
+    assert fit["requirements"]["min_vram_gb"] == 8.0
+    assert fit["requirements"]["recommended_ram_gb"] == 24.0
+    assert fit["requirements"]["min_disk_gb"] == 34.0
+    assert any("最低配置门槛" in w for w in fit["warnings"])
+    assert fit["below_min_requirements"]
+
+
+def test_empty_category_notes_reflect_real_reason(
+    tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict
+) -> None:
+    tiers = {t["id"]: t for t in tiers_data["tiers"]}
+
+    class LocalOnlyCatalog:
+        def categories(self):
+            return catalog.categories()
+
+        def models(self, category=None):
+            if category == "audio":
+                return [catalog.require("faster-whisper-medium-local")]
+            return []
+
+    clean = build_tier_plan(tiers["extreme"], reference_hardware, LocalOnlyCatalog(), installed={})
+    audio_note = next(c for c in clean["categories"] if c["category"] == "audio")["note"]
+    assert "只有本机专属条目" in audio_note and "local_overrides.json" in audio_note
+    assert "切换到更高档位" not in audio_note
+
+    # On CPU-only extreme, media candidates exist but fail for a concrete reason;
+    # the highest tier must not suggest switching to a higher tier.
+    cpu_hw = {
+        "accelerator": {"has_cuda": False, "vram_total_gb": 0.0},
+        "memory": {"total_gb": 16.0},
+        "gpus": [],
+        "data_disk": {"free_gb": 100.0},
+        "disks": [],
+    }
+    cpu_plan = build_tier_plan(tiers["extreme"], cpu_hw, catalog, installed={})
+    upscale_note = next(c for c in cpu_plan["categories"] if c["category"] == "upscale")["note"]
+    assert "候选但均不满足" in upscale_note and "NVIDIA GPU" in upscale_note
+    assert "切换到更高档位" not in upscale_note
 
 
 def test_load_tiers_validates_budget_types(tmp_path: Path) -> None:
@@ -156,12 +253,27 @@ def test_llama_launch_includes_repo_hint_and_binds_localhost(catalog: ModelCatal
     joined = "\n".join(commands)
     assert "模型未安装" in joined
     assert "huggingface.co/" in joined
+    assert "UD-IQ3_S" in joined
+    assert "--include" in joined
     assert "--model" in joined
 
     local_cmds = launch_for_model(catalog.require("qwen4-35b-a3b-local"), {"installed": False, "paths": []})
     local_joined = "\n".join(local_cmds)
     assert "0.0.0.0" not in local_joined
     assert "127.0.0.1" in local_joined
+
+    # ComfyUI launch references a workflow template that ships with the package.
+    comfy_cmds = launch_for_model(catalog.require("realesrgan-x4plus"))
+    comfy_joined = "\n".join(comfy_cmds)
+    assert "realesrgan_x4plus.json" in comfy_joined
+    assert "服务端口 8188" in comfy_joined
+    assert (Path(__file__).resolve().parent.parent / "src/local_ai_hub/data/workflows").is_dir()
+
+    # Python downloadable model shows an actionable HF download hint with file.
+    whisper_cmds = launch_for_model(catalog.require("faster-whisper-medium"), {"installed": False, "paths": []})
+    whisper_joined = "\n".join(whisper_cmds)
+    assert "huggingface-cli download Systran/faster-whisper-medium" in whisper_joined
+    assert "model.bin" in whisper_joined
 
 
 def test_extreme_all_local_roster_includes_every_installed_model(
@@ -315,7 +427,11 @@ def test_launch_commands_resolve_placeholders(catalog: ModelCatalog, fake_instal
     assert any("D:/Tools/CosyVoice" in c for c in cosy)
 
     ollama = launch_for_model(catalog.require("qwen3.5-4b"))
-    assert ollama == ["ollama pull qwen3.5:4b", "ollama run qwen3.5:4b"]
+    assert ollama == [
+        "ollama pull qwen3.5:4b",
+        "# 服务端口 11434 · 建议上下文长度 32768",
+        "ollama run qwen3.5:4b",
+    ]
 
     # {MODEL_DIR}: file paths use the parent directory, directory paths use themselves.
     file_values = _placeholder_values({"paths": ["E:/asr_models/faster-whisper-medium/model.bin"]})
@@ -326,8 +442,11 @@ def test_launch_commands_resolve_placeholders(catalog: ModelCatalog, fake_instal
 
     whisper = catalog.require("faster-whisper-medium-local")
     whisper_cmds = launch_for_model(whisper, {"paths": ["E:/asr_models/faster-whisper-medium/model.bin"]})
-    assert whisper_cmds == [f"faster-whisper-medium --model-dir {Path('E:/asr_models/faster-whisper-medium')}"]
+    target = Path("E:/asr_models/faster-whisper-medium")
+    expected_entry = 'python -c "from faster_whisper import WhisperModel; ' + f"WhisperModel(r'{target}')\""
+    assert whisper_cmds == [expected_entry]
     raw_entry = whisper["deploy"]["python"]["entry"]
+    assert "WhisperModel" in raw_entry
     assert "{MODEL_DIR}" in raw_entry and "{MODEL_ROOT}" not in raw_entry
 
 

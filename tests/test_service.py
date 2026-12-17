@@ -57,8 +57,12 @@ def test_hardware_probed_once_and_reused_by_environment(tmp_path: Path, monkeypa
     hw = svc.hardware()
     env = svc.environment()
     assert calls["detect"] == 1
-    assert calls["env"][0][0] is hw["accelerator"]
+    assert calls["env"][0][0] == hw["accelerator"]
     assert env["accelerator"]["backend"] == "cuda"
+
+    # Returned snapshots are defensive copies: mutating them cannot poison cache.
+    hw["accelerator"]["backend"] = "mutated"
+    assert svc.hardware()["accelerator"]["backend"] == "cuda"
 
     # Cache hit: no extra detect on repeat calls or environment(refresh=True).
     svc.hardware()
@@ -190,7 +194,7 @@ def test_local_inventory_cached_until_catalog_changes(tmp_path: Path) -> None:
     assert first == second
     assert first is not second
     # A partial scan is a preview: it must not invalidate or overwrite the full cache.
-    svc.scan_local(roots=[str(tmp_path)])
+    svc.scan_local(roots=[str(tmp_path)], persist=False)
     assert svc._inventory_cache_key == key
     assert not svc.paths.scan_cache_file.exists()
     svc.reload_catalog()
@@ -224,7 +228,7 @@ def test_partial_scan_does_not_overwrite_full_cache(tmp_path: Path, monkeypatch)
     assert before["count"] == 2
     cached_before = paths.scan_cache_file.read_text(encoding="utf-8")
 
-    preview = svc.scan_local(roots=[str(tmp_path)])
+    preview = svc.scan_local(roots=[str(tmp_path)], persist=False)
     assert preview["count"] == 0
     assert svc.local_inventory()["count"] == 2
     assert paths.scan_cache_file.read_text(encoding="utf-8") == cached_before
@@ -292,3 +296,115 @@ def test_tiers_cache_returns_deep_copies_and_invalidates_on_reload(tmp_path: Pat
     svc.reload_catalog()
     assert svc._tiers_cache is None
     assert svc._tier_cache == {}
+
+
+def test_configured_nonexistent_root_drives_model_disk_and_basis(tmp_path: Path, monkeypatch) -> None:
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    root = tmp_path / "not-created-yet" / "models"
+    paths.local_overrides_file.write_text(json.dumps({"model_roots": [str(root)]}), encoding="utf-8")
+    disk = {"mount": "D:\\", "total_gb": 200.0, "free_gb": 21.9}
+    seen: list[str] = []
+
+    def fake_usage(path, disks=None):
+        seen.append(str(path))
+        return disk
+
+    monkeypatch.setattr(service_module, "disk_usage_for_path", fake_usage)
+    svc = HubService(paths=paths)
+    snap = svc._attach_model_disk({"disks": [disk], "data_disk": disk})
+    assert snap["model_disk"] == disk
+    assert snap["model_disk_source"] == "configured_root"
+    assert snap["model_disk_root"] == str(root)
+    assert "判定基于 D:" in snap["model_disk_note"]
+    assert seen and seen[0] == str(root)
+
+
+def test_model_disk_falls_back_to_home_then_largest_free_with_note(tmp_path: Path, monkeypatch) -> None:
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    svc = HubService(paths=paths)
+    home_disk = {"mount": "C:\\", "total_gb": 256.0, "free_gb": 41.0}
+    data_disk = {"mount": "F:\\", "total_gb": 500.0, "free_gb": 242.0}
+    monkeypatch.setattr(service_module, "disk_usage_for_path", lambda path, disks=None: home_disk)
+    snap = svc._attach_model_disk({"disks": [home_disk, data_disk], "data_disk": data_disk})
+    assert snap["model_disk"] == home_disk
+    assert snap["model_disk_source"] == "home"
+    assert "未配置模型目录，暂用用户目录所在盘" in snap["model_disk_note"]
+
+    monkeypatch.setattr(service_module, "disk_usage_for_path", lambda path, disks=None: None)
+    fallback = svc._attach_model_disk({"disks": [home_disk, data_disk], "data_disk": data_disk})
+    assert fallback["model_disk"] == data_disk
+    assert fallback["model_disk_source"] == "largest_free_fallback"
+    assert "未配置模型目录，暂用最大空闲盘" in fallback["model_disk_note"]
+
+
+def test_hardware_probe_is_single_flight_under_concurrency(tmp_path: Path, monkeypatch) -> None:
+    import threading
+    import time
+
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    svc = HubService(paths=paths)
+    calls = {"detect": 0}
+    lock = threading.Lock()
+
+    def slow_detect() -> dict:
+        with lock:
+            calls["detect"] += 1
+        time.sleep(0.08)
+        return _sample_hardware()
+
+    monkeypatch.setattr(service_module, "detect_hardware", slow_detect)
+    results: list[dict] = []
+    barrier = threading.Barrier(4)
+
+    def worker() -> None:
+        barrier.wait()
+        results.append(svc.hardware())
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(results) == 4
+    assert calls["detect"] == 1
+
+
+def test_model_card_uses_best_fit_across_all_tier_tags(tmp_path: Path, monkeypatch) -> None:
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    monkeypatch.setattr(service_module, "detect_hardware", _sample_hardware)
+    monkeypatch.setattr(service_module, "disk_usage_for_path", lambda path, disks=None: _sample_hardware()["data_disk"])
+    svc = HubService(paths=paths)
+    view = svc.get_model("qwen-image-edit-2511-local")
+    assert view is not None
+    assert set(view["fit_by_tier"]) == set(view["tier_tags"])
+    assert view["fit"]["evaluated_in_tier"] in {"hard", "extreme"}
+    assert view["fit"]["usable"] is True
+    assert view["fit_by_tier"]["extreme"]["usable"] is True
+    assert view["fit"]["fit_by_tier"] == view["fit_by_tier"]
+
+
+def test_remote_cache_startup_restore_does_not_rewrite_file(tmp_path: Path, monkeypatch) -> None:
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    base = HubService(paths=paths)
+    snapshot = {
+        "version": base.catalog.version + 1,
+        "updated_at": "2026-12-17",
+        "payload": copy.deepcopy(base.catalog.data),
+        "source": "https://demo.supabase.co/rest/v1/model_catalog",
+    }
+    snapshot["payload"]["version"] = snapshot["version"]
+    from local_ai_hub.supabase_sync import save_remote_cache
+
+    save_remote_cache(paths, snapshot)
+    before = paths.remote_catalog_file.stat().st_mtime_ns
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("startup restore must not rewrite remote_catalog.json")
+
+    monkeypatch.setattr(service_module, "apply_snapshot", service_module.apply_snapshot)
+    import local_ai_hub.supabase_sync as sync_module
+
+    monkeypatch.setattr(sync_module, "save_remote_cache", forbidden)
+    svc = HubService(paths=paths)
+    assert svc.catalog.version == snapshot["version"]
+    assert paths.remote_catalog_file.stat().st_mtime_ns == before

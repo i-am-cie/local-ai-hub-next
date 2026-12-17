@@ -74,18 +74,42 @@ def _validate_deploy(label: str, runtime: Any, deploy: Any, issues: list[str]) -
     if runtime == "ollama":
         if not isinstance(spec.get("pull"), str) or not spec["pull"].strip():
             issues.append(f"{label}: deploy.ollama.pull must be a non-empty string")
+        if "context_length" in spec and (
+            isinstance(spec["context_length"], bool)
+            or not isinstance(spec["context_length"], int)
+            or spec["context_length"] <= 0
+        ):
+            issues.append(f"{label}: deploy.ollama.context_length must be a positive integer")
     elif runtime == "llama.cpp":
         args = spec.get("args")
         if args is not None and (not isinstance(args, list) or not all(isinstance(a, (str, int, float)) for a in args)):
             issues.append(f"{label}: deploy.llama_cpp.args must be a list of strings/numbers")
         if not any(isinstance(spec.get(k), str) and spec[k].strip() for k in ("repo", "model")):
             issues.append(f"{label}: deploy.llama_cpp requires 'repo' or 'model'")
+        if "file" in spec and (not isinstance(spec["file"], str) or not spec["file"].strip()):
+            issues.append(f"{label}: deploy.llama_cpp.file must be a non-empty string when provided")
     elif runtime == "comfyui":
         workflow = spec.get("workflow")
         if not isinstance(workflow, str) or not WORKFLOW_ID_RE.match(workflow):
             issues.append(f"{label}: deploy.comfyui.workflow must be a snake_case workflow id")
-    elif runtime == "python" and (not isinstance(spec.get("entry"), str) or not spec["entry"].strip()):
-        issues.append(f"{label}: deploy.python.entry must be a non-empty string")
+    elif runtime == "python":
+        if not isinstance(spec.get("entry"), str) or not spec["entry"].strip():
+            issues.append(f"{label}: deploy.python.entry must be a non-empty string")
+        download = spec.get("download")
+        if download is not None:
+            if isinstance(download, str):
+                if not download.strip():
+                    issues.append(f"{label}: deploy.python.download must not be empty")
+            elif isinstance(download, dict):
+                if not isinstance(download.get("repo"), str) or not download["repo"].strip():
+                    issues.append(f"{label}: deploy.python.download.repo must be a non-empty string")
+                if "file" in download and not isinstance(download["file"], str):
+                    issues.append(f"{label}: deploy.python.download.file must be a string")
+            else:
+                issues.append(f"{label}: deploy.python.download must be a repo string or object")
+    port = spec.get("port")
+    if port is not None and (isinstance(port, bool) or not isinstance(port, int) or not 0 < port < 65536):
+        issues.append(f"{label}: deploy.{key}.port must be a valid port number")
 
 
 def validate_catalog(data: Any) -> list[str]:

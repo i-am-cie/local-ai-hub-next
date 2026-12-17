@@ -174,6 +174,9 @@ function bindEvents() {
   $('#sb-clear-key').addEventListener('change', (event) => {
     if (event.target.checked) $('#sb-key').value = '';
   });
+  $('#sb-clear-url').addEventListener('change', (event) => {
+    if (event.target.checked) $('#sb-url').value = '';
+  });
 
   // Event delegation for dynamic buttons
   document.addEventListener('click', (event) => {
@@ -280,7 +283,9 @@ function renderDashboard() {
     `<span class="tag accent">${esc(hw.profile.label)}</span>`,
     `<span class="tag">${esc(hw.cpu.model)} · ${hw.cpu.physical_cores || '?'}C/${hw.cpu.logical_cores}T</span>`,
     acc.cuda_version ? `<span class="tag">CUDA ${esc(acc.cuda_version)}</span>` : '',
-    disk.free_gb != null ? `<span class="tag">${hw.model_disk ? '模型盘' : 'SSD'} 可用 ${disk.free_gb} GB</span>` : '',
+    disk.free_gb != null ? `<span class="tag">${hw.model_disk ? '模型盘' : '磁盘'} ${esc(disk.mount || '')} 可用 ${disk.free_gb} GB</span>` : '',
+    hw.model_disk_note && hw.model_disk_source && hw.model_disk_source !== 'configured_root'
+      ? `<span class="tag" title="${esc(hw.model_disk_note)}">${esc(hw.model_disk_note)}</span>` : '',
     `<span class="tag">目录 v${d.catalog.version} · ${d.catalog.total} 模型</span>`,
   ].filter(Boolean);
   $('#hero-tags').innerHTML = tags.join('');
@@ -293,7 +298,7 @@ function renderDashboard() {
   const gauges = [
     { label: '显存', value: vramTotal, max: niceMax(vramTotal, 8, 8), color: 'var(--cyan)', sub: acc.vram_free_gb != null ? `空闲 ${acc.vram_free_gb}G` : '显存总量' },
     { label: '内存', value: ramTotal, max: niceMax(ramTotal, 16, 16), color: 'var(--lime)', sub: `可用 ${mem.available_gb ?? '—'}G` },
-    { label: '可用磁盘', value: diskFree, max: diskTotal > 0 ? Math.max(diskTotal, diskFree) : niceMax(diskFree, 100, 50), color: 'var(--violet)', sub: disk.mount ? `${disk.mount}${hw.model_disk ? ' · 模型盘' : ''}` : '数据盘' },
+    { label: '可用磁盘', value: diskFree, max: diskTotal > 0 ? Math.max(diskTotal, diskFree) : niceMax(diskFree, 100, 50), color: 'var(--violet)', sub: disk.mount ? `${disk.mount}${hw.model_disk ? ' · 模型盘' : ' · 数据盘'}${hw.model_disk_source === 'home' ? '（用户目录）' : hw.model_disk_source === 'largest_free_fallback' ? '（未配置，暂用最大空闲盘）' : ''}` : '数据盘' },
   ];
   $('#hero-gauges').innerHTML = gauges.map((g) => {
     const pct = Math.max(4, Math.min(100, (Number(g.value) / g.max) * 100));
@@ -440,9 +445,9 @@ function renderTiers() {
     </div>`;
 
   const emptyHints = {
-    upscale: '此档位未安排超分模型：当前档位预算不足，或没有满足条件的可用条目；可切换到更高档位查看可用方案。',
-    '3d': '此档位未安排 3D 生成模型：当前档位预算不足，或没有满足条件的可用条目；可切换到更高档位查看可用方案。',
-    video: '此档位暂无满足条件的视频模型；可切换到更高档位，或查看最接近的候选与原因。',
+    upscale: '此档位暂无满足条件的超分模型；请查看最接近的候选与原因。',
+    '3d': '此档位暂无满足条件的 3D 模型；请查看最接近的候选与原因。',
+    video: '此档位暂无满足条件的视频模型；请查看最接近的候选与原因。',
   };
 
   $('#plan-grid').innerHTML = active.categories.map((cat) => {
@@ -451,7 +456,7 @@ function renderTiers() {
       const nearest = (cat.nearest_unusable || [])[0];
       return `<div class="card plan-card">
         <div class="plan-head"><div><div class="plan-cat">${esc(cat.name)} · ${esc(cat.name_en)}</div></div><span class="badge">未安排</span></div>
-        <div class="empty-plan">${esc(emptyHints[cat.category] || cat.note || '该档位下暂无满足条件的模型')}</div>
+        <div class="empty-plan">${esc(cat.note || emptyHints[cat.category] || '该档位下暂无满足条件的模型')}</div>
         ${nearest ? `<div class="plan-reason">最接近：${esc(nearest.model.name)}（${nearest.model.size_gb} GB）— ${esc((nearest.fit.reasons || [])[0] || '')}</div>` : ''}
       </div>`;
     }
@@ -482,7 +487,7 @@ function renderTiers() {
         ${fit.vram_cap_gb} GB 显存 + ${fit.ram_offload_gb} GB 内存卸载${fit.uses_disk_streaming ? ` + ${fit.disk_stream_gb} GB SSD 流式` : ''}
       </div>
       <div class="plan-reason">${esc((fit.reasons || []).join('；'))}${(p.local_paths && p.local_paths.length) ? `<br>本机命中：<code>${esc(p.local_paths[0])}</code>` : ''}</div>
-      ${(fit.warnings || []).length ? `<div class="plan-reason" style="color:#e6b566">⚠ ${esc(fit.warnings[0])}</div>` : ''}
+      ${(fit.warnings || []).length ? `<div class="plan-reason" style="color:#e6b566">⚠ ${(fit.warnings || []).map((w) => esc(w)).join('<br>')}</div>` : ''}
       ${alts ? `<div class="plan-alt">备选：${alts}</div>` : ''}
       ${nearest ? `<div class="plan-alt">${nearest}</div>` : ''}
       <div class="plan-actions">${commandButton({ ...m, launch: p.launch })}${sourceLink(m.source_url)}</div>
@@ -490,8 +495,10 @@ function renderTiers() {
   }).join('');
 
   // Notes
+  const basis = summary.planning_basis || {};
   const notes = [
     { text: `策略：${active.tier.strategy}`, cls: '' },
+    ...(basis.ram_note || basis.disk_note ? [{ text: `规划基准：${basis.ram_note || ''}；${basis.disk_note || ''}`, cls: '' }] : []),
     ...(summary.warnings || []).map((w, idx) => ({ text: w, cls: idx === 0 ? '' : 'danger' })),
   ];
   $('#tier-notes').innerHTML = notes.map((n) => `<div class="note-item ${n.cls}">${esc(n.text)}</div>`).join('');
@@ -586,8 +593,9 @@ function renderModels() {
         <span class="tag">${esc(m.license)}</span>
       </div>
       <ul class="model-highlights">${(m.highlights || []).slice(0, 3).map((h) => `<li>${esc(h)}</li>`).join('')}</ul>
+      ${(m.fit.warnings || []).length ? `<div class="model-desc" style="color:#e6b566">⚠ ${(m.fit.warnings || []).map((w) => esc(w)).join('；')}</div>` : ''}
       <div class="model-foot">
-        <div class="model-score">质量 <b>${m.quality_score}</b> · 速度 <b>${m.speed_score}</b> · ${esc(m.fit.fit_label)}${evalTier ? ` · 按${esc(evalTier)}档评估` : ''}</div>
+        <div class="model-score">质量 <b>${m.quality_score}</b> · 速度 <b>${m.speed_score}</b> · ${esc(m.fit.fit_label)}${evalTier ? ` · 按${esc(evalTier)}档最佳评估` : ''}</div>
         <div class="model-links">${commandButton(m)}${sourceLink(m.source_url)}</div>
       </div>
     </div>`;
@@ -728,10 +736,11 @@ async function saveSupabase(event) {
   const url = $('#sb-url').value.trim();
   const anonKey = $('#sb-key').value.trim();
   const clearAnonKey = $('#sb-clear-key').checked;
+  const clearUrl = $('#sb-clear-url').checked;
   const autoSync = $('#sb-auto').checked;
-  const payload = { auto_sync: autoSync, clear_anon_key: clearAnonKey };
-  if (url) payload.url = url;
-  if (anonKey) payload.anon_key = anonKey;
+  const payload = { auto_sync: autoSync, clear_anon_key: clearAnonKey, clear_url: clearUrl };
+  if (url && !clearUrl) payload.url = url;
+  if (anonKey && !clearAnonKey) payload.anon_key = anonKey;
   try {
     const res = await api('/api/v1/settings/supabase', {
       method: 'PUT',
@@ -741,7 +750,8 @@ async function saveSupabase(event) {
     state.syncStatus = res;
     $('#sb-key').value = '';
     $('#sb-clear-key').checked = false;
-    if (res.url) $('#sb-url').value = res.url;
+    $('#sb-clear-url').checked = false;
+    $('#sb-url').value = res.url || '';
     state.syncResult = { status: 'saved', updated: false, message: 'Supabase 配置已保存到本地（~/.local-ai-hub/settings.json，anon key 不会回显）。现在可以点击「立即拉取最新目录」。' };
     renderSync();
     renderSidebar();
@@ -754,10 +764,12 @@ async function saveSupabase(event) {
 }
 
 async function syncCatalog() {
-  const btn = $('#btn-quick-sync');
-  const old = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = '同步中…';
+  const buttons = [$('#btn-quick-sync'), $('#btn-sync-manual')].filter(Boolean);
+  const labels = buttons.map((b) => b.textContent);
+  buttons.forEach((b, i) => {
+    b.disabled = true;
+    b.textContent = i === 0 ? '同步中…' : '同步中…';
+  });
   let res;
   try {
     res = await api('/api/v1/catalog/sync', { method: 'POST' });
@@ -767,8 +779,10 @@ async function syncCatalog() {
     renderSync();
     return;
   } finally {
-    btn.disabled = false;
-    btn.textContent = old;
+    buttons.forEach((b, i) => {
+      b.disabled = false;
+      b.textContent = labels[i];
+    });
   }
   state.syncResult = res;
   toast(res.message);

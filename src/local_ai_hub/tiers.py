@@ -128,14 +128,93 @@ def hardware_metrics(
     except (TypeError, ValueError):
         available = ram
     available = max(0.0, min(available, ram)) if ram > 0 else max(0.0, available)
+    # Planning uses total RAM as a stable basis so results do not drift with
+    # whatever apps happen to be open; available RAM only drives live warnings.
+    ram_planning = ram if ram > 0 else available
     disk_info = disk or _effective_disk(hardware)
     disk_free = float(disk_info.get("free_gb") or 0.0) if disk_info else 0.0
     return {
         "vram_gb": round(vram, 2),
         "ram_gb": round(ram, 2),
         "ram_available_gb": round(available, 2),
+        "ram_planning_gb": round(ram_planning, 2),
         "disk_free_gb": round(disk_free, 2),
         "has_cuda": 1.0 if accelerator.get("has_cuda") else 0.0,
+    }
+
+
+def _requirement_diagnostics(
+    model: dict[str, Any],
+    hardware: dict[str, Any],
+    metrics: dict[str, float],
+    cpu_only: bool,
+) -> tuple[dict[str, float], list[str], list[str]]:
+    """Expose catalog min/recommended thresholds as advisory diagnostics."""
+
+    def _num(key: str) -> float:
+        try:
+            return float(model.get(key) or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    requirements = {
+        "min_vram_gb": _num("min_vram_gb"),
+        "recommended_vram_gb": _num("recommended_vram_gb"),
+        "min_ram_gb": _num("min_ram_gb"),
+        "recommended_ram_gb": _num("recommended_ram_gb"),
+        "min_disk_gb": _num("min_disk_gb"),
+    }
+    vram = metrics["vram_gb"]
+    ram = metrics["ram_gb"]
+    disk_free = metrics["disk_free_gb"]
+    below_min: list[str] = []
+    below_recommended: list[str] = []
+    if not cpu_only and requirements["min_vram_gb"] > 0 and vram < requirements["min_vram_gb"]:
+        below_min.append(f"显存 {vram:g} GB < 最低 {requirements['min_vram_gb']:g} GB")
+    if requirements["min_ram_gb"] > 0 and ram < requirements["min_ram_gb"]:
+        below_min.append(f"内存 {ram:g} GB < 最低 {requirements['min_ram_gb']:g} GB")
+    if requirements["min_disk_gb"] > 0 and disk_free < requirements["min_disk_gb"]:
+        below_min.append(f"磁盘剩余 {disk_free:g} GB < 最低 {requirements['min_disk_gb']:g} GB")
+    if not cpu_only and requirements["recommended_vram_gb"] > 0 and vram < requirements["recommended_vram_gb"]:
+        below_recommended.append(f"显存建议 {requirements['recommended_vram_gb']:g} GB（当前 {vram:g} GB）")
+    if requirements["recommended_ram_gb"] > 0 and ram < requirements["recommended_ram_gb"]:
+        below_recommended.append(f"内存建议 {requirements['recommended_ram_gb']:g} GB（当前 {ram:g} GB）")
+    return requirements, below_min, below_recommended
+
+
+def planning_basis(hardware: dict[str, Any]) -> dict[str, Any]:
+    """Stable summary of the assumptions behind a tier plan."""
+
+    metrics = hardware_metrics(hardware)
+    disk = _effective_disk(hardware)
+    disk_mount = str(disk.get("mount") or "") or None
+    disk_free = round(float(disk.get("free_gb") or 0.0), 2) if disk else 0.0
+    source = hardware.get("model_disk_source")
+    note = hardware.get("model_disk_note")
+    if not source:
+        if isinstance(hardware.get("model_disk"), dict):
+            source = "model_roots"
+        elif isinstance(hardware.get("data_disk"), dict):
+            source = "data_disk"
+        else:
+            source = "unknown"
+    if not note:
+        if source in {"data_disk", "largest_free_fallback"}:
+            note = f"未配置模型目录，暂用最大空闲盘（判定基于 {disk_mount or '未知盘'}）"
+        else:
+            note = f"判定基于 {disk_mount or '未知盘'}"
+    return {
+        "ram_total_gb": metrics["ram_gb"],
+        "ram_available_gb": metrics["ram_available_gb"],
+        "ram_planning_gb": metrics["ram_planning_gb"],
+        "ram_basis": "total",
+        "ram_note": (
+            f"按总内存 {metrics['ram_gb']:g} GB 规划；当前可用 {metrics['ram_available_gb']:g} GB 仅用于内存紧张提示"
+        ),
+        "disk_mount": disk_mount,
+        "disk_free_gb": disk_free,
+        "disk_source": source,
+        "disk_note": note,
     }
 
 
@@ -151,11 +230,13 @@ def evaluate_model(
     metrics = hardware_metrics(hardware, disk=disk)
     budgets = tier["budgets"]
     vram = metrics["vram_gb"]
-    ram_available = metrics["ram_available_gb"]
+    ram_planning = metrics["ram_planning_gb"]
     disk_free = metrics["disk_free_gb"]
     disk_mount = str(disk.get("mount") or "") or None
     has_cuda = metrics["has_cuda"] >= 1
     cpu_only = not has_cuda
+    is_installed = bool(installed and installed.get("installed"))
+    requirements, below_min, below_recommended = _requirement_diagnostics(model, hardware, metrics, cpu_only)
 
     # vram_cap always uses every GB the machine actually has. A tier's
     # reference_vram_gb is only a reference-machine figure for low-spec warnings.
@@ -175,8 +256,8 @@ def evaluate_model(
 
     if cpu_only:
         # No CUDA: SSD streaming and GPU offload are meaningless. Plan against
-        # currently available system RAM only (required <= 90% is "resident").
-        usable = max(0.0, ram_available - reserve)
+        # total system RAM as a stable basis (required <= 90% is "resident").
+        usable = max(0.0, ram_planning - reserve)
         max_size = float(budgets.get("max_model_size_gb") or 999.0)
         if category in CUDA_ONLY_CATEGORIES:
             fit = "insufficient"
@@ -200,6 +281,10 @@ def evaluate_model(
         fit_label = _fit_label(fit, needs_offload, cpu_only=True)
         if fit != "insufficient" and ram_free_low(hardware):
             warnings.append("当前可用内存偏低，纯 CPU 模式依赖系统内存，运行前请关闭其他程序")
+        if below_min:
+            warnings.insert(0, "低于目录标注的最低配置门槛：" + "；".join(below_min))
+        elif below_recommended and fit != "insufficient":
+            warnings.append("低于目录推荐配置（仅供参考）：" + "；".join(below_recommended))
         allowed = tier.get("allowed_fits")
         usable_for_tier = fit != "insufficient" and (allowed is None or fit in allowed)
         return {
@@ -214,15 +299,22 @@ def evaluate_model(
             "needs_offload": False,
             "uses_disk_streaming": False,
             "cpu_only": True,
-            "disk_mount": None,
-            "disk_free_gb": 0.0,
+            "installed": is_installed,
+            "disk_mount": disk_mount,
+            "disk_free_gb": round(disk_free, 2),
+            "requirements": requirements,
+            "below_min_requirements": below_min,
+            "below_recommended_requirements": below_recommended,
             "reasons": reasons,
             "warnings": warnings,
         }
 
-    ram_offload = min(float(budgets.get("ram_offload_gb") or 0.0), max(0.0, ram_available - reserve))
+    ram_offload = min(float(budgets.get("ram_offload_gb") or 0.0), max(0.0, ram_planning - reserve))
     disk_cap = float(budgets.get("disk_stream_gb") or 0.0)
-    disk_min_gb = size * DISK_MODEL_FACTOR + DISK_HEADROOM_GB if size else 0.0
+    # Installed models already occupy their weights on disk; only pagefile /
+    # temporary headroom is required. Uninstalled models also need room for
+    # the downloaded weights themselves.
+    disk_min_gb = (DISK_HEADROOM_GB if is_installed else size * DISK_MODEL_FACTOR + DISK_HEADROOM_GB) if size else 0.0
     disk_ok = disk_free >= disk_min_gb if size else True
     # Streaming budget is capped by the free space that actually remains after
     # reserving model files + pagefile headroom; it is not a flat tier allowance.
@@ -276,6 +368,10 @@ def evaluate_model(
             warnings.append("极限档位依赖 SSD 顺序读取和大页面文件（建议 32–64 GB），单次生成可能数分钟，且有 OOM 风险")
         if model.get("requires_pagefile_gb"):
             warnings.append(f"建议将 Windows 页面文件设置在高速 SSD 且不小于 {model['requires_pagefile_gb']} GB")
+    if below_min:
+        warnings.insert(0, "低于目录标注的最低配置门槛：" + "；".join(below_min))
+    elif below_recommended and fit != "insufficient":
+        warnings.append("低于目录推荐配置（仅供参考）：" + "；".join(below_recommended))
 
     allowed = tier.get("allowed_fits")
     usable_for_tier = fit != "insufficient" and (allowed is None or fit in allowed)
@@ -291,8 +387,12 @@ def evaluate_model(
         "needs_offload": needs_offload,
         "uses_disk_streaming": fit == "extreme",
         "cpu_only": False,
+        "installed": is_installed,
         "disk_mount": disk_mount,
         "disk_free_gb": round(disk_free, 2),
+        "requirements": requirements,
+        "below_min_requirements": below_min,
+        "below_recommended_requirements": below_recommended,
         "reasons": reasons,
         "warnings": warnings,
     }
@@ -379,6 +479,13 @@ def _launch_for_model(model: dict[str, Any], installed: dict[str, Any] | None = 
         pull = spec.get("pull") or deploy.get("pull") or deploy.get("model")
         if pull:
             cmds.append(f"ollama pull {pull}")
+            hint_bits = []
+            if spec.get("port"):
+                hint_bits.append(f"服务端口 {spec['port']}")
+            if spec.get("context_length"):
+                hint_bits.append(f"建议上下文长度 {spec['context_length']}")
+            if hint_bits:
+                cmds.append("# " + " · ".join(hint_bits))
             cmds.append(f"ollama run {pull}")
     elif runtime == "llama.cpp":
         spec = deploy.get("llama_cpp") or {}
@@ -402,8 +509,12 @@ def _launch_for_model(model: dict[str, Any], installed: dict[str, Any] | None = 
         repo = spec.get("repo")
         if not local_gguf_used and repo:
             repo_url = f"https://huggingface.co/{repo}"
+            file_hint = str(spec.get("file") or "").strip()
+            include = f' --include "*{file_hint}*"' if file_hint else ""
+            quant_note = f"（量化文件：{file_hint}）" if file_hint else ""
             cmds.append(
-                f"# 模型未安装：从 {repo_url} 下载 GGUF（例如 huggingface-cli download {repo} --local-dir <MODEL_DIR>）"
+                f"# 模型未安装：从 {repo_url} 下载 GGUF{quant_note}"
+                f"（例如 huggingface-cli download {repo}{include} --local-dir <MODEL_DIR>）"
             )
         extra = spec.get("args") or ["--n-gpu-layers", "99", "--n-cpu-moe", "24", "-c", "8192", "--port", "8080"]
         exe = _apply_placeholders(str(spec.get("exe") or "llama-server"), placeholders)
@@ -420,9 +531,19 @@ def _launch_for_model(model: dict[str, Any], installed: dict[str, Any] | None = 
         spec = deploy.get("comfyui") or {}
         workflow = spec.get("workflow")
         note = spec.get("note")
+        port = spec.get("port")
         cmds.append("cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat")
         if workflow:
-            cmds.append(f"# 在 ComfyUI 中加载工作流 id：{workflow}" + (f"（{note}）" if note else ""))
+            extras = []
+            template = Path(__file__).parent / "data" / "workflows" / f"{workflow}.json"
+            if template.exists():
+                extras.append(f"模板：{template}")
+            if note:
+                extras.append(str(note))
+            if port:
+                extras.append(f"服务端口 {port}")
+            suffix = f"（{'；'.join(extras)}）" if extras else ""
+            cmds.append(f"# 在 ComfyUI 中加载工作流 id：{workflow}{suffix}")
         if installed and installed.get("paths"):
             main = next((p for p in installed["paths"] if p.lower().endswith((".safetensors", ".gguf", ".ckpt"))), None)
             if main:
@@ -430,6 +551,21 @@ def _launch_for_model(model: dict[str, Any], installed: dict[str, Any] | None = 
     elif runtime == "python":
         spec = deploy.get("python") or {}
         entry = spec.get("entry")
+        download = spec.get("download")
+        has_local_paths = bool(installed and installed.get("paths"))
+        if not has_local_paths and download:
+            if isinstance(download, dict):
+                repo = str(download.get("repo") or "")
+                file_hint = str(download.get("file") or "").strip()
+            else:
+                repo = str(download)
+                file_hint = ""
+            if repo:
+                include = f' --include "*{file_hint}*"' if file_hint else ""
+                quant_note = f"（文件：{file_hint}）" if file_hint else ""
+                cmds.append(
+                    f"# 模型未安装：huggingface-cli download {repo}{include} --local-dir <MODEL_DIR>{quant_note}"
+                )
         if entry:
             cmds.append(_apply_placeholders(str(entry), placeholders))
     return cmds
@@ -453,12 +589,60 @@ def build_tier_plan(
     total_download = 0.0
     local_ready = 0
 
+    def empty_note(
+        category_models: list[dict[str, Any]],
+        candidates: list[dict[str, Any]],
+        local_only_skipped: int,
+        unusable: list[dict[str, Any]],
+    ) -> str:
+        tier_index = TIER_ORDER.index(tier["id"]) if tier["id"] in TIER_ORDER else len(TIER_ORDER) - 1
+        higher_tier = tier_index < len(TIER_ORDER) - 1
+        if not category_models:
+            return "目录中暂无该品类模型"
+        if not candidates:
+            if local_only_skipped:
+                return (
+                    "目录中该品类当前只有本机专属条目，未检测到本机权重"
+                    "（可在 local_overrides.json 配置 local_match，或等待目录补充可下载条目）"
+                )
+            if higher_tier:
+                return f"「{tier['name']}」档暂无可选模型；该品类有适用于更高档位的条目"
+            return "目录中该品类暂无可用于当前档位的条目"
+        reason = ""
+        if unusable:
+            reasons = unusable[0]["fit"].get("reasons") or []
+            if reasons:
+                reason = str(reasons[0])
+        tail = "可查看最接近候选及原因"
+        if higher_tier:
+            tail += "，或切换到更高档位"
+        detail = f"：{reason}" if reason else ""
+        return f"当前档位有 {len(candidates)} 个候选但均不满足预算/硬件要求{detail}；{tail}"
+
+    def decorate(item: dict[str, Any]) -> dict[str, Any]:
+        model = item["model"]
+        fit = item["fit"]
+        local = installed.get(model["id"]) or {}
+        is_installed = bool(local.get("installed"))
+        return {
+            "model": model,
+            "fit": fit,
+            "installed": is_installed,
+            "downloadable": not bool(model.get("local_match")),
+            "local_size_gb": local.get("local_size_gb"),
+            "local_paths": local.get("paths") or [],
+            "matches": local.get("matched_files") or [],
+            "launch": _launch_for_model(model, local),
+        }
+
     for cat in cats:
         cat_id = cat["id"]
         preferred_ids = list(preferred_cfg.get(cat_id) or [])
         preferred_rank = {mid: idx for idx, mid in enumerate(preferred_ids)}
+        category_models = catalog.models(category=cat_id)
         candidates: list[dict[str, Any]] = []
-        for model in catalog.models(category=cat_id):
+        local_only_skipped = 0
+        for model in category_models:
             if tier["id"] not in (model.get("tier_tags") or []):
                 continue
             local = installed.get(model["id"]) or {}
@@ -466,28 +650,13 @@ def build_tier_plan(
             # they were scanned. Never make an uninstalled local_match entry a
             # downloadable primary; it re-enters only once actually installed.
             if model.get("local_match") and not local.get("installed"):
+                local_only_skipped += 1
                 continue
             fit = evaluate_model(model, hardware, tier, installed=local)
             candidates.append({"model": model, "fit": fit})
         usable = [c for c in candidates if c["fit"]["usable"]]
         usable.sort(key=lambda c: _candidate_sort_key(c["model"], c["fit"], preferred_rank))
         unusable = [c for c in candidates if not c["fit"]["usable"]]
-
-        def decorate(item: dict[str, Any]) -> dict[str, Any]:
-            model = item["model"]
-            fit = item["fit"]
-            local = installed.get(model["id"]) or {}
-            is_installed = bool(local.get("installed"))
-            return {
-                "model": model,
-                "fit": fit,
-                "installed": is_installed,
-                "downloadable": not bool(model.get("local_match")),
-                "local_size_gb": local.get("local_size_gb"),
-                "local_paths": local.get("paths") or [],
-                "matches": local.get("matched_files") or [],
-                "launch": _launch_for_model(model, local),
-            }
 
         primary = decorate(usable[0]) if usable else None
         alternatives = [decorate(c) for c in usable[1:3]]
@@ -516,7 +685,7 @@ def build_tier_plan(
                 "primary": primary,
                 "alternatives": alternatives,
                 "nearest_unusable": nearest,
-                "note": None if primary else "该档位下暂无满足条件的模型；可切换到更高档位或查看最接近的候选及原因",
+                "note": None if primary else empty_note(category_models, candidates, local_only_skipped, unusable),
             }
         )
 
@@ -538,6 +707,11 @@ def build_tier_plan(
         )
     if metrics["has_cuda"] < 1:
         warnings.append("未检测到可用 NVIDIA CUDA GPU：本档位按 CPU 模式规划，仅安排可驻留内存的小模型")
+    if ram_free_low(hardware):
+        warnings.append(
+            f"当前可用内存偏低（{metrics['ram_available_gb']:g} / {metrics['ram_gb']:g} GB）；"
+            "规划按总内存稳定计算，运行前建议关闭占用内存的程序"
+        )
     ram_offload_budget = float(tier["budgets"].get("ram_offload_gb") or 0.0)
     disk_stream_budget = float(tier["budgets"].get("disk_stream_gb") or 0.0)
     pressure_percent = min(
@@ -599,6 +773,7 @@ def build_tier_plan(
             "has_disk_streaming": any(f == "extreme" for f in fits),
             "pressure_percent": pressure_percent,
             "warnings": list(dict.fromkeys(warnings)),
+            "planning_basis": planning_basis(hardware),
         },
         "hardware_profile": hardware.get("profile") or {},
         "reference_machine": {

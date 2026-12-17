@@ -19,8 +19,10 @@ Local AI Hub is a localhost tool by default:
 - Host header validation restricts requests to loopback hosts unless the
   operator explicitly passes `--allow-host` when binding a non-loopback address.
   Hosts listed in `--allow-host` are trusted for **both reads and writes**
-  (scan, catalog sync, settings); wildcard `*` is supported but strongly
-  discouraged. Only bind to a non-loopback address on a trusted LAN.
+  (scan, catalog sync, settings). Only exact hostnames/IPs are accepted;
+  wildcard patterns such as `*` or `?` are rejected by the CLI and filtered
+  out by the API (if nothing remains, the loopback defaults are used). Only
+  bind to a non-loopback address on a trusted LAN.
 - Mutating HTTP methods require a same-origin `Origin` (or `Referer`) header
   whose netloc matches the request `Host` and whose hostname is in the allowed
   host list; missing or cross-origin headers are rejected with 403. There is no
@@ -29,20 +31,27 @@ Local AI Hub is a localhost tool by default:
   paths and tool paths (which may contain the OS username). Do not expose the
   service to the public internet; firewall it to trusted hosts or keep the
   default `127.0.0.1` binding.
-- Partial scans via HTTP are restricted to configured model roots and never
-  overwrite the full scan cache.
-- The dashboard/API omit the machine hostname.
+- Non-static responses carry `Cache-Control: no-store`.
+- Partial scans via HTTP are restricted to configured model roots, never
+  overwrite the full scan cache, and `roots: []` is rejected with 422. CLI
+  `scan --roots` persists its result as the new local scan cache.
+- The dashboard/API omit the machine hostname. `GET /api/v1/local-models`
+  omits the full `items` array unless `include_items=true` is passed.
 - `/docs` and `/redoc` serve Swagger UI / ReDoc assets from `/static/vendor/`
   (no external CDN). Only those two static HTML pages get a CSP that allows
   inline bootstrap scripts; all other responses keep `script-src 'self'`.
 - Supabase sync streams responses with a 2 MB cap, refuses redirects
   (`follow_redirects=False`) so `apikey`/`Authorization` headers cannot follow a
   cross-origin redirect, and URL-quotes table names.
+- `scripts/publish_catalog.py` (which handles `service_role` keys) enforces
+  `https://` with no URL credentials, quotes table names, disables redirects,
+  and refuses 3xx responses on both GET and POST.
 - `LAH_DISABLE_NETWORK=1` blocks all outbound Supabase requests.
 - Supabase URL settings accept `https://*.supabase.co` (or localhost) by
   default; self-hosted hosts require `LAH_ALLOW_CUSTOM_SUPABASE=1`. Saved anon
-  keys are never returned by the API; use the explicit `clear_anon_key` option
-  to remove one.
+  keys are never returned by the API; use the explicit `clear_anon_key` or
+  `clear_url` options to remove saved values (submitting a new value together
+  with the corresponding clear flag is rejected with 422).
 - `service_role` keys must never be stored in `settings.json`, shipped in the
   client, or committed. Only the publish script reads them from the environment.
 

@@ -52,6 +52,63 @@ def test_scan_local_marks_truncated_when_limit_hit(tiny_files: Path) -> None:
     assert full["truncated"] is False
 
 
+def test_scan_local_keeps_largest_items_across_roots(tmp_path: Path, monkeypatch) -> None:
+    root_a = tmp_path / "a"
+    root_b = tmp_path / "b"
+    root_a.mkdir()
+    root_b.mkdir()
+    by_root = {
+        str(root_a): [
+            {
+                "kind": "file",
+                "name": "a-big.gguf",
+                "path": str(root_a / "a-big.gguf"),
+                "size_gb": 20.0,
+                "category": "text",
+                "files": [],
+            },
+            {
+                "kind": "file",
+                "name": "a-small.gguf",
+                "path": str(root_a / "a-small.gguf"),
+                "size_gb": 1.0,
+                "category": "text",
+                "files": [],
+            },
+        ],
+        str(root_b): [
+            {
+                "kind": "file",
+                "name": "b-huge.safetensors",
+                "path": str(root_b / "b-huge.safetensors"),
+                "size_gb": 40.0,
+                "category": "image",
+                "files": [],
+            },
+        ],
+    }
+    monkeypatch.setattr(scanner, "_iter_generic", lambda root, origin: by_root[str(root)] if origin != "skip" else [])
+    monkeypatch.setattr(scanner, "_comfy_models_dir", lambda root: False)
+    monkeypatch.setattr(scanner, "default_model_roots", lambda: [])
+    result = scanner.scan_local(
+        roots=[{"path": str(root_a), "origin": "custom"}, {"path": str(root_b), "origin": "custom"}],
+        max_items=2,
+    )
+    assert result["truncated"] is True
+    assert [item["name"] for item in result["items"]] == ["b-huge.safetensors", "a-big.gguf"]
+
+
+def test_generic_scanner_keeps_small_upscale_weights(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "generic"
+    root.mkdir()
+    small = root / "RealESRGAN_x4plus.pth"
+    small.write_bytes(b"tiny")
+    monkeypatch.setattr(scanner, "_dir_total", lambda path: (0.01, [str(small)]))
+    items = scanner._iter_generic(root, "custom")
+    assert any(str(small) in item["files"] for item in items)
+    assert scanner.MIN_GENERIC_GB == 0.005
+
+
 def test_match_catalog_local_match_override_patterns(catalog: ModelCatalog) -> None:
     scan = {
         "items": [

@@ -42,7 +42,7 @@ body:
     attributes:
       label: 版本
       description: "local-ai-hub --version 的输出"
-      placeholder: 0.2.0
+      placeholder: 0.3.0
     validations:
       required: true
 

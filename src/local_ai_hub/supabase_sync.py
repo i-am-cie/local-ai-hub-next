@@ -116,10 +116,13 @@ def update_config(
     anon_key: str | None = None,
     auto_sync: bool | None = None,
     clear_anon_key: bool = False,
+    clear_url: bool = False,
 ) -> SupabaseConfig:
     settings = read_settings(paths)
     current = dict(settings.get("supabase") or {})
-    if url is not None:
+    if clear_url:
+        current.pop("url", None)
+    elif url is not None:
         current["url"] = url.strip().rstrip("/")
     if clear_anon_key:
         current.pop("anon_key", None)
@@ -285,6 +288,7 @@ def apply_snapshot(
     paths: AppPaths,
     snapshot: dict[str, Any],
     force: bool = False,
+    persist_cache: bool = True,
 ) -> dict[str, Any]:
     """Apply a validated snapshot if it is newer than the active catalog."""
 
@@ -343,16 +347,18 @@ def apply_snapshot(
     envelope.setdefault("fetched_at", _now())
     # Persist the snapshot before mutating memory: if the disk write fails the
     # in-memory catalog stays at the old version and nothing diverges silently.
-    try:
-        save_remote_cache(paths, envelope)
-    except OSError as exc:
-        return {
-            "status": "error",
-            "updated": False,
-            "message": f"无法写入远程目录缓存：{exc}",
-            "local_version": current_version,
-            "remote_version": remote_version,
-        }
+    # Startup cache restoration skips the rewrite because the file is already there.
+    if persist_cache:
+        try:
+            save_remote_cache(paths, envelope)
+        except OSError as exc:
+            return {
+                "status": "error",
+                "updated": False,
+                "message": f"无法写入远程目录缓存：{exc}",
+                "local_version": current_version,
+                "remote_version": remote_version,
+            }
     try:
         catalog.replace(payload)
     except CatalogError as exc:

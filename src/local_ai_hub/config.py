@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "Local AI Hub"
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.3.0"
 SCHEMA_VERSION = 1
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -49,7 +49,6 @@ class AppPaths:
     remote_catalog_file: Path
     scan_cache_file: Path
     local_overrides_file: Path
-    logs_dir: Path
 
     @classmethod
     def resolve(
@@ -69,9 +68,7 @@ class AppPaths:
             remote_catalog_file=data_path / "remote_catalog.json",
             scan_cache_file=data_path / "scan_cache.json",
             local_overrides_file=data_path / "local_overrides.json",
-            logs_dir=data_path / "logs",
         )
-        paths.logs_dir.mkdir(parents=True, exist_ok=True)
         return paths
 
 
