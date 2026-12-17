@@ -7,6 +7,7 @@ command runs with a short timeout.
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import platform
@@ -259,7 +260,7 @@ def _detect_cpu() -> dict[str, Any]:
             pass
     if os.name == "nt":
         try:
-            import winreg
+            winreg: Any = importlib.import_module("winreg")
 
             with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
                 value, _ = winreg.QueryValueEx(key, "ProcessorNameString")
