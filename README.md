@@ -19,7 +19,7 @@
 
 - [为什么是它](#为什么是它)
 - [四档位：从轻松到把机器榨干](#四档位从轻松到把机器榨干)
-- [本机实测：207 GB 资产怎么被用起来](#本机实测207-gb-资产怎么被用起来)
+- [参考机实测：207 GB 资产怎么被用起来](#参考机实测207-gb-资产怎么被用起来)
 - [快速安装](#快速安装)
 - [基础使用](#基础使用)
 - [Supabase 在线更新模型目录](#supabase-在线更新模型目录)
@@ -36,7 +36,7 @@
 
 | 痛点 | Local AI Hub 的做法 |
 | --- | --- |
-| 电脑里模型越装越多，不知道哪个能跑、要卸载多少层 | 只读扫描 ComfyUI / HuggingFace / Ollama / llama.cpp / AI 工具目录；内置 25 个目录模型，其中 14 个带 `local_match` 特征的本机条目可自动匹配本机权重（也可在 `local_overrides.json` 用自己的文件名覆盖），算出工作集与显存/内存/SSD 预算 |
+| 电脑里模型越装越多，不知道哪个能跑、要卸载多少层 | 只读扫描 ComfyUI / HuggingFace / Ollama / llama.cpp / AI 工具目录；内置 29 个目录模型（目录 v4），其中 14 个带 `local_match` 特征的本机条目可自动匹配本机权重（也可在 `local_overrides.json` 用自己的文件名覆盖），算出工作集与显存/内存/SSD 预算；干净机器四档位均可覆盖 6 个品类 |
 | 网上「8GB 显存推荐」互相矛盾，还停留在 2024 年 | 目录更新到 **2026-12-17**：Qwen4-35B-A3B、Qwen3.8-27B、Qwen3.5-9B、Gemma 4、Qwen-Image 2.1、MiniMax H3、SeedVR2、TRELLIS 2、Hunyuan3D 2.1、IndexTTS 2.5、CosyVoice3 |
 | 推荐清单只是「模型名」，落地还要自己查量化、端口、启动参数 | 每个模型带量化体积、许可证、运行时、`source_url` 和可直接复制的启动命令；本机已有模型优先复用 |
 | 新模型两个月一代，客户端发版跟不上 | 目录快照存 Supabase `model_catalog` 表，客户端只读拉取；版本更高才覆盖，旧版本拒绝回滚；自动给「未安装且硬件可跑」的新模型打推荐 |
@@ -68,11 +68,11 @@
 
 「榨干」档位会把这些**全部**列进「本机全资产上阵」清单，不只展示每类一个首选；执行时按「LLM → 图像/编辑 → 视频 → 超分 → 3D → 语音」阶段串行，避免同时抢内存。
 
-> 上表是**参考机（已安装 14 个本机专属条目）**的方案。普通干净机器上，未安装的 `local_match` 本机专属条目不会进入首选或下载量统计，而是回退到可下载的目录模型；目前目录里语音、超分、3D 三个品类全部是本机专属条目，因此干净机器上只覆盖文本/图像/视频 3 个品类，其余品类会显示待补充，不会伪造下载方案或虚增下载量。
+> 上表是**参考机（已安装 14 个本机专属条目）**的方案。普通干净机器上，未安装的 `local_match` 本机专属条目不会进入首选或下载量统计，而是回退到可下载的目录模型：语音有 faster-whisper-medium，超分有 RealESRGAN x4plus，3D 有 TRELLIS 2 / TripoSR（四档位都能覆盖文本/图像/视频/超分/语音/3D 六类）；空品类卡片会说明真实原因（例如目录无候选或硬件不满足），不会在最高档仍建议「切换到更高档位」。
 
 ---
 
-## 本机实测：207 GB 资产怎么被用起来
+## 参考机实测：207 GB 资产怎么被用起来
 
 在参考实机（i7-13700HX · RTX 5060 Laptop 8GB · 15.72GB 内存 · Windows 11 · D/E 两块 NVMe）上只读扫描结果：
 
@@ -155,10 +155,13 @@ python -m local_ai_hub serve --host 127.0.0.1 --port 8765
 # 检测硬件与本机工具链（CUDA、llama.cpp、ComfyUI、Ollama、Docker…）
 local-ai-hub doctor
 
-# 扫描本机模型（只读），命中目录条目
+# 扫描本机模型（只读），命中目录条目并写入本地缓存
 local-ai-hub scan
 
-# 查看四档位；只看榨干档
+# 指定目录扫描（结果同样写入 scan_cache.json，后续 models --installed-only 可复用）
+local-ai-hub scan --roots D:\models E:\llm\models
+
+# 查看四档位（含规划基准与每条 fit 警告）；只看榨干档
 local-ai-hub tiers
 local-ai-hub tiers --tier extreme
 
@@ -166,7 +169,7 @@ local-ai-hub tiers --tier extreme
 local-ai-hub models --category video
 local-ai-hub models --tier extreme --query qwen4
 
-# 导航到局域网（非回环绑定必须显式 --allow-host；只有列出的 Host 可读写）
+# 导航到局域网（非回环绑定必须显式 --allow-host；只接受明确主机名/IP，不支持 * 等通配符；只有列出的 Host 可读写）
 local-ai-hub serve --host 0.0.0.0 --port 8765 --allow-host 192.168.1.50
 # --data-dir 放在子命令前或后都可以
 local-ai-hub scan --data-dir ~/.local-ai-hub
@@ -201,12 +204,12 @@ print("本机全资产：", [(r["model"]["name"], r["local_size_gb"]) for r in p
 | GET | `/api/v1/environment` | 本机工具链检测 |
 | GET | `/api/v1/tiers`、`/api/v1/tiers/{easy\|balanced\|hard\|extreme}` | 四档位方案 |
 | GET | `/api/v1/models?category=&q=&tier=&installed_only=` | 模型目录（带 fit / installed / launch） |
-| GET / POST | `/api/v1/local-models`、`/api/v1/local-models/scan` | 本机资产（扫描为只读） |
+| GET / POST | `/api/v1/local-models`、`/api/v1/local-models/scan` | 本机资产（GET 默认省略 `items`，需要时传 `include_items=true`；HTTP 扫描为预览不覆盖缓存，`roots: []` 返回 422） |
 | GET | `/api/v1/recommendations/new` | 未安装且硬件可跑的新模型推荐 |
 | POST | `/api/v1/catalog/sync` | 从 Supabase 拉取新版目录 |
 | GET / PUT | `/api/v1/catalog/status`、`/api/v1/settings/supabase` | 同步状态与配置（anon key 不回显） |
 
-**本地服务安全边界**：不启用通配 CORS；`TrustedHostMiddleware` 默认仅允许 `127.0.0.1 / localhost / ::1`（防 DNS rebinding）；绑定非回环 `--host` 时必须配套 `--allow-host`，`--allow-host` 中显式列出的局域网主机可以正常读取和执行写接口（扫描、同步、保存配置），未列出的 Host 直接 400。所有写请求必须携带同源 `Origin/Referer`（其 netloc 必须与请求 `Host` 一致，主机名属于允许列表），缺失或跨源均返回 403。响应带 `Content-Security-Policy: default-src 'self'` 等安全头（仅 `/docs`、`/redoc` 为加载自托管脚本的初始化内联 `<script>` 放宽到 `'unsafe-inline'`，仍禁止外部源）；`POST /local-models/scan` 的自定义 `roots` 必须位于已配置模型根目录之内且不会覆盖全量扫描缓存；`/api/v1/hardware` 与 `/api/v1/dashboard` 不返回主机名。**注意：非回环（局域网）访问时，GET 接口仍会返回本机模型的绝对路径与工具链路径（可能包含系统用户名），请只在可信局域网内使用 `--allow-host`，不要直接暴露到公网。** Supabase URL 强制 `https://` 且默认只允许 `*.supabase.co`（自建主机需显式设置 `LAH_ALLOW_CUSTOM_SUPABASE=1`）；配置文件原子写入，`settings.json` 在 POSIX 平台上权限为 `0600`（Windows 上不改变 ACL）。`LAH_DISABLE_NETWORK=1` 会直接拒绝所有外呼（CI 默认开启）。
+**本地服务安全边界**：不启用通配 CORS；`TrustedHostMiddleware` 默认仅允许 `127.0.0.1 / localhost / ::1`（防 DNS rebinding）；绑定非回环 `--host` 时必须配套 `--allow-host`，只接受明确主机名/IP（`*` 与通配模式会被拒绝或被过滤，不会放宽到任意 Host），列出的局域网主机可以正常读取和执行写接口（扫描、同步、保存配置），未列出的 Host 直接 400。所有写请求必须携带同源 `Origin/Referer`（其 netloc 必须与请求 `Host` 一致，主机名属于允许列表），缺失或跨源均返回 403。响应带 `Content-Security-Policy: default-src 'self'` 等安全头，非 `/static/` 响应带 `Cache-Control: no-store`（仅 `/docs`、`/redoc` 为加载自托管脚本的初始化内联 `<script>` 放宽到 `'unsafe-inline'`，仍禁止外部源）；`POST /local-models/scan` 的自定义 `roots` 必须位于已配置模型根目录之内且不会覆盖全量扫描缓存；`/api/v1/settings/supabase` 支持 `clear_anon_key` / `clear_url`；`/api/v1/hardware` 与 `/api/v1/dashboard` 不返回主机名。**注意：非回环（局域网）访问时，GET 接口仍会返回本机模型的绝对路径与工具链路径（可能包含系统用户名），请只在可信局域网内使用 `--allow-host`，不要直接暴露到公网。** Supabase URL 强制 `https://` 且默认只允许 `*.supabase.co`（自建主机需显式设置 `LAH_ALLOW_CUSTOM_SUPABASE=1`）；配置文件原子写入，`settings.json` 在 POSIX 平台上权限为 `0600`（Windows 上不改变 ACL）。`LAH_DISABLE_NETWORK=1` 会直接拒绝所有外呼（CI 默认开启）。
 
 ---
 
@@ -223,10 +226,10 @@ print("本机全资产：", [(r["model"]["name"], r["local_size_gb"]) for r in p
    python scripts/publish_catalog.py            # 真正 upsert 到 model_catalog(id='latest')
    ```
 
-   发布脚本会先用 `validate_catalog` 全量校验，不合法直接退出；发布前读取远程当前版本，远程版本高于本地时默认拒绝（防手滑回滚），确需覆盖加 `--force`；请求头带 `Prefer: resolution=merge-duplicates,return=representation`。
+   发布脚本会先用 `validate_catalog` 全量校验，不合法直接退出；要求 `SUPABASE_URL` 为带主机名的 `https://` 且不含用户名/密码；读取与发布请求均 `follow_redirects=False`，遇到 3xx 重定向直接拒绝；表名做 URL quote；发布前读取远程当前版本，远程版本高于本地时默认拒绝（防手滑回滚），确需覆盖加 `--force`；请求头带 `Prefer: resolution=merge-duplicates,return=representation`。
 
 4. 客户端拉取（四选一）：
-   - 控制台「在线更新」填 Project URL + **anon key**，点「立即拉取最新目录」；只改自动检查开关时 URL 可留空（沿用已保存配置），勾选「清除已保存的 Anon Key」可显式删除本地保存的 key；
+   - 控制台「在线更新」填 Project URL + **anon key**，点「立即拉取最新目录」；只改自动检查开关时 URL 可留空（沿用已保存配置），勾选「清除已保存的 Anon Key」可删除本地 key，勾选「清除已保存的 URL」可显式清空已保存 URL（同时提交新 URL 会返回 422）；
    - `local-ai-hub sync`（环境变量 `SUPABASE_URL` / `SUPABASE_ANON_KEY`）；
    - `SUPABASE_AUTO_SYNC=true local-ai-hub serve`；
    - 在控制台勾选「应用启动时自动检查更新」（写入 `settings.json` 的 `auto_sync: true`，每次 `HubService` 启动时自动尝试一次同步，失败不阻塞启动）。
@@ -258,8 +261,9 @@ print("本机全资产：", [(r["model"]["name"], r["local_size_gb"]) for r in p
 ```text
 local-ai-hub-next/
 ├── src/local_ai_hub/           # 核心业务源码
-│   ├── data/                   # model_catalog.json（25 模型）/ tiers.json（四档位）
+│   ├── data/                   # model_catalog.json（29 模型 / v4）、tiers.json（四档位）、workflows/（13 个 ComfyUI 工作流模板）
 │   ├── static/                 # 零构建深色控制台（index.html / styles.css / app.js）与 vendor/（自托管 Swagger UI、ReDoc）
+│   ├── py.typed                # 类型标记（随包分发）
 │   ├── api.py                  # FastAPI 路由与静态托管
 │   ├── catalog.py              # 目录校验/查询/远程快照替换
 │   ├── config.py               # 路径与环境配置
@@ -293,6 +297,7 @@ ruff check .
 ruff format --check .
 mypy
 pytest -q
+node --check src/local_ai_hub/static/app.js
 # 与 CI 一致的覆盖率门禁（≥85%）
 pytest -q --cov=local_ai_hub --cov-report=term-missing --cov-fail-under=85
 ```
@@ -321,7 +326,7 @@ powershell -ExecutionPolicy Bypass -File scripts/doctor.ps1
 ## 用户反馈入口
 
 - **Bug / 功能建议**：使用 [GitHub Issues](https://github.com/i-am-cie/local-ai-hub-next/issues/new/choose)（已配置 Bug Report / Feature Request 模板）。
-- **发 PR 前**：请阅读 [`CONTRIBUTING.md`](CONTRIBUTING.md) 与 [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md)，并确保本地验证命令与 CI 完全一致：`ruff check .`、`ruff format --check .`、`mypy` 与 `pytest -q`（CI 还会跑覆盖率门禁与 Windows 冒烟 job）。
+- **发 PR 前**：请阅读 [`CONTRIBUTING.md`](CONTRIBUTING.md) 与 [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md)，并确保本地验证命令与 CI 完全一致：`ruff check .`、`ruff format --check .`、`mypy`、`node --check src/local_ai_hub/static/app.js` 与 `pytest -q`（CI 还会跑覆盖率门禁与 Windows 冒烟 job，后者同样运行 `mypy`）。
 - **不想用 GitHub**：把 `local-ai-hub export --scan --output plan.json` 的脱敏输出（不要包含路径中的用户名与 key）连同问题描述提交，见 [`docs/FEEDBACK.md`](docs/FEEDBACK.md)。
 
 ---

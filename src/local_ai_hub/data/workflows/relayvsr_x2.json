@@ -1,0 +1,14 @@
+{
+  "last_node_id": 0,
+  "last_link_id": 0,
+  "nodes": [],
+  "links": [],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "workflow_id": "relayvsr_x2",
+    "model_id": "relayvsr-x2-local",
+    "note": "RelayVSR ×2 LightX2V INT8"
+  },
+  "version": 0.4
+}

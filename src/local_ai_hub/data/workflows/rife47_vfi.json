@@ -1,0 +1,14 @@
+{
+  "last_node_id": 0,
+  "last_link_id": 0,
+  "nodes": [],
+  "links": [],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "workflow_id": "rife47_vfi",
+    "model_id": "rife47-local",
+    "note": "frame_interpolation/rife47.pth"
+  },
+  "version": 0.4
+}

@@ -34,8 +34,9 @@ def test_cli_models_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> 
     rc = main(["--data-dir", str(tmp_path), "models", "--json"])
     assert rc == 0
     data = json.loads(capsys.readouterr().out)
-    assert data["count"] == 25
+    assert data["count"] == 29
     assert data["models"][0]["id"]
+    assert data["models"][0]["fit"]["fit_by_tier"]
 
 
 def test_cli_sync_not_configured(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -72,7 +73,7 @@ def test_cli_accepts_data_dir_after_subcommand(tmp_path: Path, capsys: pytest.Ca
     rc = main(["models", "--data-dir", str(tmp_path), "--json"])
     assert rc == 0
     data = json.loads(capsys.readouterr().out)
-    assert data["count"] == 25
+    assert data["count"] == 29
 
     root = tmp_path / "empty_models"
     root.mkdir()
@@ -102,7 +103,99 @@ def test_cli_scan_text_warns_when_truncated(tmp_path: Path, capsys, monkeypatch)
     _fake_service_cls(monkeypatch, scan_local=lambda roots=None: inventory)
     assert main(["--data-dir", str(tmp_path), "scan"]) == 0
     out = capsys.readouterr().out
-    assert "结果超过上限" in out and "仅保留前 800 项" in out
+    assert "结果超过上限" in out and "已按体积保留最大的 800 项" in out
+
+
+def test_cli_scan_roots_persists_and_prints_roots(tmp_path: Path, capsys) -> None:
+    root = tmp_path / "models"
+    root.mkdir()
+    weight = root / "qwen35.gguf"
+    with weight.open("wb") as handle:
+        handle.truncate(12 * 1024 * 1024)
+    (tmp_path / "local_overrides.json").write_text(
+        json.dumps({"local_match": {"qwen3.5-4b": ["qwen35.gguf"]}}), encoding="utf-8"
+    )
+    assert main(["--data-dir", str(tmp_path), "scan", "--roots", str(root)]) == 0
+    out = capsys.readouterr().out
+    assert "扫描根目录" in out and str(root) in out
+    cache = tmp_path / "scan_cache.json"
+    assert cache.exists()
+    assert json.loads(cache.read_text(encoding="utf-8"))["count"] == 1
+
+    assert main(["--data-dir", str(tmp_path), "models", "--installed-only", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["count"] == 1
+
+
+def test_cli_scan_empty_result_prints_setup_hint(tmp_path: Path, capsys, monkeypatch) -> None:
+    inventory = {
+        "count": 0,
+        "roots": [],
+        "errors": ["permission denied"],
+        "installed_models": [],
+        "total_size_gb": 0.0,
+        "duration_ms": 1.0,
+        "by_category": {},
+        "unmatched_count": 0,
+        "unmatched": [],
+        "truncated": False,
+    }
+    _fake_service_cls(monkeypatch, scan_local=lambda roots=None, **kwargs: inventory)
+    assert main(["--data-dir", str(tmp_path), "scan"]) == 0
+    out = capsys.readouterr().out
+    assert "LAH_MODEL_ROOTS" in out and "local_overrides.json" in out
+    assert "permission denied" in out
+
+
+def test_cli_tiers_text_shows_planning_basis_and_all_warnings(tmp_path: Path, capsys, monkeypatch) -> None:
+    plan = {
+        "tier": {
+            "id": "extreme",
+            "name": "榨干",
+            "english": "Extreme",
+            "strategy": "全力",
+            "risk": "高",
+            "latency": "慢",
+        },
+        "summary": {
+            "category_count": 6,
+            "covered_categories": 5,
+            "total_model_size_gb": 10.0,
+            "local_ready_count": 0,
+            "planning_basis": {"ram_note": "按总内存规划", "disk_note": "判定基于 D 盘"},
+            "warnings": ["可用内存偏低"],
+        },
+        "categories": [
+            {
+                "category": "text",
+                "name": "文本对话",
+                "primary": {
+                    "model": {"name": "Demo", "quant": "Q4", "size_gb": 4.0},
+                    "fit": {"fit_label": "理想", "warnings": ["警告一", "警告二"]},
+                    "installed": False,
+                },
+                "alternatives": [],
+            },
+            {
+                "category": "audio",
+                "name": "语音",
+                "primary": None,
+                "alternatives": [],
+                "note": "目录里没有该类可下载条目",
+            },
+        ],
+        "all_local_roster": [],
+    }
+    _fake_service_cls(monkeypatch, tier=lambda tier_id: plan)
+    assert main(["--data-dir", str(tmp_path), "tiers", "--tier", "extreme"]) == 0
+    out = capsys.readouterr().out
+    assert "规划基准" in out and "按总内存规划" in out and "判定基于 D 盘" in out
+    assert "警告一" in out and "警告二" in out
+    assert "目录里没有该类可下载条目" in out
+
+
+def test_cli_serve_rejects_wildcard_allow_host(tmp_path: Path, capsys) -> None:
+    assert main(["--data-dir", str(tmp_path), "serve", "--host", "0.0.0.0", "--allow-host", "*"]) == 2
+    assert "通配" in capsys.readouterr().err
 
 
 def test_version_script_matches_project_metadata(capsys: pytest.CaptureFixture[str]) -> None:
@@ -162,6 +255,16 @@ def test_fmt_hardware_and_env_text() -> None:
     }
     env_text = _fmt_env(env)
     assert "✓ Python" in env_text and "✗ Docker" in env_text and "可选" in env_text
+
+
+def test_module_entrypoint_runs(capsys, monkeypatch) -> None:
+    import runpy
+
+    monkeypatch.setattr("sys.argv", ["local-ai-hub", "--version"])
+    with pytest.raises(SystemExit) as exc:
+        runpy.run_module("local_ai_hub", run_name="__main__")
+    assert exc.value.code == 0
+    assert "Local AI Hub" in capsys.readouterr().out
 
 
 def test_cli_doctor_text_and_json(tmp_path: Path, capsys, monkeypatch) -> None:

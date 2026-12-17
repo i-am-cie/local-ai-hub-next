@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import os
 import threading
 import time
 from datetime import UTC, date, datetime
@@ -11,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .catalog import ModelCatalog
-from .config import APP_NAME, APP_VERSION, AppPaths, get_paths, read_local_overrides
+from .config import APP_NAME, APP_VERSION, AppPaths, env_list, get_paths, read_local_overrides
 from .fsutil import atomic_write_json
 from .hardware import detect_environment, detect_hardware, disk_usage_for_path
 from .scanner import default_model_roots, load_scan_cache, match_catalog, save_scan_cache, scan_local
@@ -24,6 +25,7 @@ from .supabase_sync import (
     update_config,
 )
 from .tiers import (
+    FIT_RANK,
     TIER_ORDER,
     build_all_tiers,
     build_tier_plan,
@@ -60,6 +62,8 @@ class HubService:
         self.catalog = ModelCatalog(self.paths.catalog_file)
         self.tiers_data = load_tiers(self.paths.tiers_file)
         self._lock = threading.RLock()
+        self._hardware_probe_lock = threading.Lock()
+        self._env_probe_lock = threading.Lock()
         self._hardware_cache: dict[str, Any] | None = None
         self._hardware_at = 0.0
         self._env_cache: dict[str, Any] | None = None
@@ -93,7 +97,7 @@ class HubService:
         if (
             cache
             and int(cache.get("version") or 0) > self.catalog.version
-            and apply_snapshot(self.catalog, self.paths, cache, force=True).get("updated")
+            and apply_snapshot(self.catalog, self.paths, cache, force=True, persist_cache=False).get("updated")
         ):
             self._invalidate_derived_caches()
 
@@ -103,42 +107,88 @@ class HubService:
         self._apply_remote_cache()
 
     # -------------------------------------------------------------- hardware
+    def _configured_root_candidates(self) -> list[Path]:
+        """Explicitly configured roots, even when they don't exist yet."""
+
+        explicit = env_list("LAH_MODEL_ROOTS")
+        if not explicit and isinstance(self.overrides.get("model_roots"), list):
+            explicit = [str(p) for p in self.overrides["model_roots"] if isinstance(p, str) and p.strip()]
+        roots = [Path(p).expanduser() for p in explicit]
+        env_comfy = os.environ.get("COMFYUI_MODELS_DIR")
+        if env_comfy:
+            roots.append(Path(env_comfy).expanduser())
+        elif isinstance(self.overrides.get("comfyui_dir"), str) and self.overrides["comfyui_dir"].strip():
+            comfy = Path(self.overrides["comfyui_dir"]).expanduser()
+            roots.append(comfy / "models" if (comfy / "models").is_dir() else comfy)
+        return roots
+
     def _attach_model_disk(self, snap: dict[str, Any]) -> dict[str, Any]:
-        """Record the volume that actually backs the configured model roots."""
+        """Record the volume that actually backs the configured model roots.
+
+        Explicit roots are resolved by drive anchor even if the directory does
+        not exist yet. Without any configured root, use the user's home drive
+        before falling back to the machine's largest free volume.
+        """
 
         disks = snap.get("disks") or []
-        candidates = []
-        for root in self.configured_roots():
+        for root in self._configured_root_candidates():
             info = disk_usage_for_path(root, disks)
-            if info:
-                candidates.append(info)
-        if candidates:
-            snap["model_disk"] = max(candidates, key=lambda d: float(d.get("free_gb") or 0.0))
+            if info and info.get("free_gb") is not None:
+                snap["model_disk"] = info
+                snap["model_disk_source"] = "configured_root"
+                snap["model_disk_root"] = str(root)
+                snap["model_disk_note"] = f"判定基于 {info.get('mount') or '未知盘'}（模型根目录 {root}）"
+                return snap
+        home = Path.home()
+        info = disk_usage_for_path(home, disks)
+        if info and info.get("free_gb") is not None:
+            snap["model_disk"] = info
+            snap["model_disk_source"] = "home"
+            snap["model_disk_root"] = str(home)
+            snap["model_disk_note"] = f"未配置模型目录，暂用用户目录所在盘（判定基于 {info.get('mount') or '未知盘'}）"
+            return snap
+        data_disk = snap.get("data_disk")
+        if isinstance(data_disk, dict) and data_disk.get("free_gb") is not None:
+            snap["model_disk"] = data_disk
+            snap["model_disk_source"] = "largest_free_fallback"
+            snap["model_disk_note"] = f"未配置模型目录，暂用最大空闲盘（判定基于 {data_disk.get('mount') or '未知盘'}）"
         return snap
 
     def hardware(self, refresh: bool = False) -> dict[str, Any]:
         now = time.monotonic()
         with self._lock:
             if not refresh and self._hardware_cache and now - self._hardware_at < HARDWARE_TTL:
-                return self._hardware_cache
-        # Probing runs outside the lock so concurrent first-screen requests are not serialized.
-        snap = self._attach_model_disk(detect_hardware())
-        with self._lock:
-            self._hardware_cache = snap
-            self._hardware_at = time.monotonic()
-            return snap
+                return copy.deepcopy(self._hardware_cache)
+        # Single-flight: the expensive probe runs outside the main lock, but
+        # concurrent first-screen callers wait for one probe instead of each
+        # spawning nvidia-smi / PowerShell.
+        with self._hardware_probe_lock:
+            now = time.monotonic()
+            with self._lock:
+                if not refresh and self._hardware_cache and now - self._hardware_at < HARDWARE_TTL:
+                    return copy.deepcopy(self._hardware_cache)
+            snap = self._attach_model_disk(detect_hardware())
+            with self._lock:
+                self._hardware_cache = snap
+                self._hardware_at = time.monotonic()
+                return copy.deepcopy(snap)
 
     def environment(self, refresh: bool = False) -> dict[str, Any]:
         now = time.monotonic()
         with self._lock:
             if not refresh and self._env_cache and now - self._env_at < ENV_TTL:
-                return self._env_cache
-        acc = self.hardware().get("accelerator")
-        env = detect_environment(gpu=acc, overrides=self.overrides)
-        with self._lock:
-            self._env_cache = env
-            self._env_at = time.monotonic()
-            return env
+                return copy.deepcopy(self._env_cache)
+        with self._env_probe_lock:
+            now = time.monotonic()
+            with self._lock:
+                if not refresh and self._env_cache and now - self._env_at < ENV_TTL:
+                    return copy.deepcopy(self._env_cache)
+            acc = self.hardware().get("accelerator")
+            env = detect_environment(gpu=acc, overrides=self.overrides)
+            with self._lock:
+                self._env_cache = env
+                self._env_at = time.monotonic()
+                return copy.deepcopy(env)
 
     # ------------------------------------------------------------------ scan
     def configured_roots(self) -> list[str]:
@@ -165,9 +215,10 @@ class HubService:
             if roots is not None
             else scan_local(overrides=self.overrides)
         )
-        if roots is not None:
-            # A partial scan is a read-only preview: never replace the full
-            # scan cache (global overview/tier planning depends on it).
+        if roots is not None and not persist:
+            # HTTP partial scans are read-only previews: never replace the full
+            # scan cache (global overview/tier planning depends on it). The CLI
+            # explicitly persists partial scans.
             return self._inventory_from_scan(scan)
         with self._lock:
             if persist:
@@ -214,7 +265,6 @@ class HubService:
         return (
             self.catalog.version,
             self.catalog.updated_at,
-            id(hardware),
             round(self._hardware_at, 6),
             scan.get("scanned_at"),
             len(self.installed_map()),
@@ -237,26 +287,46 @@ class HubService:
             raise KeyError(f"Unknown tier: {tier_id}")
         hw = self.hardware()
         token = self._tiers_cache_token(hw)
-        cached = self._tier_cache.get(tier_id)
-        if cached is not None and cached[0] == token:
-            return copy.deepcopy(cached[1])
+        with self._lock:
+            cached = self._tier_cache.get(tier_id)
+            if cached is not None and cached[0] == token:
+                return copy.deepcopy(cached[1])
         tier_cfg = next(t for t in self.tiers_data["tiers"] if t["id"] == tier_id)
         plan = build_tier_plan(tier_cfg, hw, self.catalog, installed=self.installed_map())
         with self._lock:
+            cached = self._tier_cache.get(tier_id)
+            if cached is not None and cached[0] == token:
+                return copy.deepcopy(cached[1])
             self._tier_cache[tier_id] = (token, plan)
             return copy.deepcopy(plan)
 
     # ----------------------------------------------------------------- models
     def _model_fit(self, model: dict[str, Any]) -> dict[str, Any]:
-        # Catalog cards evaluate against the *lowest* tier that lists the model:
-        # using the highest tag (e.g. extreme) makes every fit look optimistic.
+        # Traverse every tier tag and report the *best* fit (e.g. a model that
+        # only fails the hard-tier budget but runs in extreme must not be shown
+        # as unusable), plus a per-tier breakdown.
         tags = [t for t in TIER_ORDER if t in (model.get("tier_tags") or [])]
-        tier_id = tags[0] if tags else "balanced"
-        tier_cfg = next(t for t in self.tiers_data["tiers"] if t["id"] == tier_id)
+        if not tags:
+            tags = ["balanced"]
         local = self.installed_map().get(model["id"]) or {}
-        fit = evaluate_model(model, self.hardware(), tier_cfg, installed=local)
-        fit["evaluated_in_tier"] = tier_id
-        return fit
+        hw = self.hardware()
+        fit_by_tier: dict[str, dict[str, Any]] = {}
+        for tier_id in tags:
+            tier_cfg = next(t for t in self.tiers_data["tiers"] if t["id"] == tier_id)
+            tier_fit = evaluate_model(model, hw, tier_cfg, installed=local)
+            tier_fit["evaluated_in_tier"] = tier_id
+            fit_by_tier[tier_id] = tier_fit
+        best_tier = max(
+            tags,
+            key=lambda tid: (
+                FIT_RANK.get(str(fit_by_tier[tid].get("fit") or ""), 0),
+                1 if fit_by_tier[tid].get("usable") else 0,
+                -TIER_ORDER.index(tid),
+            ),
+        )
+        best = copy.deepcopy(fit_by_tier[best_tier])
+        best["fit_by_tier"] = fit_by_tier
+        return best
 
     def _is_new(self, model: dict[str, Any]) -> bool:
         if model.get("badge") == "new":
@@ -280,7 +350,9 @@ class HubService:
             "matched_files": installed.get("matched_files") or [],
         }
         view["is_new"] = self._is_new(model)
-        view["fit"] = self._model_fit(model)
+        fit = self._model_fit(model)
+        view["fit"] = fit
+        view["fit_by_tier"] = copy.deepcopy(fit.get("fit_by_tier", {}))
         view["launch"] = launch_for_model(model, installed)
         return view
 
@@ -398,6 +470,7 @@ class HubService:
         anon_key: str | None = None,
         auto_sync: bool | None = None,
         clear_anon_key: bool = False,
+        clear_url: bool = False,
     ) -> dict[str, Any]:
         update_config(
             self.paths,
@@ -405,6 +478,7 @@ class HubService:
             anon_key=anon_key,
             auto_sync=auto_sync,
             clear_anon_key=clear_anon_key,
+            clear_url=clear_url,
         )
         return self.sync_status()
 
@@ -487,7 +561,9 @@ class HubService:
                     str(m.get("model_name") or m.get("model_id")) for m in inventory.get("installed_models") or []
                 ],
                 "never_scanned": bool(inventory.get("never_scanned")),
+                "truncated": bool(inventory.get("truncated")),
             },
+            "planning_basis": tiers["tiers"][0]["summary"].get("planning_basis") if tiers["tiers"] else {},
             "supabase": self.sync_status(),
             "new_recommendations": recs["items"][:5],
             "catalog_new_count": len(recs["items"]),

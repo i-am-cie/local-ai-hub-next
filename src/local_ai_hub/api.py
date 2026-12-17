@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 from collections.abc import Sequence
-from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -47,14 +46,16 @@ DOCS_CSP_HEADER = (
 
 
 def _host_allowed(hostname: str, patterns: Sequence[str]) -> bool:
+    """Exact hostname match only; wildcards are deliberately not accepted."""
+
     host = (hostname or "").strip("[]").lower()
     if not host:
         return False
     for raw in patterns:
         pattern = str(raw or "").strip().strip("[]").lower()
-        if not pattern:
+        if not pattern or "*" in pattern or "?" in pattern:
             continue
-        if pattern == "*" or fnmatchcase(host, pattern):
+        if host == pattern:
             return True
     return False
 
@@ -110,6 +111,10 @@ class ModelFit(ApiModel):
     disk_mount: str | None = None
     disk_free_gb: float | None = None
     evaluated_in_tier: str | None = None
+    fit_by_tier: dict[str, Any] = Field(default_factory=dict)
+    requirements: dict[str, Any] = Field(default_factory=dict)
+    below_min_requirements: list[str] = Field(default_factory=list)
+    below_recommended_requirements: list[str] = Field(default_factory=list)
     reasons: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
 
@@ -140,6 +145,7 @@ class ModelView(ApiModel):
     is_new: bool = False
     local: LocalModelInfo | None = None
     fit: ModelFit | None = None
+    fit_by_tier: dict[str, Any] = Field(default_factory=dict)
     launch: list[str] = Field(default_factory=list)
 
 
@@ -173,6 +179,9 @@ class HardwareResponse(ApiModel):
     disks: list[dict[str, Any]] = Field(default_factory=list)
     data_disk: dict[str, Any] | None = None
     model_disk: dict[str, Any] | None = None
+    model_disk_source: str | None = None
+    model_disk_root: str | None = None
+    model_disk_note: str | None = None
     accelerator: dict[str, Any] = Field(default_factory=dict)
     profile: dict[str, Any] = Field(default_factory=dict)
 
@@ -188,6 +197,7 @@ class DashboardResponse(ApiModel):
     hardware: HardwareResponse
     environment: dict[str, Any] = Field(default_factory=dict)
     tiers: list[TierPlan] = Field(default_factory=list)
+    planning_basis: dict[str, Any] = Field(default_factory=dict)
 
 
 class CatalogStatsResponse(ApiModel):
@@ -235,6 +245,7 @@ class SupabaseSettingsRequest(BaseModel):
     url: str = Field(default="", description="Supabase project URL, e.g. https://xxxx.supabase.co")
     anon_key: str = Field(default="", description="Public anon key; leave empty to keep the saved key")
     clear_anon_key: bool = Field(default=False, description="Explicitly remove the saved anon key")
+    clear_url: bool = Field(default=False, description="Explicitly remove the saved Supabase URL")
     auto_sync: bool | None = Field(default=None, description="Refresh catalog on startup")
 
 
@@ -245,7 +256,9 @@ def create_app(
     allowed_hosts: list[str] | None = None,
 ) -> FastAPI:
     svc = service or HubService(paths=paths, auto_scan=auto_scan)
-    host_allowlist = list(allowed_hosts or LOCAL_HOSTNAMES)
+    host_allowlist = [h for h in (allowed_hosts or LOCAL_HOSTNAMES) if str(h or "").strip() and str(h).strip() != "*"]
+    if not host_allowlist:
+        host_allowlist = list(LOCAL_HOSTNAMES)
     app = FastAPI(
         title=APP_NAME,
         version=APP_VERSION,
@@ -307,6 +320,8 @@ def create_app(
         response.headers.setdefault("Content-Security-Policy", DOCS_CSP_HEADER if is_docs else CSP_HEADER)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
+        if not request.url.path.startswith("/static/"):
+            response.headers.setdefault("Cache-Control", "no-store")
         return response
 
     def get_service() -> HubService:
@@ -382,13 +397,23 @@ def create_app(
         return get_service().tier(tier_id)
 
     @app.get(f"{API_PREFIX}/local-models", tags=["scanner"], response_model=LocalInventoryResponse)
-    def local_models() -> dict:
-        return get_service().local_inventory()
+    def local_models(
+        include_items: bool = Query(default=False, description="Include full scanned items array"),
+    ) -> dict:
+        data = get_service().local_inventory()
+        if not include_items:
+            data.pop("items", None)
+        return data
 
     @app.post(f"{API_PREFIX}/local-models/scan", tags=["scanner"], response_model=LocalInventoryResponse)
     def scan_local(payload: ScanRequest | None = None) -> dict:
         svc = get_service()
         roots = payload.roots if payload else None
+        if roots is not None and len(roots) == 0:
+            raise HTTPException(
+                status_code=422,
+                detail="roots must not be empty; omit 'roots' to scan configured/default roots",
+            )
         if roots:
             allowed_roots = [Path(p).resolve() for p in svc.configured_roots()]
             for raw in roots:
@@ -401,8 +426,8 @@ def create_app(
                             "(set LAH_MODEL_ROOTS or local_overrides.json); arbitrary HTTP roots are not allowed"
                         ),
                     )
-        # Partial scans return an inventory preview without overwriting the full cache.
-        return svc.scan_local(roots=roots)
+        # Partial HTTP scans are previews without overwriting the full cache.
+        return svc.scan_local(roots=roots, persist=not bool(roots))
 
     @app.get(f"{API_PREFIX}/recommendations/new", tags=["recommendations"], response_model=RecommendationsResponse)
     def new_recommendations() -> dict:
@@ -415,6 +440,8 @@ def create_app(
     @app.put(f"{API_PREFIX}/settings/supabase", tags=["settings"], response_model=SettingsResponse)
     def update_supabase(payload: SupabaseSettingsRequest) -> dict:
         url = payload.url.strip()
+        if payload.clear_url and url:
+            raise HTTPException(status_code=422, detail="Cannot provide both url and clear_url=true")
         if url:
             _validate_supabase_url(url)
         return get_service().update_supabase_config(
@@ -422,6 +449,7 @@ def create_app(
             anon_key=payload.anon_key or None,
             auto_sync=payload.auto_sync,
             clear_anon_key=payload.clear_anon_key,
+            clear_url=payload.clear_url,
         )
 
     static_dir: Path = svc.paths.static_dir

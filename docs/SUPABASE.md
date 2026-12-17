@@ -47,8 +47,8 @@ python scripts/publish_catalog.py
 脚本行为：
 
 - 读取 `model_catalog.json`，用内置 `validate_catalog` 校验；不合法直接退出，不请求网络；
-- 先 `GET /rest/v1/model_catalog?id=eq.<id>&select=version&limit=1` 读取远程版本；远程版本高于本地时默认拒绝并退出（防手滑回滚），确需覆盖必须显式加 `--force`；
-- `POST {SUPABASE_URL}/rest/v1/model_catalog?on_conflict=id`；
+- 发布脚本强制 `SUPABASE_URL` 为 `https://` 且不含用户名/密码，表名做 URL quote，所有请求 `follow_redirects=False` 并拒绝 3xx 重定向；先 `GET /rest/v1/<table>?id=eq.<id>&select=version,payload&limit=1` 读取远程版本；远程版本高于本地时默认拒绝并退出（防手滑回滚），确需覆盖必须显式加 `--force`；同版本摘要不同也会拒绝；
+- `POST {SUPABASE_URL}/rest/v1/<table>?on_conflict=id`；
 - Headers：`apikey: <service_role>`、`Authorization: Bearer <service_role>`、`Content-Type: application/json`、`Prefer: resolution=merge-duplicates,return=representation`；
 - Body：`{"id": "latest", "version": <catalog.version>, "updated_at": "<updated_at>", "payload": <完整 catalog>}`；
 - 可选参数：`--file` 指定其他目录文件、`--id` 指定其他快照 id、`--table` 指定表名、`--force` 强制覆盖更高远程版本（保持默认即可）；
@@ -76,7 +76,7 @@ python scripts/publish_catalog.py
 - 勾选「应用启动时自动检查更新」（可选；写入 `auto_sync: true`，之后每次 `HubService` 启动自动同步一次，失败不阻塞启动）
 - 保存配置 → 立即拉取最新目录
 
-保存后以原子写方式写入 `~/.local-ai-hub/settings.json`（POSIX 权限 `0600`）；再次打开时输入框留空表示保持原 key；GET 接口只返回 `anon_key_masked`。API 层的 `PUT /api/v1/settings/supabase` 仅接受同源写请求，远程 URL 必须使用 `https://`（localhost 例外），且主机默认只允许 `*.supabase.co`（自建兼容服务需显式设置 `LAH_ALLOW_CUSTOM_SUPABASE=1`）。同版本的远程 payload 若与本地摘要不同，`scripts/publish_catalog.py` 会拒绝发布（除非 `--force` 或先提升 `version`）。
+保存后以原子写方式写入 `~/.local-ai-hub/settings.json`（POSIX 权限 `0600`）；再次打开时输入框留空表示保持原 key/URL，也可勾选「清除已保存的 Anon Key」或「清除已保存的 URL」（API 字段 `clear_anon_key` / `clear_url`，同时提交新值与清除标志返回 422）；GET 接口只返回 `anon_key_masked`。API 层的 `PUT /api/v1/settings/supabase` 仅接受同源写请求，远程 URL 必须使用 `https://`（localhost 例外），且主机默认只允许 `*.supabase.co`（自建兼容服务需显式设置 `LAH_ALLOW_CUSTOM_SUPABASE=1`）。同版本的远程 payload 若与本地摘要不同，`scripts/publish_catalog.py` 会拒绝发布（除非 `--force` 或先提升 `version`）。
 
 ### B. 环境变量
 
@@ -138,11 +138,11 @@ CLI `local-ai-hub sync` 仅 `updated / up_to_date / stale / not_configured` 退�
 
 - 不在本机扫描命中列表（`installed = false`），且不是带 `local_match` 的本机专属条目；
 - `badge == "new"` 或 `release` 落在目录 `updated_at` 往前 6 个月内；
-- 按它所属的最高档位计算 fit 为可用（`usable = true`）；
+- 遍历全部 `tier_tags` 计算 fit 并取最佳档位为可用（`usable = true`，与模型卡/档位规划同一套最佳 fit）；
 
 就会出现在 `/api/v1/recommendations/new` 与「在线更新」页；如果同品类已有本机旧模型且新模型 `quality_score` 更高，会附 `upgrade_from` 字段，例如「相比已安装的 Qwen3.5 9B 质量评分更高」。
 
-示例：把 Qwen4-35B-A3B 的更新量化版本加进目录，`version` 再提高一位（例如从 v2 到 v3），重新发布；客户端点一次同步，无需重启即可在推荐里看到。
+示例：把 Qwen4-35B-A3B 的更新量化版本加进目录，`version` 再提高一位（例如从 v3 到 v4），重新发布；客户端点一次同步，无需重启即可在推荐里看到。
 
 ## 7. RLS 与安全注意事项
 
@@ -151,8 +151,8 @@ CLI `local-ai-hub sync` 仅 `updated / up_to_date / stale / not_configured` 退�
 - 可用 Supabase 的 `enabled = false` 快速下架某个快照：`scripts/supabase_schema.sql` 的 anon/authenticated SELECT 策略带 `using (enabled = true)`，客户端（anon key）会立即读不到该行并保留本地目录；`service_role` 绕过 RLS，仍可查看并重新启用。发布前建议先确认所有客户端已升级到会区分「无记录/下架」的版本。
 - **目录尚未做签名**；如果目录将托管在公共 Supabase 项目，建议后续在 payload 上加 Ed25519 签名并在客户端离线验签（见 `docs/ARCHITECTURE.md` 扩展点）。
 - 不要将本机绝对路径写进远程 payload 的公开字段之外；`local_match.patterns` 只包含文件名，不含用户名；目录命令中使用 `{MODEL_ROOT}` / `{TOOLS_ROOT}` / `{LLAMA_CPP_DIR}` 占位符，不写死作者机器路径。
-- 客户端以流式读取响应体并限制 2MB（有 `Content-Length` 时先判再读，累计超限立即中止）；拒绝跟随重定向（3xx 直接报错，避免 `apikey`/`Authorization` 头被带到其他域）；表名路径片段做 URL quote；行 `version` 与 payload `version` 必须一致，否则判 `invalid`。
-- 控制台保存配置时 `anon_key` 留空会保留已保存的 key；如需删除已保存的 key，勾选「清除已保存的 Anon Key」（API 字段 `"clear_anon_key": true`），URL 与 `auto_sync` 不受影响。
+- 客户端以流式读取响应体并限制 2MB（有 `Content-Length` 时先判再读，累计超限立即中止）；拒绝跟随重定向（3xx 直接报错，避免 `apikey`/`Authorization` 头被带到其他域）；表名路径片段做 URL quote；行 `version` 与 payload `version` 必须一致，否则判 `invalid`。发布脚本同样强制 `https://`、禁止 URL 内凭据、表名 quote、`follow_redirects=False` 并拒绝 3xx。
+- 控制台保存配置时 `anon_key` / URL 留空会保留已保存值；如需删除已保存的 key 勾选「清除已保存的 Anon Key」（`"clear_anon_key": true`），如需清空 URL 勾选「清除已保存的 URL」（`"clear_url": true`）；启动恢复 `remote_catalog.json` 使用 `persist_cache=False`，不会每次启动重写缓存文件。
 - CI 与离线环境可设置 `LAH_DISABLE_NETWORK=1`：客户端构造时直接抛错，不发任何外呼。
 
 ## 8. 排错速查

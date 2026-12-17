@@ -313,3 +313,32 @@ def test_update_config_can_clear_saved_anon_key(tmp_paths: AppPaths) -> None:
     assert cfg.auto_sync is True
     saved = (tmp_paths.settings_file).read_text(encoding="utf-8")
     assert "anon_key" not in saved
+
+
+def test_update_config_can_clear_saved_url(tmp_paths: AppPaths) -> None:
+    from local_ai_hub.supabase_sync import resolve_config
+
+    update_config(tmp_paths, url="https://demo.supabase.co", anon_key="test-anon-key-1234567890")
+    cfg = update_config(tmp_paths, clear_url=True)
+    assert cfg.url == ""
+    assert cfg.anon_key == "test-anon-key-1234567890"
+    assert cfg.configured is False
+    assert resolve_config(tmp_paths).url == ""
+
+
+def test_apply_snapshot_can_skip_cache_persistence(catalog: ModelCatalog, tmp_paths: AppPaths) -> None:
+    from local_ai_hub.supabase_sync import load_remote_cache, save_remote_cache
+
+    payload = copy.deepcopy(catalog.data)
+    payload["version"] = catalog.version + 1
+    payload["models"][0]["name"] = "No Cache Write"
+    snapshot = {"version": payload["version"], "payload": payload, "fetched_at": "2026-12-17T00:00:00+00:00"}
+    save_remote_cache(tmp_paths, snapshot)
+    before = tmp_paths.remote_catalog_file.read_bytes()
+    result = apply_snapshot(catalog, tmp_paths, snapshot, force=True, persist_cache=False)
+    assert result["status"] == "updated"
+    assert catalog.version == payload["version"]
+    assert tmp_paths.remote_catalog_file.read_bytes() == before
+    cached = load_remote_cache(tmp_paths)
+    assert cached["version"] == payload["version"]
+    assert cached["payload"]["models"][0]["name"] == "No Cache Write"

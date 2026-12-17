@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-17
 
 ### Fixed
 
@@ -35,12 +35,14 @@ All notable changes to this project are documented here. The project follows
 - Never pick uninstalled `local_match` entries as tier primaries or count them
   in `estimated_download_gb`; expose `downloadable` and add a clean-machine
   regression test.
-- Plan RAM offload from currently available memory and cap SSD streaming to the
-  space remaining after model files + headroom; add low-RAM warnings; use
-  `model_disk` in the dashboard gauges with dynamic capacity scales.
-- Catalog cards evaluate fit in the lowest listed tier (`evaluated_in_tier`),
-  and `models --tier` validates choices; `--data-dir` works before or after
-  subcommands.
+- Plan RAM offload from stable total memory (available memory only drives
+  low-memory warnings), cap SSD streaming to the space remaining after model
+  files + headroom, expose `planning_basis`, and use `model_disk` in dashboard
+  gauges with dynamic capacity scales; already-installed models only need 8GB
+  pagefile headroom on the target disk.
+- Catalog cards evaluate the best fit across all tier tags (exposing
+  `fit_by_tier` and `evaluated_in_tier`), and `models --tier` validates choices;
+  `--data-dir` works before or after subcommands.
 - Add llama.cpp download hints from `deploy.llama_cpp.repo`, default Qwen4
   `--host` to `127.0.0.1`, parse `CUDA UMD Version`, and fall back to driver
   family for CUDA version (`>=580` → `13.x`).
@@ -55,9 +57,47 @@ All notable changes to this project are documented here. The project follows
   clean unused `AppPaths.root` / `project_root()` and tighten API errors.
 - Frontend: keyboard navigation for tier tabs, dynamic gauge maxima, self-hosted
   docs, and clearer local-only/truncated states.
-- CI: mypy checks `scripts` too, Windows smoke runs the full test suite, and new
-  regression tests cover docs/CSP, LAN writes, clean-machine plans, budgets,
-  CUDA parsing, Supabase redirects/clearing, scanner truncation and CLI flags.
+- CI: mypy checks `scripts` too, Windows smoke runs `mypy` + the full test suite
+  with coverage, Python 3.12 runs `node --check` on the frontend, release pytest
+  enforces the 85% coverage gate, and new regression tests cover docs/CSP, LAN
+  writes, clean-machine plans, budgets, CUDA parsing, Supabase redirects/clearing,
+  scanner truncation, maintenance scripts and CLI flags.
+- Bump `model_catalog.json` to v4 (29 models) with downloadable audio/upscale/3D
+  entries (`faster-whisper-medium`, `realesrgan-x4plus`, `trellis-2`, `triposr`)
+  and tier preferences so clean machines cover all six categories in every tier;
+  empty category cards explain the real reason (no entries, local-only entries,
+  no current-tier candidates, or failing fits) and the top tier never suggests a
+  higher tier.
+- Planning basis now reports total/available/planning RAM and the evaluated disk
+  (`planning_basis`) in tier summaries, dashboard, CLI `tiers` and UI; CLI/UI
+  show every fit warning, and requirements (min/recommended VRAM/RAM/disk) are
+  surfaced as diagnostics instead of dead metadata.
+- Model-disk resolution prefers configured model roots even before they exist,
+  then the home drive, then the largest free disk, and records
+  `model_disk_source/model_disk_root/model_disk_note` for UI and API consumers.
+- CLI `scan --roots` persists `scan_cache.json` and prints roots/errors/setup
+  hints; HTTP scan with `roots: []` returns 422 and non-empty roots stay as a
+  preview; scanner sorts candidates globally by size before the 800-item cap,
+  keeps small generic weights (`MIN_GENERIC_GB=0.005`), and classifies `sd_xl`
+  and `triposr`.
+- Add 13 bundled ComfyUI workflow skeletons under `data/workflows/`, validate
+  `deploy` port/context_length/file/download fields, fix faster-whisper launch
+  commands, include `file` in download hints, and show Ollama port/context and
+  ComfyUI template/port hints.
+- Security/API: reject wildcard `--allow-host` values and filter them in the
+  API, add `Cache-Control: no-store` to non-static responses, omit
+  `/api/v1/local-models` `items` by default (`include_items=true` opt-in), add
+  `clear_url` with 422 conflict checks, make publish script require HTTPS with
+  no credentials and no redirects, and restore remote cache on startup without
+  rewriting it.
+- Service robustness: single-flight hardware/environment probes returning
+  defensive copies, locked tier cache lookups, Linux GPU detection via lspci or
+  DRM sysfs, packaged `py.typed`, removed unused `logs_dir`, and added tests for
+  `__main__`, scripts, concurrency, model disk fallback, planning basis, best
+  fit, installed-model disk headroom, Linux GPU detection and workflow templates.
+- Version bumped to 0.3.0; README/docs updated for v4/29 models, clean-machine
+  coverage, planning basis, wildcards, `clear_url`, no-store caching, workflow
+  templates and release/CI checks.
 
 ### Changed
 

@@ -48,10 +48,12 @@ def cmd_serve(args: argparse.Namespace) -> int:
     import uvicorn
 
     extra_hosts = list(args.allow_host or [])
+    if any((not str(h).strip()) or "*" in str(h) or "?" in str(h) for h in extra_hosts):
+        raise ValueError("--allow-host 不再支持通配符（包括 '*'）；请逐个列出明确的局域网主机名或 IP")
     if args.host not in LOCAL_HOSTNAMES and not extra_hosts:
         raise ValueError(
             f"--host {args.host} 绑定到非回环地址时必须同时用 --allow-host 指定允许的 Host 头"
-            "（例如 --allow-host my-pc.local 或 --allow-host '*'）"
+            "（例如 --allow-host my-pc.local 或 --allow-host 192.168.1.50）"
         )
     paths = AppPaths.resolve(data_dir=args.data_dir) if args.data_dir else None
     svc = HubService(paths=paths, auto_scan=args.scan)
@@ -86,8 +88,18 @@ def cmd_scan(args: argparse.Namespace) -> int:
         _print_json(inv)
         return 0
     print(f"扫描完成：{inv['count']} 个模型单元 / {inv['total_size_gb']} GB / 用时 {inv.get('duration_ms')} ms")
+    roots = inv.get("roots") or []
+    if roots:
+        print("扫描根目录:")
+        for root in roots:
+            label = f"{root.get('path')} [{root.get('origin') or 'default'}]" if isinstance(root, dict) else str(root)
+            print(f"  · {label}")
+    else:
+        print("扫描根目录: 未配置（可设置 LAH_MODEL_ROOTS 或在 local_overrides.json 写 model_roots）")
+    for err in inv.get("errors") or []:
+        print(f"警告: {err}")
     if inv.get("truncated"):
-        print(f"注意：扫描结果超过上限，仅保留前 {inv['count']} 项（可调大根目录范围或清理无关文件）")
+        print(f"注意：扫描结果超过上限，已按体积保留最大的 {inv['count']} 项（可缩小根目录范围或清理无关文件）")
     print("分类:", ", ".join(f"{k}={v}" for k, v in sorted(inv.get("by_category", {}).items())))
     print(f"命中目录模型: {len(inv.get('installed_models') or [])} 个")
     for m in inv.get("installed_models") or []:
@@ -96,6 +108,12 @@ def cmd_scan(args: argparse.Namespace) -> int:
         print(f"未匹配条目: {inv['unmatched_count']} 个（前 10 项）")
         for item in (inv.get("unmatched") or [])[:10]:
             print(f"  · {item['name']}  {item['size_gb']} GB  [{item['category']}]")
+    if inv.get("count", 0) == 0:
+        print(
+            "提示：没有扫描到任何模型条目。请用环境变量 LAH_MODEL_ROOTS 或 "
+            "~/.local-ai-hub/local_overrides.json 的 model_roots 配置模型目录，"
+            "也可运行 `local-ai-hub scan --roots <目录>` 指定目录（结果会写入本地缓存）。"
+        )
     return 0
 
 
@@ -115,6 +133,9 @@ def cmd_tiers(args: argparse.Namespace) -> int:
             f"  覆盖: {summary['covered_categories']}/{summary['category_count']} 类 · "
             f"合计 {summary['total_model_size_gb']} GB · 本机就绪 {summary['local_ready_count']} 项"
         )
+        basis = summary.get("planning_basis") or {}
+        if basis:
+            print(f"  规划基准: {basis.get('ram_note')}；{basis.get('disk_note')}")
         for cat in plan["categories"]:
             primary = cat.get("primary")
             if primary:
@@ -122,8 +143,10 @@ def cmd_tiers(args: argparse.Namespace) -> int:
                 fit = primary["fit"]
                 local = " [本机已有]" if primary["installed"] else ""
                 print(f"  - {cat['name']}: {m['name']} ({m['quant']}, {m['size_gb']} GB) · {fit['fit_label']}{local}")
+                for warning in fit.get("warnings") or []:
+                    print(f"      ! {warning}")
             else:
-                print(f"  - {cat['name']}: 暂无满足条件的模型")
+                print(f"  - {cat['name']}: {cat.get('note') or '暂无满足条件的模型'}")
         for warning in summary.get("warnings") or []:
             print(f"  ! {warning}")
     return 0
@@ -184,7 +207,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--allow-host",
         action="append",
         default=[],
-        help="允许的 Host 头（绑定非回环地址时必填，可重复；'*' 表示任意）",
+        help="允许的 Host 头（绑定非回环地址时必填，可重复；只支持明确主机名/IP，不支持通配符）",
     )
     p.add_argument("--scan", action="store_true", help="启动前扫描一次本机模型")
     p.set_defaults(func=cmd_serve)

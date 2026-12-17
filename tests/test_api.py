@@ -78,8 +78,9 @@ def test_models_list(client: TestClient) -> None:
     resp = client.get("/api/v1/models")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["count"] == 25
-    assert len(body["models"]) == 25
+    assert body["count"] == 29
+    assert len(body["models"]) == 29
+    assert body["models"][0]["fit"]["fit_by_tier"]
 
 
 def test_models_list_filtered(client: TestClient) -> None:
@@ -112,9 +113,51 @@ def test_local_models_endpoint(client: TestClient) -> None:
     resp = client.get("/api/v1/local-models")
     assert resp.status_code == 200
     body = resp.json()
-    assert "items" in body
+    assert "items" not in body
     assert "installed_models" in body
     assert body["count"] == 0
+
+    full = client.get("/api/v1/local-models", params={"include_items": "true"})
+    assert full.status_code == 200
+    assert "items" in full.json()
+
+
+def test_scan_empty_roots_list_rejected(client: TestClient) -> None:
+    resp = client.post("/api/v1/local-models/scan", json={"roots": []})
+    assert resp.status_code == 422
+
+
+def test_responses_disable_caching(client: TestClient) -> None:
+    resp = client.get("/api/v1/dashboard")
+    assert resp.headers["cache-control"] == "no-store"
+    assert client.get("/api/health").headers["cache-control"] == "no-store"
+    assert client.get("/").headers["cache-control"] == "no-store"
+    static = client.get("/static/app.js")
+    assert static.headers.get("cache-control") != "no-store"
+
+
+def test_clear_saved_url_and_conflict_with_new_url(client: TestClient) -> None:
+    saved = client.put(
+        "/api/v1/settings/supabase",
+        json={"url": "https://demo.supabase.co", "anon_key": "key-1234567890"},
+    )
+    assert saved.status_code == 200
+    conflict = client.put(
+        "/api/v1/settings/supabase",
+        json={"url": "https://demo.supabase.co", "clear_url": True},
+    )
+    assert conflict.status_code == 422
+    cleared = client.put("/api/v1/settings/supabase", json={"clear_url": True})
+    assert cleared.status_code == 200
+    assert cleared.json()["url"] == ""
+    assert client.get("/api/v1/catalog/status").json()["configured"] is False
+
+
+def test_wildcard_allow_host_is_not_honored(client: TestClient, tmp_path: Path) -> None:
+    app = create_app(service=HubService(paths=AppPaths.resolve(data_dir=tmp_path / "wild")), allowed_hosts=["*"])
+    wild = TestClient(app, base_url="http://127.0.0.1")
+    assert wild.get("/api/health", headers={"host": "evil.example"}).status_code == 400
+    assert wild.get("/api/health").status_code == 200
 
 
 def test_catalog_status(client: TestClient) -> None:
@@ -369,13 +412,24 @@ def test_clear_anon_key_and_toggle_auto_sync_without_resubmitting_url(client: Te
     assert rekeyed.json()["configured"] is True
 
 
-def test_model_view_reports_downloadable_and_lowest_fit_tier(client: TestClient) -> None:
+def test_model_view_reports_best_fit_and_fit_by_tier(client: TestClient) -> None:
     local_only = client.get("/api/v1/models/qwen4-35b-a3b-local").json()
     assert local_only["downloadable"] is False
     assert local_only["fit"]["evaluated_in_tier"] in {"easy", "balanced", "hard", "extreme"}
+    assert set(local_only["fit_by_tier"]) == set(local_only["tier_tags"])
 
     downloadable = client.get("/api/v1/models/qwen4-35b-a3b").json()
     assert downloadable["downloadable"] is True
-    # Multi-tier models are evaluated in their lowest listed tier, not extreme.
+
+    # Multi-tier models report the best tier fit and expose every tier's verdict.
     cosy = client.get("/api/v1/models/cosyvoice3-0.5b-local").json()
-    assert cosy["fit"]["evaluated_in_tier"] == "easy"
+    assert cosy["fit"]["evaluated_in_tier"] in {"easy", "balanced", "hard", "extreme"}
+    for payload in cosy["fit_by_tier"].values():
+        assert payload["evaluated_in_tier"] in {"easy", "balanced", "hard", "extreme"}
+
+    # Local-only image-edit entry is valid in extreme, matching the tier plan.
+    edit = client.get("/api/v1/models/qwen-image-edit-2511-local").json()
+    assert edit["fit"]["evaluated_in_tier"] in {"hard", "extreme"}
+    assert edit["fit"]["usable"] is True
+    assert edit["fit"]["fit"] in {"good", "extreme"}
+    assert edit["fit_by_tier"]["extreme"]["usable"] is True

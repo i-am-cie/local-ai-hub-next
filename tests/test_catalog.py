@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+from pathlib import Path
 
 import pytest
 
@@ -18,7 +19,7 @@ def test_builtin_catalog_is_valid(catalog: ModelCatalog) -> None:
     assert catalog.version >= 1
     assert catalog.updated_at
     models = catalog.models()
-    assert len(models) == 25
+    assert len(models) == 29
     categories = catalog.categories()
     assert {c["id"] for c in categories} == {"text", "image", "video", "upscale", "audio", "3d"}
 
@@ -134,11 +135,64 @@ def test_catalog_has_no_author_machine_paths_or_bad_workflows(catalog: ModelCata
 
 def test_stats_shape(catalog: ModelCatalog) -> None:
     stats = catalog.stats()
-    assert stats["total"] == 25
+    assert stats["total"] == 29
     assert stats["by_category"]
     assert stats["by_runtime"]
     assert stats["by_tier"]
     assert stats["version"] == catalog.version
+
+
+def test_deploy_field_types_validated(catalog: ModelCatalog) -> None:
+    payload = _base_payload(catalog)
+    for model in payload["models"]:
+        if model["runtime"] == "ollama":
+            model["deploy"]["ollama"]["context_length"] = "4096"
+            break
+    for model in payload["models"]:
+        if model["runtime"] == "python":
+            model["deploy"]["python"]["download"] = {"repo": "", "file": 3}
+            break
+    for model in payload["models"]:
+        if model["runtime"] == "comfyui":
+            model["deploy"]["comfyui"]["port"] = 70000
+            break
+    issues = validate_catalog(payload)
+    assert any("context_length" in issue for issue in issues)
+    assert any("download.repo" in issue for issue in issues)
+    assert any("port" in issue for issue in issues)
+
+
+def test_bundled_workflows_match_comfyui_models(catalog: ModelCatalog) -> None:
+    import json
+    from pathlib import Path
+
+    workflows_dir = Path(__file__).resolve().parent.parent / "src/local_ai_hub/data/workflows"
+    workflow_models: dict[str, set[str]] = {}
+    for model in catalog.models():
+        deploy = model.get("deploy") or {}
+        comfy = deploy.get("comfyui")
+        if isinstance(comfy, dict):
+            workflow_models.setdefault(comfy["workflow"], set()).add(model["id"])
+    assert workflow_models
+    for workflow_id, model_ids in workflow_models.items():
+        path = workflows_dir / f"{workflow_id}.json"
+        assert path.exists(), path
+        data = json.loads(path.read_text(encoding="utf-8"))
+        assert data["extra"]["workflow_id"] == workflow_id
+        assert data["extra"]["model_id"] in model_ids
+        assert isinstance(data["nodes"], list)
+
+
+def test_load_tiers_rejects_non_numeric_budget(tmp_path) -> None:
+    from local_ai_hub.tiers import TierConfigError, load_tiers
+
+    src = Path(__file__).resolve().parent.parent / "src/local_ai_hub/data/tiers.json"
+    data = json.loads(src.read_text(encoding="utf-8"))
+    data["tiers"][0]["budgets"]["ram_gb"] = "12"
+    bad = tmp_path / "tiers.json"
+    bad.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(TierConfigError, match="ram_gb"):
+        load_tiers(bad)
 
 
 def test_source_url_and_list_element_types_validated(catalog: ModelCatalog) -> None:

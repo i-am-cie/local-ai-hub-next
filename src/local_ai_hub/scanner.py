@@ -55,10 +55,9 @@ COMFY_SUBDIRS = (
 )
 COMPONENT_DIRS = {"text_encoders", "vae", "loras", "clip_vision", "audio_encoders"}
 MIN_WEIGHT_BYTES = 10 * 1024 * 1024
+MIN_GENERIC_GB = 0.005
 MAX_FILES_PER_DIR = 300
 MAX_ITEMS = 800
-# Collect one extra item so callers can tell whether the list was truncated.
-_ITER_LIMIT = MAX_ITEMS + 1
 
 
 def _now() -> str:
@@ -73,7 +72,7 @@ def classify_path(text: str) -> str:
 
     if has("seedvr", "relayvsr", "upscale", "esrgan", "swinir"):
         return "upscale"
-    if has("hunyuan_3d", "hunyuan3d", "hunyuan-3d", "trellis", "triposg", "shap-e", "shap_e", "instantmesh"):
+    if has("hunyuan_3d", "hunyuan3d", "hunyuan-3d", "trellis", "triposr", "triposg", "shap-e", "shap_e", "instantmesh"):
         return "3d"
     if has("cosyvoice", "indextts", "whisper", "wav2vec", "w2v-bert", "asr", "tts", "qwen0.6bemo"):
         return "audio"
@@ -231,8 +230,6 @@ def _iter_comfy(comfy_dir: Path) -> list[dict[str, Any]]:
                         "files": [str(p)],
                     }
                 )
-                if len(items) >= _ITER_LIMIT:
-                    return items
     return items
 
 
@@ -267,8 +264,6 @@ def _iter_generic(root: Path, origin: str) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     root_depth = len(root.parts)
     for current, dirs, files in os.walk(root, followlinks=False):
-        if len(items) >= _ITER_LIMIT:
-            break
         cur = Path(current)
         depth = len(cur.parts) - root_depth
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
@@ -284,7 +279,7 @@ def _iter_generic(root: Path, origin: str) -> list[dict[str, Any]]:
             continue
 
         size_gb, weight_files = _dir_total(cur)
-        if size_gb < 0.05:
+        if size_gb < MIN_GENERIC_GB:
             continue
         # Avoid recording child directories of a directory already aggregated.
         dirs[:] = []
@@ -357,7 +352,10 @@ def scan_local(
     deduped: dict[str, dict[str, Any]] = {}
     for item in items:
         deduped.setdefault(item["path"].lower(), item)
-    all_items = list(deduped.values())
+    all_items = sorted(
+        deduped.values(),
+        key=lambda i: (-float(i.get("size_gb") or 0.0), str(i.get("name") or "").lower()),
+    )
     truncated = len(all_items) > max_items
     items = all_items[:max_items]
 
@@ -372,7 +370,7 @@ def scan_local(
         "truncated": truncated,
         "total_size_gb": round(sum(i["size_gb"] for i in items), 2),
         "by_category": by_category,
-        "items": sorted(items, key=lambda i: (-i["size_gb"], i["name"].lower())),
+        "items": items,
         "errors": errors,
     }
 

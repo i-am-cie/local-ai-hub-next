@@ -1,0 +1,14 @@
+{
+  "last_node_id": 0,
+  "last_link_id": 0,
+  "nodes": [],
+  "links": [],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "workflow_id": "trellis_2",
+    "model_id": "trellis-2",
+    "note": "TRELLIS 2 图生 3D"
+  },
+  "version": 0.4
+}
