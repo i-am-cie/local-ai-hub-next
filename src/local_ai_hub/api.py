@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -43,6 +44,28 @@ DOCS_CSP_HEADER = (
     "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
 )
+
+
+def _middleware_allowed_hosts(patterns: Sequence[str]) -> list[str]:
+    """Include bracketed IPv6 literals expected by Starlette's host parser."""
+
+    allowed: list[str] = []
+    for raw in patterns:
+        host = str(raw or "").strip()
+        if not host or host == "*":
+            continue
+        if host not in allowed:
+            allowed.append(host)
+        bare = host.strip("[]")
+        try:
+            is_ipv6 = isinstance(ipaddress.ip_address(bare), ipaddress.IPv6Address)
+        except ValueError:
+            is_ipv6 = False
+        if is_ipv6:
+            bracketed = f"[{bare}]"
+            if bracketed not in allowed:
+                allowed.append(bracketed)
+    return allowed
 
 
 def _host_allowed(hostname: str, patterns: Sequence[str]) -> bool:
@@ -94,7 +117,6 @@ class ModelFit(ApiModel):
     disk_mount: str | None = None
     disk_free_gb: float | None = None
     evaluated_in_tier: str | None = None
-    fit_by_tier: dict[str, Any] = Field(default_factory=dict)
     requirements: dict[str, Any] = Field(default_factory=dict)
     below_min_requirements: list[str] = Field(default_factory=list)
     below_recommended_requirements: list[str] = Field(default_factory=list)
@@ -136,6 +158,9 @@ class ModelsResponse(ApiModel):
     catalog_version: int | None = None
     catalog_updated_at: str | None = None
     count: int | None = None
+    total: int | None = None
+    offset: int | None = None
+    limit: int | None = None
     models: list[ModelView] = Field(default_factory=list)
 
 
@@ -156,6 +181,8 @@ class TiersResponse(ApiModel):
 class HardwareResponse(ApiModel):
     captured_at: str | None = None
     hostname: str | None = None
+    os: str | None = None
+    os_version: str | None = None
     cpu: dict[str, Any] = Field(default_factory=dict)
     memory: dict[str, Any] = Field(default_factory=dict)
     gpus: list[dict[str, Any]] = Field(default_factory=list)
@@ -176,17 +203,32 @@ class EnvironmentResponse(ApiModel):
 
 
 class DashboardResponse(ApiModel):
+    generated_at: str | None = None
     app: dict[str, Any] = Field(default_factory=dict)
     hardware: HardwareResponse
     environment: dict[str, Any] = Field(default_factory=dict)
+    catalog: dict[str, Any] = Field(default_factory=dict)
     tiers: list[TierPlan] = Field(default_factory=list)
+    local_scan: dict[str, Any] = Field(default_factory=dict)
     planning_basis: dict[str, Any] = Field(default_factory=dict)
+    supabase: dict[str, Any] = Field(default_factory=dict)
+    new_recommendations: list[dict[str, Any]] = Field(default_factory=list)
+    catalog_new_count: int | None = None
 
 
 class CatalogStatsResponse(ApiModel):
     version: int | None = None
     updated_at: str | None = None
+    name: str | None = None
+    disclaimer: str | None = None
     total: int | None = None
+    downloadable: int | None = None
+    local_only: int | None = None
+    categories: int | None = None
+    by_category: dict[str, int] = Field(default_factory=dict)
+    by_runtime: dict[str, int] = Field(default_factory=dict)
+    by_tier: dict[str, int] = Field(default_factory=dict)
+    changelog: list[str] = Field(default_factory=list)
 
 
 class SyncResponse(ApiModel):
@@ -196,6 +238,10 @@ class SyncResponse(ApiModel):
     local_version: int | None = None
     remote_version: int | None = None
     local_updated_at: str | None = None
+    remote_updated_at: str | None = None
+    source: str | None = None
+    synced_at: str | None = None
+    changes: dict[str, Any] | None = None
 
 
 class SettingsResponse(ApiModel):
@@ -203,21 +249,57 @@ class SettingsResponse(ApiModel):
     url: str | None = None
     anon_key_masked: str | None = None
     auto_sync: bool | None = None
+    table: str | None = None
+    catalog_id: str | None = None
+    config_error: str | None = None
+    last_sync: dict[str, Any] | None = None
+    local_catalog_version: int | None = None
+    local_catalog_updated_at: str | None = None
+    cache_present: bool | None = None
 
 
 class LocalInventoryResponse(ApiModel):
+    scanned_at: str | None = None
+    duration_ms: float | None = None
+    roots: list[dict[str, Any]] = Field(default_factory=list)
     count: int | None = None
     total_size_gb: float | None = None
+    by_category: dict[str, int] = Field(default_factory=dict)
+    errors: list[str] = Field(default_factory=list)
+    never_scanned: bool | None = None
     truncated: bool | None = None
     installed_models: list[dict[str, Any]] = Field(default_factory=list)
+    unmatched_count: int | None = None
     unmatched: list[dict[str, Any]] = Field(default_factory=list)
+    items: list[dict[str, Any]] | None = None
 
 
 class RecommendationsResponse(ApiModel):
     catalog_version: int | None = None
+    catalog_updated_at: str | None = None
     cutoff_month: str | None = None
     count: int | None = None
     items: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class RootsSettingsRequest(BaseModel):
+    model_roots: list[str] | None = Field(
+        default=None, description="Replace configured model roots; omit to keep, [] to clear"
+    )
+    comfyui_dir: str | None = Field(default=None, description="ComfyUI directory; omit to keep, empty to clear")
+    llama_cpp_dir: str | None = Field(default=None, description="llama.cpp directory; omit to keep, empty to clear")
+    tools_root: str | None = Field(default=None, description="{TOOLS_ROOT}; omit to keep, empty to clear")
+
+
+class RootsSettingsResponse(ApiModel):
+    model_roots: list[str] = Field(default_factory=list)
+    comfyui_dir: str = ""
+    llama_cpp_dir: str = ""
+    tools_root: str = ""
+    effective_roots: list[str] = Field(default_factory=list)
+    config_file: str | None = None
+    env_locks: list[str] = Field(default_factory=list)
+    scan: dict[str, Any] | None = None
 
 
 class ScanRequest(BaseModel):
@@ -242,6 +324,7 @@ def create_app(
     host_allowlist = [h for h in (allowed_hosts or LOCAL_HOSTNAMES) if str(h or "").strip() and str(h).strip() != "*"]
     if not host_allowlist:
         host_allowlist = list(LOCAL_HOSTNAMES)
+    middleware_hosts = _middleware_allowed_hosts(host_allowlist)
     app = FastAPI(
         title=APP_NAME,
         version=APP_VERSION,
@@ -250,7 +333,7 @@ def create_app(
         redoc_url=None,
     )
     app.state.service = svc
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=host_allowlist)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=middleware_hosts)
 
     @app.get("/docs", include_in_schema=False)
     def swagger_ui():
@@ -347,9 +430,11 @@ def create_app(
         runtime: str | None = Query(default=None),
         tier: str | None = Query(default=None),
         installed_only: bool = Query(default=False),
+        limit: int | None = Query(default=None, ge=1, le=200, description="Optional page size"),
+        offset: int = Query(default=0, ge=0, description="Optional page offset"),
     ) -> dict:
         if category and category not in {c["id"] for c in get_service().catalog.categories()}:
-            raise HTTPException(status_code=404, detail=f"Unknown category: {category}")
+            raise HTTPException(status_code=422, detail=f"Unknown category: {category}")
         if runtime and runtime not in RUNTIME_IDS:
             raise HTTPException(status_code=422, detail=f"Unknown runtime: {runtime}")
         if tier and tier not in TIER_IDS:
@@ -360,6 +445,8 @@ def create_app(
             runtime=runtime,
             tier=tier,
             installed_only=installed_only,
+            limit=limit,
+            offset=offset,
         )
 
     @app.get(f"{API_PREFIX}/models/{{model_id}}", tags=["catalog"], response_model=ModelView)
@@ -379,7 +466,12 @@ def create_app(
             raise HTTPException(status_code=404, detail=f"Unknown tier: {tier_id}")
         return get_service().tier(tier_id)
 
-    @app.get(f"{API_PREFIX}/local-models", tags=["scanner"], response_model=LocalInventoryResponse)
+    @app.get(
+        f"{API_PREFIX}/local-models",
+        tags=["scanner"],
+        response_model=LocalInventoryResponse,
+        response_model_exclude_none=True,
+    )
     def local_models(
         include_items: bool = Query(default=False, description="Include full scanned items array"),
     ) -> dict:
@@ -417,6 +509,22 @@ def create_app(
     @app.get(f"{API_PREFIX}/settings", tags=["settings"], response_model=SettingsResponse)
     def settings() -> dict:
         return get_service().sync_status()
+
+    @app.get(f"{API_PREFIX}/settings/roots", tags=["settings"], response_model=RootsSettingsResponse)
+    def roots_settings() -> dict:
+        return get_service().roots_status()
+
+    @app.put(f"{API_PREFIX}/settings/roots", tags=["settings"], response_model=RootsSettingsResponse)
+    def update_roots_settings(payload: RootsSettingsRequest) -> dict:
+        try:
+            return get_service().update_roots_config(
+                model_roots=payload.model_roots,
+                comfyui_dir=payload.comfyui_dir,
+                llama_cpp_dir=payload.llama_cpp_dir,
+                tools_root=payload.tools_root,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.put(f"{API_PREFIX}/settings/supabase", tags=["settings"], response_model=SettingsResponse)
     def update_supabase(payload: SupabaseSettingsRequest) -> dict:

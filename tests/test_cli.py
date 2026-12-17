@@ -49,7 +49,8 @@ def test_cli_models_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> 
     data = json.loads(capsys.readouterr().out)
     assert data["count"] == 29
     assert data["models"][0]["id"]
-    assert data["models"][0]["fit"]["fit_by_tier"]
+    assert data["models"][0]["fit_by_tier"]
+    assert "fit_by_tier" not in data["models"][0]["fit"]
 
 
 def test_cli_sync_not_configured(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -100,6 +101,23 @@ def test_cli_models_rejects_unknown_tier(tmp_path: Path) -> None:
     with pytest.raises(SystemExit) as exc:
         main(["--data-dir", str(tmp_path), "models", "--tier", "bogus"])
     assert exc.value.code == 2
+
+
+def test_cli_models_rejects_unknown_category(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit) as exc:
+        main(["--data-dir", str(tmp_path), "models", "--category", "bogus"])
+    assert exc.value.code == 2
+
+
+def test_cli_scan_roots_requires_paths_and_existing_dirs(tmp_path: Path, capsys) -> None:
+    assert main(["--data-dir", str(tmp_path), "scan", "--roots"]) == 2
+    assert "--roots 需要至少一个目录" in capsys.readouterr().err
+    assert main(["--data-dir", str(tmp_path), "scan", "--roots", str(tmp_path / "missing")]) == 2
+    assert "目录不存在" in capsys.readouterr().err
+    file_path = tmp_path / "file.txt"
+    file_path.write_text("x", encoding="utf-8")
+    assert main(["--data-dir", str(tmp_path), "scan", "--roots", str(file_path)]) == 2
+    assert "不是目录" in capsys.readouterr().err
 
 
 def test_cli_scan_text_warns_when_truncated(tmp_path: Path, capsys, monkeypatch) -> None:

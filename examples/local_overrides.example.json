@@ -1,5 +1,5 @@
 {
-  "_comment": "复制到 <data_dir>/local_overrides.json（默认 ~/.local-ai-hub/local_overrides.json）填写你本机的真实路径；仓库内的目录数据只使用 {MODEL_ROOT} / {TOOLS_ROOT} / {LLAMA_CPP_DIR} 占位符。{TOOLS_ROOT} 通过环境变量 LAH_TOOLS_ROOT 解析（不要在此文件写 tools_root 字段）。如需用自己机器上的文件名/量化版本覆盖目录里的 local_match.patterns，可填 \"local_match\": {\"<model-id>\": [\"my-file.gguf\"]}；自定义 patterns 会整体覆盖该模型目录规则，且每个 pattern 都需命中一个文件。",
+  "_comment": "复制到 <data_dir>/local_overrides.json（默认 ~/.local-ai-hub/local_overrides.json）填写你本机的真实路径，或在控制台「本机扫描 → 模型与工具目录配置」保存；仓库内的目录数据只使用 {MODEL_ROOT} / {TOOLS_ROOT} / {LLAMA_CPP_DIR} 占位符。{TOOLS_ROOT} 优先读取环境变量 LAH_TOOLS_ROOT，未设置时使用本文件的 tools_root。如需用自己机器上的文件名/量化版本覆盖目录里的 local_match.patterns，可填 \"local_match\": {\"<model-id>\": [\"my-file.gguf\"]}；自定义 patterns 会整体覆盖该模型目录规则，且每个 pattern 都需命中一个文件。",
   "model_roots": [
     "D:/llm/models",
     "D:/ComfyUI/ComfyUI_windows_portable/ComfyUI/models",
@@ -9,5 +9,6 @@
   ],
   "comfyui_dir": "D:/ComfyUI/ComfyUI_windows_portable/ComfyUI",
   "llama_cpp_dir": "D:/llm/llama-win",
+  "tools_root": "D:/AItools",
   "local_match": {}
 }

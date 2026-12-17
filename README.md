@@ -36,13 +36,15 @@
 
 | 痛点 | Local AI Hub 的做法 |
 | --- | --- |
-| 电脑里模型越装越多，不知道哪个能跑、要卸载多少层 | 只读扫描 ComfyUI / HuggingFace / Ollama / llama.cpp / AI 工具目录；内置 29 个目录模型（目录 v4），其中 14 个带 `local_match` 特征的本机条目可自动匹配本机权重（也可在 `local_overrides.json` 用自己的文件名覆盖），算出工作集与显存/内存/SSD 预算；干净机器四档位均可覆盖 6 个品类 |
+| 电脑里模型越装越多，不知道哪个能跑、要卸载多少层 | 只读扫描 ComfyUI / HuggingFace / Ollama / llama.cpp / AI 工具目录；内置 29 个目录模型（目录 v6，含 15 个可下载 + 14 个本机专属条目），14 个带 `local_match` 特征的本机条目可自动匹配本机权重（也可在 `local_overrides.json` 用自己的文件名覆盖），算出工作集与显存/内存/SSD 预算；干净机器四档位均可覆盖 6 个品类 |
 | 网上「8GB 显存推荐」互相矛盾，还停留在 2024 年 | 目录更新到 **2026-12-17**：Qwen4-35B-A3B、Qwen3.8-27B、Qwen3.5-9B、Gemma 4、Qwen-Image 2.1、MiniMax H3、SeedVR2、TRELLIS 2、Hunyuan3D 2.1、IndexTTS 2.5、CosyVoice3 |
 | 推荐清单只是「模型名」，落地还要自己查量化、端口、启动参数 | 每个模型带量化体积、许可证、运行时、`source_url` 和可直接复制的启动命令；本机已有模型优先复用 |
 | 新模型两个月一代，客户端发版跟不上 | 目录快照存 Supabase `model_catalog` 表，客户端只读拉取；版本更高才覆盖，旧版本拒绝回滚；自动给「未安装且硬件可跑」的新模型打推荐 |
 | 桌面工具依赖多、安装重 | 单进程 FastAPI + 零构建深色前端，`pip install` 后一条命令启动，SQLite 都不需要 |
 
 核心原则：**默认面向 8GB 显存 / 16GB 内存标定，但显存预算不再是硬上限——`vram_cap` 直接使用检测到的实际显存，16/24GB 卡会自动全量驻留更大的模型；纯 CPU 机器走独立分支（不做虚假的 SSD 流式、限制模型体积上限）。不伪造「能跑」——每档都写清楚卸载、SSD 流式、耗时与 OOM 风险。**
+
+> 已知限制：多 GPU 机器只取显存最大的一张作为 CUDA 加速卡，不合并多卡显存；非 NVIDIA GPU 会保留在硬件列表中，但当前仍以 CPU 方式规划。
 
 ---
 
@@ -59,7 +61,7 @@
 
 **榨干档位的真实配置（不是保守演示）**
 
-- 文本：本机 `{MODEL_ROOT}` 下已有 Qwen4-35B-A3B-Uncensored-AD-IQ3_S（两分片 29.8GB + F16 mmproj），通过 `{TOOLS_ROOT}/start-llama-server.ps1` 启动：`-ngl 99 -ncmoe 38 -c 131072 -b 4096 -ub 1024 -t 16 -tb 16 --reasoning-budget 0 --port 8081`。脚本注释记录 **ncmoe=38 解码 15.7 tok/s**（ncmoe=34 为 9.6），模型放 NVMe SSD 做磁盘流式。本机路径不写死在代码/目录里，按 [`examples/local_overrides.example.json`](examples/local_overrides.example.json) 把模型目录填到 `~/.local-ai-hub/local_overrides.json`（`model_roots / comfyui_dir / llama_cpp_dir`），工具目录则通过环境变量 `LAH_TOOLS_ROOT` / `LLAMA_CPP_DIR` 指定（`LAH_TOOLS_ROOT` 只走环境变量，不在 `local_overrides.json` 中）。
+- 文本：本机 `{MODEL_ROOT}` 下已有 Qwen4-35B-A3B-Uncensored-AD-IQ3_S（两分片 29.8GB + F16 mmproj），通过 `{TOOLS_ROOT}/start-llama-server.ps1` 启动：`-ngl 99 -ncmoe 38 -c 131072 -b 4096 -ub 1024 -t 16 -tb 16 --reasoning-budget 0 --port 8081`。脚本注释记录 **ncmoe=38 解码 15.7 tok/s**（ncmoe=34 为 9.6），模型放 NVMe SSD 做磁盘流式。本机路径不写死在代码/目录里，按 [`examples/local_overrides.example.json`](examples/local_overrides.example.json) 把模型/工具目录填到 `~/.local-ai-hub/local_overrides.json`（`model_roots / comfyui_dir / llama_cpp_dir / tools_root`），也可直接在控制台「本机扫描 → 模型与工具目录配置」保存并热重扫；对应环境变量 `LAH_TOOLS_ROOT` / `LLAMA_CPP_DIR` / `COMFYUI_DIR` 优先于配置文件。
 - 图像：Qwen-Image 2.1 INT8（6.76GB）+ Qwen3.5-9B 编码器（8.82GB）；Qwen-Image-Edit 2511 Q4_K_M（11.96GB）+ Lightning 4-step、多角度、一致性 LoRA + Qwen2.5-VL-7B 编码器。
 - 视频：MiniMax H3 Ref2VA 33B INT8（19.53GB）+ Qwen3-VL-32B NVFP4（14.61GB）+ 视频/音频 VAE + FL2V turbo 8-step / Ref2V turbo 4-step / Pika Flex Ref2VA / H3 turbo v4 LoRA；配套 `ComfyUI-H3-Motion-Context`、`ComfyUI-Drama3Panel` 自定义节点。**官方社区最低 12GB 显存 + 32GB 内存，8GB+16GB 属于超极限尝试**，需要 640×360、低帧数、64GB 页面文件，且许可证有地区限制。
 - 超分/补帧：SeedVR2 7B INT8 + EMA VAE（960×540 ×2 → 1920×1080）、RelayVSR ×2 LightX2V、RealESRGAN x4plus / 4x-UltraSharp、RIFE 4.7。
@@ -207,9 +209,9 @@ print("本机全资产：", [(r["model"]["name"], r["local_size_gb"]) for r in p
 | GET / POST | `/api/v1/local-models`、`/api/v1/local-models/scan` | 本机资产（GET 默认省略 `items`，需要时传 `include_items=true`；HTTP 扫描为预览不覆盖缓存，`roots: []` 返回 422） |
 | GET | `/api/v1/recommendations/new` | 未安装且硬件可跑的新模型推荐 |
 | POST | `/api/v1/catalog/sync` | 从 Supabase 拉取新版目录 |
-| GET / PUT | `/api/v1/catalog/status`、`/api/v1/settings/supabase` | 同步状态与配置（anon key 不回显） |
+| GET / PUT | `/api/v1/catalog/status`、`/api/v1/settings/supabase`、`/api/v1/settings/roots` | 同步状态、Supabase 配置与模型/工具目录配置（保存 roots 后热重载 `local_overrides.json` 并触发重扫） |
 
-**本地服务安全边界**：不启用通配 CORS；`TrustedHostMiddleware` 默认仅允许 `127.0.0.1 / localhost / ::1`（防 DNS rebinding）；绑定非回环 `--host` 时必须配套 `--allow-host`，只接受明确主机名/IP（`*` 与通配模式会被拒绝或被过滤，不会放宽到任意 Host），列出的局域网主机可以正常读取和执行写接口（扫描、同步、保存配置），未列出的 Host 直接 400。所有写请求必须携带同源 `Origin/Referer`（其 netloc 必须与请求 `Host` 一致，主机名属于允许列表），缺失或跨源均返回 403。响应带 `Content-Security-Policy: default-src 'self'` 等安全头，非 `/static/` 响应带 `Cache-Control: no-store`（仅 `/docs`、`/redoc` 为加载自托管脚本的初始化内联 `<script>` 放宽到 `'unsafe-inline'`，仍禁止外部源）；`POST /local-models/scan` 的自定义 `roots` 必须位于已配置模型根目录之内且不会覆盖全量扫描缓存；`/api/v1/settings/supabase` 支持 `clear_anon_key` / `clear_url`；`/api/v1/hardware` 与 `/api/v1/dashboard` 不返回主机名。**注意：非回环（局域网）访问时，GET 接口仍会返回本机模型的绝对路径与工具链路径（可能包含系统用户名），请只在可信局域网内使用 `--allow-host`，不要直接暴露到公网。** Supabase URL 强制 `https://` 且默认只允许 `*.supabase.co`（自建主机需显式设置 `LAH_ALLOW_CUSTOM_SUPABASE=1`）；配置文件原子写入，`settings.json` 在 POSIX 平台上权限为 `0600`（Windows 上不改变 ACL）。`LAH_DISABLE_NETWORK=1` 会直接拒绝所有外呼（CI 默认开启）。
+**本地服务安全边界**：不启用通配 CORS；`TrustedHostMiddleware` 默认仅允许 `127.0.0.1 / localhost / ::1`（并自动补充 `[::1]` 以兼容 Starlette 对方括号 IPv6 Host 的解析；防 DNS rebinding）；绑定非回环 `--host` 时必须配套 `--allow-host`，只接受明确主机名/IP（`*` 与通配模式会被拒绝或被过滤，不会放宽到任意 Host），列出的局域网主机可以正常读取和执行写接口（扫描、同步、保存配置），未列出的 Host 直接 400。所有写请求必须携带同源 `Origin/Referer`（其 netloc 必须与请求 `Host` 一致，主机名属于允许列表），缺失或跨源均返回 403。响应带 `Content-Security-Policy: default-src 'self'` 等安全头，非 `/static/` 响应带 `Cache-Control: no-store`（仅 `/docs`、`/redoc` 为加载自托管脚本的初始化内联 `<script>` 放宽到 `'unsafe-inline'`，仍禁止外部源）；`POST /local-models/scan` 的自定义 `roots` 必须位于已配置模型根目录之内且不会覆盖全量扫描缓存；`/api/v1/settings/supabase` 支持 `clear_anon_key` / `clear_url`；`/api/v1/hardware` 与 `/api/v1/dashboard` 不返回主机名。**注意：非回环（局域网）访问时，GET 接口仍会返回本机模型的绝对路径与工具链路径（可能包含系统用户名），请只在可信局域网内使用 `--allow-host`，不要直接暴露到公网。** Supabase URL 强制 `https://` 且默认只允许 `*.supabase.co`（自建主机需显式设置 `LAH_ALLOW_CUSTOM_SUPABASE=1`）；配置文件原子写入，`settings.json` 在 POSIX 平台上权限为 `0600`（Windows 上不改变 ACL）。`LAH_DISABLE_NETWORK=1` 会直接拒绝所有外呼（CI 默认开启）。
 
 ---
 
@@ -261,7 +263,7 @@ print("本机全资产：", [(r["model"]["name"], r["local_size_gb"]) for r in p
 ```text
 local-ai-hub-next/
 ├── src/local_ai_hub/           # 核心业务源码
-│   ├── data/                   # model_catalog.json（29 模型 / v4）、tiers.json（四档位）、workflows/（13 个 ComfyUI 工作流模板）
+│   ├── data/                   # model_catalog.json（29 模型 / v6）、tiers.json（四档位）、workflows/（13 个 ComfyUI 工作流占位说明，节点图为空，需在 ComfyUI 中补全）
 │   ├── static/                 # 零构建深色控制台（index.html / styles.css / app.js）与 vendor/（自托管 Swagger UI、ReDoc）
 │   ├── py.typed                # 类型标记（随包分发）
 │   ├── api.py                  # FastAPI 路由与静态托管

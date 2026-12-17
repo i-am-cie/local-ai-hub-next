@@ -20,7 +20,6 @@
       "budgets": {
         "reference_vram_gb": 8.0,
         "reference_ram_gb": 16.0,
-        "ram_gb": 10.0,
         "ram_offload_gb": 0.0,
         "disk_stream_gb": 0.0,
         "max_model_size_gb": 9.0,
@@ -69,7 +68,6 @@
       "budgets": {
         "reference_vram_gb": 8.0,
         "reference_ram_gb": 16.0,
-        "ram_gb": 14.0,
         "ram_offload_gb": 3.0,
         "disk_stream_gb": 0.0,
         "max_model_size_gb": 12.0,
@@ -118,7 +116,6 @@
       "budgets": {
         "reference_vram_gb": 8.0,
         "reference_ram_gb": 16.0,
-        "ram_gb": 16.0,
         "ram_offload_gb": 12.0,
         "disk_stream_gb": 12.0,
         "max_model_size_gb": 28.0,
@@ -183,7 +180,6 @@
       "budgets": {
         "reference_vram_gb": 8.0,
         "reference_ram_gb": 16.0,
-        "ram_gb": 16.0,
         "ram_offload_gb": 12.5,
         "disk_stream_gb": 48.0,
         "max_model_size_gb": 80.0,

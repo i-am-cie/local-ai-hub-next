@@ -46,6 +46,10 @@ def validate_supabase_url(url: str) -> None:
         raise SupabaseError("url must start with http:// or https:// and include a host")
     if parsed.username or parsed.password:
         raise SupabaseError("Supabase URL must not include credentials")
+    if parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
+        raise SupabaseError(
+            "Supabase URL must be the project base URL without path, query or fragment (e.g. https://xxxx.supabase.co)"
+        )
     if parsed.scheme == "http" and host not in LOCAL_HOSTNAMES:
         raise SupabaseError("Supabase URL must use https:// (http:// is only allowed for localhost)")
     is_supabase_host = host == "supabase.co" or host.endswith(".supabase.co")

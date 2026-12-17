@@ -114,7 +114,7 @@ Accept: application/json
     "id": "latest",
     "version": 2,
     "updated_at": "2026-12-20T08:00:00+00:00",
-    "payload": { "schema_version": 1, "version": 5, "updated_at": "2026-12-17", "models": [] }
+    "payload": { "schema_version": 1, "version": 6, "updated_at": "2026-12-17", "models": [] }
   }
 ]
 ```
@@ -142,7 +142,7 @@ CLI `local-ai-hub sync` 仅 `updated / up_to_date / stale / not_configured` 退�
 
 就会出现在 `/api/v1/recommendations/new` 与「在线更新」页；如果同品类已有本机旧模型且新模型 `quality_score` 更高，会附 `upgrade_from` 字段，例如「相比已安装的 Qwen3.5 9B 质量评分更高」。
 
-示例：把 Qwen4-35B-A3B 的更新量化版本加进目录，`version` 再提高一位（例如从 v3 到 v4），重新发布；客户端点一次同步，无需重启即可在推荐里看到。
+示例：把 Qwen4-35B-A3B 的更新量化版本加进目录，`version` 再提高一位（例如从 v6 到 v7），重新发布；客户端点一次同步，无需重启即可在推荐里看到。
 
 ## 7. RLS 与安全注意事项
 

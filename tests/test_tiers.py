@@ -262,10 +262,12 @@ def test_llama_launch_includes_repo_hint_and_binds_localhost(catalog: ModelCatal
     assert "0.0.0.0" not in local_joined
     assert "127.0.0.1" in local_joined
 
-    # ComfyUI launch references a workflow template that ships with the package.
+    # ComfyUI launch references a workflow placeholder that ships with the package.
     comfy_cmds = launch_for_model(catalog.require("realesrgan-x4plus"))
     comfy_joined = "\n".join(comfy_cmds)
     assert "realesrgan_x4plus.json" in comfy_joined
+    assert "占位说明" in comfy_joined and "需在 ComfyUI 中" in comfy_joined
+    assert "模板" not in comfy_joined
     assert "服务端口 8188" in comfy_joined
     assert (Path(__file__).resolve().parent.parent / "src/local_ai_hub/data/workflows").is_dir()
 
@@ -408,6 +410,47 @@ def test_cpu_only_16gb_machine_plans_are_sane(tiers_data: dict, catalog: ModelCa
     whisper = evaluate_model(catalog.require("faster-whisper-small-local"), cpu_hw, tiers["easy"])
     assert whisper["fit"] == "ideal"
     assert "卸载" not in whisper["fit_label"]
+
+
+def test_requirement_tolerance_accepts_gib_rounded_hardware(
+    tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict
+) -> None:
+    tiers = {t["id"]: t for t in tiers_data["tiers"]}
+    # Reference machine reports GiB (15.72 for a marketed 16 GB laptop); a 16 GB
+    # threshold must not emit false "below minimum/recommended" warnings.
+    reference_hardware["memory"]["total_gb"] = 15.72
+    min_model = catalog.require("qwen3.6-35b-a3b")
+    min_fit = evaluate_model(min_model, reference_hardware, tiers["extreme"])
+    assert "内存 15.72 GB < 最低 16 GB" not in " ".join(min_fit["warnings"])
+    rec_model = catalog.require("gemma4-12b")
+    rec_fit = evaluate_model(rec_model, reference_hardware, tiers["extreme"])
+    assert "内存建议 16 GB（当前 15.72 GB）" not in " ".join(rec_fit["warnings"])
+
+    reference_hardware["memory"]["total_gb"] = 15.0
+    low = evaluate_model(min_model, reference_hardware, tiers["extreme"])
+    assert any("最低 16 GB" in w for w in low["warnings"])
+
+
+def test_uninstalled_download_and_launch_share_target_dir(catalog: ModelCatalog, tmp_path: Path) -> None:
+    from local_ai_hub.tiers import _placeholder_values, launch_for_model
+
+    root = tmp_path / "models"
+    model = catalog.require("qwen3.8-27b")
+    commands = launch_for_model(model, {"installed": False, "paths": []}, context={"model_root": str(root)})
+    joined = "\n".join(commands)
+    target = root / "qwen3.8-27b"
+    assert f'--local-dir "{target}"' in joined
+    assert f'--model "{target / "UD-IQ3_S.gguf"}"' in joined
+    assert "<path-to-model.gguf>" not in joined and "<MODEL_DIR>" not in joined
+
+    whisper = catalog.require("faster-whisper-medium")
+    whisper_cmds = launch_for_model(whisper, {"installed": False, "paths": []}, context={"model_root": str(root)})
+    whisper_target = root / "faster-whisper-medium"
+    assert f'--local-dir "{whisper_target}"' in "\n".join(whisper_cmds)
+    assert any(str(whisper_target) in cmd for cmd in whisper_cmds)
+
+    placeholder = _placeholder_values(None, model_id="demo-model")
+    assert placeholder["{MODEL_DIR}"] == "<MODEL_ROOT>/demo-model"
 
 
 def test_launch_commands_resolve_placeholders(catalog: ModelCatalog, fake_installed_map: dict, monkeypatch) -> None:

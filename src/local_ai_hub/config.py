@@ -77,10 +77,6 @@ def get_paths() -> AppPaths:
     return AppPaths.resolve()
 
 
-def reset_paths_cache() -> None:
-    get_paths.cache_clear()
-
-
 def read_local_overrides(paths: AppPaths) -> dict[str, Any]:
     """Load optional machine-specific paths from ``<data_dir>/local_overrides.json``.
 

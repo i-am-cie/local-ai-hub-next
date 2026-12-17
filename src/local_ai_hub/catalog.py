@@ -17,6 +17,7 @@ SUPPORTED_SCHEMA_VERSION = 1
 RELEASE_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 WORKFLOW_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_]*$")
 TRUSTED_SOURCE_HOSTS = ("huggingface.co", "github.com", "ollama.com")
+WORKFLOWS_DIR = Path(__file__).resolve().parent / "data" / "workflows"
 REQUIRED_MODEL_FIELDS = (
     "id",
     "name",
@@ -93,6 +94,8 @@ def _validate_deploy(label: str, runtime: Any, deploy: Any, issues: list[str]) -
         workflow = spec.get("workflow")
         if not isinstance(workflow, str) or not WORKFLOW_ID_RE.match(workflow):
             issues.append(f"{label}: deploy.comfyui.workflow must be a snake_case workflow id")
+        elif not (WORKFLOWS_DIR / f"{workflow}.json").is_file():
+            issues.append(f"{label}: deploy.comfyui.workflow '{workflow}' has no placeholder file under data/workflows")
     elif runtime == "python":
         if not isinstance(spec.get("entry"), str) or not spec["entry"].strip():
             issues.append(f"{label}: deploy.python.entry must be a non-empty string")

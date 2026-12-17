@@ -8,6 +8,16 @@ All notable changes to this project are documented here. The project follows
 
 ### Fixed
 
+- Accept IPv6 loopback hosts (`http://[::1]:8765`) by adding bracketed IPv6 literals to the Starlette `TrustedHostMiddleware` allowlist.
+- Redact UNC paths (`\\server\share\...`) and `disk_mount`/`mount` values in default `export` output.
+- Unify uninstalled model download and launch target directories (`<MODEL_ROOT>/<model-id>`) for llama.cpp and python entries; label bundled ComfyUI workflows as placeholder metadata that still needs node graphs in ComfyUI, and validate workflow files exist in `validate_catalog`.
+- Add `GET/PUT /api/v1/settings/roots` plus the console form to configure model/tool directories, hot-reload `local_overrides.json`, and trigger a rescan.
+- Apply a 3% GiB/GB tolerance to requirement thresholds so 15.72 GiB machines do not get false "below 16 GB" warnings; remove the dead `budgets.ram_gb` field from `tiers.json`.
+- Refresh sidebar/dashboard Supabase state after saving settings; remove hardcoded 2026 labels from the frontend; remove dead `emptyHints`, `reload_catalog`, and `reset_paths_cache`.
+- Use consistent 422 errors for unknown model category/runtime/tier; drop duplicated nested `fit_by_tier`; add optional `limit/offset` pagination to `/api/v1/models`; keep dashboard inventory compact; expand OpenAPI response models.
+- Reject Supabase URLs with path/query/fragment; tighten CLI `scan --roots` (empty/nonexistent/non-directory paths exit 2) and validate `models --category`.
+- Validate catalog v6 content: rewrite local-only entries to "enabled when scan matches" wording, replace `local://` source URL, and drop the unused `workbench` field; document multi-GPU largest-card limitation and v6 references.
+- Enable `--import-mode=importlib` in pytest and add coverage for Win32 ctypes memory, Linux `/proc` CPU/memory fallbacks, plus IPv6/roots/UNC/redaction/pagination tests.
 - Validate `scan_cache.json` with `schema_version` and structural checks; corrupt or outdated caches now return `None` and trigger an automatic rescan instead of causing 500 responses on inventory/tier/dashboard endpoints.
 - Scan Ollama's manifest tree and map model/projector layers to blob sizes; fix the generic scanner depth boundary so directories exactly at depth 4 are included, and tolerate `custom_nodes.iterdir()` permission errors during environment probing.
 - Enforce the Supabase URL allowlist in `resolve_config()` and `SupabaseCatalogClient.__init__` (not only the HTTP settings route), serialize `update_config` read-modify-write, and report invalid environment config as `config_error` without blocking startup.

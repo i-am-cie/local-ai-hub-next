@@ -8,7 +8,7 @@ const TIER_LABELS = { easy: '轻松', balanced: '中等', hard: '吃力', extrem
 const PAGE_META = {
   dashboard: ['总览', '本机硬件、四档位推荐与模型目录实时状态'],
   tiers: ['四档位方案', '轻松 / 中等 / 吃力 / 榨干 —— 逐品类模型与可复现启动命令'],
-  models: ['模型目录', '2026-12 精选模型：新模型、量化体积、许可与硬件适配'],
+  models: ['模型目录', '精选模型：新模型、量化体积、许可与硬件适配'],
   local: ['本机扫描', '只读扫描本机模型资产，命中目录后自动用于「榨干」档位'],
   sync: ['在线更新', 'Supabase 目录快照同步与新模型升级推荐'],
 };
@@ -26,6 +26,10 @@ const state = {
   syncStatus: null,
   fullRecs: null,
   syncResult: null,
+  roots: null,
+  rootsLoaded: false,
+  rootsFormInitialized: false,
+  rootsResult: null,
   launchMap: {},
   syncFormInitialized: false,
   scanning: false,
@@ -155,6 +159,7 @@ function bindEvents() {
   $('#btn-quick-sync').addEventListener('click', () => syncCatalog());
   $('#btn-sync-manual').addEventListener('click', () => syncCatalog());
   $('#sync-form').addEventListener('submit', saveSupabase);
+  $('#roots-form').addEventListener('submit', saveRoots);
   $('#tier-tabs').addEventListener('keydown', (event) => {
     if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return;
     const tabs = $$('[role="tab"]', $('#tier-tabs'));
@@ -323,7 +328,7 @@ function renderDashboard() {
     <div class="card stat">
       <div class="stat-label">精选模型目录</div>
       <div class="stat-value">${d.catalog.total}<small>个模型 · ${d.catalog.categories} 类</small></div>
-      <div class="stat-foot ${d.catalog_new_count ? 'good' : ''}">${d.catalog_new_count} 个 2026 新模型可关注</div>
+      <div class="stat-foot ${d.catalog_new_count ? 'good' : ''}">${d.catalog_new_count} 个新模型可关注</div>
     </div>
     <div class="card stat">
       <div class="stat-label">最高档位覆盖</div>
@@ -381,7 +386,7 @@ function renderDashboard() {
       </div>
       <div class="rec-side"><div class="rec-size">${m.size_gb} GB</div><div class="muted small">${esc(m.fit.fit_label)}</div></div>
     </div>`;
-  }).join('') : `<div class="muted small">暂无符合条件的未安装新模型；可在模型目录查看已安装的 2026 新模型。</div>`;
+  }).join('') : `<div class="muted small">暂无符合条件的未安装新模型；可在模型目录查看已上架的新模型。</div>`;
 
   // Tools
   const tools = env.tools || [];
@@ -444,19 +449,13 @@ function renderTiers() {
       </div>
     </div>`;
 
-  const emptyHints = {
-    upscale: '此档位暂无满足条件的超分模型；请查看最接近的候选与原因。',
-    '3d': '此档位暂无满足条件的 3D 模型；请查看最接近的候选与原因。',
-    video: '此档位暂无满足条件的视频模型；请查看最接近的候选与原因。',
-  };
-
   $('#plan-grid').innerHTML = active.categories.map((cat) => {
     const p = cat.primary;
     if (!p) {
       const nearest = (cat.nearest_unusable || [])[0];
       return `<div class="card plan-card">
         <div class="plan-head"><div><div class="plan-cat">${esc(cat.name)} · ${esc(cat.name_en)}</div></div><span class="badge">未安排</span></div>
-        <div class="empty-plan">${esc(cat.note || emptyHints[cat.category] || '该档位下暂无满足条件的模型')}</div>
+        <div class="empty-plan">${esc(cat.note || '该档位下暂无满足条件的模型')}</div>
         ${nearest ? `<div class="plan-reason">最接近：${esc(nearest.model.name)}（${nearest.model.size_gb} GB）— ${esc((nearest.fit.reasons || [])[0] || '')}</div>` : ''}
       </div>`;
     }
@@ -604,16 +603,101 @@ function renderModels() {
 
 /* --------------------------------------------------------------- local */
 async function ensureLocal() {
-  if (state.localLoaded && state.local) {
-    renderLocal();
-    return;
-  }
+  if (state.localLoaded && state.local) renderLocal();
+  await ensureRoots();
+  if (state.localLoaded && state.local) return;
   try {
     state.local = await api('/api/v1/local-models');
     state.localLoaded = true;
     renderLocal();
   } catch (err) {
     toast('本机模型加载失败：' + err.message);
+  }
+}
+
+async function ensureRoots() {
+  if (state.rootsLoaded) {
+    renderRootsForm();
+    return;
+  }
+  try {
+    state.roots = await api('/api/v1/settings/roots');
+    state.rootsLoaded = true;
+    renderRootsForm();
+  } catch (err) {
+    toast('目录配置加载失败：' + err.message);
+  }
+}
+
+function renderRootsForm() {
+  const r = state.roots;
+  if (!r) return;
+  if (!state.rootsFormInitialized) {
+    $('#roots-model').value = (r.model_roots || []).join('\n');
+    $('#roots-comfy').value = r.comfyui_dir || '';
+    $('#roots-llama').value = r.llama_cpp_dir || '';
+    $('#roots-tools').value = r.tools_root || '';
+    state.rootsFormInitialized = true;
+  }
+  const locks = r.env_locks || [];
+  $('#roots-config-source').textContent = locks.length
+    ? `环境变量生效中：${locks.join(' / ')}（会覆盖表单对应项）`
+    : `写入 ${r.config_file || 'local_overrides.json'}`;
+  const resultEl = $('#roots-result');
+  if (state.rootsResult) {
+    resultEl.className = `sync-result show ${state.rootsResult.ok ? 'ok' : 'err'}`;
+    resultEl.textContent = state.rootsResult.message;
+  }
+}
+
+async function saveRoots(event) {
+  event.preventDefault();
+  const modelRoots = $('#roots-model').value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  const payload = {
+    model_roots: modelRoots,
+    comfyui_dir: $('#roots-comfy').value.trim(),
+    llama_cpp_dir: $('#roots-llama').value.trim(),
+    tools_root: $('#roots-tools').value.trim(),
+  };
+  const btn = $('#btn-save-roots');
+  btn.disabled = true;
+  btn.textContent = '保存并重扫…';
+  try {
+    const res = await api('/api/v1/settings/roots', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    state.roots = res;
+    state.rootsLoaded = true;
+    state.rootsFormInitialized = false;
+    const scan = res.scan || {};
+    state.rootsResult = {
+      ok: true,
+      message: `目录配置已保存并重扫：${scan.count ?? 0} 个模型单元 / ${scan.total_size_gb ?? 0} GB / 命中 ${scan.installed_models ?? 0} 个目录模型${(scan.errors || []).length ? ` / ${scan.errors.length} 条警告` : ''}`,
+    };
+    state.localLoaded = false;
+    state.modelsLoaded = false;
+    state.fullRecs = null;
+    const [local, dashboard, tiers] = await Promise.all([
+      api('/api/v1/local-models'),
+      api('/api/v1/dashboard'),
+      api('/api/v1/tiers'),
+    ]);
+    state.local = local;
+    state.localLoaded = true;
+    state.dashboard = dashboard;
+    state.tiers = tiers;
+    renderAll();
+    renderRootsForm();
+    toast('目录配置已保存，已重新扫描本机模型');
+  } catch (err) {
+    state.rootsResult = { ok: false, message: '保存失败：' + err.message };
+    renderRootsForm();
+    toast('保存失败：' + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '保存并重扫';
   }
 }
 
@@ -748,6 +832,7 @@ async function saveSupabase(event) {
       body: JSON.stringify(payload),
     });
     state.syncStatus = res;
+    if (state.dashboard) state.dashboard.supabase = res;
     $('#sb-key').value = '';
     $('#sb-clear-key').checked = false;
     $('#sb-clear-url').checked = false;
@@ -755,6 +840,7 @@ async function saveSupabase(event) {
     state.syncResult = { status: 'saved', updated: false, message: 'Supabase 配置已保存到本地（~/.local-ai-hub/settings.json，anon key 不会回显）。现在可以点击「立即拉取最新目录」。' };
     renderSync();
     renderSidebar();
+    renderDashboard();
     toast('Supabase 配置已保存');
   } catch (err) {
     state.syncResult = { status: 'error', updated: false, message: '保存失败：' + err.message };
