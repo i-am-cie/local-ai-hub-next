@@ -208,7 +208,9 @@ def _detect_linux_gpus(drm_root: Path | None = None) -> list[dict[str, Any]]:
     """Detect AMD / Intel (and other) GPUs on Linux via lspci or DRM sysfs."""
 
     gpus: list[dict[str, Any]] = []
-    exe = shutil.which("lspci") or ("/usr/bin/lspci" if Path("/usr/bin/lspci").exists() else None)
+    exe = None
+    if drm_root is None:
+        exe = shutil.which("lspci") or ("/usr/bin/lspci" if Path("/usr/bin/lspci").exists() else None)
     if exe:
         rc, out, _ = _run([exe], timeout=3.0)
         if rc == 0 and out:
