@@ -36,7 +36,7 @@
 
 | 痛点 | Local AI Hub 的做法 |
 | --- | --- |
-| 电脑里模型越装越多，不知道哪个能跑、要卸载多少层 | 只读扫描 ComfyUI / HuggingFace / Ollama / llama.cpp / AI 工具目录，自动匹配 25 个目录条目，算出工作集与显存/内存/SSD 预算 |
+| 电脑里模型越装越多，不知道哪个能跑、要卸载多少层 | 只读扫描 ComfyUI / HuggingFace / Ollama / llama.cpp / AI 工具目录，在 25 个内置目录模型中自动匹配带 `local_match` 特征的 14 个本机条目，算出工作集与显存/内存/SSD 预算 |
 | 网上「8GB 显存推荐」互相矛盾，还停留在 2024 年 | 目录更新到 **2026-12-17**：Qwen4-35B-A3B、Qwen3.8-27B、Qwen3.5-9B、Gemma 4、Qwen-Image 2.1、MiniMax H3、SeedVR2、TRELLIS 2、Hunyuan3D 2.1、IndexTTS 2.5、CosyVoice3 |
 | 推荐清单只是「模型名」，落地还要自己查量化、端口、启动参数 | 每个模型带量化体积、许可证、运行时、`source_url` 和可直接复制的启动命令；本机已有模型优先复用 |
 | 新模型两个月一代，客户端发版跟不上 | 目录快照存 Supabase `model_catalog` 表，客户端只读拉取；版本更高才覆盖，旧版本拒绝回滚；自动给「未安装且硬件可跑」的新模型打推荐 |
@@ -59,7 +59,7 @@
 
 **榨干档位的真实配置（不是保守演示）**
 
-- 文本：本机 `{MODEL_ROOT}` 下已有 Qwen4-35B-A3B-Uncensored-AD-IQ3_S（两分片 29.8GB + F16 mmproj），通过 `{TOOLS_ROOT}/start-llama-server.ps1` 启动：`-ngl 99 -ncmoe 38 -c 131072 -b 4096 -ub 1024 -t 16 -tb 16 --reasoning-budget 0 --port 8081`。脚本注释记录 **ncmoe=38 解码 15.7 tok/s**（ncmoe=34 为 9.6），模型放 NVMe SSD 做磁盘流式。本机路径不写死在代码/目录里，按 [`examples/local_overrides.example.json`](examples/local_overrides.example.json) 填到 `~/.local-ai-hub/local_overrides.json`，并设置 `LAH_TOOLS_ROOT` / `LLAMA_CPP_DIR`（或同名字段）。
+- 文本：本机 `{MODEL_ROOT}` 下已有 Qwen4-35B-A3B-Uncensored-AD-IQ3_S（两分片 29.8GB + F16 mmproj），通过 `{TOOLS_ROOT}/start-llama-server.ps1` 启动：`-ngl 99 -ncmoe 38 -c 131072 -b 4096 -ub 1024 -t 16 -tb 16 --reasoning-budget 0 --port 8081`。脚本注释记录 **ncmoe=38 解码 15.7 tok/s**（ncmoe=34 为 9.6），模型放 NVMe SSD 做磁盘流式。本机路径不写死在代码/目录里，按 [`examples/local_overrides.example.json`](examples/local_overrides.example.json) 把模型目录填到 `~/.local-ai-hub/local_overrides.json`（`model_roots / comfyui_dir / llama_cpp_dir`），工具目录则通过环境变量 `LAH_TOOLS_ROOT` / `LLAMA_CPP_DIR` 指定（`LAH_TOOLS_ROOT` 只走环境变量，不在 `local_overrides.json` 中）。
 - 图像：Qwen-Image 2.1 INT8（6.76GB）+ Qwen3.5-9B 编码器（8.82GB）；Qwen-Image-Edit 2511 Q4_K_M（11.96GB）+ Lightning 4-step、多角度、一致性 LoRA + Qwen2.5-VL-7B 编码器。
 - 视频：MiniMax H3 Ref2VA 33B INT8（19.53GB）+ Qwen3-VL-32B NVFP4（14.61GB）+ 视频/音频 VAE + FL2V turbo 8-step / Ref2V turbo 4-step / Pika Flex Ref2VA / H3 turbo v4 LoRA；配套 `ComfyUI-H3-Motion-Context`、`ComfyUI-Drama3Panel` 自定义节点。**官方社区最低 12GB 显存 + 32GB 内存，8GB+16GB 属于超极限尝试**，需要 640×360、低帧数、64GB 页面文件，且许可证有地区限制。
 - 超分/补帧：SeedVR2 7B INT8 + EMA VAE（960×540 ×2 → 1920×1080）、RelayVSR ×2 LightX2V、RealESRGAN x4plus / 4x-UltraSharp、RIFE 4.7。
@@ -182,7 +182,7 @@ for cat in plan["categories"]:
 print("本机全资产：", [(r["model"]["name"], r["local_size_gb"]) for r in plan["all_local_roster"]])
 ```
 
-更多可运行代码见 [`examples/`](examples/)：`quickstart.py`、`custom_hardware_plan.py`、`supabase_sync_demo.py`。
+更多可运行代码见 [`examples/`](examples/)：`quickstart.py`、`custom_hardware_plan.py`、`supabase_sync_demo.py`。`custom_hardware_plan.py` 会把两份硬件的完整方案写到 `examples/output/plan.generated.json`（目录已加入 `.gitignore`，CI 在 Python 3.12 上生成并上传为 artifact）。
 
 ### 4）HTTP API 速查
 
@@ -199,7 +199,7 @@ print("本机全资产：", [(r["model"]["name"], r["local_size_gb"]) for r in p
 | POST | `/api/v1/catalog/sync` | 从 Supabase 拉取新版目录 |
 | GET / PUT | `/api/v1/catalog/status`、`/api/v1/settings/supabase` | 同步状态与配置（anon key 不回显） |
 
-**本地服务安全边界**：不启用通配 CORS；`TrustedHostMiddleware` 仅允许 `127.0.0.1 / localhost / ::1`（防 DNS rebinding）；所有写请求校验同源 `Origin/Referer`，跨源返回 403；`POST /local-models/scan` 的自定义 `roots` 必须位于已配置模型根目录之内；`/api/v1/hardware` 与 `/api/v1/dashboard` 不返回主机名；Supabase URL 远程地址强制 `https://`，配置文件原子写入且 `settings.json` 权限为 `0600`。`LAH_DISABLE_NETWORK=1` 会直接拒绝所有外呼（CI 默认开启）。
+**本地服务安全边界**：不启用通配 CORS；`TrustedHostMiddleware` 仅允许 `127.0.0.1 / localhost / ::1`（防 DNS rebinding；绑定非回环 `--host` 时必须配套 `--allow-host`）；所有写请求必须携带同源 `Origin/Referer`，缺失或跨源均返回 403；响应带 `Content-Security-Policy: default-src 'self'` 等安全头；`POST /local-models/scan` 的自定义 `roots` 必须位于已配置模型根目录之内且不会覆盖全量扫描缓存；`/api/v1/hardware` 与 `/api/v1/dashboard` 不返回主机名；Supabase URL 强制 `https://` 且默认只允许 `*.supabase.co`（自建主机需显式设置 `LAH_ALLOW_CUSTOM_SUPABASE=1`）；配置文件原子写入，`settings.json` 在 POSIX 平台上权限为 `0600`（Windows 上不改变 ACL）。`LAH_DISABLE_NETWORK=1` 会直接拒绝所有外呼（CI 默认开启）。
 
 ---
 
@@ -229,7 +229,7 @@ print("本机全资产：", [(r["model"]["name"], r["local_size_gb"]) for r in p
 - 远程 `version` **必须大于**本地版本才会覆盖；同版本 `up_to_date`（`sync --force` 可同版本覆盖）；旧版本返回 `stale` 并拒绝回滚。
 - 远程 payload 先通过严格版 `validate_catalog`（`schema_version`、`release: YYYY-MM`、`tier_tags` 白名单、`runtime/deploy` 枚举、workflow id 等），且表行 `version` 必须等于 payload 内 `version`、响应体上限 2MB；不合法都会被拒，且不会破坏当前内存目录。
 - 拉取成功后原子写入 `~/.local-ai-hub/remote_catalog.json`（临时文件 + `os.replace`），下次启动自动加载更高版本；同步/重载后 `_installed_cache` 与本机扫描缓存立即失效。
-- `new_model_recommendations` 只推荐「`release` 在目录 `updated_at` 往前 6 个月内（按日期解析）或 `badge: new`、未安装、当前硬件能跑」的模型；有同品类旧模型已安装时附带 `upgrade_from` 对比，推荐理由中的截止月份为动态生成。
+- `new_model_recommendations` 只推荐「`release` 在目录 `updated_at` 往前 6 个月内（按日期解析）或 `badge: new`、未安装、当前硬件能跑」的模型；带 `local_match` 的本机专属条目在未命中时不会进入下载推荐；有同品类旧模型已安装时附带 `upgrade_from` 对比，推荐理由中的截止月份为动态生成。
 - `local-ai-hub sync` 只有 `updated / up_to_date / stale / not_configured` 返回退出码 0，`error / invalid` 返回 1。
 
 详细建表、RLS、排错与目录发布流程见 [`docs/SUPABASE.md`](docs/SUPABASE.md)。
@@ -249,7 +249,7 @@ print("本机全资产：", [(r["model"]["name"], r["local_size_gb"]) for r in p
 ## 项目结构
 
 ```text
-my-project/
+local-ai-hub-next/
 ├── src/local_ai_hub/           # 核心业务源码
 │   ├── data/                   # model_catalog.json（25 模型）/ tiers.json（四档位）
 │   ├── static/                 # 零构建深色控制台（index.html / styles.css / app.js）
@@ -267,7 +267,7 @@ my-project/
 ├── examples/                   # 可直接运行的示例
 ├── scripts/                    # 建表 SQL、目录发布、开发与打包脚本
 ├── .github/                    # Issue / PR 模板、CI 与 Release 工作流
-├── README.md
+├── README.md / CHANGELOG.md / CONTRIBUTING.md / SECURITY.md
 ├── LICENSE                     # MIT
 ├── .gitignore
 ├── requirements.txt / requirements-dev.txt
@@ -283,9 +283,11 @@ pip install -r requirements.txt -r requirements-dev.txt
 pip install -e .
 
 ruff check .
+ruff format --check .
+mypy
 pytest -q
-# 与 CI 一致的覆盖率门禁（≥75%）
-pytest -q --cov=local_ai_hub --cov-report=term-missing --cov-fail-under=75
+# 与 CI 一致的覆盖率门禁（≥85%）
+pytest -q --cov=local_ai_hub --cov-report=term-missing --cov-fail-under=85
 ```
 
 ```powershell
@@ -312,7 +314,7 @@ powershell -ExecutionPolicy Bypass -File scripts/doctor.ps1
 ## 用户反馈入口
 
 - **Bug / 功能建议**：使用 [GitHub Issues](https://github.com/i-am-cie/local-ai-hub-next/issues/new/choose)（已配置 Bug Report / Feature Request 模板）。
-- **发 PR 前**：请阅读 [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md) 并确保本地验证命令与 CI 完全一致：`ruff check .` 与 `pytest -q`（CI 还会跑覆盖率门禁与 Windows 冒烟 job）。
+- **发 PR 前**：请阅读 [`CONTRIBUTING.md`](CONTRIBUTING.md) 与 [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md)，并确保本地验证命令与 CI 完全一致：`ruff check .`、`ruff format --check .`、`mypy` 与 `pytest -q`（CI 还会跑覆盖率门禁与 Windows 冒烟 job）。
 - **不想用 GitHub**：把 `local-ai-hub export --scan --output plan.json` 的脱敏输出（不要包含路径中的用户名与 key）连同问题描述提交，见 [`docs/FEEDBACK.md`](docs/FEEDBACK.md)。
 
 ---

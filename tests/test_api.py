@@ -7,17 +7,29 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+import local_ai_hub.service as service_module
 from local_ai_hub.api import create_app
 from local_ai_hub.config import AppPaths
 from local_ai_hub.service import HubService
 
 
 @pytest.fixture
-def client(tmp_path: Path) -> TestClient:
+def client(
+    tmp_path: Path,
+    reference_hardware: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> TestClient:
+    # Fully offline: never invoke real nvidia-smi / PowerShell / git / node / docker probes.
+    monkeypatch.setattr(service_module, "detect_hardware", lambda: reference_hardware)
+    monkeypatch.setattr(
+        service_module,
+        "detect_environment",
+        lambda gpu=None, overrides=None: {"accelerator": gpu or {}, "tools": [], "ready_count": 0},
+    )
     paths = AppPaths.resolve(data_dir=tmp_path)
     svc = HubService(paths=paths)
     app = create_app(service=svc)
-    return TestClient(app, base_url="http://127.0.0.1")
+    return TestClient(app, base_url="http://127.0.0.1", headers={"Origin": "http://127.0.0.1"})
 
 
 def test_health(client: TestClient) -> None:
@@ -74,6 +86,11 @@ def test_models_list_filtered(client: TestClient) -> None:
     assert resp.status_code == 200
     body = resp.json()
     assert all(m["category"] == "text" and m["runtime"] == "ollama" for m in body["models"])
+
+
+def test_models_unknown_tier_or_runtime_rejected(client: TestClient) -> None:
+    assert client.get("/api/v1/models", params={"tier": "impossible"}).status_code == 422
+    assert client.get("/api/v1/models", params={"runtime": "unknown-runtime"}).status_code == 422
 
 
 def test_model_detail(client: TestClient) -> None:
@@ -204,3 +221,46 @@ def test_insecure_remote_http_url_rejected(client: TestClient) -> None:
         json={"url": "http://attacker.example/supabase", "anon_key": "key-1234567890"},
     )
     assert resp.status_code == 422
+
+
+def test_non_supabase_https_host_rejected_by_default(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    resp = client.put(
+        "/api/v1/settings/supabase",
+        json={"url": "https://attacker.example", "anon_key": "key-1234567890"},
+    )
+    assert resp.status_code == 422
+    # Explicit opt-in allows a self-hosted Supabase-compatible host.
+    monkeypatch.setenv("LAH_ALLOW_CUSTOM_SUPABASE", "1")
+    resp = client.put(
+        "/api/v1/settings/supabase",
+        json={"url": "https://selfhosted.example", "anon_key": "key-1234567890"},
+    )
+    assert resp.status_code == 200
+
+
+def test_missing_origin_write_rejected(client: TestClient) -> None:
+    resp = client.put(
+        "/api/v1/settings/supabase",
+        json={"url": "https://demo.supabase.co", "anon_key": "key-1234567890"},
+        headers={"Origin": ""},
+    )
+    assert resp.status_code == 403
+    assert client.get("/api/v1/catalog/status").json()["configured"] is False
+
+
+def test_security_headers_present(client: TestClient) -> None:
+    resp = client.get("/api/health")
+    assert resp.status_code == 200
+    assert "default-src 'self'" in resp.headers["content-security-policy"]
+    assert resp.headers["x-content-type-options"] == "nosniff"
+
+
+def test_openapi_has_response_schemas(client: TestClient) -> None:
+    spec = client.get("/openapi.json").json()
+    ok = spec["paths"]["/api/health"]["get"]["responses"]["200"]
+    assert ok.get("content", {}).get("application/json", {}).get("schema")
+
+
+def test_scan_requires_same_origin_header(client: TestClient) -> None:
+    resp = client.post("/api/v1/local-models/scan", json={}, headers={"Origin": ""})
+    assert resp.status_code == 403

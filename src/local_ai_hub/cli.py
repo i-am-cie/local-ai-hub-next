@@ -7,6 +7,7 @@ import json
 import sys
 from typing import Any
 
+from .api import LOCAL_HOSTNAMES, create_app
 from .config import APP_NAME, APP_VERSION, AppPaths
 from .service import HubService
 
@@ -45,11 +46,18 @@ def _fmt_env(env: dict[str, Any]) -> str:
 def cmd_serve(args: argparse.Namespace) -> int:
     import uvicorn
 
-    from .api import create_app
-
+    extra_hosts = list(args.allow_host or [])
+    if args.host not in LOCAL_HOSTNAMES and not extra_hosts:
+        raise ValueError(
+            f"--host {args.host} 绑定到非回环地址时必须同时用 --allow-host 指定允许的 Host 头"
+            "（例如 --allow-host my-pc.local 或 --allow-host '*'）"
+        )
     paths = AppPaths.resolve(data_dir=args.data_dir) if args.data_dir else None
     svc = HubService(paths=paths, auto_scan=args.scan)
-    app = create_app(service=svc)
+    allowed_hosts = None
+    if extra_hosts:
+        allowed_hosts = list(dict.fromkeys([*LOCAL_HOSTNAMES, args.host, *extra_hosts]))
+    app = create_app(service=svc, allowed_hosts=allowed_hosts)
     print(f"{APP_NAME} v{APP_VERSION} → http://{args.host}:{args.port}")
     uvicorn.run(app, host=args.host, port=args.port, log_level=args.log_level)
     return 0
@@ -72,8 +80,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 def cmd_scan(args: argparse.Namespace) -> int:
     svc = HubService(paths=AppPaths.resolve(data_dir=args.data_dir) if args.data_dir else None)
-    svc.scan_local(roots=args.roots or None)
-    inv = svc.local_inventory()
+    inv = svc.scan_local(roots=args.roots or None)
     if args.json:
         _print_json(inv)
         return 0
@@ -170,6 +177,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--log-level", default="info")
+    p.add_argument(
+        "--allow-host",
+        action="append",
+        default=[],
+        help="允许的 Host 头（绑定非回环地址时必填，可重复；'*' 表示任意）",
+    )
     p.add_argument("--scan", action="store_true", help="启动前扫描一次本机模型")
     p.set_defaults(func=cmd_serve)
 

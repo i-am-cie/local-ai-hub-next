@@ -13,13 +13,12 @@ from typing import Any
 from .catalog import ModelCatalog
 from .config import APP_NAME, APP_VERSION, AppPaths, get_paths, read_local_overrides
 from .fsutil import atomic_write_json
-from .hardware import detect_environment, detect_hardware
+from .hardware import detect_environment, detect_hardware, disk_usage_for_path
 from .scanner import default_model_roots, load_scan_cache, match_catalog, save_scan_cache, scan_local
 from .supabase_sync import (
     SupabaseCatalogClient,
     SupabaseError,
     apply_snapshot,
-    config_public,
     load_remote_cache,
     resolve_config,
     update_config,
@@ -98,12 +97,27 @@ class HubService:
         self._apply_remote_cache()
 
     # -------------------------------------------------------------- hardware
+    def _attach_model_disk(self, snap: dict[str, Any]) -> dict[str, Any]:
+        """Record the volume that actually backs the configured model roots."""
+
+        disks = snap.get("disks") or []
+        candidates = []
+        for root in self.configured_roots():
+            info = disk_usage_for_path(root, disks)
+            if info:
+                candidates.append(info)
+        if candidates:
+            snap["model_disk"] = max(candidates, key=lambda d: float(d.get("free_gb") or 0.0))
+        return snap
+
     def hardware(self, refresh: bool = False) -> dict[str, Any]:
         now = time.monotonic()
         with self._lock:
             if not refresh and self._hardware_cache and now - self._hardware_at < HARDWARE_TTL:
                 return self._hardware_cache
-            snap = detect_hardware()
+        # Probing runs outside the lock so concurrent first-screen requests are not serialized.
+        snap = self._attach_model_disk(detect_hardware())
+        with self._lock:
             self._hardware_cache = snap
             self._hardware_at = time.monotonic()
             return snap
@@ -113,8 +127,9 @@ class HubService:
         with self._lock:
             if not refresh and self._env_cache and now - self._env_at < ENV_TTL:
                 return self._env_cache
-            acc = self.hardware().get("accelerator")
-            env = detect_environment(gpu=acc, overrides=self.overrides)
+        acc = self.hardware().get("accelerator")
+        env = detect_environment(gpu=acc, overrides=self.overrides)
+        with self._lock:
             self._env_cache = env
             self._env_at = time.monotonic()
             return env
@@ -123,18 +138,37 @@ class HubService:
     def configured_roots(self) -> list[str]:
         return [root["path"] for root in default_model_roots(self.overrides)]
 
+    def _inventory_from_scan(
+        self,
+        scan: dict[str, Any],
+        matched: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        matched = matched or match_catalog(self.catalog.models(), scan)
+        return {
+            **{k: v for k, v in scan.items() if k not in {"items"}},
+            "count": scan.get("count", len(scan.get("items") or [])),
+            "items": scan.get("items") or [],
+            "installed_models": list(matched["installed"].values()),
+            "unmatched_count": len(matched["unmatched"]),
+            "unmatched": matched["unmatched"][:50],
+        }
+
     def scan_local(self, roots: list[str] | None = None, persist: bool = True) -> dict[str, Any]:
         scan = (
             scan_local(roots=roots, overrides=self.overrides)
             if roots is not None
             else scan_local(overrides=self.overrides)
         )
+        if roots is not None:
+            # A partial scan is a read-only preview: never replace the full
+            # scan cache (global overview/tier planning depends on it).
+            return self._inventory_from_scan(scan)
         with self._lock:
             if persist:
                 save_scan_cache(scan, self.paths.scan_cache_file)
             self._scan_cache = scan
             self._invalidate_derived_caches()
-        return scan
+        return self.local_inventory()
 
     def local_inventory(self) -> dict[str, Any]:
         scan = self._scan_cache or {
@@ -153,15 +187,8 @@ class HubService:
             if self._inventory_cache_key == cache_key and self._inventory_cache is not None:
                 return copy.deepcopy(self._inventory_cache)
             matched = match_catalog(self.catalog.models(), scan)
+            inventory = self._inventory_from_scan(scan, matched)
             self._installed_cache = matched["installed"]
-            inventory = {
-                **{k: v for k, v in scan.items() if k not in {"items"}},
-                "count": scan.get("count", len(scan.get("items") or [])),
-                "items": scan.get("items") or [],
-                "installed_models": list(matched["installed"].values()),
-                "unmatched_count": len(matched["unmatched"]),
-                "unmatched": matched["unmatched"][:50],
-            }
             self._inventory_cache_key = cache_key
             self._inventory_cache = inventory
             return copy.deepcopy(inventory)
@@ -188,7 +215,8 @@ class HubService:
         tags = [t for t in TIER_ORDER if t in (model.get("tier_tags") or [])]
         tier_id = tags[-1] if tags else "balanced"
         tier_cfg = next(t for t in self.tiers_data["tiers"] if t["id"] == tier_id)
-        fit = evaluate_model(model, self.hardware(), tier_cfg)
+        local = self.installed_map().get(model["id"]) or {}
+        fit = evaluate_model(model, self.hardware(), tier_cfg, installed=local)
         fit["evaluated_in_tier"] = tier_id
         return fit
 
@@ -246,7 +274,12 @@ class HubService:
         cutoff = _cutoff_month(self.catalog.updated_at, 6)
         items: list[dict[str, Any]] = []
         for model in self.catalog.models():
-            if model.get("id") in installed and installed[model["id"]].get("installed"):
+            local = installed.get(model["id"]) or {}
+            if local.get("installed"):
+                continue
+            # Entries with local_match describe a local-only weight bundle; they
+            # must not appear as downloadable recommendations on other machines.
+            if model.get("local_match"):
                 continue
             if not self._is_new(model):
                 continue
@@ -256,8 +289,7 @@ class HubService:
             same_cat_installed = [
                 self.catalog.require(mid)
                 for mid, info in installed.items()
-                if info.get("installed")
-                and (self.catalog.get(mid) or {}).get("category") == model.get("category")
+                if info.get("installed") and (self.catalog.get(mid) or {}).get("category") == model.get("category")
             ]
             upgrade_from = None
             if same_cat_installed:
@@ -305,12 +337,18 @@ class HubService:
 
     # ------------------------------------------------------------------- sync
     def sync_status(self) -> dict[str, Any]:
-        cfg = config_public(self.paths)
+        cfg = resolve_config(self.paths).masked()
+        cache = load_remote_cache(self.paths)
+        cfg["last_sync"] = (
+            {"version": cache.get("version"), "fetched_at": cache.get("fetched_at"), "source": cache.get("source")}
+            if cache
+            else None
+        )
         cfg.update(
             {
                 "local_catalog_version": self.catalog.version,
                 "local_catalog_updated_at": self.catalog.updated_at,
-                "cache_present": load_remote_cache(self.paths) is not None,
+                "cache_present": cache is not None,
             }
         )
         return cfg
@@ -345,7 +383,15 @@ class HubService:
             if result.get("updated"):
                 with self._lock:
                     self._invalidate_derived_caches()
-            result.update(base)
+            # Rebuild base from the post-apply catalog so a successful update
+            # reports the new local version instead of the pre-sync value.
+            result.update(
+                {
+                    "local_version": self.catalog.version,
+                    "local_updated_at": self.catalog.updated_at,
+                    "synced_at": base["synced_at"],
+                }
+            )
             result["remote_version"] = snapshot["version"]
             result["remote_updated_at"] = snapshot.get("updated_at")
             result["source"] = snapshot.get("source")

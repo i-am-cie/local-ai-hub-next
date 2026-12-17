@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 
@@ -79,3 +80,281 @@ def test_version_script_matches_project_metadata(capsys: pytest.CaptureFixture[s
     assert module.main([APP_VERSION]) == 0
     assert "版本一致" in capsys.readouterr().out
     assert module.main(["9.9.9"]) == 1
+
+
+def _fake_service_cls(monkeypatch, **methods):
+    import local_ai_hub.cli as cli
+
+    class FakeService:
+        def __init__(self, paths=None, auto_scan=False):
+            self.paths = paths
+
+        def __getattr__(self, name):
+            return methods[name]
+
+    monkeypatch.setattr(cli, "HubService", FakeService)
+
+
+def test_fmt_hardware_and_env_text() -> None:
+    from local_ai_hub.cli import _fmt_env, _fmt_hardware
+
+    hw = {
+        "hostname": "demo-pc",
+        "os": "Windows",
+        "os_version": "11",
+        "cpu": {"model": "Test CPU", "physical_cores": 8, "logical_cores": 16},
+        "memory": {"total_gb": 16.0, "available_gb": 9.0},
+        "accelerator": {
+            "primary_gpu": "RTX 5060",
+            "vram_total_gb": 8.0,
+            "vram_free_gb": 6.0,
+            "cuda_version": "12.9",
+        },
+        "disks": [{"mount": "C:\\", "free_gb": 100.0, "total_gb": 512.0}],
+    }
+    text = _fmt_hardware(hw)
+    assert "demo-pc" in text and "Test CPU" in text and "C:\\" in text
+    assert "未检测到" not in text
+    assert "未检测到" in _fmt_hardware({})
+
+    env = {
+        "tools": [
+            {"name": "Python", "status": "ready", "version": "3.13", "path": "C:/python.exe"},
+            {"name": "Docker", "status": "missing", "version": None, "path": None, "hint": "可选"},
+        ]
+    }
+    env_text = _fmt_env(env)
+    assert "✓ Python" in env_text and "✗ Docker" in env_text and "可选" in env_text
+
+
+def test_cli_doctor_text_and_json(tmp_path: Path, capsys, monkeypatch) -> None:
+    hw = {"hostname": "h", "os": "Windows", "os_version": "11", "cpu": {}, "memory": {}, "accelerator": {}, "disks": []}
+    env = {"tools": [], "ready_count": 0}
+    _fake_service_cls(
+        monkeypatch,
+        hardware=lambda refresh=False: hw,
+        environment=lambda refresh=False: env,
+    )
+    assert main(["--data-dir", str(tmp_path), "doctor"]) == 0
+    out = capsys.readouterr().out
+    assert "=== 硬件 ===" in out and "=== 工具链 ===" in out and "已就绪: 0/0" in out
+    assert main(["--data-dir", str(tmp_path), "doctor", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["hardware"]["hostname"] == "h"
+
+
+def test_cli_scan_text_with_hits_and_unmatched(tmp_path: Path, capsys, monkeypatch) -> None:
+    inventory = {
+        "count": 2,
+        "total_size_gb": 10.0,
+        "duration_ms": 12.5,
+        "by_category": {"text": 1, "other": 1},
+        "installed_models": [
+            {
+                "model_name": "Qwen3.5-9B",
+                "local_size_gb": 6.0,
+                "matched_files": ["a.gguf", "b.gguf"],
+            }
+        ],
+        "unmatched_count": 1,
+        "unmatched": [{"name": "mystery", "size_gb": 3.0, "category": "other"}],
+    }
+    _fake_service_cls(monkeypatch, scan_local=lambda roots=None: inventory)
+    assert main(["--data-dir", str(tmp_path), "scan"]) == 0
+    out = capsys.readouterr().out
+    assert "扫描完成：2 个模型单元" in out
+    assert "分类: other=1, text=1" in out
+    assert "✓ Qwen3.5-9B" in out and "未匹配条目: 1" in out and "mystery" in out
+
+
+def test_cli_tiers_text(tmp_path: Path, capsys) -> None:
+    assert main(["--data-dir", str(tmp_path), "tiers"]) == 0
+    out = capsys.readouterr().out
+    assert "【省心 · Easy】" in out or "策略:" in out
+    assert "覆盖:" in out
+    assert main(["--data-dir", str(tmp_path), "tiers", "--tier", "extreme"]) == 0
+    single = capsys.readouterr().out
+    assert "策略:" in single and "覆盖:" in single
+
+
+def test_cli_models_text_flags(tmp_path: Path, capsys, monkeypatch) -> None:
+    data = {
+        "catalog_version": 2,
+        "catalog_updated_at": "2026-12-17",
+        "count": 1,
+        "models": [
+            {
+                "id": "demo-model",
+                "category": "text",
+                "size_gb": 4.2,
+                "release": "2026-12",
+                "quant": "Q4_K_M",
+                "installed": True,
+                "is_new": True,
+                "fit": {"fit_label": "理想"},
+            }
+        ],
+    }
+    _fake_service_cls(monkeypatch, list_models=lambda **kwargs: data)
+    assert main(["--data-dir", str(tmp_path), "models"]) == 0
+    out = capsys.readouterr().out
+    assert "目录 v2（2026-12-17）· 1 个模型" in out
+    assert "demo-model" in out and "本机" in out and "NEW" in out
+
+
+def test_cli_sync_text_and_export(tmp_path: Path, capsys, monkeypatch) -> None:
+    assert main(["--data-dir", str(tmp_path), "sync"]) == 0
+    out = capsys.readouterr().out
+    assert "[not_configured]" in out and "本地目录 v" in out
+
+    calls = {"scan": 0}
+
+    class Fake:
+        def __init__(self, paths=None, auto_scan=False):
+            pass
+
+        def scan_local(self):
+            calls["scan"] += 1
+
+        def write_plan(self, output):
+            return str(tmp_path / output)
+
+    import local_ai_hub.cli as cli
+
+    monkeypatch.setattr(cli, "HubService", Fake)
+    target = tmp_path / "plan-out.json"
+    assert main(["--data-dir", str(tmp_path), "export", "--scan", "--output", str(target)]) == 0
+    assert calls["scan"] == 1
+    assert "已导出完整配置方案" in capsys.readouterr().out
+
+
+def test_cli_serve_host_guard_and_uvicorn(tmp_path: Path, capsys, monkeypatch) -> None:
+    import sys
+    import types
+
+    import local_ai_hub.cli as cli
+
+    runs = []
+
+    class FakeUvicorn(types.ModuleType):
+        def run(self, app, host, port, log_level):
+            runs.append((host, port, log_level))
+
+    monkeypatch.setitem(sys.modules, "uvicorn", FakeUvicorn("uvicorn"))
+    created = []
+
+    def fake_create_app(service=None, allowed_hosts=None):
+        created.append(allowed_hosts)
+        return object()
+
+    monkeypatch.setattr(cli, "create_app", fake_create_app)
+
+    # Non-loopback host without --allow-host is rejected by main's error handler.
+    assert main(["--data-dir", str(tmp_path), "serve", "--host", "0.0.0.0"]) == 2
+    assert "--allow-host" in capsys.readouterr().err
+
+    assert main(["--data-dir", str(tmp_path), "serve", "--host", "127.0.0.1", "--port", "9999"]) == 0
+    assert runs == [("127.0.0.1", 9999, "info")]
+    assert created[-1] is None
+    capsys.readouterr()
+
+    assert main(["--data-dir", str(tmp_path), "serve", "--host", "0.0.0.0", "--allow-host", "my-pc.local"]) == 0
+    assert runs[-1][0] == "0.0.0.0"
+    assert "my-pc.local" in created[-1] and "0.0.0.0" in created[-1]
+    capsys.readouterr()
+
+
+def test_catalog_bump_checker() -> None:
+    import importlib.util
+
+    script = Path(__file__).resolve().parent.parent / "scripts" / "check_catalog_bump.py"
+    spec = importlib.util.spec_from_file_location("check_catalog_bump", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    base = {"version": 1, "updated_at": "2026-12-17", "models": []}
+    assert module.needs_bump(base, copy.deepcopy(base)) is False
+    changed = copy.deepcopy(base)
+    changed["updated_at"] = "2026-12-18"
+    assert module.needs_bump(base, changed) is True
+    bumped = copy.deepcopy(changed)
+    bumped["version"] = 2
+    assert module.needs_bump(base, bumped) is False
+    assert module.needs_bump({"version": "bad"}, changed) is True
+    assert module.needs_bump(base, {"version": None}) is True
+    assert module.main(["--base", "no-such-ref", "--file", "missing.json"]) == 1
+
+
+def test_publish_catalog_digest_is_key_order_stable() -> None:
+    import importlib.util
+
+    script = Path(__file__).resolve().parent.parent / "scripts" / "publish_catalog.py"
+    spec = importlib.util.spec_from_file_location("publish_catalog", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.catalog_digest({"a": 1, "b": [2]}) == module.catalog_digest({"b": [2], "a": 1})
+    assert module.catalog_digest({"a": 1}) != module.catalog_digest({"a": 2})
+
+
+def test_publish_catalog_refuses_same_version_payload_change(
+    tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import importlib.util
+    import sys
+    import types
+
+    script = Path(__file__).resolve().parent.parent / "scripts" / "publish_catalog.py"
+    spec = importlib.util.spec_from_file_location("publish_catalog_flow", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    catalog = json.loads(Path(module.DEFAULT_CATALOG).read_text(encoding="utf-8"))
+    local = copy.deepcopy(catalog)
+    remote = copy.deepcopy(catalog)
+    remote["models"][0]["name"] = "Remote Different Name"
+
+    posts = []
+
+    class FakeResp:
+        status_code = 201
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return [{"version": remote["version"], "payload": remote}]
+
+    class FakeHttpx(types.ModuleType):
+        class HTTPError(Exception):
+            pass
+
+        @staticmethod
+        def get(*args, **kwargs):
+            return FakeResp()
+
+        @staticmethod
+        def post(*args, **kwargs):
+            posts.append(kwargs)
+            return FakeResp()
+
+    fake = FakeHttpx("httpx")
+    monkeypatch.setitem(sys.modules, "httpx", fake)
+    monkeypatch.setenv("SUPABASE_URL", "https://demo.supabase.co")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "service-role-key-123456")
+
+    path = tmp_path / "catalog.json"
+    path.write_text(json.dumps(local, ensure_ascii=False), encoding="utf-8")
+    rc = module.main(["--file", str(path)])
+    assert rc == 1
+    assert "摘要不同" in capsys.readouterr().err
+    assert posts == []
+
+    # Explicit --force is the documented escape hatch.
+    rc = module.main(["--file", str(path), "--force"])
+    assert rc == 0
+    assert len(posts) == 1
+
+    # Dry-run does not require credentials or network.
+    monkeypatch.delenv("SUPABASE_URL")
+    monkeypatch.delenv("SUPABASE_SERVICE_ROLE_KEY")
+    assert module.main(["--file", str(path), "--dry-run"]) == 0
+    assert module.main(["--file", str(path)]) == 2

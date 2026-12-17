@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -11,6 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from .catalog import RUNTIME_IDS, TIER_IDS
 from .config import APP_NAME, APP_VERSION, AppPaths
 from .service import HubService
 
@@ -28,11 +31,10 @@ def _redact_hardware(hw: dict) -> dict:
     return redacted
 
 
-def _host_only(netloc: str) -> str:
-    host = netloc.lower()
-    if host.startswith("["):
-        return host.split("]", 1)[0].lstrip("[")
-    return host.rsplit(":", 1)[0] if ":" in host else host
+CSP_HEADER = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+)
 
 
 def _validate_supabase_url(url: str) -> None:
@@ -40,10 +42,22 @@ def _validate_supabase_url(url: str) -> None:
     host = (parsed.hostname or "").lower()
     if parsed.scheme not in {"http", "https"} or not host:
         raise HTTPException(status_code=422, detail="url must start with http:// or https:// and include a host")
+    if parsed.username or parsed.password:
+        raise HTTPException(status_code=422, detail="Supabase URL must not include credentials")
     if parsed.scheme == "http" and host not in LOCAL_HOSTNAMES:
         raise HTTPException(
             status_code=422,
             detail="Supabase URL must use https:// (http:// is only allowed for localhost)",
+        )
+    is_supabase_host = host == "supabase.co" or host.endswith(".supabase.co")
+    allow_custom = os.environ.get("LAH_ALLOW_CUSTOM_SUPABASE", "").strip().lower() in {"1", "true", "yes", "on"}
+    if not is_supabase_host and host not in LOCAL_HOSTNAMES and not allow_custom:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Supabase URL host must be *.supabase.co (or localhost); "
+                "set LAH_ALLOW_CUSTOM_SUPABASE=1 to explicitly allow a self-hosted host"
+            ),
         )
 
 
@@ -80,55 +94,64 @@ def create_app(
     @app.middleware("http")
     async def reject_cross_origin_writes(request: Request, call_next):
         # No CORS is enabled: same-origin only. Browser writes must carry a
-        # same-origin Origin/Referer; DNS rebinding is blocked by TrustedHost.
+        # same-origin Origin/Referer; missing headers are rejected too so a
+        # cross-site form/fetch can never bypass the check by omitting them.
         if request.method in MUTATING_METHODS:
             host_netloc = request.headers.get("host", "").lower()
             source = request.headers.get("origin") or request.headers.get("referer")
-            if source:
-                parsed = urlsplit(source)
-                same_origin = (
-                    parsed.scheme in {"http", "https"}
-                    and parsed.netloc.lower() == host_netloc
-                    and (parsed.hostname or "").lower() in LOCAL_HOSTNAMES
+            if not source:
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": "Write request requires a same-origin Origin or Referer header"},
                 )
-                if not same_origin:
-                    return JSONResponse(status_code=403, content={"detail": "Cross-origin write request rejected"})
-        return await call_next(request)
+            parsed = urlsplit(source)
+            same_origin = (
+                parsed.scheme in {"http", "https"}
+                and parsed.netloc.lower() == host_netloc
+                and (parsed.hostname or "").lower() in LOCAL_HOSTNAMES
+            )
+            if not same_origin:
+                return JSONResponse(status_code=403, content={"detail": "Cross-origin write request rejected"})
+        response = await call_next(request)
+        response.headers.setdefault("Content-Security-Policy", CSP_HEADER)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        return response
 
     def get_service() -> HubService:
         return app.state.service
 
-    @app.get("/api/health", tags=["system"])
+    @app.get("/api/health", tags=["system"], response_model=dict[str, Any])
     def health() -> dict:
         return {"status": "ok", "app": APP_NAME, "version": APP_VERSION}
 
-    @app.get(f"{API_PREFIX}/dashboard", tags=["system"])
+    @app.get(f"{API_PREFIX}/dashboard", tags=["system"], response_model=dict[str, Any])
     def dashboard() -> dict:
         data = get_service().dashboard()
         data["hardware"] = _redact_hardware(data["hardware"])
         return data
 
-    @app.get(f"{API_PREFIX}/hardware", tags=["hardware"])
+    @app.get(f"{API_PREFIX}/hardware", tags=["hardware"], response_model=dict[str, Any])
     def hardware(refresh: bool = Query(default=False)) -> dict:
         return _redact_hardware(get_service().hardware(refresh=refresh))
 
-    @app.get(f"{API_PREFIX}/environment", tags=["hardware"])
+    @app.get(f"{API_PREFIX}/environment", tags=["hardware"], response_model=dict[str, Any])
     def environment(refresh: bool = Query(default=False)) -> dict:
         return get_service().environment(refresh=refresh)
 
-    @app.get(f"{API_PREFIX}/catalog", tags=["catalog"])
+    @app.get(f"{API_PREFIX}/catalog", tags=["catalog"], response_model=dict[str, Any])
     def catalog() -> dict:
         return get_service().catalog.stats()
 
-    @app.post(f"{API_PREFIX}/catalog/sync", tags=["catalog"])
+    @app.post(f"{API_PREFIX}/catalog/sync", tags=["catalog"], response_model=dict[str, Any])
     def sync_catalog(force: bool = Query(default=False)) -> dict:
         return get_service().sync_catalog(force=force)
 
-    @app.get(f"{API_PREFIX}/catalog/status", tags=["catalog"])
+    @app.get(f"{API_PREFIX}/catalog/status", tags=["catalog"], response_model=dict[str, Any])
     def catalog_status() -> dict:
         return get_service().sync_status()
 
-    @app.get(f"{API_PREFIX}/models", tags=["catalog"])
+    @app.get(f"{API_PREFIX}/models", tags=["catalog"], response_model=dict[str, Any])
     def models(
         category: str | None = Query(default=None),
         q: str | None = Query(default=None, description="Full-text filter over name, vendor, tags"),
@@ -138,6 +161,10 @@ def create_app(
     ) -> dict:
         if category and category not in {c["id"] for c in get_service().catalog.categories()}:
             raise HTTPException(status_code=404, detail=f"Unknown category: {category}")
+        if runtime and runtime not in RUNTIME_IDS:
+            raise HTTPException(status_code=422, detail=f"Unknown runtime: {runtime}")
+        if tier and tier not in TIER_IDS:
+            raise HTTPException(status_code=422, detail=f"Unknown tier: {tier}")
         return get_service().list_models(
             category=category,
             query=q,
@@ -146,29 +173,29 @@ def create_app(
             installed_only=installed_only,
         )
 
-    @app.get(f"{API_PREFIX}/models/{{model_id}}", tags=["catalog"])
+    @app.get(f"{API_PREFIX}/models/{{model_id}}", tags=["catalog"], response_model=dict[str, Any])
     def model_detail(model_id: str) -> dict:
         model = get_service().get_model(model_id)
         if model is None:
             raise HTTPException(status_code=404, detail=f"Unknown model: {model_id}")
         return model
 
-    @app.get(f"{API_PREFIX}/tiers", tags=["tiers"])
+    @app.get(f"{API_PREFIX}/tiers", tags=["tiers"], response_model=dict[str, Any])
     def tiers() -> dict:
         return get_service().tiers()
 
-    @app.get(f"{API_PREFIX}/tiers/{{tier_id}}", tags=["tiers"])
+    @app.get(f"{API_PREFIX}/tiers/{{tier_id}}", tags=["tiers"], response_model=dict[str, Any])
     def tier_detail(tier_id: str) -> dict:
         try:
             return get_service().tier(tier_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    @app.get(f"{API_PREFIX}/local-models", tags=["scanner"])
+    @app.get(f"{API_PREFIX}/local-models", tags=["scanner"], response_model=dict[str, Any])
     def local_models() -> dict:
         return get_service().local_inventory()
 
-    @app.post(f"{API_PREFIX}/local-models/scan", tags=["scanner"])
+    @app.post(f"{API_PREFIX}/local-models/scan", tags=["scanner"], response_model=dict[str, Any])
     def scan_local(payload: ScanRequest | None = None) -> dict:
         svc = get_service()
         roots = payload.roots if payload else None
@@ -184,18 +211,18 @@ def create_app(
                             "(set LAH_MODEL_ROOTS or local_overrides.json); arbitrary HTTP roots are not allowed"
                         ),
                     )
-        svc.scan_local(roots=roots)
-        return svc.local_inventory()
+        # Partial scans return an inventory preview without overwriting the full cache.
+        return svc.scan_local(roots=roots)
 
-    @app.get(f"{API_PREFIX}/recommendations/new", tags=["recommendations"])
+    @app.get(f"{API_PREFIX}/recommendations/new", tags=["recommendations"], response_model=dict[str, Any])
     def new_recommendations() -> dict:
         return get_service().new_model_recommendations()
 
-    @app.get(f"{API_PREFIX}/settings", tags=["settings"])
+    @app.get(f"{API_PREFIX}/settings", tags=["settings"], response_model=dict[str, Any])
     def settings() -> dict:
         return get_service().sync_status()
 
-    @app.put(f"{API_PREFIX}/settings/supabase", tags=["settings"])
+    @app.put(f"{API_PREFIX}/settings/supabase", tags=["settings"], response_model=dict[str, Any])
     def update_supabase(payload: SupabaseSettingsRequest) -> dict:
         if payload.url:
             _validate_supabase_url(payload.url)

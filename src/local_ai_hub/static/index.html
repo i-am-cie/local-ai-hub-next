@@ -24,20 +24,20 @@
       </div>
 
       <nav class="nav" aria-label="主导航">
-        <button class="nav-item active" data-view="dashboard">
-          <span class="nav-ico">◈</span><span>总览</span>
+        <button type="button" class="nav-item active" data-view="dashboard" aria-current="page">
+          <span class="nav-ico" aria-hidden="true">◈</span><span>总览</span>
         </button>
-        <button class="nav-item" data-view="tiers">
-          <span class="nav-ico">▤</span><span>四档位方案</span>
+        <button type="button" class="nav-item" data-view="tiers">
+          <span class="nav-ico" aria-hidden="true">▤</span><span>四档位方案</span>
         </button>
-        <button class="nav-item" data-view="models">
-          <span class="nav-ico">◇</span><span>模型目录</span>
+        <button type="button" class="nav-item" data-view="models">
+          <span class="nav-ico" aria-hidden="true">◇</span><span>模型目录</span>
         </button>
-        <button class="nav-item" data-view="local">
-          <span class="nav-ico">⌂</span><span>本机扫描</span>
+        <button type="button" class="nav-item" data-view="local">
+          <span class="nav-ico" aria-hidden="true">⌂</span><span>本机扫描</span>
         </button>
-        <button class="nav-item" data-view="sync">
-          <span class="nav-ico">↻</span><span>在线更新</span>
+        <button type="button" class="nav-item" data-view="sync">
+          <span class="nav-ico" aria-hidden="true">↻</span><span>在线更新</span>
         </button>
       </nav>
 
@@ -115,8 +115,8 @@
       </section>
 
       <section class="view hidden" id="view-tiers">
-        <div class="tier-tabs" id="tier-tabs" role="tablist"></div>
-        <div class="tier-banner card" id="tier-banner"></div>
+        <div class="tier-tabs" id="tier-tabs" role="tablist" aria-label="四档位方案"></div>
+        <div class="tier-banner card" id="tier-banner" role="tabpanel"></div>
         <div class="plan-grid" id="plan-grid"></div>
         <div class="card pad">
           <div class="section-head compact">
@@ -131,6 +131,7 @@
         <div class="filter-bar card">
           <div class="filter-chips" id="category-chips"></div>
           <div class="filter-right">
+            <label class="sr-only" for="model-search">搜索模型、厂商、量化</label>
             <input type="search" id="model-search" class="input" placeholder="搜索模型、厂商、量化…" autocomplete="off" />
             <label class="switch"><input type="checkbox" id="installed-only" /><span>只看本机已有</span></label>
           </div>
@@ -203,7 +204,7 @@
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <dialog id="command-dialog" class="dialog">
+  <dialog id="command-dialog" class="dialog" aria-labelledby="dialog-title">
     <div class="dialog-head">
       <div><div class="eyebrow">LAUNCH COMMANDS</div><h3 id="dialog-title">启动命令</h3></div>
       <button class="icon-btn" id="dialog-close" aria-label="关闭">✕</button>

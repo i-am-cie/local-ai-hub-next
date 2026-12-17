@@ -199,6 +199,12 @@ def _isolate_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "SUPABASE_TABLE",
         "SUPABASE_CATALOG_ID",
         "SUPABASE_AUTO_SYNC",
+        "LAH_MODEL_ROOTS",
+        "LAH_TOOLS_ROOT",
+        "COMFYUI_DIR",
+        "LLAMA_CPP_DIR",
+        "LAH_DISABLE_NETWORK",
+        "LAH_ALLOW_CUSTOM_SUPABASE",
     )
     for var in env_vars:
         monkeypatch.delenv(var, raising=False)

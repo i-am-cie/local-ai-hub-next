@@ -12,6 +12,7 @@ import json
 import os
 import re
 import time
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from fnmatch import translate
 from pathlib import Path
@@ -19,6 +20,7 @@ from typing import Any
 
 from .config import env_list
 from .fsutil import atomic_write_text
+from .hardware import disk_usage_for_path
 
 WEIGHT_EXT = {".gguf", ".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".onnx"}
 CONFIG_NAMES = {"config.json", "model_index.json", "cosyvoice3.yaml", "configuration.json"}
@@ -74,20 +76,48 @@ def classify_path(text: str) -> str:
     if has("cosyvoice", "indextts", "whisper", "wav2vec", "w2v-bert", "asr", "tts", "qwen0.6bemo"):
         return "audio"
     video_keys = (
-        "minimax_h3", "minimax-h3", "wan2", "wan_", "wan-", "ltx",
-        "hunyuanvideo", "animatediff", "cogvideo", "t2v", "i2v",
+        "minimax_h3",
+        "minimax-h3",
+        "wan2",
+        "wan_",
+        "wan-",
+        "ltx",
+        "hunyuanvideo",
+        "animatediff",
+        "cogvideo",
+        "t2v",
+        "i2v",
     )
     if has(*video_keys):
         return "video"
     image_keys = (
-        "qwen_image", "qwen-image", "flux", "sdxl", "stable-diffusion", "stable_diffusion",
-        "sd15", "sd_1", "sd3", "diffusion", "kolors",
+        "qwen_image",
+        "qwen-image",
+        "flux",
+        "sdxl",
+        "stable-diffusion",
+        "stable_diffusion",
+        "sd15",
+        "sd_1",
+        "sd3",
+        "diffusion",
+        "kolors",
     )
     if has(*image_keys):
         return "image"
     text_keys = (
-        "qwen4", "qwen3", "qwen2", "deepseek", "llama", "gemma", "mistral",
-        "phi-", "gguf", "causallm", "chatglm", "yi-",
+        "qwen4",
+        "qwen3",
+        "qwen2",
+        "deepseek",
+        "llama",
+        "gemma",
+        "mistral",
+        "phi-",
+        "gguf",
+        "causallm",
+        "chatglm",
+        "yi-",
     )
     if has(*text_keys):
         return "text"
@@ -258,9 +288,7 @@ def _iter_generic(root: Path, origin: str) -> list[dict[str, Any]]:
         if category == "other" and is_model_cache:
             category = classify_path(cur.name)
         if category == "other":
-            has_gguf = cur.suffix.lower() == ".gguf" or any(
-                Path(f).suffix.lower() == ".gguf" for f in weight_files
-            )
+            has_gguf = cur.suffix.lower() == ".gguf" or any(Path(f).suffix.lower() == ".gguf" for f in weight_files)
             category = "text" if has_gguf else "other"
         items.append(
             {
@@ -279,14 +307,14 @@ def _iter_generic(root: Path, origin: str) -> list[dict[str, Any]]:
 
 
 def scan_local(
-    roots: list[str | dict[str, str]] | None = None,
+    roots: Sequence[str | dict[str, Any]] | None = None,
     max_items: int = MAX_ITEMS,
     overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Scan local model roots and return an inventory summary."""
 
     started = time.perf_counter()
-    resolved_roots: list[dict[str, str]] = []
+    resolved_roots: list[dict[str, Any]] = []
     if roots is None:
         resolved_roots = default_model_roots(overrides)
     else:
@@ -307,11 +335,16 @@ def scan_local(
     errors: list[str] = []
     for root_info in resolved_roots:
         root = Path(root_info["path"])
+        disk = disk_usage_for_path(root)
+        if disk:
+            root_info["disk"] = disk
         try:
             is_comfy = _comfy_models_dir(root)
             found = _iter_comfy(root) if is_comfy else _iter_generic(root, root_info["origin"])
             for item in found:
                 item["root"] = str(root)
+                if disk:
+                    item["disk"] = disk
             items.extend(found)
         except Exception as exc:  # noqa: BLE001 - a single bad root must not kill the scan
             errors.append(f"{root}: {exc}")
@@ -419,6 +452,7 @@ def match_catalog(
         unique_files = list(dict.fromkeys(matched_files))
         local_size = round(sum(i["size_gb"] for i in unique_items.values()), 2)
         matched_item_paths.update(unique_items.keys())
+        disk = next((i.get("disk") for i in unique_items.values() if i.get("disk")), None)
         installed[model["id"]] = {
             "installed": True,
             "model_id": model["id"],
@@ -428,6 +462,7 @@ def match_catalog(
             "matched_files": unique_files,
             "matched_items": list(unique_items.values()),
             "missing_patterns": [],
+            "disk": disk,
         }
 
     unmatched = [item for item in items if item["path"] not in matched_item_paths]
