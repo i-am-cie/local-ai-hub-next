@@ -39,7 +39,7 @@ PYTHONPATH=src python -m local_ai_hub serve           # bash
 调试建议：
 
 - 用 `python -m local_ai_hub --data-dir .local-ai-hub-dev serve` 或 `python -m local_ai_hub serve --data-dir .local-ai-hub-dev` 把运行时数据固定到仓库内（已在 `.gitignore` 屏蔽）。
-- `GET /docs`、`GET /redoc` 可直接调 API（Swagger UI / ReDoc 资源自托管在 `static/vendor/`，不访问外部 CDN；`static/vendor/*` 与 `py.typed` 已包含在 wheel/sdist 包数据中；v7 起不再随包附带空节点 ComfyUI 工作流文件）；`GET /api/v1/hardware?refresh=true` 会跳过 45 秒缓存（`HubService` 的硬件/环境探测带 single-flight 锁与返回深拷贝，扫描与档位缓存也有线程锁；档位结果按显式依赖 `catalog.version / hardware.captured_at / hardware_revision / scan.scanned_at / config_revision / env_revision / installed_signature` 缓存）。硬件与工具链探针并行执行。
+- `GET /docs`、`GET /redoc` 可直接调 API（Swagger UI / ReDoc 资源自托管在 `static/vendor/`，不访问外部 CDN；`static/vendor/*` 与 `py.typed` 已包含在 wheel/sdist 包数据中，`VENDORED.md`、两个 `.LICENSE.txt` 与 `scripts/vendor_manifest.json` 记录版本/来源/SHA256，`python scripts/check_vendor.py` 在 CI 与 Release 中校验；v7 起不再随包附带空节点 ComfyUI 工作流文件）；`GET /api/v1/hardware?refresh=true` 会跳过 45 秒缓存（`HubService` 的硬件/环境探测带 single-flight 锁与返回深拷贝，扫描与档位缓存也有线程锁；档位结果按显式依赖 `catalog.version / hardware.captured_at / hardware_revision / scan.scanned_at / config_revision / env_revision / installed_signature` 缓存）。硬件与工具链探针并行执行。
 - 前端是纯静态文件，改完刷新浏览器即可；若浏览器缓存了 `app.js`，用 `Ctrl+F5`。
 - 模拟无 GPU 机器：在测试里构造 `hardware` dict，或在单元测试中传自定义 `hardware` 给 planner，不要改全局。
 
@@ -70,7 +70,7 @@ pytest -q --cov=local_ai_hub --cov-branch --cov-report=term-missing --cov-fail-u
 - 扫描测试在 `tmp_path` 构造合成目录，必要时 monkeypatch `scanner.MIN_WEIGHT_BYTES`，不要依赖某个固定盘符目录是否存在；
 - 本机路径只放 `~/.local-ai-hub/local_overrides.json`（见 `examples/local_overrides.example.json`），不要把作者机器路径写进源码、目录数据或测试默认值。
 
-CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上 Python 3.11/3.12/3.13 执行 `scripts/check_version.py`（无 tag 模式校验 pyproject 与 config，PR 也跑）、`ruff check .`、`ruff format --check .`、`mypy`（检查 `src/local_ai_hub` 与 `scripts`）、`node --check src/local_ai_hub/static/app.js`（Python 3.12 矩阵）、PR 目录版本检查与带分支覆盖率门禁（`--cov-branch --cov-fail-under=85`）的 `pytest`，并设置 `LAH_DISABLE_NETWORK=1`；另有 `windows-latest` 与 `macos-latest` 冒烟 job；Python 3.12 会把 `examples/custom_hardware_plan.py` 的输出作为 CI artifact 上传（仓库不再跟踪生成的 JSON）。依赖只维护 `pyproject.toml` 一处，`requirements.txt`/`requirements-dev.txt` 仅用 `-e .` / `-e .[dev]` 引用它，`uv.lock` 固定解析结果（需要 `uv sync --extra dev` 时使用）。`release.yml` 发版前同样先跑版本一致性检查、`ruff check .`、`ruff format --check .`、`mypy`、带 ≥85% 分支覆盖率门禁的 `pytest` 与 `twine check`。所有 GitHub Actions 均固定到 commit SHA，并配置 Dependabot 每周更新。
+CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上 Python 3.11/3.12/3.13 执行 `scripts/check_version.py`（无 tag 模式校验 pyproject 与 config，PR 也跑）、`python scripts/check_vendor.py`（3.12 校验 vendor 哈希与许可证清单）、`ruff check .`、`ruff format --check .`、`mypy`（检查 `src/local_ai_hub` 与 `scripts`）、`node --check src/local_ai_hub/static/app.js`（Python 3.12 矩阵）、PR 目录版本检查与带分支覆盖率门禁（`--cov-branch --cov-fail-under=85`）的 `pytest`，并设置 `LAH_DISABLE_NETWORK=1`；另有 `windows-latest` 与 `macos-latest` 冒烟 job；Python 3.12 会把 `examples/custom_hardware_plan.py` 的输出作为 CI artifact 上传（仓库不再跟踪生成的 JSON）。依赖只维护 `pyproject.toml` 一处，`requirements.txt`/`requirements-dev.txt` 仅用 `-e .` / `-e .[dev]` 引用它，`uv.lock` 固定解析结果（需要 `uv sync --extra dev` 时使用）。`release.yml` 发版前同样先跑版本一致性检查、`check_vendor.py`、`ruff check .`、`ruff format --check .`、`mypy`、带 ≥85% 分支覆盖率门禁的 `pytest` 与 `twine check`，随后在全新 venv 安装构建出的 wheel 做冒烟检查（`model_catalog.json`、`tiers.json`、`static/index.html`、`static/vendor/swagger-ui-bundle.js`、`static/vendor/VENDORED.md`、`py.typed` 是否存在），全部通过后才创建 GitHub Release 并附加构建产物。所有 GitHub Actions 均固定到 commit SHA，并配置 Dependabot 每周更新。
 
 ## 4. 代码约定
 
@@ -102,8 +102,8 @@ CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上
 
 ## 6. 新增/调整一个档位
 
-- `tiers.json` 的档位顺序被 `load_tiers()` 固定为 `easy/balanced/hard/extreme`；新增档位需同时更新 `TIER_ORDER`、后端 `pressure_percent` 压力值计算、前端渲染与文档（前端不再维护 `meterMap` 假数据）。
-- 调整预算时注意几个变量互相制约：`ram_offload_gb`（最多借多少内存；规划基准是稳定的总内存 `ram_planning_gb`，实际取 `min(budget, ram_planning - reserve_ram_gb)`，当前可用内存只用于低内存警告）、`disk_stream_gb`（是否允许 SSD 流式：未安装模型需要 `disk_free >= size*1.15 + 8`，已安装模型只要求 8GB 页面文件/临时余量；实际流式预算为 `min(budget, disk_free - disk_min)`）、`max_model_size_gb`（档位体积上限；CUDA 下实际上限为 `max(max_model_size_gb, vram_total * 0.9)`，避免大显存卡被参考机档位上限误杀）。`reference_vram_gb / reference_ram_gb` 只用于低配警告，不封顶实际显存；纯 CPU 机器自动忽略卸载与磁盘流式，并按规划内存驻留与 9GB 体积上限评估。`summary.planning_basis` 必须保留，CLI/UI 都会展示。
+- `tiers.json` 的档位顺序被 `load_tiers()` 固定为 `easy/balanced/hard/extreme`；新增档位需同时更新 `TIER_ORDER`、后端 `pressure_percent` 压力值计算（`pressure_label="档位固有压力"` / `pressure_basis="tier_budget"`）、前端渲染与文档（前端不再维护 `meterMap` 假数据）。
+- 调整预算时注意几个变量互相制约：`ram_offload_gb`（最多借多少内存；规划基准是稳定的总内存 `ram_planning_gb`，实际取 `min(budget, ram_planning - reserve_ram_gb)`，当前可用内存只用于低内存警告）、`disk_stream_gb`（是否允许 SSD 流式：未安装模型需要 `disk_free >= size*1.15 + 8`，已安装模型只要求 8GB 页面文件/临时余量；实际流式预算为 `min(budget, disk_free - disk_min)`）、`max_model_size_gb`（档位定位/意图护栏，**不随显存放大**：24GB 卡上 easy=9 / balanced=12 仍会挡住 12GB 大模型，而 hard=28 / extreme=80 正常接纳；超限原因写「超出档位定位上限」，fit 带 `tier_size_cap_gb`）。`reference_vram_gb / reference_ram_gb` 只用于低配警告，不封顶实际显存；纯 CPU 机器自动忽略卸载与磁盘流式，并按规划内存驻留与 9GB 体积上限评估。`summary.planning_basis` 必须保留，CLI/UI 都会展示。候选排序在非 `extreme` 档先比较 residency（`ideal/good/tight` 优先于 `extreme` SSD 流式），同层再按 `preferred` 排名 / fit / 编辑打分；`extreme` 档保留策划的流式首选。
 - 改完后跑 `pytest -q`，并用 `local-ai-hub tiers` 检查四档位覆盖与警告是否符合预期。
 
 ## 7. 项目准入门槛（PR Checklist）
@@ -119,11 +119,11 @@ CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上
 
 ## 8. 发布流程
 
-1. 更新 `pyproject.toml` 与 `src/local_ai_hub/config.py` 的版本号（当前 `0.3.0`）。
-2. 本地 `scripts/build_dist.ps1` 或 `python -m build` 验证 sdist/wheel（确认 `data/*.json`、`static/vendor/*` 与 `py.typed` 入包；不再有 `data/workflows/`）。
-3. 打标签并推送：`git tag v0.3.0 && git push origin v0.3.0`；`python scripts/check_version.py v0.3.0` 会校验 tag、`pyproject.toml` 与 `config.APP_VERSION` 三处一致（不带参数时只比较后两处，PR CI 每次都会运行）。
-4. `.github/workflows/release.yml` 先执行版本校验、`ruff check .`、`ruff format --check .`、`mypy`、带覆盖率门禁的 `pytest`、`python -m build`、`twine check dist/*`，全部通过后才创建 GitHub Release 并附加构建产物。
-5. 若模型目录有更新，单独执行 `publish_catalog.py` 推到 Supabase，不需要发新版应用。
+1. 更新 `pyproject.toml` 与 `src/local_ai_hub/config.py` 的版本号（当前 `0.3.1`，并同步 `uv.lock` 中本地包版本）。
+2. 本地 `scripts/build_dist.ps1` 或 `python -m build` 验证 sdist/wheel（确认 `data/*.json`、`static/vendor/*`（含 `VENDORED.md` 与 `.LICENSE.txt`）和 `py.typed` 入包；不再有 `data/workflows/`）。
+3. 打标签并推送：`git tag v0.3.1 && git push origin v0.3.1`；`python scripts/check_version.py v0.3.1` 会校验 tag、`pyproject.toml` 与 `config.APP_VERSION` 三处一致（不带参数时只比较后两处，PR CI 每次都会运行）。
+4. `.github/workflows/release.yml` 先执行版本校验、`check_vendor.py`、`ruff check .`、`ruff format --check .`、`mypy`、带覆盖率门禁的 `pytest`、`python -m build`、`twine check dist/*`、wheel 安装冒烟，全部通过后才创建 GitHub Release 并附加构建产物。
+5. 新增/修改测试注意覆盖损坏配置（如 `{"supabase": ["oops"]}`）、带空格/引号/中文路径脱敏、低配 hard 档排序、旧目录 NEW 抑制、macOS/Linux DRM 探测与 `check_vendor`；日志相关断言使用 `caplog`，不要假设 stderr 为空。
 
 ## 9. 参考实机开发注意
 

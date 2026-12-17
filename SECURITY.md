@@ -24,9 +24,10 @@ Local AI Hub is a localhost tool by default:
   are accepted; wildcard patterns such as `*` or `?` are rejected by the CLI
   and filtered out by the API. Prefer binding loopback, and when binding a LAN
   address enable `--token` / `LAH_API_TOKEN`: all `/api/*` routes except
-  `/api/health` then require `Authorization: Bearer <token>`, `X-API-Token`,
-  or the `lah_api_token` cookie (401 otherwise). Only bind to a non-loopback
-  address on a trusted LAN.
+  `/api/health` then require `Authorization: Bearer <token>` or
+  `X-API-Token` (401 otherwise). Legacy `lah_api_token` cookie transport was
+  removed; the console keeps the token in `sessionStorage` and accepts
+  `?token=` once. Only bind to a non-loopback address on a trusted LAN.
 - Mutating HTTP methods require a same-origin `Origin` (or `Referer`) header
   whose netloc matches the request `Host` and whose hostname is in the allowed
   host list; missing or cross-origin headers are rejected with 403. There is no
@@ -73,10 +74,16 @@ Local AI Hub is a localhost tool by default:
   optional field types; malformed payloads are rejected before replacement and
   report a `changes` summary before/after updating. `local-ai-hub export`
   redacts the hostname and arbitrary Windows/POSIX/UNC absolute paths to
-  basenames by default; `--raw` is opt-in. On Windows, `settings.json` keeps
-  the per-user profile ACL (POSIX files are `0600`); OS keyring/DPAPI storage
-  is not implemented, so protect the user profile and never use service_role
-  keys on clients.
+  basenames by default, including spaced, quoted and CJK paths; bare drive
+  mounts are never used as replacement prefixes. `--raw` is opt-in. Malformed
+  `settings.json` (top-level non-object or non-dict `supabase` node) degrades
+  to defaults with a warning instead of crashing startup. On Windows,
+  `settings.json` keeps the per-user profile ACL (POSIX files are `0600`); OS
+  keyring/DPAPI storage is not implemented, so protect the user profile and
+  never use service_role keys on clients.
+- `scripts/check_vendor.py` verifies the hashes of self-hosted Swagger UI /
+  ReDoc bundles against `scripts/vendor_manifest.json`; both bundles ship their
+  upstream license texts and `VENDORED.md` next to the JS files.
 - `service_role` keys must never be stored in `settings.json`, shipped in the
   client, or committed. Only the publish script reads them from the environment.
 

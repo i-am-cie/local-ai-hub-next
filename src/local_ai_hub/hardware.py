@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import logging
 import os
 import platform
 import re
@@ -16,6 +17,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -29,6 +31,7 @@ except Exception:  # pragma: no cover - exercised only without psutil
 
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 PROBE_TIMEOUT = 4.0
+logger = logging.getLogger("local_ai_hub.hardware")
 
 
 def _run(cmd: list[str], timeout: float = PROBE_TIMEOUT) -> tuple[int, str, str]:
@@ -206,10 +209,39 @@ def gpu_vendor(name: str) -> str:
     return "other"
 
 
+def _read_linux_drm_records(drm_root: Path | None = None) -> list[dict[str, Any]]:
+    """Read vendor + VRAM from DRM sysfs cards, including AMD/Intel memory."""
+
+    drm = drm_root if drm_root is not None else Path("/sys/class/drm")
+    records: list[dict[str, Any]] = []
+    if not drm.is_dir():
+        return records
+    vendor_ids = {"0x1002": "amd", "0x8086": "intel", "0x10de": "nvidia"}
+    for card in sorted(drm.glob("card[0-9]*")):
+        try:
+            vid = (card / "device" / "vendor").read_text(encoding="utf-8").strip().lower()
+        except OSError:
+            continue
+        drm_vendor = vendor_ids.get(vid)
+        if not drm_vendor:
+            continue
+        vram_total: float | None = None
+        try:
+            raw = (card / "device" / "mem_info_vram_total").read_text(encoding="utf-8").strip()
+            vram_bytes = int(raw)
+            if vram_bytes > 0:
+                vram_total = round(vram_bytes / 1024**3, 2)
+        except (OSError, ValueError):
+            vram_total = None
+        records.append({"vendor": drm_vendor, "vram_total_gb": vram_total})
+    return records
+
+
 def _detect_linux_gpus(drm_root: Path | None = None) -> list[dict[str, Any]]:
     """Detect AMD / Intel (and other) GPUs on Linux via lspci or DRM sysfs."""
 
     gpus: list[dict[str, Any]] = []
+    drm_records: list[dict[str, Any]] | None = None
     exe = None
     if drm_root is None:
         exe = shutil.which("lspci") or ("/usr/bin/lspci" if Path("/usr/bin/lspci").exists() else None)
@@ -242,38 +274,43 @@ def _detect_linux_gpus(drm_root: Path | None = None) -> list[dict[str, Any]]:
                     }
                 )
     if gpus:
+        drm_records = _read_linux_drm_records(drm_root)
+        used: set[int] = set()
+        for gpu in gpus:
+            for idx, record in enumerate(drm_records):
+                if idx in used or record["vendor"] != gpu["vendor"]:
+                    continue
+                used.add(idx)
+                if record["vram_total_gb"]:
+                    gpu["vram_total_gb"] = record["vram_total_gb"]
+                    gpu["memory_source"] = "drm_sysfs"
+                break
         return gpus
-    drm = drm_root if drm_root is not None else Path("/sys/class/drm")
-    if drm.is_dir():
-        vendor_ids = {"0x1002": "amd", "0x8086": "intel", "0x10de": "nvidia"}
-        for card in sorted(drm.glob("card[0-9]*")):
-            try:
-                vid = (card / "device" / "vendor").read_text(encoding="utf-8").strip().lower()
-            except OSError:
-                continue
-            drm_vendor = vendor_ids.get(vid)
-            if not drm_vendor:
-                continue
-            name = {
-                "amd": "AMD GPU (Linux DRM)",
-                "intel": "Intel GPU (Linux DRM)",
-                "nvidia": "NVIDIA GPU (Linux DRM)",
-            }[drm_vendor]
-            gpus.append(
-                {
-                    "index": len(gpus),
-                    "name": name,
-                    "vendor": drm_vendor,
-                    "vram_total_gb": None,
-                    "vram_free_gb": None,
-                    "vram_used_gb": None,
-                    "driver_version": None,
-                    "temperature_c": None,
-                    "utilization_percent": None,
-                    "memory_source": "unknown",
-                    "source": "drm_sysfs",
-                }
-            )
+    if drm_records is None:
+        drm_records = _read_linux_drm_records(drm_root)
+    for record in drm_records:
+        drm_vendor = record["vendor"]
+        name = {
+            "amd": "AMD GPU (Linux DRM)",
+            "intel": "Intel GPU (Linux DRM)",
+            "nvidia": "NVIDIA GPU (Linux DRM)",
+        }[drm_vendor]
+        vram_total = record["vram_total_gb"]
+        gpus.append(
+            {
+                "index": len(gpus),
+                "name": name,
+                "vendor": drm_vendor,
+                "vram_total_gb": vram_total,
+                "vram_free_gb": None,
+                "vram_used_gb": None,
+                "driver_version": None,
+                "temperature_c": None,
+                "utilization_percent": None,
+                "memory_source": "drm_sysfs" if vram_total else "unknown",
+                "source": "drm_sysfs",
+            }
+        )
     return gpus
 
 
@@ -287,7 +324,57 @@ def _detect_other_gpus() -> list[dict[str, Any]]:
     """
 
     gpus: list[dict[str, Any]] = []
-    if os.name == "nt":
+    if sys.platform == "darwin":
+        rc, out, _ = _run(["system_profiler", "SPDisplaysDataType", "-json"], timeout=6.0)
+        if rc != 0 or not out:
+            return gpus
+        try:
+            raw = json.loads(out)
+        except json.JSONDecodeError:
+            return gpus
+        items = raw.get("SPDisplaysDataType") if isinstance(raw, dict) else None
+        if not isinstance(items, list):
+            return gpus
+        for idx, item in enumerate(items):
+            if not isinstance(item, dict):
+                continue
+            display_name = str(
+                item.get("sppci_model") or item.get("_name") or item.get("spdisplays_vendor") or f"GPU {idx}"
+            ).strip()
+            low = f"{display_name} {item.get('spdisplays_vendor') or ''}".lower()
+            if re.search(r"virtual|remote|parsec|todesk|basic display", low):
+                continue
+            vendor = gpu_vendor(low)
+            if vendor == "other" and (
+                "apple" in low or "metal" in low or platform.machine().lower() in {"arm64", "aarch64"}
+            ):
+                vendor = "apple"
+            vram_text = str(item.get("spdisplays_vram") or item.get("spdisplays_vram_shared") or "")
+            unified = vendor == "apple" or "shared" in vram_text.lower() or "unified" in vram_text.lower()
+            vram_total = None
+            if not unified:
+                match = re.search(r"([\d.]+)\s*(GB|MB|TB)", vram_text, re.I)
+                if match:
+                    value = float(match.group(1))
+                    unit = match.group(2).upper()
+                    vram_total = round(value * 1024 if unit == "MB" else value / 1024 if unit == "TB" else value, 2)
+            gpus.append(
+                {
+                    "index": idx,
+                    "name": display_name,
+                    "vendor": vendor,
+                    "vram_total_gb": vram_total,
+                    "vram_free_gb": None,
+                    "vram_used_gb": None,
+                    "driver_version": None,
+                    "temperature_c": None,
+                    "utilization_percent": None,
+                    "memory_source": "unified_memory" if unified else ("system_profiler" if vram_total else "unknown"),
+                    "unified_memory": unified,
+                    "source": "system_profiler",
+                }
+            )
+    elif os.name == "nt":
         reg_key = r"HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
         script = (
             "$gpus = Get-CimInstance Win32_VideoController | Select-Object Name,AdapterRAM,DriverVersion; "
@@ -357,7 +444,15 @@ def _detect_cpu() -> dict[str, Any]:
             logical = psutil.cpu_count(logical=True) or 0
         except Exception:  # noqa: BLE001
             pass
-    if os.name == "nt":
+    if sys.platform == "darwin":
+        rc, out, _ = _run(["sysctl", "-n", "machdep.cpu.brand_string"], timeout=3.0)
+        if rc == 0 and out.strip():
+            model = out.strip()
+        else:
+            rc, out, _ = _run(["sysctl", "-n", "hw.model"], timeout=3.0)
+            if rc == 0 and out.strip():
+                model = out.strip()
+    elif os.name == "nt":
         try:
             winreg: Any = importlib.import_module("winreg")
 
@@ -404,6 +499,11 @@ def _detect_memory() -> dict[str, Any]:
             available = float(info.get("MemAvailable", "0 kB").split()[0]) / 1024**2
         except Exception:  # noqa: BLE001
             pass
+    elif sys.platform == "darwin":
+        rc, out, _ = _run(["sysctl", "-n", "hw.memsize"], timeout=2.0)
+        if rc == 0 and out.strip().isdigit():
+            total = int(out.strip()) / 1024**3
+            available = total
     elif os.name == "nt":
         try:
             import ctypes
@@ -536,31 +636,41 @@ def disk_usage_for_path(
     }
 
 
-def _safe_call(func: Callable[[], Any], default: Any) -> Any:
+def _safe_call(func: Callable[[], Any], default: Any, label: str | None = None) -> Any:
     try:
         return func()
-    except Exception:  # noqa: BLE001 - every probe degrades independently
+    except Exception as exc:  # noqa: BLE001 - every probe degrades independently
+        logger.warning("probe %s degraded: %s", label or getattr(func, "__name__", "unknown"), exc)
         return default
 
 
 def detect_hardware() -> dict[str, Any]:
     """Collect a fresh hardware snapshot as a JSON-serialisable dict."""
 
+    started = time.perf_counter()
     # CPU, memory, disk and GPU probes mostly wait on subprocesses; run them
     # concurrently so the first-screen request pays the slowest probe, not the sum.
     with ThreadPoolExecutor(max_workers=4, thread_name_prefix="lah-hw") as pool:
-        cpu_future = pool.submit(_safe_call, _detect_cpu, {"model": "unknown", "physical_cores": 0, "logical_cores": 0})
-        memory_future = pool.submit(
-            _safe_call, _detect_memory, {"total_gb": 0.0, "available_gb": 0.0, "used_percent": 0.0}
+        cpu_future = pool.submit(
+            _safe_call,
+            _detect_cpu,
+            {"model": "unknown", "physical_cores": 0, "logical_cores": 0},
+            "cpu",
         )
-        disks_future = pool.submit(_safe_call, _detect_disks, [])
-        nvidia_future = pool.submit(_safe_call, _detect_nvidia, ([], None))
+        memory_future = pool.submit(
+            _safe_call,
+            _detect_memory,
+            {"total_gb": 0.0, "available_gb": 0.0, "used_percent": 0.0},
+            "memory",
+        )
+        disks_future = pool.submit(_safe_call, _detect_disks, [], "disks")
+        nvidia_future = pool.submit(_safe_call, _detect_nvidia, ([], None), "nvidia")
         cpu = cpu_future.result()
         memory = memory_future.result()
         disks = disks_future.result()
         gpus, cuda_version = nvidia_future.result()
     if not gpus:
-        gpus = _safe_call(_detect_other_gpus, [])
+        gpus = _safe_call(_detect_other_gpus, [], "other_gpus")
     primary = max(gpus, key=lambda g: (g.get("vendor") == "nvidia", g.get("vram_total_gb") or 0)) if gpus else None
     vram = float(primary.get("vram_total_gb") or 0.0) if primary else 0.0
     ram = float(memory.get("total_gb") or 0.0)
@@ -570,6 +680,8 @@ def detect_hardware() -> dict[str, Any]:
     data_disk = max(disks, key=lambda d: d.get("free_gb", 0)) if disks else None
     if has_cuda:
         backend_note = None
+    elif primary_vendor == "apple":
+        backend_note = "检测到 Apple 统一内存 GPU，但本版仅支持 NVIDIA CUDA，规划按 CPU 模式处理"
     elif primary_vendor:
         backend_note = f"检测到 {primary_vendor} 显卡，但本版仅支持 NVIDIA CUDA，规划按 CPU 模式处理"
     else:
@@ -599,9 +711,9 @@ def detect_hardware() -> dict[str, Any]:
     if score == 0 and primary_vendor and not has_cuda:
         profile_label = "非 CUDA 显卡 · CPU 模式"
     else:
-        profile_label = {4: "旗舰级", 3: "高性能级", 2: "8GB 级笔记本", 1: "入门级", 0: "CPU 级"}[score]
+        profile_label = {4: "旗舰级", 3: "高性能级", 2: "6–8GB 独显级", 1: "入门级", 0: "CPU 级"}[score]
 
-    return {
+    snapshot = {
         "captured_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "hostname": socket.gethostname(),
         "os": platform.system() or "Unknown",
@@ -624,6 +736,14 @@ def detect_hardware() -> dict[str, Any]:
             ),
         },
     }
+    logger.info(
+        "hardware probe finished in %.1f ms: gpus=%d backend=%s primary=%s",
+        (time.perf_counter() - started) * 1000,
+        len(gpus),
+        accelerator["backend"],
+        accelerator["primary_gpu"] or "none",
+    )
+    return snapshot
 
 
 def _version_of(cmd: list[str], pattern: str) -> str | None:
@@ -688,6 +808,7 @@ def detect_environment(
     """
 
     overrides = overrides or {}
+    started = time.perf_counter()
     tools: list[dict[str, Any]] = []
     python_exe = sys.executable
     tools.append(
@@ -798,10 +919,17 @@ def detect_environment(
             ),
         }
     )
-    return {
+    result = {
         "checked_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "tools": tools,
         "comfyui_roots": [str(p) for p in comfy_roots],
         "llama_cpp_dir": str(llama_dir) if llama_dir else None,
         "ready_count": sum(1 for t in tools if t["status"] == "ready"),
     }
+    logger.info(
+        "environment probe finished in %.1f ms: ready=%d/%d",
+        (time.perf_counter() - started) * 1000,
+        result["ready_count"],
+        len(tools),
+    )
+    return result

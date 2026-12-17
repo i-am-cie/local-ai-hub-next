@@ -33,6 +33,10 @@ jobs:
       - name: Check version consistency
         run: python scripts/check_version.py
 
+      - name: Check vendored assets
+        if: matrix.python-version == '3.12'
+        run: python scripts/check_vendor.py
+
       - name: Ruff check
         run: ruff check .
 
@@ -51,9 +55,6 @@ jobs:
         run: |
           git fetch origin main --depth=1
           python scripts/check_catalog_bump.py --base origin/main
-
-      - name: Install project (editable)
-        run: pip install -e .
 
       - name: Pytest
         run: pytest -q --cov=local_ai_hub --cov-branch --cov-report=term-missing --cov-fail-under=85

@@ -28,9 +28,9 @@ SIZE_OVERHEAD_FACTOR = 1.05
 SIZE_OVERHEAD_GB = 0.6
 RESIDENT_RATIO = 0.9
 VRAM_IDEAL_RATIO = 0.9
-# Hard-size guard for CUDA tiers scales with detected VRAM: a 24GB card should
-# not be blocked from resident models by an 8GB reference-machine tier cap.
-VRAM_MAX_MODEL_RATIO = 0.9
+# Tier size caps (budgets.max_model_size_gb) express tier intent and are NOT
+# scaled by detected VRAM: "easy" stays lightweight even on a 24GB card, while
+# large resident models belong to the hard/extreme tiers they are tagged for.
 DISK_MODEL_FACTOR = 1.15
 DISK_HEADROOM_GB = 8.0
 PRESSURE_BASE = 18
@@ -316,6 +316,7 @@ def evaluate_model(
             "requirements": requirements,
             "below_min_requirements": below_min,
             "below_recommended_requirements": below_recommended,
+            "tier_size_cap_gb": max_size,
             "reasons": reasons,
             "warnings": warnings,
         }
@@ -336,14 +337,17 @@ def evaluate_model(
     vram_ideal = vram_cap * VRAM_IDEAL_RATIO
     disk_label = f"{disk_mount or '未知盘'}（剩余 {disk_free:.1f} GB）"
 
+    # Hardware capability is expressed by the fit thresholds below; the size cap
+    # stays a tier-intent guard so a large GPU does not let an easy-tagged big
+    # model into the lightweight tier.
     max_size = float(budgets.get("max_model_size_gb") or 999.0)
-    if vram > 0:
-        max_size = max(max_size, round(vram * VRAM_MAX_MODEL_RATIO, 2))
     too_large_for_tier = size > max_size
 
     if too_large_for_tier:
         fit = "insufficient"
-        reasons.append(f"模型 {size:g} GB 超出「{tier['name']}」档位体积上限 {max_size:g} GB")
+        reasons.append(
+            f"模型 {size:g} GB 超出「{tier['name']}」档位定位上限 {max_size:g} GB（档位意图护栏，不随显存放大）"
+        )
     elif required <= vram_ideal:
         fit = "ideal"
         reasons.append(f"工作集约 {required:g} GB，可全量驻留 {vram:g} GB 显存")
@@ -406,6 +410,7 @@ def evaluate_model(
         "requirements": requirements,
         "below_min_requirements": below_min,
         "below_recommended_requirements": below_recommended,
+        "tier_size_cap_gb": max_size,
         "reasons": reasons,
         "warnings": warnings,
     }
@@ -439,10 +444,19 @@ def _candidate_sort_key(
     model: dict[str, Any],
     fit: dict[str, Any],
     preferred_rank: dict[str, int],
+    *,
+    allow_extreme_first: bool = False,
 ) -> tuple[Any, ...]:
     mid = model.get("id", "")
     rank = preferred_rank.get(mid, 10_000)
+    # Outside the extreme tier, SSD-streaming ("extreme") candidates never
+    # outrank a model that fits in RAM/VRAM. Within the same residency class
+    # the curated preferred order wins, followed by fit quality, editorial
+    # scores and id for determinism. The extreme tier itself intentionally
+    # promotes its curated streaming bundles.
+    is_extreme = 0 if allow_extreme_first else (1 if fit["fit"] == "extreme" else 0)
     return (
+        is_extreme,
         rank,
         -FIT_RANK.get(fit["fit"], 0),
         -float(model.get("quality_score") or 0.0),
@@ -707,7 +721,14 @@ def build_tier_plan(
             fit = evaluate_model(model, hardware, tier, installed=local)
             candidates.append({"model": model, "fit": fit})
         usable = [c for c in candidates if c["fit"]["usable"]]
-        usable.sort(key=lambda c: _candidate_sort_key(c["model"], c["fit"], preferred_rank))
+        usable.sort(
+            key=lambda c: _candidate_sort_key(
+                c["model"],
+                c["fit"],
+                preferred_rank,
+                allow_extreme_first=tier["id"] == "extreme",
+            )
+        )
         unusable = [c for c in candidates if not c["fit"]["usable"]]
 
         primary = decorate(usable[0]) if usable else None
@@ -809,6 +830,7 @@ def build_tier_plan(
             "color": tier.get("color"),
             "budgets": tier.get("budgets"),
             "pressure_percent": pressure_percent,
+            "pressure_label": "档位固有压力",
         },
         "categories": category_plans,
         "chosen_model_ids": chosen_ids,
@@ -824,6 +846,8 @@ def build_tier_plan(
             "all_local_total_gb": round(sum(float(x.get("local_size_gb") or 0) for x in all_local_roster), 2),
             "has_disk_streaming": any(f == "extreme" for f in fits),
             "pressure_percent": pressure_percent,
+            "pressure_label": "档位固有压力",
+            "pressure_basis": "tier_budget",
             "warnings": list(dict.fromkeys(warnings)),
             "planning_basis": planning_basis(hardware),
         },

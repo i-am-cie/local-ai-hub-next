@@ -299,3 +299,15 @@ def test_source_url_and_list_element_types_validated(catalog: ModelCatalog) -> N
     local_payload = _base_payload(catalog)
     local_payload["models"][0]["source_url"] = "local://relayvsr-x2"
     assert validate_catalog(local_payload) == []
+
+
+def test_catalog_data_property_returns_defensive_copy(catalog: ModelCatalog) -> None:
+    snapshot = catalog.data
+    snapshot["models"].clear()
+    snapshot["version"] = -1
+    assert catalog.version >= 1
+    assert len(catalog.models()) == 29
+    # Mutating a returned copy must not affect later reads either.
+    fresh = catalog.data
+    fresh["models"][0]["name"] = "Mutated"
+    assert catalog.models()[0]["name"] != "Mutated"

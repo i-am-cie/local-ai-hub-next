@@ -1,10 +1,11 @@
 {
   "schema_version": 1,
   "name": "Local AI Hub 2026-12 精选目录",
-  "version": 7,
+  "version": 8,
   "updated_at": "2026-12-17",
-  "disclaimer": "模型时效性极强：release 与量化体积以 2026-12-17 可核实资料为准，下载/部署前请以模型卡与上游仓库最新说明为准。标有「本机专属」的条目仅在实际扫描命中对应权重时启用，未命中时不会作为可下载候选推荐。 quality_score / speed_score 为编辑主观打分（非厂商实测），仅供参考；ComfyUI 工作流需自备，本项目不再随包附带空节点模板。",
+  "disclaimer": "模型时效性极强：release 与量化体积以 2026-12-17 可核实资料为准，下载/部署前请以模型卡与上游仓库最新说明为准。标有「本机专属」的条目仅在实际扫描命中对应权重时启用，未命中时不会作为可下载候选推荐。 quality_score / speed_score 为编辑主观打分（非厂商实测），仅供参考；ComfyUI 工作流需自备，本项目不再随包附带空节点模板。客户端会将 updated_at 超过 180 天的目录标记为「已过期」，过期目录不再凭 badge=new 推荐旧模型。",
   "changelog": [
+    "2026-12-17 v8：配合 0.3.1 的客户端目录新鲜度策略（updated_at 超过 180 天在 API/UI 标注过期，过期目录不再凭 badge=new 推荐旧模型）；档位体积上限回归「档位定位/意图护栏」不再随显存放大；模型条目本身未变。",
     "2026-12-17 v7：移除 13 个空节点 ComfyUI 工作流占位文件，ComfyUI 启动命令改为明确提示「需自备工作流」；disclaimer 标明 quality_score / speed_score 为编辑主观打分；目录可选字段类型校验更严格（见 catalog 校验）。",
     "2026-12-17 v6：本机专属条目的描述改为「扫描命中时启用」口径（不再在干净机器上断言本机已有文件）；relayvsr-x2-local 的 source_url 改为官方托管页；移除未消费字段 workbench；ComfyUI 随包工作流明确标注为占位说明（节点图为空，需在 ComfyUI 中补全）。",
     "2026-12-17 v5：所有 source_url 统一到模型官方/托管一手来源（HuggingFace / GitHub / Ollama），远程目录仅接受受信任域名的 HTTPS 链接；目录统计区分可下载与本机专属条目。",

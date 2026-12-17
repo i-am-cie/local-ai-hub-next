@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 
 import httpx
 import pytest
@@ -397,3 +398,37 @@ def test_apply_snapshot_can_skip_cache_persistence(catalog: ModelCatalog, tmp_pa
     cached = load_remote_cache(tmp_paths)
     assert cached["version"] == payload["version"]
     assert cached["payload"]["models"][0]["name"] == "No Cache Write"
+
+
+def test_malformed_supabase_settings_are_normalized_and_do_not_crash_startup(tmp_paths: AppPaths) -> None:
+    from local_ai_hub.supabase_sync import raw_config, read_settings, resolve_config
+
+    tmp_paths.settings_file.write_text(json.dumps({"supabase": ["oops"], "keep": True}), encoding="utf-8")
+    assert read_settings(tmp_paths)["supabase"] == {}
+    assert read_settings(tmp_paths)["keep"] is True
+    assert raw_config(tmp_paths).configured is False
+    assert resolve_config(tmp_paths).configured is False
+
+    # Service startup must survive the malformed node instead of raising
+    # AttributeError ('list' object has no attribute 'get').
+    svc = HubService(paths=tmp_paths)
+    assert svc.sync_status()["configured"] is False
+
+    # Updating config replaces the malformed node with a real mapping.
+    cfg = update_config(tmp_paths, url="https://demo.supabase.co", anon_key="test-anon-key-1234567890")
+    assert cfg.configured is True
+    saved = json.loads(tmp_paths.settings_file.read_text(encoding="utf-8"))
+    assert isinstance(saved["supabase"], dict)
+    assert saved["supabase"]["url"] == "https://demo.supabase.co"
+    assert saved["keep"] is True
+
+
+def test_non_object_or_corrupt_settings_file_falls_back_to_defaults(tmp_paths: AppPaths) -> None:
+    from local_ai_hub.supabase_sync import read_settings
+
+    tmp_paths.settings_file.write_text("[1, 2, 3]", encoding="utf-8")
+    assert read_settings(tmp_paths) == {}
+    tmp_paths.settings_file.write_text("{not json", encoding="utf-8")
+    assert read_settings(tmp_paths) == {}
+    # HubService must also start cleanly when the file is not even JSON.
+    assert HubService(paths=tmp_paths).sync_status()["configured"] is False

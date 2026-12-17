@@ -54,6 +54,60 @@ def test_dashboard(client: TestClient) -> None:
     assert len(body["tiers"]) == 4
     assert "supabase" in body
     assert "new_recommendations" in body
+    expected_tier_keys = {
+        "id",
+        "name",
+        "tagline",
+        "risk",
+        "latency",
+        "color",
+        "covered_categories",
+        "category_count",
+        "estimated_download_gb",
+        "local_ready_count",
+        "roster_count",
+        "pressure_percent",
+        "pressure_label",
+        "pressure_basis",
+        "has_disk_streaming",
+    }
+    for tier in body["tiers"]:
+        # The flat dashboard summary must not be padded with TierPlan defaults
+        # such as tier/summary/categories/all_local_roster.
+        assert set(tier) == expected_tier_keys
+        assert tier["pressure_label"] == "档位固有压力"
+        assert tier["pressure_basis"] == "tier_budget"
+        assert "categories" not in tier and "tier" not in tier and "summary" not in tier
+    assert body["catalog"]["stale"] is False
+    assert body["catalog"]["stale_after_days"] == 180
+    assert body["catalog"]["age_days"] is not None
+    assert "last_error" in body["supabase"]
+
+
+def test_openapi_dashboard_tier_summary_schema(client: TestClient) -> None:
+    spec = client.app.openapi()
+    schemas = spec["components"]["schemas"]
+    summary = schemas["DashboardTierSummary"]
+    props = set(summary["properties"])
+    assert "pressure_label" in props and "pressure_basis" in props
+    for absent in ("tier", "summary", "categories", "all_local_roster"):
+        assert absent not in props
+    tiers_schema = schemas["DashboardResponse"]["properties"]["tiers"]
+    items = tiers_schema["items"]
+    assert items.get("$ref") == "#/components/schemas/DashboardTierSummary" or items.get("allOf")
+
+
+def test_catalog_and_recommendations_expose_freshness(client: TestClient) -> None:
+    catalog = client.get("/api/v1/catalog").json()
+    assert catalog["stale"] is False
+    assert catalog["stale_after_days"] == 180
+    assert isinstance(catalog["age_days"], int)
+    recs = client.get("/api/v1/recommendations/new").json()
+    assert recs["catalog_stale"] is False
+    assert recs["catalog_stale_after_days"] == 180
+    assert isinstance(recs["catalog_age_days"], int)
+    status = client.get("/api/v1/catalog/status").json()
+    assert "last_error" in status
 
 
 def test_corrupt_scan_cache_does_not_break_core_endpoints(
@@ -605,7 +659,8 @@ def test_api_token_auth_and_cross_site_get_guard(
         assert c.get("/api/v1/dashboard", headers={"Authorization": "Bearer wrong"}).status_code == 401
         assert c.get("/api/v1/dashboard", headers={"Authorization": "Bearer s3cret-token"}).status_code == 200
         assert c.get("/api/v1/dashboard", headers={"X-API-Token": "s3cret-token"}).status_code == 200
-        assert c.get("/api/v1/dashboard", headers={"Cookie": "lah_api_token=s3cret-token"}).status_code == 200
+        # Legacy cookie transport is no longer accepted (only header tokens).
+        assert c.get("/api/v1/dashboard", headers={"Cookie": "lah_api_token=s3cret-token"}).status_code == 401
 
         # A spoofed Host/Origin write is stopped by the token gate.
         spoof_headers = {"Host": "127.0.0.1:8765", "Origin": "http://127.0.0.1:8765"}

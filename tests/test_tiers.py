@@ -70,6 +70,38 @@ def test_hard_preferred_models(
     assert hard["summary"]["has_disk_streaming"] or hard["tier"]["budgets"]["disk_stream_gb"] > 0
 
 
+def test_hard_tier_prefers_resident_model_over_ssd_streaming_on_low_memory_machine(
+    tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict
+) -> None:
+    import copy
+
+    hw = copy.deepcopy(reference_hardware)
+    hw["gpus"][0]["vram_total_gb"] = 6.0
+    hw["gpus"][0]["vram_free_gb"] = 5.5
+    hw["accelerator"]["vram_total_gb"] = 6.0
+    hw["accelerator"]["vram_free_gb"] = 5.5
+    hw["memory"]["total_gb"] = 8.0
+    hw["memory"]["available_gb"] = 6.0
+    hw["profile"]["vram_gb"] = 6.0
+    hw["profile"]["ram_gb"] = 8.0
+    hard = next(t for t in tiers_data["tiers"] if t["id"] == "hard")
+    plan = build_tier_plan(hard, hw, catalog, installed={})
+    by_cat = {c["category"]: c for c in plan["categories"]}
+    primary = by_cat["text"]["primary"]
+    assert primary is not None
+    # A resident ("ideal"/"good") candidate exists, so hard tier must not
+    # promote a model that only runs via SSD streaming ("extreme").
+    assert primary["fit"]["fit"] != "extreme"
+    assert primary["model"]["id"] != "qwen3.8-27b"
+    assert primary["fit"]["usable"] is True
+
+    # The streaming model remains a valid hard-tier candidate, just ranked below
+    # resident candidates.
+    streaming = evaluate_model(catalog.require("qwen3.8-27b"), hw, hard)
+    assert streaming["fit"] == "extreme"
+    assert streaming["usable"] is True
+
+
 def test_non_author_machine_never_selects_uninstalled_local_only_models(
     tiers_data: dict, catalog: ModelCatalog, high_end_hardware: dict
 ) -> None:
@@ -416,10 +448,18 @@ def test_24gb_card_is_not_blocked_by_reference_tier_size_caps(
     hw["profile"]["vram_gb"] = 24.0
     tiers = {t["id"]: t for t in tiers_data["tiers"]}
     model = catalog.require("qwen3.8-27b")
-    for tier_id in ("easy", "balanced", "hard", "extreme"):
+    # Tier size caps are intent guardrails and are not scaled up by a 24 GB
+    # card: easy/balanced stay lightweight and reject a 12 GB model, while
+    # hard/extreme accept it on hardware merit.
+    for tier_id in ("easy", "balanced"):
+        capped = evaluate_model(model, hw, tiers[tier_id])
+        assert capped["usable"] is False, tier_id
+        assert capped["tier_size_cap_gb"] == float(tiers[tier_id]["budgets"]["max_model_size_gb"])
+        assert any("档位定位上限" in r for r in capped["reasons"]), tier_id
+    for tier_id in ("hard", "extreme"):
         fit = evaluate_model(model, hw, tiers[tier_id])
         assert fit["usable"] is True, (tier_id, fit["fit"], fit["warnings"])
-        assert not any("超出档位体积上限" in w for w in fit["warnings"]), tier_id
+        assert not any("超出档位" in w for w in fit["warnings"]), tier_id
         assert fit["fit"] in {"ideal", "good"}
 
 

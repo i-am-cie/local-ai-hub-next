@@ -325,7 +325,9 @@ class ModelCatalog:
 
     @property
     def data(self) -> dict[str, Any]:
-        return self._data
+        """Return a defensive copy so callers cannot mutate catalog internals."""
+
+        return deepcopy(self._data)
 
     @property
     def version(self) -> int:

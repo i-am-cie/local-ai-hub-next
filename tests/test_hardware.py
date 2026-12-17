@@ -428,6 +428,127 @@ def test_other_gpus_uses_linux_probe(monkeypatch) -> None:
     assert calls == [1]
 
 
+def test_linux_drm_sysfs_reads_vram_and_falls_back_to_drm_gpus(tmp_path) -> None:
+    drm = tmp_path / "drm"
+    card0 = drm / "card0" / "device"
+    card1 = drm / "card1" / "device"
+    card0.mkdir(parents=True)
+    card1.mkdir(parents=True)
+    (card0 / "vendor").write_text("0x1002\n", encoding="utf-8")
+    (card0 / "mem_info_vram_total").write_text(str(16 * 1024**3), encoding="utf-8")
+    (card1 / "vendor").write_text("0x8086\n", encoding="utf-8")
+
+    records = hw._read_linux_drm_records(drm)
+    assert records == [
+        {"vendor": "amd", "vram_total_gb": 16.0},
+        {"vendor": "intel", "vram_total_gb": None},
+    ]
+    gpus = hw._detect_linux_gpus(drm_root=drm)
+    assert [g["vendor"] for g in gpus] == ["amd", "intel"]
+    assert gpus[0]["vram_total_gb"] == 16.0
+    assert gpus[0]["memory_source"] == "drm_sysfs"
+    assert gpus[1]["vram_total_gb"] is None
+    assert gpus[1]["memory_source"] == "unknown"
+
+
+def test_linux_lspci_gpus_merge_drm_vram(monkeypatch) -> None:
+    import local_ai_hub.hardware as hw
+
+    monkeypatch.setattr(
+        hw.shutil,
+        "which",
+        lambda name: "/usr/bin/lspci" if name == "lspci" else None,
+    )
+    monkeypatch.setattr(
+        hw,
+        "_run",
+        lambda cmd, timeout=3.0: (
+            0,
+            "01:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Navi 31",
+            "",
+        ),
+    )
+    monkeypatch.setattr(
+        hw,
+        "_read_linux_drm_records",
+        lambda drm_root=None: [{"vendor": "amd", "vram_total_gb": 16.0}],
+    )
+    gpus = hw._detect_linux_gpus()
+    assert len(gpus) == 1
+    assert gpus[0]["vendor"] == "amd"
+    assert gpus[0]["source"] == "lspci"
+    assert gpus[0]["vram_total_gb"] == 16.0
+    assert gpus[0]["memory_source"] == "drm_sysfs"
+
+
+def test_darwin_cpu_memory_and_apple_silicon_gpu(monkeypatch) -> None:
+    import json
+
+    import local_ai_hub.hardware as hw
+
+    monkeypatch.setattr(hw.sys, "platform", "darwin")
+    monkeypatch.setattr(hw.os, "name", "posix")
+    monkeypatch.setattr(hw.platform, "processor", lambda: "arm")
+    monkeypatch.setattr(hw.platform, "machine", lambda: "arm64")
+    state = {"brand": True, "display": "apple"}
+
+    def fake_run(cmd, timeout=3.0):
+        if cmd[:1] == ["sysctl"]:
+            key = cmd[-1]
+            if key == "machdep.cpu.brand_string":
+                return (0, "Apple M3 Pro\n", "") if state["brand"] else (1, "", "")
+            if key == "hw.model":
+                return 0, "Mac15,3\n", ""
+            if key == "hw.memsize":
+                return 0, str(16 * 1024**3), ""
+        if cmd[:1] == ["system_profiler"]:
+            if state["display"] == "apple":
+                payload = {
+                    "SPDisplaysDataType": [
+                        {"sppci_model": "Apple M3 Pro", "spdisplays_vendor": "Apple", "spdisplays_vram": "Shared"}
+                    ]
+                }
+            else:
+                payload = {
+                    "SPDisplaysDataType": [
+                        {
+                            "sppci_model": "AMD Radeon Pro 5500M",
+                            "spdisplays_vendor": "AMD",
+                            "spdisplays_vram": "8 GB",
+                        }
+                    ]
+                }
+            return 0, json.dumps(payload), ""
+        return 1, "", ""
+
+    monkeypatch.setattr(hw, "_run", fake_run)
+    cpu = hw._detect_cpu()
+    assert cpu["model"] == "Apple M3 Pro"
+    state["brand"] = False
+    assert hw._detect_cpu()["model"] == "Mac15,3"
+
+    monkeypatch.setattr(hw, "psutil", None)
+    mem = hw._detect_memory()
+    assert mem["total_gb"] == 16.0
+    assert mem["available_gb"] == 16.0
+
+    gpus = hw._detect_other_gpus()
+    assert len(gpus) == 1
+    apple = gpus[0]
+    assert apple["vendor"] == "apple"
+    assert apple["vram_total_gb"] is None
+    assert apple["unified_memory"] is True
+    assert apple["memory_source"] == "unified_memory"
+    assert apple["source"] == "system_profiler"
+
+    state["display"] = "amd"
+    discrete = hw._detect_other_gpus()[0]
+    assert discrete["vendor"] == "amd"
+    assert discrete["vram_total_gb"] == 8.0
+    assert discrete["unified_memory"] is False
+    assert discrete["memory_source"] == "system_profiler"
+
+
 def test_detect_hardware_profiles_and_backend_notes(monkeypatch) -> None:
     monkeypatch.setattr(hw, "_detect_cpu", lambda: {"model": "CPU", "physical_cores": 4, "logical_cores": 8})
     monkeypatch.setattr(hw, "_detect_memory", lambda: {"total_gb": 16.0, "available_gb": 8.0, "used_percent": 50.0})
@@ -447,6 +568,11 @@ def test_detect_hardware_profiles_and_backend_notes(monkeypatch) -> None:
     assert snap["accelerator"]["has_cuda"] is True
     assert snap["profile"]["label"] == "旗舰级"
     assert snap["accelerator"]["note"] is None
+
+    six_gb = {**gpu, "vram_total_gb": 6.0}
+    monkeypatch.setattr(hw, "_detect_nvidia", lambda: ([six_gb], "12.9"))
+    snap_six = hw.detect_hardware()
+    assert snap_six["profile"]["label"] == "6–8GB 独显级"
 
     amd = {"index": 0, "name": "Radeon", "vendor": "amd", "vram_total_gb": 16.0}
     monkeypatch.setattr(hw, "_detect_nvidia", lambda: ([], None))
