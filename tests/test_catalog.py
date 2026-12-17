@@ -283,6 +283,15 @@ def test_remote_snapshot_uses_trusted_https_sources(catalog: ModelCatalog) -> No
     assert validate_catalog(payload, trusted_sources=True) == []
 
 
+def test_replace_always_enforces_trusted_sources(catalog: ModelCatalog) -> None:
+    payload = _base_payload(catalog)
+    payload["models"][0]["source_url"] = "https://evil.example/model"
+    assert validate_catalog(payload) == []
+    with pytest.raises(CatalogError, match="trusted host"):
+        catalog.replace(payload)
+    assert catalog.models()[0]["source_url"].startswith("https://")
+
+
 def test_source_url_and_list_element_types_validated(catalog: ModelCatalog) -> None:
     payload = _base_payload(catalog)
     payload["models"][0]["source_url"] = "javascript:alert(1)"

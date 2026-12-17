@@ -268,6 +268,26 @@ def test_supabase_url_rejects_path_query_and_fragment() -> None:
             validate_supabase_url(bad)
 
 
+def test_supabase_url_rejects_malformed_hosts() -> None:
+    from local_ai_hub.supabase_sync import validate_supabase_url
+
+    assert validate_supabase_url("https://demo.supabase.co") is None
+    assert validate_supabase_url("https://abc123.supabase.co/") is None
+    assert validate_supabase_url("http://127.0.0.1:54321") is None
+    bad_hosts = (
+        "https://evil.com\\.supabase.co",
+        "https://evil.com%2f.supabase.co",
+        "https://.demo.supabase.co",
+        "https://demo.supabase.co.",
+        "https://demo..supabase.co",
+        "https://-bad.supabase.co",
+        "https://[::1",
+    )
+    for bad in bad_hosts:
+        with pytest.raises(SupabaseError):
+            validate_supabase_url(bad)
+
+
 def test_apply_snapshot_rejects_untrusted_remote_source_url(catalog: ModelCatalog, tmp_paths: AppPaths) -> None:
     payload = _valid_payload(catalog, catalog.version + 1)
     payload["models"][0]["source_url"] = "https://evil.example/model"

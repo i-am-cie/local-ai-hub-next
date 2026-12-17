@@ -4,6 +4,30 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.3] - 2026-12-18
+
+### Added
+
+- IPv6-safe host allowlist middleware (`_HostAllowlistMiddleware`): parses `Host` with `urlsplit`, accepts `[::1]:8765` across Starlette versions (including 0.46), and rejects malformed/missing hosts with 400. Raised the tested FastAPI floor to `>=0.116` and added a CI minimum-dependency job (`fastapi 0.116.0 / starlette 0.46.2 / httpx 0.28.1 / pydantic 2.11.7`).
+- Remote catalog rollback entry points: `DELETE /api/v1/catalog/remote`, `local-ai-hub catalog reset [--json]`, and the console「恢复内置目录」button; `sync_status()` now reports `catalog_source` (`builtin` / `remote`) and skips re-reading/validating an unchanged `remote_catalog.json` by mtime/size signature.
+- OpenAPI token documentation: with `--token` / `LAH_API_TOKEN`, `/openapi.json` declares `BearerAuth` (`HTTPBearer`) and `ApiKeyHeader` (`X-API-Token`) security schemes and marks every protected `/api/*` operation (`/api/health` excluded), so Swagger/ReDoc Try-it-out and generated SDKs can authenticate.
+- Official-index reproducible lock: `uv.lock` now resolves all 38 registry packages from `https://pypi.org/simple` (no third-party mirror binding); `scripts/check_locks.py` verifies official registry + `requirements-dev.lock` parity in CI and Release.
+
+### Changed
+
+- RAM low-memory warning now actually uses the documented 55% watermark (`RAM_LOW_WATERMARK = 0.55`; previously code still used 45% while docs said 55%); VRAM watermark extracted as `VRAM_LOW_WATERMARK`.
+- Saving roots while a scan is running now reserves the scan slot before writing `local_overrides.json`: busy requests return HTTP 409 and leave the config untouched (`rescan:false` still saves without scanning).
+- Corrupt or non-object `local_overrides.json` is reported via `config_error` on `/api/v1/settings/roots` and refuses writes with 422 instead of silently replacing user `local_match` rules; startup remains non-fatal.
+- `ModelCatalog.replace()` always validates with `trusted_sources=True`; Supabase URL validation rejects backslashes, percent escapes, whitespace, invalid labels and leading/trailing/double dots.
+- Docs/README/USAGE/SECURITY/FEEDBACK/CONTRIBUTING/DEVELOPMENT synchronized for version 0.3.3, remote catalog reset, IPv6 host parsing and official-index locks.
+
+### Fixed
+
+- IPv6 loopback Host headers no longer fail with 400 on Starlette 0.46 (regression test `test_ipv6_loopback_host_is_accepted` passes on both old and locked dependency versions).
+- `PUT /api/v1/settings/roots` no longer returns 500 after persisting config when a scan is already active.
+- `sync --status`/dashboard catalog source is explicit and remote snapshots can be rolled back without manually deleting files.
+- Swagger UI / OpenAPI now expose authentication schemes when API tokens are enabled.
+
 ## [0.3.2] - 2026-12-17
 
 ### Added

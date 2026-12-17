@@ -185,4 +185,36 @@ def test_docs_and_version_metadata_stay_in_sync() -> None:
     assert f'"version": {version}' in supabase
     form = (root / "src/local_ai_hub/static/app.js").read_text(encoding="utf-8")
     assert "dialog-download" in form and "dialogReturnFocus" in form
+    assert "btn-catalog-reset" in form and "/api/v1/catalog/remote" in form
     assert (root / "requirements-dev.lock").is_file()
+
+
+def test_lock_files_stay_in_sync_and_use_official_pypi(tmp_path: Path) -> None:
+    root = Path(__file__).resolve().parent.parent
+    script = root / "scripts" / "check_locks.py"
+    spec = importlib.util.spec_from_file_location("check_locks_guard", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.main() == 0
+
+    uv_lock = (root / "uv.lock").read_text(encoding="utf-8")
+    assert 'registry = "https://pypi.org/simple"' in uv_lock
+    assert "mirrors.aliyun.com" not in uv_lock
+
+    copy_root = tmp_path / "repo"
+    copy_root.mkdir()
+    (copy_root / "uv.lock").write_text(uv_lock, encoding="utf-8")
+    req = (root / "requirements-dev.lock").read_text(encoding="utf-8")
+    (copy_root / "requirements-dev.lock").write_text(req, encoding="utf-8")
+    assert module.check(copy_root) == []
+    (copy_root / "requirements-dev.lock").write_text(
+        req.replace("fastapi==", "fastapi==", 1).replace("pydantic==", "pydantic==0.0.1", 1),
+        encoding="utf-8",
+    )
+    issues = module.check(copy_root)
+    assert any("pydantic" in issue and "differs" in issue for issue in issues)
+    (copy_root / "uv.lock").write_text(
+        uv_lock.replace("https://pypi.org/simple", "https://evil.example/simple", 1), encoding="utf-8"
+    )
+    issues = module.check(copy_root)
+    assert any("non-official registry" in issue for issue in issues)

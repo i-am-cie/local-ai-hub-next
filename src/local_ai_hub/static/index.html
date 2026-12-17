@@ -193,7 +193,8 @@
               <h3>Supabase 在线目录</h3>
               <span class="pill" id="sync-status-pill">未配置</span>
             </div>
-            <p class="muted small">把目录快照存到 Supabase 的 <code>model_catalog</code> 表；客户端只读（RLS + anon key），新模型发布后更新远程版本号即可自动推送。旧版本会被拒绝，不会回滚。</p>
+            <p class="muted small">把目录快照存到 Supabase 的 <code>model_catalog</code> 表；客户端只读（RLS + anon key），新模型发布后更新远程版本号即可自动推送。旧版本会被拒绝，不会自动回滚；如需退回内置目录，可手动「恢复内置目录」。</p>
+            <p class="muted small" id="sync-catalog-source"></p>
             <form id="sync-form" class="form">
               <label>Project URL
                 <input class="input" type="url" id="sb-url" placeholder="https://xxxxx.supabase.co" />
@@ -207,6 +208,7 @@
               <div class="form-actions">
                 <button type="submit" class="btn primary">保存配置</button>
                 <button type="button" class="btn ghost" id="btn-sync-manual">立即拉取最新目录</button>
+                <button type="button" class="btn ghost" id="btn-catalog-reset" title="删除已应用的远程目录快照，恢复内置目录">恢复内置目录</button>
               </div>
             </form>
             <div id="sync-result" class="sync-result"></div>

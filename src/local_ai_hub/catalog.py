@@ -340,7 +340,9 @@ class ModelCatalog:
         self._data = data
 
     def replace(self, data: dict[str, Any]) -> None:
-        issues = validate_catalog(data)
+        # Always enforce remote-source trust here too, even if callers already
+        # validated: this gives defence in depth for any future replacement path.
+        issues = validate_catalog(data, trusted_sources=True)
         if issues:
             raise CatalogError("Remote catalog validation failed: " + "; ".join(issues[:10]))
         self._data = deepcopy(data)

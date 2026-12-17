@@ -15,7 +15,15 @@ from pathlib import Path
 from typing import Any
 
 from .catalog import ModelCatalog, model_family
-from .config import APP_NAME, APP_VERSION, AppPaths, env_list, get_paths, read_local_overrides
+from .config import (
+    APP_NAME,
+    APP_VERSION,
+    AppPaths,
+    LocalOverridesError,
+    env_list,
+    get_paths,
+    read_local_overrides,
+)
 from .fsutil import atomic_write_json
 from .hardware import detect_environment, detect_hardware, disk_usage_for_path
 from .scanner import default_model_roots, load_scan_cache, match_catalog, save_scan_cache, scan_local
@@ -236,7 +244,13 @@ class OperationBusyError(RuntimeError):
 class HubService:
     def __init__(self, paths: AppPaths | None = None, auto_scan: bool = False):
         self.paths = paths or get_paths()
-        self.overrides = read_local_overrides(self.paths)
+        try:
+            self.overrides = read_local_overrides(self.paths, strict=True)
+            self._overrides_error: str | None = None
+        except LocalOverridesError as exc:
+            logger.warning("local_overrides.json unusable (%s); using empty overrides", exc)
+            self.overrides = {}
+            self._overrides_error = str(exc)
         self.catalog = ModelCatalog(self.paths.catalog_file)
         self.tiers_data = load_tiers(self.paths.tiers_file)
         self._lock = threading.RLock()
@@ -248,6 +262,10 @@ class HubService:
         self._hardware_at = 0.0
         self._env_cache: dict[str, Any] | None = None
         self._env_at = 0.0
+        self._catalog_source = "builtin"
+        self._remote_cache_loaded = False
+        self._remote_cache_key: tuple[str, int, int] | None = None
+        self._remote_cache_value: dict[str, Any] | None = None
         had_scan_cache = self.paths.scan_cache_file.is_file()
         self._scan_cache: dict[str, Any] | None = load_scan_cache(self.paths.scan_cache_file)
         self._installed_cache: dict[str, dict[str, Any]] | None = None
@@ -358,13 +376,39 @@ class HubService:
             self._tier_cache.clear()
 
     def _apply_remote_cache(self) -> None:
-        cache = load_remote_cache(self.paths)
+        cache = self._load_remote_cache_cached()
         if (
             cache
             and int(cache.get("version") or 0) > self.catalog.version
             and apply_snapshot(self.catalog, self.paths, cache, force=True, persist_cache=False).get("updated")
         ):
+            self._catalog_source = "remote"
             self._invalidate_derived_caches()
+
+    def _invalidate_remote_cache(self) -> None:
+        with self._lock:
+            self._remote_cache_loaded = False
+            self._remote_cache_key = None
+            self._remote_cache_value = None
+
+    def _load_remote_cache_cached(self) -> dict[str, Any] | None:
+        """Read and validate remote_catalog.json only when its stat signature changes."""
+
+        try:
+            stat = self.paths.remote_catalog_file.stat()
+        except OSError:
+            key: tuple[str, int, int] = ("missing", 0, 0)
+        else:
+            key = ("file", stat.st_mtime_ns, stat.st_size)
+        with self._lock:
+            if self._remote_cache_loaded and key == self._remote_cache_key:
+                return copy.deepcopy(self._remote_cache_value)
+        cache = load_remote_cache(self.paths)
+        with self._lock:
+            self._remote_cache_loaded = True
+            self._remote_cache_key = key
+            self._remote_cache_value = copy.deepcopy(cache) if cache is not None else None
+        return copy.deepcopy(cache)
 
     # -------------------------------------------------------------- hardware
     def _configured_root_candidates(self) -> list[Path]:
@@ -477,6 +521,7 @@ class HubService:
             "effective_roots": self.configured_roots(),
             "config_file": str(self.paths.local_overrides_file),
             "env_locks": env_locks,
+            "config_error": self._overrides_error,
         }
 
     def update_roots_config(
@@ -508,8 +553,19 @@ class HubService:
         ):
             if value is not None:
                 updates[key] = _normalize_config_path(value, label=label)
+        if rescan:
+            # Reserve the scan slot before touching the config file: if a scan
+            # is already running, return 409 without partially persisting roots.
+            with self._operation("scan"):
+                status = self._persist_roots_config(updates)
+                inventory = self._scan_local()
+                status["scan"] = self._inventory_summary(inventory)
+                return status
+        return self._persist_roots_config(updates)
+
+    def _persist_roots_config(self, updates: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
-            data = read_local_overrides(self.paths)
+            data = read_local_overrides(self.paths, strict=True)
             for key, value in updates.items():
                 if isinstance(value, str) and not value:
                     data.pop(key, None)
@@ -517,6 +573,7 @@ class HubService:
                     data[key] = value
             atomic_write_json(self.paths.local_overrides_file, data)
             self.overrides = data
+            self._overrides_error = None
             self._config_revision += 1
             self._env_cache = None
             self._env_at = 0.0
@@ -527,9 +584,6 @@ class HubService:
             self._invalidate_derived_caches()
         status = self.roots_status()
         logger.info("roots configuration updated: %s", ", ".join(sorted(updates)) or "no changes")
-        if rescan:
-            inventory = self.scan_local()
-            status["scan"] = self._inventory_summary(inventory)
         return status
 
     def _inventory_summary(self, inventory: dict[str, Any]) -> dict[str, Any]:
@@ -925,7 +979,7 @@ class HubService:
             cfg = raw_config(self.paths).masked()
             cfg["configured"] = False
             cfg["config_error"] = str(exc)
-        cache = load_remote_cache(self.paths)
+        cache = self._load_remote_cache_cached()
         cfg["last_sync"] = (
             {"version": cache.get("version"), "fetched_at": cache.get("fetched_at"), "source": cache.get("source")}
             if cache
@@ -936,10 +990,40 @@ class HubService:
                 "local_catalog_version": self.catalog.version,
                 "local_catalog_updated_at": self.catalog.updated_at,
                 "cache_present": cache is not None,
+                "catalog_source": self._catalog_source,
                 "last_error": self._last_sync_error,
             }
         )
         return cfg
+
+    def reset_remote_catalog(self) -> dict[str, Any]:
+        """Delete the applied remote snapshot and restore the built-in catalog."""
+
+        with self._operation("sync"):
+            path = self.paths.remote_catalog_file
+            existed = path.exists()
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as exc:
+                raise RuntimeError(f"无法删除远程目录缓存：{exc}") from exc
+            self.catalog.reload()
+            with self._lock:
+                self._catalog_source = "builtin"
+                self._last_sync_error = None
+                self._invalidate_remote_cache()
+                self._invalidate_derived_caches()
+            logger.info("remote catalog cache reset (removed=%s); restored builtin v%s", existed, self.catalog.version)
+            return {
+                "status": "reset",
+                "updated": False,
+                "cache_removed": existed,
+                "message": (
+                    "已删除远程目录缓存并恢复内置目录" if existed else "当前没有远程目录缓存，已确认使用内置目录"
+                ),
+                "local_version": self.catalog.version,
+                "local_updated_at": self.catalog.updated_at,
+                "catalog_source": "builtin",
+            }
 
     def update_supabase_config(
         self,
@@ -995,6 +1079,8 @@ class HubService:
             result = apply_snapshot(self.catalog, self.paths, snapshot, force=force)
             if result.get("updated"):
                 with self._lock:
+                    self._catalog_source = "remote"
+                    self._invalidate_remote_cache()
                     self._invalidate_derived_caches()
             # Rebuild base from the post-apply catalog so a successful update
             # reports the new local version instead of the pre-sync value.

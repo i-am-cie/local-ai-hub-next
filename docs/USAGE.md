@@ -69,7 +69,8 @@ local-ai-hub serve --port 8765
 - 填写 Supabase Project URL 与 **anon key**（只读）；anon key 保存后不回显；
 - 只修改「应用启动时自动检查更新」开关时可以留空 URL/Key（沿用已保存配置）；勾选「清除已保存的 Anon Key」可显式删除本地保存的 key；勾选「清除已保存的 URL」可显式清空 URL（若同时填写新 URL 会被拒绝并返回 422）；
 - 「保存配置」写入 `~/.local-ai-hub/settings.json`；
-- 「立即拉取最新目录」调用 `POST /api/v1/catalog/sync`，在下方显示 `updated / up_to_date / stale / invalid / error / not_configured` 结果；同步成功后即使界面刷新失败，同步结果也不会被覆盖为失败；
+- 「立即拉取最新目录」调用 `POST /api/v1/catalog/sync`，在下方显示 `updated / up_to_date / stale / invalid / error / not_configured` 结果；同步成功后即使界面刷新失败，同步结果也不会被覆盖为失败；状态行显示当前生效目录来源（内置/远程）与本地版本；
+- 「恢复内置目录」调用 `DELETE /api/v1/catalog/remote`，删除 `remote_catalog.json` 并把内存目录恢复为内置快照，适合在应用远程快照后手动回退；等价 CLI 为 `local-ai-hub catalog reset`；
 - 下方「值得升级的新模型」列出未安装、硬件可跑的新模型以及可替换的旧模型。
 
 ## 3. 命令行
@@ -126,7 +127,7 @@ local-ai-hub tiers --tier extreme --json
 
 本机专属路径推荐写到 `~/.local-ai-hub/local_overrides.json`（示例见 [`examples/local_overrides.example.json`](../examples/local_overrides.example.json)），支持 `model_roots`（数组）、`comfyui_dir`、`llama_cpp_dir`、`tools_root`，以及可选的 `local_match`（`{"<model-id>": ["my-file.gguf"]}`，整体覆盖该模型的目录匹配 patterns，适配不同文件名/量化版本）；也可在控制台「本机扫描 → 模型与工具目录配置」保存并热重载；源码与内置目录数据不包含任何作者机器盘符路径。
 
-> 内存缓存与进程内锁只对单进程有效，多 worker 部署不支持缓存共享，请保持单 worker（`--workers 1`）；终端多开时如需共享最新状态请以 API/文件缓存为准。损坏的 `settings.json`（顶层非对象或 `supabase` 节点不是对象）会按默认值降级并记录 warning，不会导致服务无法启动。
+> 内存缓存与进程内锁只对单进程有效，多 worker 部署不支持缓存共享，请保持单 worker（`--workers 1`）；终端多开时如需共享最新状态请以 API/文件缓存为准。损坏的 `settings.json`（顶层非对象或 `supabase` 节点不是对象）会按默认值降级并记录 warning，不会导致服务无法启动；`local_overrides.json` 损坏时读取按空覆盖降级但 `/api/v1/settings/roots` 返回 `config_error`，保存会被 422 拒绝且不会覆盖原文件，扫描进行中保存返回 409 且不落盘。
 
 示例（PowerShell）：
 
@@ -137,6 +138,7 @@ $env:SUPABASE_URL = "https://xxxxx.supabase.co"
 $env:SUPABASE_ANON_KEY = "eyJhbGciOi..."
 local-ai-hub scan
 local-ai-hub sync
+local-ai-hub catalog reset
 ```
 
 ## 5. HTTP API 调用示例

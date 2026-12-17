@@ -920,3 +920,120 @@ def test_overlapping_scan_and_sync_raise_operation_busy(tmp_path: Path) -> None:
     svc._active_ops.add("sync")
     with pytest.raises(service_module.OperationBusyError):
         svc.sync_catalog()
+
+
+def test_roots_update_busy_fails_before_persisting_and_non_rescan_still_saves(tmp_path: Path, monkeypatch) -> None:
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    monkeypatch.setattr(service_module, "scan_local", lambda roots=None, overrides=None: {"roots": [], "items": []})
+    svc = HubService(paths=paths)
+    root_dir = tmp_path / "models"
+    root_dir.mkdir()
+    with svc._ops_lock:
+        svc._active_ops.add("scan")
+    try:
+        with pytest.raises(service_module.OperationBusyError):
+            svc.update_roots_config(model_roots=[str(root_dir)], rescan=True)
+        assert not paths.local_overrides_file.exists()
+        # Saving without rescan does not need the scan slot.
+        saved = svc.update_roots_config(model_roots=[str(root_dir)], rescan=False)
+        assert saved["model_roots"] == [str(root_dir.resolve())]
+    finally:
+        with svc._ops_lock:
+            svc._active_ops.discard("scan")
+    rescanned = svc.update_roots_config(model_roots=[str(root_dir)], rescan=True)
+    assert rescanned["scan"]["count"] == 0
+
+
+def test_corrupt_overrides_is_reported_and_refuses_overwrite(tmp_path: Path) -> None:
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    original = '{"local_match": {"qwen3.5-4b": ["mine.gguf"]},'
+    paths.local_overrides_file.write_text(original, encoding="utf-8")
+    svc = HubService(paths=paths)
+    assert svc.roots_status()["config_error"]
+    assert svc.overrides == {}
+    with pytest.raises(ValueError, match="local_overrides.json"):
+        svc.update_roots_config(comfyui_dir="", rescan=False)
+    assert paths.local_overrides_file.read_text(encoding="utf-8") == original
+    paths.local_overrides_file.write_text("[1, 2]", encoding="utf-8")
+    with pytest.raises(ValueError, match="JSON 对象"):
+        svc.update_roots_config(comfyui_dir="", rescan=False)
+    assert paths.local_overrides_file.read_text(encoding="utf-8") == "[1, 2]"
+
+
+def _remote_snapshot(svc: HubService, version: int) -> dict:
+    payload = copy.deepcopy(svc.catalog.data)
+    payload["version"] = version
+    return {
+        "version": version,
+        "updated_at": "2026-12-18",
+        "payload": payload,
+        "source": "https://demo.supabase.co/rest/v1/model_catalog",
+    }
+
+
+def test_sync_status_caches_remote_cache_by_mtime(tmp_path: Path, monkeypatch) -> None:
+    from local_ai_hub.supabase_sync import save_remote_cache
+
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    svc = HubService(paths=paths)
+    base_version = svc.catalog.version
+    calls: list[Path] = []
+    original = service_module.load_remote_cache
+
+    def counting_loader(p):
+        calls.append(paths.remote_catalog_file)
+        return original(p)
+
+    monkeypatch.setattr(service_module, "load_remote_cache", counting_loader)
+    save_remote_cache(paths, _remote_snapshot(svc, base_version + 1))
+    first = svc.sync_status()
+    second = svc.sync_status()
+    assert len(calls) == 1
+    assert first["last_sync"]["version"] == base_version + 1
+    assert second["last_sync"]["version"] == base_version + 1
+    assert first["catalog_source"] == "builtin"  # file created after startup; catalog not applied yet
+
+    save_remote_cache(paths, _remote_snapshot(svc, base_version + 2))
+    third = svc.sync_status()
+    assert len(calls) == 2
+    assert third["last_sync"]["version"] == base_version + 2
+
+
+def test_reset_remote_catalog_restores_builtin_and_reports_source(tmp_path: Path) -> None:
+    from local_ai_hub.supabase_sync import save_remote_cache
+
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    builtin = HubService(paths=paths)
+    builtin_version = builtin.catalog.version
+    snapshot = _remote_snapshot(builtin, builtin_version + 5)
+    save_remote_cache(paths, snapshot)
+
+    svc = HubService(paths=paths)
+    assert svc.catalog.version == builtin_version + 5
+    before = svc.sync_status()
+    assert before["catalog_source"] == "remote"
+    assert before["cache_present"] is True
+    assert before["local_catalog_version"] == builtin_version + 5
+
+    with svc._ops_lock:
+        svc._active_ops.add("sync")
+    try:
+        with pytest.raises(service_module.OperationBusyError):
+            svc.reset_remote_catalog()
+    finally:
+        with svc._ops_lock:
+            svc._active_ops.discard("sync")
+    assert paths.remote_catalog_file.exists()
+
+    result = svc.reset_remote_catalog()
+    assert result["status"] == "reset"
+    assert result["cache_removed"] is True
+    assert result["catalog_source"] == "builtin"
+    assert result["local_version"] == builtin_version
+    assert not paths.remote_catalog_file.exists()
+    after = svc.sync_status()
+    assert after["catalog_source"] == "builtin"
+    assert after["cache_present"] is False
+    assert after["local_catalog_version"] == builtin_version
+    again = svc.reset_remote_catalog()
+    assert again["cache_removed"] is False

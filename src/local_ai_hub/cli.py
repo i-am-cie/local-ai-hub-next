@@ -219,6 +219,17 @@ def cmd_sync(args: argparse.Namespace) -> int:
     return 0 if result["status"] in {"updated", "up_to_date", "stale", "not_configured"} else 1
 
 
+def cmd_catalog_reset(args: argparse.Namespace) -> int:
+    svc = HubService(paths=AppPaths.resolve(data_dir=args.data_dir) if args.data_dir else None)
+    result = svc.reset_remote_catalog()
+    if args.json:
+        _print_json(result)
+    else:
+        print(f"[{result['status']}] {result['message']}")
+        print(f"当前目录 v{result.get('local_version')}（来源：{result.get('catalog_source')}）")
+    return 0
+
+
 def cmd_export(args: argparse.Namespace) -> int:
     svc = HubService(paths=AppPaths.resolve(data_dir=args.data_dir) if args.data_dir else None)
     if args.scan:
@@ -281,6 +292,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true", help="版本相同时仍用远程覆盖（禁止回滚到旧版本）")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_sync)
+
+    catalog_parser = sub.add_parser("catalog", help="管理目录缓存")
+    catalog_sub = catalog_parser.add_subparsers(dest="catalog_command", required=True)
+    reset_parser = catalog_sub.add_parser("reset", help="删除远程目录缓存并恢复内置目录")
+    reset_parser.add_argument("--json", action="store_true")
+    reset_parser.add_argument("--data-dir", dest="data_dir", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+    reset_parser.set_defaults(func=cmd_catalog_reset)
 
     p = sub.add_parser("export", help="导出 JSON 配置方案（默认脱敏）")
     p.add_argument("--output", default="local-ai-hub-plan.json")

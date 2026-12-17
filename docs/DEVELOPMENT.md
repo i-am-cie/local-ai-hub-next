@@ -23,7 +23,7 @@ python -m pip install --upgrade pip
 pip install -r requirements-dev.txt
 ```
 
-依赖以 `pyproject.toml` 为单一来源；`uv.lock` 提供可复现解析（可用 `uv sync --extra dev` 代替上面的 pip 安装，CI 仍使用 pip + requirements-dev）。
+依赖以 `pyproject.toml` 为单一来源；`uv.lock` 固定官方 PyPI（`https://pypi.org/simple`）的可复现解析（可用 `uv sync --extra dev` 代替上面的 pip 安装，CI 仍使用 pip + requirements-dev.lock）。更新锁文件用 `uv lock --default-index https://pypi.org/simple` 后执行 `uv export --frozen --extra dev --no-hashes --output-file requirements-dev.lock`；`python scripts/check_locks.py` 校验官方索引与两份锁文件版本一致。
 
 ## 2. 运行与调试
 
@@ -70,7 +70,7 @@ pytest -q --cov=local_ai_hub --cov-branch --cov-report=term-missing --cov-fail-u
 - 扫描测试在 `tmp_path` 构造合成目录，必要时 monkeypatch `scanner.MIN_WEIGHT_BYTES`，不要依赖某个固定盘符目录是否存在；
 - 本机路径只放 `~/.local-ai-hub/local_overrides.json`（见 `examples/local_overrides.example.json`），不要把作者机器路径写进源码、目录数据或测试默认值。
 
-CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上 Python 3.11/3.12/3.13 执行 `scripts/check_version.py`（无 tag 模式校验 pyproject 与 config，PR 也跑）、`python scripts/check_vendor.py`（3.12 校验 vendor 哈希与许可证清单）、`ruff check .`、`ruff format --check .`、`mypy`（检查 `src/local_ai_hub` 与 `scripts`）、`node --check src/local_ai_hub/static/app.js`（Python 3.12 矩阵）、PR 目录版本检查与带分支覆盖率门禁（`--cov-branch --cov-fail-under=85`）的 `pytest`，并设置 `LAH_DISABLE_NETWORK=1`；另有 `windows-latest` 与 `macos-latest` 冒烟 job；Python 3.12 会把 `examples/custom_hardware_plan.py` 的输出作为 CI artifact 上传（仓库不再跟踪生成的 JSON）。依赖只维护 `pyproject.toml` 一处，`requirements.txt`/`requirements-dev.txt` 仅用 `-e .` / `-e .[dev]` 引用它；`uv.lock` 固定解析结果，`requirements-dev.lock` 由 `uv export --frozen --extra dev --no-hashes` 生成并供 CI 用 `pip install -r requirements-dev.lock` 安装精确版本（需要 `uv sync --extra dev` 时使用）。`release.yml` 发版前同样先跑版本一致性检查、`check_vendor.py`、`ruff check .`、`ruff format --check .`、`mypy`、带 ≥85% 分支覆盖率门禁的 `pytest` 与 `twine check`，随后在全新 venv 安装构建出的 wheel 做冒烟检查（`model_catalog.json`、`tiers.json`、`static/index.html`、`static/vendor/swagger-ui-bundle.js`、`static/vendor/VENDORED.md`、`py.typed` 是否存在），全部通过后才创建 GitHub Release 并附加构建产物。所有 GitHub Actions 均固定到 commit SHA，并配置 Dependabot 每周更新。
+CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上 Python 3.11/3.12/3.13 执行 `scripts/check_version.py`（无 tag 模式校验 pyproject 与 config，PR 也跑）、`python scripts/check_vendor.py`（3.12 校验 vendor 哈希与许可证清单）、`python scripts/check_locks.py`（3.12 校验 uv.lock 官方 PyPI 与 requirements-dev.lock 一致）、`ruff check .`、`ruff format --check .`、`mypy`（检查 `src/local_ai_hub` 与 `scripts`）、`node --check src/local_ai_hub/static/app.js`（Python 3.12 矩阵）、PR 目录版本检查与带分支覆盖率门禁（`--cov-branch --cov-fail-under=85`）的 `pytest`，并设置 `LAH_DISABLE_NETWORK=1`；另有一个最低依赖版本 job（Python 3.12，固定 `fastapi 0.116.0 / starlette 0.46.2 / httpx 0.28.1 / pydantic 2.11.7 / uvicorn 0.30.0 / psutil 6.0.0`，验证声明下界）；另有 `windows-latest` 与 `macos-latest` 冒烟 job；Python 3.12 会把 `examples/custom_hardware_plan.py` 的输出作为 CI artifact 上传（仓库不再跟踪生成的 JSON）。依赖只维护 `pyproject.toml` 一处，`requirements.txt`/`requirements-dev.txt` 仅用 `-e .` / `-e .[dev]` 引用它；`uv.lock` 固定解析结果，`requirements-dev.lock` 由 `uv export --frozen --extra dev --no-hashes` 生成并供 CI 用 `pip install -r requirements-dev.lock` 安装精确版本（需要 `uv sync --extra dev` 时使用）。`release.yml` 发版前同样先跑版本一致性检查、`check_vendor.py`、`ruff check .`、`ruff format --check .`、`mypy`、带 ≥85% 分支覆盖率门禁的 `pytest` 与 `twine check`，随后在全新 venv 安装构建出的 wheel 做冒烟检查（`model_catalog.json`、`tiers.json`、`static/index.html`、`static/vendor/swagger-ui-bundle.js`、`static/vendor/VENDORED.md`、`py.typed` 是否存在），全部通过后才创建 GitHub Release 并附加构建产物。所有 GitHub Actions 均固定到 commit SHA，并配置 Dependabot 每周更新。
 
 ## 4. 代码约定
 
@@ -119,9 +119,9 @@ CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上
 
 ## 8. 发布流程
 
-1. 更新 `pyproject.toml` 与 `src/local_ai_hub/config.py` 的版本号（当前 `0.3.2`，并同步 `uv.lock` 中本地包版本）。
+1. 更新 `pyproject.toml` 与 `src/local_ai_hub/config.py` 的版本号（当前 `0.3.3`，并同步 `uv.lock` 中本地包版本）。
 2. 本地 `scripts/build_dist.ps1` 或 `python -m build` 验证 sdist/wheel（确认 `data/*.json`、`static/vendor/*`（含 `VENDORED.md` 与 `.LICENSE.txt`）和 `py.typed` 入包；不再有 `data/workflows/`）。
-3. 打标签并推送：`git tag v0.3.2 && git push origin v0.3.2`；`python scripts/check_version.py v0.3.2` 会校验 tag、`pyproject.toml` 与 `config.APP_VERSION` 三处一致（不带参数时只比较后两处，PR CI 每次都会运行）。
+3. 打标签并推送：`git tag v0.3.3 && git push origin v0.3.3`；`python scripts/check_version.py v0.3.3` 会校验 tag、`pyproject.toml` 与 `config.APP_VERSION` 三处一致（不带参数时只比较后两处，PR CI 每次都会运行）。
 4. `.github/workflows/release.yml` 先执行版本校验、`check_vendor.py`、`ruff check .`、`ruff format --check .`、`mypy`、带覆盖率门禁的 `pytest`、`python -m build`、`twine check dist/*`、wheel 安装冒烟，全部通过后才创建 GitHub Release 并附加构建产物。
 5. 新增/修改测试注意覆盖损坏配置（如 `{"supabase": ["oops"]}`）、带空格/引号/中文路径脱敏、低配 hard 档排序、旧目录 NEW 抑制、macOS/Linux DRM 探测与 `check_vendor`；日志相关断言使用 `caplog`，不要假设 stderr 为空。
 

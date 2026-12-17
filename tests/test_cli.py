@@ -170,6 +170,30 @@ def test_cli_scan_prints_configured_env_roots_without_flag(
     assert "未配置" not in out
 
 
+def test_cli_catalog_reset_restores_builtin(tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch) -> None:
+    import copy
+
+    from local_ai_hub.catalog import ModelCatalog
+    from local_ai_hub.config import AppPaths
+    from local_ai_hub.supabase_sync import save_remote_cache
+
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    base = ModelCatalog(paths.catalog_file)
+    payload = copy.deepcopy(base.data)
+    payload["version"] = base.version + 1
+    save_remote_cache(
+        paths,
+        {"version": payload["version"], "updated_at": "2026-12-18", "payload": payload},
+    )
+    assert main(["--data-dir", str(tmp_path), "catalog", "reset", "--json"]) == 0
+    body = json.loads(capsys.readouterr().out)
+    assert body["status"] == "reset"
+    assert body["cache_removed"] is True
+    assert body["catalog_source"] == "builtin"
+    assert body["local_version"] == base.version
+    assert not paths.remote_catalog_file.exists()
+
+
 def test_configure_logging_respects_env_and_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
     import logging
 
