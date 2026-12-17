@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -255,11 +256,42 @@ def test_partial_pattern_match_is_not_installed(catalog: ModelCatalog) -> None:
 
 def test_scan_cache_roundtrip(tmp_path: Path) -> None:
     cache_file = tmp_path / "scan_cache.json"
-    scan = {"scanned_at": "2026-12-17T00:00:00+00:00", "count": 1, "items": [{"name": "x"}], "errors": []}
+    item = {
+        "kind": "directory",
+        "name": "x",
+        "path": str(tmp_path / "x"),
+        "category": "text",
+        "runtime": "gguf",
+        "size_gb": 1.0,
+        "folder": None,
+        "files": [str(tmp_path / "x" / "model.gguf")],
+    }
+    scan = {
+        "scanned_at": "2026-12-17T00:00:00+00:00",
+        "roots": [{"path": str(tmp_path), "origin": "models"}],
+        "count": 1,
+        "items": [item],
+        "errors": [],
+    }
     scanner.save_scan_cache(scan, cache_file)
     loaded = scanner.load_scan_cache(cache_file)
-    assert loaded == scan
+    assert loaded is not None
+    assert loaded["schema_version"] == scanner.SCAN_CACHE_SCHEMA_VERSION
+    assert loaded["items"] == [item]
     assert scanner.load_scan_cache(tmp_path / "missing.json") is None
+
+    # Corrupt structure or missing/old schema_version must be rejected, never
+    # propagated to callers that assume item.get(...) is safe.
+    for bad in (
+        {"schema_version": 1, "items": "oops", "roots": [], "errors": []},
+        {"schema_version": 1, "items": [{"name": "x"}], "roots": [], "errors": []},
+        {"schema_version": 999, "items": [], "roots": [], "errors": []},
+        {"items": [], "roots": [], "errors": []},
+    ):
+        cache_file.write_text(json.dumps(bad), encoding="utf-8")
+        assert scanner.load_scan_cache(cache_file) is None
+    cache_file.write_text("{broken json", encoding="utf-8")
+    assert scanner.load_scan_cache(cache_file) is None
 
 
 def test_classify_path_categories() -> None:
@@ -304,8 +336,13 @@ def test_iter_generic_hf_lmstudio_and_gguf_roots(tmp_path: Path, monkeypatch) ->
     unnamed.mkdir(parents=True)
     (unnamed / "weights.gguf").write_bytes(b"x")
 
-    # Ollama-style manifest tree contains no weight files and must be ignored.
+    # Ollama manifest trees are handled by _iter_ollama, not by the generic walker.
     (tmp_path / "ollama" / "manifests" / "registry.ollama.ai" / "library" / "qwen3").mkdir(parents=True)
+
+    # Depth 4 is inside the boundary (the directory holding weights is scanned).
+    depth_four = tmp_path / "four" / "b" / "c" / "d"
+    depth_four.mkdir(parents=True)
+    (depth_four / "model.gguf").write_bytes(b"x")
 
     # Too-deep nested weight directory beyond depth 4 is skipped.
     deep = tmp_path / "a" / "b" / "c" / "d" / "e"
@@ -323,6 +360,7 @@ def test_iter_generic_hf_lmstudio_and_gguf_roots(tmp_path: Path, monkeypatch) ->
     assert "Qwen-Image-2.1-Int8" in names
     assert "Qwen3.5-9B-GGUF" in names
     assert "mystery-bundle" in names
+    assert "d" in names
     assert all(item["name"] != "e" for item in items)
 
     by_name = {item["name"]: item for item in items}
@@ -331,6 +369,45 @@ def test_iter_generic_hf_lmstudio_and_gguf_roots(tmp_path: Path, monkeypatch) ->
     assert by_name["Qwen3.5-9B-GGUF"]["category"] == "text"
     assert by_name["mystery-bundle"]["category"] == "text"
     assert by_name["models--Qwen--Qwen3.5-4B"]["folder"] is None
+
+
+def test_iter_ollama_maps_manifest_layers_to_blobs(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(scanner, "MIN_WEIGHT_BYTES", 1)
+    monkeypatch.setattr(scanner, "MIN_GENERIC_GB", 0.0)
+    root = tmp_path / "ollama"
+    manifest = root / "manifests" / "registry.ollama.ai" / "library" / "qwen3.5" / "4b"
+    manifest.parent.mkdir(parents=True)
+    blob = root / "blobs" / "sha256-abc123"
+    blob.parent.mkdir(parents=True)
+    blob.write_bytes(b"x" * 32)
+    manifest.write_text(
+        json.dumps(
+            {
+                "layers": [
+                    {"mediaType": "application/vnd.ollama.image.model", "digest": "sha256:abc123", "size": 32},
+                    {"mediaType": "application/vnd.ollama.image.template", "digest": "sha256:missing", "size": 1},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    items = scanner._iter_ollama(root)
+    assert len(items) == 1
+    item = items[0]
+    assert item["kind"] == "ollama"
+    assert item["runtime"] == "ollama"
+    assert item["name"] == "qwen3.5:4b"
+    assert item["category"] == "text"
+    assert item["path"] == str(blob)
+    assert item["files"] == [str(blob)]
+
+    scan = scanner.scan_local(roots=[{"path": str(root), "origin": "ollama"}])
+    assert scan["count"] == 1
+    assert scan["items"][0]["runtime"] == "ollama"
+
+    # A manifest without a matching blob is ignored.
+    blob.unlink()
+    assert scanner._iter_ollama(root) == []
 
 
 def test_dir_total_collects_config_and_ignores_small_weights(tmp_path: Path, monkeypatch) -> None:

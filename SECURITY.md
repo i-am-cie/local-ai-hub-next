@@ -48,10 +48,18 @@ Local AI Hub is a localhost tool by default:
   and refuses 3xx responses on both GET and POST.
 - `LAH_DISABLE_NETWORK=1` blocks all outbound Supabase requests.
 - Supabase URL settings accept `https://*.supabase.co` (or localhost) by
-  default; self-hosted hosts require `LAH_ALLOW_CUSTOM_SUPABASE=1`. Saved anon
-  keys are never returned by the API; use the explicit `clear_anon_key` or
-  `clear_url` options to remove saved values (submitting a new value together
-  with the corresponding clear flag is rejected with 422).
+  default; self-hosted hosts require `LAH_ALLOW_CUSTOM_SUPABASE=1`. The same
+  validation runs in the HTTP settings route, `resolve_config()` (environment
+  and settings file) and `SupabaseCatalogClient.__init__`, so environment
+  variables cannot bypass the host allowlist. Invalid configuration is reported
+  as `config_error` without sending the anon key. Saved anon keys are never
+  returned by the API; use the explicit `clear_anon_key` or `clear_url` options
+  to remove saved values (submitting a new value together with the
+  corresponding clear flag is rejected with 422).
+- Remote catalog snapshots validate external `source_url` values as HTTPS links
+  on trusted hosts (`huggingface.co`, `github.com`, `ollama.com`) and report a
+  `changes` summary before/after updating. `local-ai-hub export` redacts the
+  hostname and absolute paths to basenames by default; `--raw` is opt-in.
 - `service_role` keys must never be stored in `settings.json`, shipped in the
   client, or committed. Only the publish script reads them from the environment.
 

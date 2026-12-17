@@ -133,8 +133,75 @@ def test_auto_sync_runs_on_startup(tmp_path: Path, monkeypatch) -> None:
     expected = json.loads(paths.catalog_file.read_text(encoding="utf-8"))["version"] + 1
     monkeypatch.setattr(service_module, "SupabaseCatalogClient", fake_client)
     svc = HubService(paths=paths)
+    svc.wait_for_auto_sync(2)
     assert calls == ["https://demo.supabase.co"]
     assert svc.catalog.version == expected
+
+
+def test_corrupt_scan_cache_is_rebuilt_on_startup(tmp_path: Path, monkeypatch) -> None:
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    paths.scan_cache_file.write_text('{"items": "oops"}', encoding="utf-8")
+    scans = []
+
+    def fake_scan_local(roots=None, overrides=None):
+        scans.append(True)
+        return {
+            "scanned_at": "2026-12-17T00:00:00+00:00",
+            "duration_ms": 0.1,
+            "roots": [],
+            "count": 0,
+            "truncated": False,
+            "total_size_gb": 0.0,
+            "by_category": {},
+            "items": [],
+            "errors": [],
+        }
+
+    monkeypatch.setattr(service_module, "scan_local", fake_scan_local)
+    svc = HubService(paths=paths)
+    assert scans == [True]
+    inv = svc.local_inventory()
+    assert inv.get("never_scanned") is not True
+    assert inv["count"] == 0
+    from local_ai_hub.scanner import load_scan_cache
+
+    assert load_scan_cache(paths.scan_cache_file) is not None
+
+
+def test_auto_sync_runs_in_background_and_does_not_block_startup(tmp_path: Path, monkeypatch) -> None:
+    import threading
+    import time
+
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    update_config(paths, url="https://demo.supabase.co", anon_key="test-key-123456", auto_sync=True)
+    started = threading.Event()
+    release = threading.Event()
+
+    class SlowClient:
+        def __init__(self, cfg):
+            pass
+
+        def fetch_latest(self):
+            started.set()
+            release.wait(3)
+            catalog_data = json.loads(paths.catalog_file.read_text(encoding="utf-8"))
+            payload = copy.deepcopy(catalog_data)
+            payload["version"] = catalog_data["version"] + 1
+            return {"version": payload["version"], "updated_at": "2026-12-17", "payload": payload}
+
+    monkeypatch.setattr(service_module, "SupabaseCatalogClient", SlowClient)
+    t0 = time.monotonic()
+    svc = HubService(paths=paths)
+    elapsed = time.monotonic() - t0
+    assert elapsed < 1.0
+    assert started.wait(1.0)
+    release.set()
+    svc.wait_for_auto_sync(3)
+    assert svc.catalog.version == expected_version(paths)
+
+
+def expected_version(paths: AppPaths) -> int:
+    return int(json.loads(paths.catalog_file.read_text(encoding="utf-8"))["version"]) + 1
 
 
 def test_failed_auto_sync_does_not_block_startup(tmp_path: Path, monkeypatch) -> None:
@@ -148,6 +215,7 @@ def test_failed_auto_sync_does_not_block_startup(tmp_path: Path, monkeypatch) ->
     expected = json.loads(paths.catalog_file.read_text(encoding="utf-8"))["version"]
     monkeypatch.setattr(service_module, "SupabaseCatalogClient", BrokenClient)
     svc = HubService(paths=paths)
+    svc.wait_for_auto_sync(2)
     assert svc.catalog.version == expected
 
 
@@ -183,6 +251,67 @@ def test_local_overrides_drive_scanner_roots(tmp_path: Path) -> None:
     assert scan["roots"][0]["path"] == str(model_root)
     assert scan["count"] == 0
     assert svc.configured_roots()
+
+
+def test_export_plan_redacts_by_default_and_raw_opt_out(tmp_path: Path, monkeypatch) -> None:
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    monkeypatch.setattr(service_module, "detect_hardware", _sample_hardware)
+    monkeypatch.setattr(
+        service_module,
+        "detect_environment",
+        lambda gpu=None, overrides=None: {"accelerator": gpu or {}, "tools": [], "ready_count": 0},
+    )
+    sample_scan = {
+        "scanned_at": "2026-12-17T00:00:00+00:00",
+        "duration_ms": 1.0,
+        "roots": [{"path": "C:\\Users\\alice\\models", "origin": "models"}],
+        "count": 1,
+        "truncated": False,
+        "total_size_gb": 2.5,
+        "by_category": {"text": 1},
+        "items": [
+            {
+                "kind": "directory",
+                "name": "bundle",
+                "path": "C:\\Users\\alice\\models\\bundle",
+                "relative": "bundle",
+                "size_gb": 2.5,
+                "category": "text",
+                "runtime": "gguf",
+                "folder": None,
+                "files": ["C:\\Users\\alice\\models\\bundle\\model.gguf"],
+                "root": "C:\\Users\\alice\\models",
+            }
+        ],
+        "errors": ["C:\\Users\\alice\\broken: permission denied"],
+    }
+    from local_ai_hub.scanner import save_scan_cache
+
+    save_scan_cache(sample_scan, paths.scan_cache_file)
+    svc = HubService(paths=paths)
+    redacted = svc.export_plan()
+    assert redacted["hardware"]["hostname"] is None
+    inv = redacted["local_inventory"]
+    assert inv["roots"][0]["path"] == "models"
+    assert inv["items"][0]["path"] == "bundle"
+    assert inv["items"][0]["files"] == ["model.gguf"]
+    assert "alice" not in json.dumps(redacted, ensure_ascii=False)
+    raw = svc.export_plan(redact=False)
+    assert raw["hardware"]["hostname"] == "unit-test"
+    assert raw["local_inventory"]["roots"][0]["path"] == "C:\\Users\\alice\\models"
+    out = svc.write_plan(tmp_path / "plan.json")
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    assert saved["hardware"]["hostname"] is None
+
+
+def test_local_inventory_without_items_skips_large_item_copy(tmp_path: Path, monkeypatch) -> None:
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    monkeypatch.setattr(service_module, "detect_hardware", _sample_hardware)
+    svc = HubService(paths=paths)
+    summary = svc.local_inventory(include_items=False)
+    full = svc.local_inventory(include_items=True)
+    assert "items" not in summary
+    assert "items" in full
 
 
 def test_local_inventory_cached_until_catalog_changes(tmp_path: Path) -> None:
@@ -260,10 +389,13 @@ def test_local_overrides_can_add_custom_local_match_patterns(tmp_path: Path) -> 
         "by_category": {"text": 1},
         "items": [
             {
+                "kind": "directory",
                 "name": "my-qwen35-q4.gguf",
                 "path": str(tmp_path / "my-qwen35-q4.gguf"),
                 "size_gb": 2.5,
                 "category": "text",
+                "runtime": "gguf",
+                "folder": None,
                 "files": [str(tmp_path / "my-qwen35-q4.gguf")],
             }
         ],

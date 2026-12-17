@@ -286,7 +286,7 @@ function renderDashboard() {
     disk.free_gb != null ? `<span class="tag">${hw.model_disk ? '模型盘' : '磁盘'} ${esc(disk.mount || '')} 可用 ${disk.free_gb} GB</span>` : '',
     hw.model_disk_note && hw.model_disk_source && hw.model_disk_source !== 'configured_root'
       ? `<span class="tag" title="${esc(hw.model_disk_note)}">${esc(hw.model_disk_note)}</span>` : '',
-    `<span class="tag">目录 v${d.catalog.version} · ${d.catalog.total} 模型</span>`,
+    `<span class="tag">目录 v${d.catalog.version} · ${d.catalog.downloadable ?? d.catalog.total} 可下载${d.catalog.local_only ? ` + ${d.catalog.local_only} 本机专属` : ''}</span>`,
   ].filter(Boolean);
   $('#hero-tags').innerHTML = tags.join('');
 
@@ -785,7 +785,13 @@ async function syncCatalog() {
     });
   }
   state.syncResult = res;
-  toast(res.message);
+  const changeBits = [];
+  if (res.updated && res.changes) {
+    if (res.changes.added_count) changeBits.push(`新增 ${res.changes.added_count}`);
+    if (res.changes.changed_count) changeBits.push(`修改 ${res.changes.changed_count}`);
+    if (res.changes.removed_count) changeBits.push(`移除 ${res.changes.removed_count}`);
+  }
+  toast(changeBits.length ? `${res.message}（${changeBits.join(' / ')}）` : res.message);
   if (res.updated) {
     state.modelsLoaded = false;
     state.fullRecs = null;

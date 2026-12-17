@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -24,6 +25,36 @@ from .fsutil import atomic_write_json
 DEFAULT_TABLE = "model_catalog"
 DEFAULT_CATALOG_ID = "latest"
 MAX_REMOTE_BYTES = 2 * 1024 * 1024
+LOCAL_HOSTNAMES = ("127.0.0.1", "localhost", "::1")
+_CONFIG_LOCK = threading.RLock()
+
+
+class SupabaseError(RuntimeError):
+    """Raised when Supabase is unreachable or returns an invalid response."""
+
+
+def validate_supabase_url(url: str) -> None:
+    """Reject non-HTTPS, credentialed or non-Supabase endpoints.
+
+    Shared by the HTTP settings route, environment/settings resolution and the
+    client constructor so no channel can send the anon key to an arbitrary host.
+    """
+
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in {"http", "https"} or not host:
+        raise SupabaseError("url must start with http:// or https:// and include a host")
+    if parsed.username or parsed.password:
+        raise SupabaseError("Supabase URL must not include credentials")
+    if parsed.scheme == "http" and host not in LOCAL_HOSTNAMES:
+        raise SupabaseError("Supabase URL must use https:// (http:// is only allowed for localhost)")
+    is_supabase_host = host == "supabase.co" or host.endswith(".supabase.co")
+    allow_custom = os.environ.get("LAH_ALLOW_CUSTOM_SUPABASE", "").strip().lower() in {"1", "true", "yes", "on"}
+    if not is_supabase_host and host not in LOCAL_HOSTNAMES and not allow_custom:
+        raise SupabaseError(
+            "Supabase URL host must be *.supabase.co (or localhost); "
+            "set LAH_ALLOW_CUSTOM_SUPABASE=1 to explicitly allow a self-hosted host"
+        )
 
 
 def _env_flag(name: str) -> bool:
@@ -38,10 +69,6 @@ def network_disabled() -> bool:
 
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
-
-
-class SupabaseError(RuntimeError):
-    """Raised when Supabase is unreachable or returns an invalid response."""
 
 
 @dataclass
@@ -87,7 +114,9 @@ def write_settings(paths: AppPaths, data: dict[str, Any]) -> None:
     atomic_write_json(paths.settings_file, data, mode=0o600)
 
 
-def resolve_config(paths: AppPaths) -> SupabaseConfig:
+def raw_config(paths: AppPaths) -> SupabaseConfig:
+    """Read Supabase settings/environment without validating the URL."""
+
     settings = read_settings(paths).get("supabase") or {}
     url = str(os.environ.get("SUPABASE_URL") or settings.get("url") or "").strip()
     anon_key = str(
@@ -110,6 +139,13 @@ def resolve_config(paths: AppPaths) -> SupabaseConfig:
     )
 
 
+def resolve_config(paths: AppPaths) -> SupabaseConfig:
+    cfg = raw_config(paths)
+    if cfg.url:
+        validate_supabase_url(cfg.url)
+    return cfg
+
+
 def update_config(
     paths: AppPaths,
     url: str | None = None,
@@ -118,20 +154,25 @@ def update_config(
     clear_anon_key: bool = False,
     clear_url: bool = False,
 ) -> SupabaseConfig:
-    settings = read_settings(paths)
-    current = dict(settings.get("supabase") or {})
-    if clear_url:
-        current.pop("url", None)
-    elif url is not None:
-        current["url"] = url.strip().rstrip("/")
-    if clear_anon_key:
-        current.pop("anon_key", None)
-    elif anon_key is not None and anon_key.strip():
-        current["anon_key"] = anon_key.strip()
-    if auto_sync is not None:
-        current["auto_sync"] = bool(auto_sync)
-    settings["supabase"] = current
-    write_settings(paths, settings)
+    if url is not None:
+        normalized_url = url.strip().rstrip("/")
+        if normalized_url:
+            validate_supabase_url(normalized_url)
+    with _CONFIG_LOCK:
+        settings = read_settings(paths)
+        current = dict(settings.get("supabase") or {})
+        if clear_url:
+            current.pop("url", None)
+        elif url is not None:
+            current["url"] = normalized_url
+        if clear_anon_key:
+            current.pop("anon_key", None)
+        elif anon_key is not None and anon_key.strip():
+            current["anon_key"] = anon_key.strip()
+        if auto_sync is not None:
+            current["auto_sync"] = bool(auto_sync)
+        settings["supabase"] = current
+        write_settings(paths, settings)
     return resolve_config(paths)
 
 
@@ -148,6 +189,8 @@ class SupabaseCatalogClient:
             raise SupabaseError(
                 "Supabase 尚未配置：请设置 SUPABASE_URL 与 SUPABASE_ANON_KEY，或在界面「目录同步」中填写"
             )
+        if config.url:
+            validate_supabase_url(config.url)
         if network_disabled():
             raise SupabaseError("网络访问已通过 LAH_DISABLE_NETWORK 禁用，未发起 Supabase 请求")
         self.config = config
@@ -235,7 +278,7 @@ class SupabaseCatalogClient:
                 raise SupabaseError("payload 不是合法 JSON 字符串") from exc
         if not isinstance(payload, dict):
             raise SupabaseError("远程目录 payload 必须是 JSON 对象")
-        issues = validate_catalog(payload)
+        issues = validate_catalog(payload, trusted_sources=True)
         if issues:
             raise SupabaseError("远程目录校验失败：" + "; ".join(issues[:5]))
         row_version = row.get("version")
@@ -272,7 +315,7 @@ def load_remote_cache(paths: AppPaths) -> dict[str, Any] | None:
     if not isinstance(envelope, dict):
         return None
     payload = envelope.get("payload")
-    if not isinstance(payload, dict) or validate_catalog(payload):
+    if not isinstance(payload, dict) or validate_catalog(payload, trusted_sources=True):
         return None
     if envelope.get("version") != payload.get("version"):
         return None
@@ -281,6 +324,36 @@ def load_remote_cache(paths: AppPaths) -> dict[str, Any] | None:
 
 def save_remote_cache(paths: AppPaths, snapshot: dict[str, Any]) -> None:
     atomic_write_json(paths.remote_catalog_file, snapshot)
+
+
+def catalog_diff(catalog: ModelCatalog, payload: dict[str, Any]) -> dict[str, Any]:
+    """Summarise model additions/removals/changes before a remote update."""
+
+    def index(items: list[Any]) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {}
+        for model in items:
+            if isinstance(model, dict) and isinstance(model.get("id"), str):
+                out[model["id"]] = model
+        return out
+
+    old = index(catalog.models())
+    raw_new = payload.get("models")
+    new = index(raw_new if isinstance(raw_new, list) else [])
+    added = sorted(set(new) - set(old))
+    removed = sorted(set(old) - set(new))
+    changed = sorted(mid for mid in set(old) & set(new) if old[mid] != new[mid])
+
+    def sample(items: list[str]) -> list[str]:
+        return items[:20]
+
+    return {
+        "added_count": len(added),
+        "removed_count": len(removed),
+        "changed_count": len(changed),
+        "added": sample(added),
+        "removed": sample(removed),
+        "changed": sample(changed),
+    }
 
 
 def apply_snapshot(
@@ -334,7 +407,7 @@ def apply_snapshot(
             "local_version": current_version,
             "remote_version": remote_version,
         }
-    issues = validate_catalog(payload)
+    issues = validate_catalog(payload, trusted_sources=True)
     if issues:
         return {
             "status": "invalid",
@@ -343,6 +416,7 @@ def apply_snapshot(
             "local_version": current_version,
             "remote_version": remote_version,
         }
+    changes = catalog_diff(catalog, payload)
     envelope = dict(snapshot)
     envelope.setdefault("fetched_at", _now())
     # Persist the snapshot before mutating memory: if the disk write fails the
@@ -380,4 +454,5 @@ def apply_snapshot(
         "remote_version": remote_version,
         "updated_at": snapshot.get("updated_at") or catalog.updated_at,
         "source": snapshot.get("source"),
+        "changes": changes,
     }

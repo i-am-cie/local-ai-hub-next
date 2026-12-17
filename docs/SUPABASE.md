@@ -76,7 +76,7 @@ python scripts/publish_catalog.py
 - 勾选「应用启动时自动检查更新」（可选；写入 `auto_sync: true`，之后每次 `HubService` 启动自动同步一次，失败不阻塞启动）
 - 保存配置 → 立即拉取最新目录
 
-保存后以原子写方式写入 `~/.local-ai-hub/settings.json`（POSIX 权限 `0600`）；再次打开时输入框留空表示保持原 key/URL，也可勾选「清除已保存的 Anon Key」或「清除已保存的 URL」（API 字段 `clear_anon_key` / `clear_url`，同时提交新值与清除标志返回 422）；GET 接口只返回 `anon_key_masked`。API 层的 `PUT /api/v1/settings/supabase` 仅接受同源写请求，远程 URL 必须使用 `https://`（localhost 例外），且主机默认只允许 `*.supabase.co`（自建兼容服务需显式设置 `LAH_ALLOW_CUSTOM_SUPABASE=1`）。同版本的远程 payload 若与本地摘要不同，`scripts/publish_catalog.py` 会拒绝发布（除非 `--force` 或先提升 `version`）。
+保存后以原子写方式写入 `~/.local-ai-hub/settings.json`（POSIX 权限 `0600`）；再次打开时输入框留空表示保持原 key/URL，也可勾选「清除已保存的 Anon Key」或「清除已保存的 URL」（API 字段 `clear_anon_key` / `clear_url`，同时提交新值与清除标志返回 422）；GET 接口只返回 `anon_key_masked`。URL 白名单在所有入口统一生效（`PUT /api/v1/settings/supabase`、`resolve_config` 读取环境变量/设置文件、`SupabaseCatalogClient` 构造）：远程 URL 必须使用 `https://`（localhost 例外），主机默认只允许 `*.supabase.co`（自建兼容服务需显式设置 `LAH_ALLOW_CUSTOM_SUPABASE=1`）；环境变量里的非法 URL 会让同步返回 `error`、状态返回 `config_error`，不会把 anon key 发出。同版本的远程 payload 若与本地摘要不同，`scripts/publish_catalog.py` 会拒绝发布（除非 `--force` 或先提升 `version`）。远程快照还会校验所有外部 `source_url` 为受信任域名的 `https://` 链接，并在更新时返回 `changes` 摘要（added/removed/changed 数量与 id 列表）。
 
 ### B. 环境变量
 
@@ -114,7 +114,7 @@ Accept: application/json
     "id": "latest",
     "version": 2,
     "updated_at": "2026-12-20T08:00:00+00:00",
-    "payload": { "schema_version": 1, "version": 2, "updated_at": "2026-12-20", "models": [] }
+    "payload": { "schema_version": 1, "version": 5, "updated_at": "2026-12-17", "models": [] }
   }
 ]
 ```
@@ -149,7 +149,7 @@ CLI `local-ai-hub sync` 仅 `updated / up_to_date / stale / not_configured` 退�
 - **千万不要把 `service_role` key 写进 `settings.json`、前端、Dockerfile 或 GitHub Secrets 以外的任何地方。** 发布脚本只从环境变量读取。
 - `anon` key 是公开客户端 key，安全性依赖 RLS：本表只开 `SELECT`。不要为方便给 `anon` 加 `INSERT/UPDATE` 策略。
 - 可用 Supabase 的 `enabled = false` 快速下架某个快照：`scripts/supabase_schema.sql` 的 anon/authenticated SELECT 策略带 `using (enabled = true)`，客户端（anon key）会立即读不到该行并保留本地目录；`service_role` 绕过 RLS，仍可查看并重新启用。发布前建议先确认所有客户端已升级到会区分「无记录/下架」的版本。
-- **目录尚未做签名**；如果目录将托管在公共 Supabase 项目，建议后续在 payload 上加 Ed25519 签名并在客户端离线验签（见 `docs/ARCHITECTURE.md` 扩展点）。
+- **目录尚未做 Ed25519 签名**；当前先实施两项缓解：远程快照的外部 `source_url` 仅允许 `huggingface.co / github.com / ollama.com` 的 HTTPS 链接，且更新时输出 `changes` diff 摘要供前端提示；如果目录将托管在公共 Supabase 项目，建议后续在 payload 上增加 Ed25519 签名并由客户端离线验签（见 `docs/ARCHITECTURE.md` 扩展点）。
 - 不要将本机绝对路径写进远程 payload 的公开字段之外；`local_match.patterns` 只包含文件名，不含用户名；目录命令中使用 `{MODEL_ROOT}` / `{TOOLS_ROOT}` / `{LLAMA_CPP_DIR}` 占位符，不写死作者机器路径。
 - 客户端以流式读取响应体并限制 2MB（有 `Content-Length` 时先判再读，累计超限立即中止）；拒绝跟随重定向（3xx 直接报错，避免 `apikey`/`Authorization` 头被带到其他域）；表名路径片段做 URL quote；行 `version` 与 payload `version` 必须一致，否则判 `invalid`。发布脚本同样强制 `https://`、禁止 URL 内凭据、表名 quote、`follow_redirects=False` 并拒绝 3xx。
 - 控制台保存配置时 `anon_key` / URL 留空会保留已保存值；如需删除已保存的 key 勾选「清除已保存的 Anon Key」（`"clear_anon_key": true`），如需清空 URL 勾选「清除已保存的 URL」（`"clear_url": true`）；启动恢复 `remote_catalog.json` 使用 `persist_cache=False`，不会每次启动重写缓存文件。

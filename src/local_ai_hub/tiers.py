@@ -242,7 +242,8 @@ def evaluate_model(
     # reference_vram_gb is only a reference-machine figure for low-spec warnings.
     vram_cap = vram if has_cuda and vram > 0 else 0.0
     reserve = float(budgets.get("reserve_ram_gb") or 2.0)
-    size = float(model.get("size_gb") or 0.0)
+    installed_size = float(installed.get("local_size_gb") or 0.0) if is_installed and installed else 0.0
+    size = installed_size if installed_size > 0 else float(model.get("size_gb") or 0.0)
     # Weights + KV cache / activations / VAE staging overhead.
     required = round(size * SIZE_OVERHEAD_FACTOR + SIZE_OVERHEAD_GB, 2)
     category = model.get("category")
@@ -438,26 +439,38 @@ def _candidate_sort_key(
     )
 
 
-def launch_for_model(model: dict[str, Any], installed: dict[str, Any] | None = None) -> list[str]:
+def launch_for_model(
+    model: dict[str, Any],
+    installed: dict[str, Any] | None = None,
+    context: dict[str, str] | None = None,
+) -> list[str]:
     """Public wrapper returning human-readable launch commands for a model."""
 
-    return _launch_for_model(model, installed)
+    return _launch_for_model(model, installed, context=context)
 
 
-def _placeholder_values(installed: dict[str, Any] | None) -> dict[str, str]:
+def _placeholder_values(
+    installed: dict[str, Any] | None,
+    context: dict[str, str] | None = None,
+) -> dict[str, str]:
     paths = [str(p) for p in (installed or {}).get("paths") or [] if p]
     model_dir: str | None = None
     if paths:
         first = Path(paths[0])
         model_dir = str(first if (not first.suffix or first.is_dir()) else first.parent)
     model_root = str(Path(model_dir).parent) if model_dir else "<MODEL_ROOT>"
-    tools_root = os.environ.get("LAH_TOOLS_ROOT") or "<TOOLS_ROOT>"
-    llama_dir = os.environ.get("LLAMA_CPP_DIR") or "<LLAMA_CPP_DIR>"
+    ctx = context or {}
+    comfy_dir = str(ctx.get("comfyui_dir") or os.environ.get("COMFYUI_DIR") or "").strip()
+    tools_root = str(ctx.get("tools_root") or os.environ.get("LAH_TOOLS_ROOT") or "").strip()
+    if not tools_root:
+        tools_root = str(Path(comfy_dir).parent) if comfy_dir else "<TOOLS_ROOT>"
+    llama_dir = str(ctx.get("llama_cpp_dir") or os.environ.get("LLAMA_CPP_DIR") or "").strip() or "<LLAMA_CPP_DIR>"
     return {
         "{MODEL_ROOT}": model_root,
         "{MODEL_DIR}": model_dir or "<MODEL_ROOT>/<model-dir>",
         "{TOOLS_ROOT}": tools_root,
         "{LLAMA_CPP_DIR}": llama_dir,
+        "{COMFYUI_DIR}": comfy_dir or "<ComfyUI 根目录>",
     }
 
 
@@ -467,12 +480,16 @@ def _apply_placeholders(text: str, values: dict[str, str]) -> str:
     return text
 
 
-def _launch_for_model(model: dict[str, Any], installed: dict[str, Any] | None = None) -> list[str]:
+def _launch_for_model(
+    model: dict[str, Any],
+    installed: dict[str, Any] | None = None,
+    context: dict[str, str] | None = None,
+) -> list[str]:
     """Human-readable commands to start a model (no shell execution)."""
 
     deploy = model.get("deploy") or {}
     runtime = model.get("runtime")
-    placeholders = _placeholder_values(installed)
+    placeholders = _placeholder_values(installed, context)
     cmds: list[str] = []
     if runtime == "ollama":
         spec = deploy.get("ollama") or {}
@@ -531,8 +548,16 @@ def _launch_for_model(model: dict[str, Any], installed: dict[str, Any] | None = 
         spec = deploy.get("comfyui") or {}
         workflow = spec.get("workflow")
         note = spec.get("note")
-        port = spec.get("port")
-        cmds.append("cd <ComfyUI 根目录> && .\\run_nvidia_gpu.bat")
+        port = spec.get("port") or 8188
+        comfy_root = str((context or {}).get("comfyui_dir") or os.environ.get("COMFYUI_DIR") or "").strip()
+        if comfy_root:
+            root_path = Path(comfy_root)
+            if os.name == "nt" and (root_path / "run_nvidia_gpu.bat").is_file():
+                cmds.append(f'cd "{comfy_root}" && .\\run_nvidia_gpu.bat')
+            else:
+                cmds.append(f'cd "{comfy_root}" && python main.py --port {port}')
+        else:
+            cmds.append(f"cd <ComfyUI 根目录> && python main.py --port {port}")
         if workflow:
             extras = []
             template = Path(__file__).parent / "data" / "workflows" / f"{workflow}.json"
@@ -577,6 +602,7 @@ def build_tier_plan(
     catalog: ModelCatalog,
     installed: dict[str, dict[str, Any]] | None = None,
     categories: list[dict[str, Any]] | None = None,
+    launch_context: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Build the full category-by-category plan for a single tier."""
 
@@ -632,7 +658,7 @@ def build_tier_plan(
             "local_size_gb": local.get("local_size_gb"),
             "local_paths": local.get("paths") or [],
             "matches": local.get("matched_files") or [],
-            "launch": _launch_for_model(model, local),
+            "launch": _launch_for_model(model, local, launch_context),
         }
 
     for cat in cats:
@@ -740,7 +766,7 @@ def build_tier_plan(
                         "downloadable": not bool(model.get("local_match")),
                         "local_size_gb": local.get("local_size_gb"),
                         "local_paths": local.get("paths") or [],
-                        "launch": _launch_for_model(model, local),
+                        "launch": _launch_for_model(model, local, launch_context),
                     }
                 )
 
@@ -791,10 +817,18 @@ def build_all_tiers(
     hardware: dict[str, Any],
     catalog: ModelCatalog,
     installed: dict[str, dict[str, Any]] | None = None,
+    launch_context: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     categories = catalog.categories()
     plans = [
-        build_tier_plan(tier, hardware, catalog, installed=installed, categories=categories)
+        build_tier_plan(
+            tier,
+            hardware,
+            catalog,
+            installed=installed,
+            categories=categories,
+            launch_context=launch_context,
+        )
         for tier in tiers_data["tiers"]
     ]
     return {

@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import os
+import re
 import threading
 import time
 from datetime import UTC, date, datetime
@@ -21,6 +22,7 @@ from .supabase_sync import (
     SupabaseError,
     apply_snapshot,
     load_remote_cache,
+    raw_config,
     resolve_config,
     update_config,
 )
@@ -36,6 +38,37 @@ from .tiers import (
 
 HARDWARE_TTL = 45.0
 ENV_TTL = 60.0
+_PATH_STR_KEYS = {"path", "root", "model_disk_root", "models_dir"}
+_PATH_LIST_KEYS = {"paths", "files", "matched_files", "local_paths", "matches"}
+_WIN_OR_POSIX_PATH_RE = re.compile(
+    r"(?<![\w:/])("
+    r"[A-Za-z]:[\\/](?:[^\\/\s\"'<>|,;]+[\\/])*[^\\/\s\"'<>|,;]+"
+    r"|/(?:home|Users|root|opt|mnt|media|var|tmp|data|srv|workspace|models|model|Volumes)(?:/[^\s\"'<>|,;]+)+"
+    r")"
+)
+
+
+def _basename(value: str) -> str:
+    cleaned = value.replace("\\", "/").rstrip("/")
+    return cleaned.rsplit("/", 1)[-1] if cleaned else value
+
+
+def _redact_paths_in_text(text: str) -> str:
+    return _WIN_OR_POSIX_PATH_RE.sub(lambda match: _basename(match.group(0)), text)
+
+
+def _redact_value(value: Any, key: str | None = None) -> Any:
+    if isinstance(value, dict):
+        return {k: (None if k == "hostname" else _redact_value(v, k)) for k, v in value.items()}
+    if isinstance(value, list):
+        if key in _PATH_LIST_KEYS:
+            return [_basename(item) if isinstance(item, str) else _redact_value(item) for item in value]
+        return [_redact_value(item, key) for item in value]
+    if isinstance(value, str):
+        if key in _PATH_STR_KEYS:
+            return _basename(value)
+        return _redact_paths_in_text(value)
+    return value
 
 
 def _now() -> str:
@@ -68,6 +101,7 @@ class HubService:
         self._hardware_at = 0.0
         self._env_cache: dict[str, Any] | None = None
         self._env_at = 0.0
+        had_scan_cache = self.paths.scan_cache_file.is_file()
         self._scan_cache: dict[str, Any] | None = load_scan_cache(self.paths.scan_cache_file)
         self._installed_cache: dict[str, dict[str, Any]] | None = None
         self._inventory_cache_key: tuple[Any, int] | None = None
@@ -75,13 +109,62 @@ class HubService:
         self._tiers_cache_key: tuple[Any, ...] | None = None
         self._tiers_cache: dict[str, Any] | None = None
         self._tier_cache: dict[str, tuple[tuple[Any, ...], dict[str, Any]]] = {}
+        self._auto_sync_thread: threading.Thread | None = None
         self._apply_remote_cache()
-        if auto_scan and not self._scan_cache:
-            self.scan_local()
-        if resolve_config(self.paths).auto_sync:
+        if (auto_scan or (had_scan_cache and self._scan_cache is None)) and not self._scan_cache:
+            # Corrupt or outdated caches are rebuilt instead of crashing request
+            # handlers later; a genuinely missing cache still respects auto_scan.
             with contextlib.suppress(Exception):
-                # A failed startup sync must never block the application.
-                self.sync_catalog()
+                self.scan_local()
+        try:
+            auto_sync_enabled = resolve_config(self.paths).auto_sync
+        except SupabaseError:
+            auto_sync_enabled = False
+        if auto_sync_enabled:
+            # Remote sync can take up to the HTTP timeout; never block startup.
+            self._auto_sync_thread = threading.Thread(
+                target=self._run_startup_sync,
+                name="local-ai-hub-auto-sync",
+                daemon=True,
+            )
+            self._auto_sync_thread.start()
+
+    def _run_startup_sync(self) -> None:
+        with contextlib.suppress(Exception):
+            self.sync_catalog()
+
+    def wait_for_auto_sync(self, timeout: float = 5.0) -> None:
+        """Wait for a background startup sync (used by tests and CLI shutdown)."""
+
+        thread = self._auto_sync_thread
+        if thread is not None:
+            thread.join(timeout)
+
+    def _launch_context(self) -> dict[str, str]:
+        """Paths used to resolve launch placeholders without hardcoded drives."""
+
+        context: dict[str, str] = {}
+        env_map = {
+            "tools_root": ("LAH_TOOLS_ROOT", "tools_root"),
+            "llama_cpp_dir": ("LLAMA_CPP_DIR", "llama_cpp_dir"),
+            "comfyui_dir": ("COMFYUI_DIR", "comfyui_dir"),
+        }
+        for key, (env_name, override_key) in env_map.items():
+            value = os.environ.get(env_name) or self.overrides.get(override_key)
+            if isinstance(value, str) and value.strip():
+                context[key] = value.strip()
+        try:
+            for tool in self.environment().get("tools") or []:
+                path = tool.get("path")
+                if not isinstance(path, str) or not path.strip():
+                    continue
+                if tool.get("id") == "comfyui":
+                    context.setdefault("comfyui_dir", path)
+                elif tool.get("id") == "llama.cpp":
+                    context.setdefault("llama_cpp_dir", path)
+        except Exception:  # noqa: BLE001 - environment probing is best-effort
+            pass
+        return context
 
     # ------------------------------------------------------------- lifecycle
     def _invalidate_derived_caches(self) -> None:
@@ -227,7 +310,7 @@ class HubService:
             self._invalidate_derived_caches()
         return self.local_inventory()
 
-    def local_inventory(self) -> dict[str, Any]:
+    def local_inventory(self, include_items: bool = True) -> dict[str, Any]:
         scan = self._scan_cache or {
             "scanned_at": None,
             "duration_ms": 0.0,
@@ -242,13 +325,17 @@ class HubService:
         cache_key = (scan.get("scanned_at"), self.catalog.version)
         with self._lock:
             if self._inventory_cache_key == cache_key and self._inventory_cache is not None:
-                return copy.deepcopy(self._inventory_cache)
+                if include_items:
+                    return copy.deepcopy(self._inventory_cache)
+                return {key: copy.deepcopy(value) for key, value in self._inventory_cache.items() if key != "items"}
             matched = match_catalog(self.catalog.models(), scan, overrides=self.overrides)
             inventory = self._inventory_from_scan(scan, matched)
             self._installed_cache = matched["installed"]
             self._inventory_cache_key = cache_key
             self._inventory_cache = inventory
-            return copy.deepcopy(inventory)
+            if include_items:
+                return copy.deepcopy(inventory)
+            return {key: copy.deepcopy(value) for key, value in inventory.items() if key != "items"}
 
     def installed_map(self) -> dict[str, dict[str, Any]]:
         with self._lock:
@@ -276,7 +363,13 @@ class HubService:
         with self._lock:
             if self._tiers_cache is not None and self._tiers_cache_key == token:
                 return copy.deepcopy(self._tiers_cache)
-        plan = build_all_tiers(self.tiers_data, hw, self.catalog, installed=self.installed_map())
+        plan = build_all_tiers(
+            self.tiers_data,
+            hw,
+            self.catalog,
+            installed=self.installed_map(),
+            launch_context=self._launch_context(),
+        )
         with self._lock:
             self._tiers_cache = plan
             self._tiers_cache_key = token
@@ -292,7 +385,13 @@ class HubService:
             if cached is not None and cached[0] == token:
                 return copy.deepcopy(cached[1])
         tier_cfg = next(t for t in self.tiers_data["tiers"] if t["id"] == tier_id)
-        plan = build_tier_plan(tier_cfg, hw, self.catalog, installed=self.installed_map())
+        plan = build_tier_plan(
+            tier_cfg,
+            hw,
+            self.catalog,
+            installed=self.installed_map(),
+            launch_context=self._launch_context(),
+        )
         with self._lock:
             cached = self._tier_cache.get(tier_id)
             if cached is not None and cached[0] == token:
@@ -353,7 +452,7 @@ class HubService:
         fit = self._model_fit(model)
         view["fit"] = fit
         view["fit_by_tier"] = copy.deepcopy(fit.get("fit_by_tier", {}))
-        view["launch"] = launch_for_model(model, installed)
+        view["launch"] = launch_for_model(model, installed, context=self._launch_context())
         return view
 
     def list_models(
@@ -448,7 +547,14 @@ class HubService:
 
     # ------------------------------------------------------------------- sync
     def sync_status(self) -> dict[str, Any]:
-        cfg = resolve_config(self.paths).masked()
+        try:
+            cfg = resolve_config(self.paths).masked()
+        except SupabaseError as exc:
+            # Invalid URL in environment/settings must not take down the whole
+            # dashboard: report it as a config error instead of sending keys.
+            cfg = raw_config(self.paths).masked()
+            cfg["configured"] = False
+            cfg["config_error"] = str(exc)
         cache = load_remote_cache(self.paths)
         cfg["last_sync"] = (
             {"version": cache.get("version"), "fetched_at": cache.get("fetched_at"), "source": cache.get("source")}
@@ -483,12 +589,15 @@ class HubService:
         return self.sync_status()
 
     def sync_catalog(self, force: bool = False) -> dict[str, Any]:
-        cfg = resolve_config(self.paths)
         base = {
             "local_version": self.catalog.version,
             "local_updated_at": self.catalog.updated_at,
             "synced_at": _now(),
         }
+        try:
+            cfg = resolve_config(self.paths)
+        except SupabaseError as exc:
+            return {**base, "status": "error", "updated": False, "message": str(exc)}
         if not cfg.configured:
             return {
                 **base,
@@ -569,8 +678,8 @@ class HubService:
             "catalog_new_count": len(recs["items"]),
         }
 
-    def export_plan(self) -> dict[str, Any]:
-        return {
+    def export_plan(self, redact: bool = True) -> dict[str, Any]:
+        plan = {
             "generated_at": _now(),
             "catalog": self.catalog.stats(),
             "hardware": self.hardware(),
@@ -580,8 +689,9 @@ class HubService:
             "new_recommendations": self.new_model_recommendations(),
             "supabase": self.sync_status(),
         }
+        return _redact_value(plan) if redact else plan
 
-    def write_plan(self, output: Path | str) -> Path:
+    def write_plan(self, output: Path | str, redact: bool = True) -> Path:
         out = Path(output).expanduser().resolve()
-        atomic_write_json(out, self.export_plan())
+        atomic_write_json(out, self.export_plan(redact=redact))
         return out

@@ -58,6 +58,7 @@ MIN_WEIGHT_BYTES = 10 * 1024 * 1024
 MIN_GENERIC_GB = 0.005
 MAX_FILES_PER_DIR = 300
 MAX_ITEMS = 800
+SCAN_CACHE_SCHEMA_VERSION = 1
 
 
 def _now() -> str:
@@ -233,6 +234,93 @@ def _iter_comfy(comfy_dir: Path) -> list[dict[str, Any]]:
     return items
 
 
+def _iter_ollama(root: Path) -> list[dict[str, Any]]:
+    """Scan Ollama's manifest tree and map model layers to blob sizes.
+
+    Ollama stores weights as extension-less ``blobs/sha256-*`` files and keeps
+    the tag -> digest mapping in ``manifests/<registry>/<namespace>/<model>/<tag>``.
+    Walking the manifest tree is the only reliable way to discover local models
+    without executing the Ollama CLI.
+    """
+
+    manifests_dir = root / "manifests"
+    blobs_dir = root / "blobs"
+    if not _is_dir(manifests_dir) or not _is_dir(blobs_dir):
+        return []
+    items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    try:
+        manifest_files = [p for p in manifests_dir.rglob("*") if p.is_file()]
+    except OSError:
+        return []
+    for manifest_path in manifest_files:
+        try:
+            raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(raw, dict):
+            continue
+        layers = raw.get("layers")
+        if not isinstance(layers, list):
+            continue
+        total_bytes = 0
+        weight_files: list[str] = []
+        primary = ""
+        for layer in layers:
+            if not isinstance(layer, dict):
+                continue
+            media_type = str(layer.get("mediaType") or "")
+            if not any(token in media_type for token in ("model", "projector", "adapter", "vae")):
+                continue
+            digest = str(layer.get("digest") or "")
+            if not digest.startswith("sha256:"):
+                continue
+            blob = blobs_dir / f"sha256-{digest.split(':', 1)[1]}"
+            try:
+                if not blob.is_file():
+                    continue
+                blob_size = blob.stat().st_size
+            except OSError:
+                continue
+            total_bytes += blob_size
+            weight_files.append(str(blob))
+            if not primary and ".model" in media_type:
+                primary = str(blob)
+        if total_bytes < MIN_WEIGHT_BYTES or not weight_files:
+            continue
+        size_gb = total_bytes / 1024**3
+        if size_gb < MIN_GENERIC_GB:
+            continue
+        rel_parts = manifest_path.relative_to(manifests_dir).parts
+        if len(rel_parts) >= 3:
+            tag = rel_parts[-1]
+            model_name = rel_parts[-2]
+            namespace = rel_parts[-3]
+            display = f"{model_name}:{tag}" if namespace == "library" else f"{namespace}/{model_name}:{tag}"
+        else:
+            display = manifest_path.name
+        item_path = primary or weight_files[0]
+        key = item_path.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        category = classify_path(f"{display}/{manifest_path.parent.name}")
+        items.append(
+            {
+                "kind": "ollama",
+                "name": display,
+                "path": item_path,
+                "relative": str(manifest_path.relative_to(root)).replace("\\", "/"),
+                "size_gb": round(size_gb, 2),
+                "category": category,
+                "runtime": "ollama",
+                "folder": None,
+                "files": weight_files,
+            }
+        )
+    return items
+
+
 def _dir_total(directory: Path, max_depth: int = 4) -> tuple[float, list[str]]:
     total = 0
     files_out: list[str] = []
@@ -267,7 +355,7 @@ def _iter_generic(root: Path, origin: str) -> list[dict[str, Any]]:
         cur = Path(current)
         depth = len(cur.parts) - root_depth
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
-        if depth >= 4:
+        if depth > 4:
             dirs[:] = []
             continue
 
@@ -276,7 +364,11 @@ def _iter_generic(root: Path, origin: str) -> list[dict[str, Any]]:
         is_model_cache = cur.name.startswith("models--")
         is_tts_dir = any(f in files for f in ("cosyvoice3.yaml", "gpt.pth", "s2mel.pth", "flow.pt"))
         if not (has_direct_weights or is_hf_dir or is_model_cache or is_tts_dir):
+            if depth >= 4:
+                dirs[:] = []
             continue
+        if depth >= 4:
+            dirs[:] = []
 
         size_gb, weight_files = _dir_total(cur)
         if size_gb < MIN_GENERIC_GB:
@@ -339,7 +431,12 @@ def scan_local(
             root_info["disk"] = disk
         try:
             is_comfy = _comfy_models_dir(root)
-            found = _iter_comfy(root) if is_comfy else _iter_generic(root, root_info["origin"])
+            if is_comfy:
+                found = _iter_comfy(root)
+            elif root_info["origin"] == "ollama":
+                found = _iter_ollama(root)
+            else:
+                found = _iter_generic(root, root_info["origin"])
             for item in found:
                 item["root"] = str(root)
                 if disk:
@@ -497,17 +594,65 @@ def match_catalog(
     return {"installed": installed, "unmatched": unmatched}
 
 
+def _is_number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _valid_scan_cache(data: Any) -> bool:
+    """Return True only when cached scan data matches the expected schema."""
+
+    if not isinstance(data, dict):
+        return False
+    if data.get("schema_version") != SCAN_CACHE_SCHEMA_VERSION:
+        return False
+    items = data.get("items")
+    if not isinstance(items, list):
+        return False
+    roots = data.get("roots")
+    if not isinstance(roots, list) or any(
+        not isinstance(root, dict) or not isinstance(root.get("path"), str) for root in roots
+    ):
+        return False
+    errors = data.get("errors", [])
+    if not isinstance(errors, list) or any(not isinstance(error, str) for error in errors):
+        return False
+    scanned_at = data.get("scanned_at")
+    if scanned_at is not None and not isinstance(scanned_at, str):
+        return False
+    count = data.get("count", len(items))
+    if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+        return False
+    for item in items:
+        if not isinstance(item, dict):
+            return False
+        for key in ("kind", "name", "path", "category", "runtime"):
+            if not isinstance(item.get(key), str):
+                return False
+        if not _is_number(item.get("size_gb")) or item["size_gb"] < 0:
+            return False
+        files = item.get("files", [])
+        if not isinstance(files, list) or any(not isinstance(path, str) for path in files):
+            return False
+        folder = item.get("folder")
+        if folder is not None and not isinstance(folder, str):
+            return False
+    return True
+
+
 def save_scan_cache(scan_result: dict[str, Any], scan_file: Path | str) -> None:
+    payload = {**scan_result, "schema_version": SCAN_CACHE_SCHEMA_VERSION}
     with contextlib.suppress(OSError):
-        atomic_write_text(scan_file, json.dumps(scan_result, ensure_ascii=False, indent=2))
+        atomic_write_text(scan_file, json.dumps(payload, ensure_ascii=False, indent=2))
 
 
 def load_scan_cache(scan_file: Path | str) -> dict[str, Any] | None:
+    """Load the scan cache, returning None for missing, corrupt or outdated files."""
+
     path = Path(scan_file)
     if not path.is_file():
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else None
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
+    return data if _valid_scan_cache(data) else None

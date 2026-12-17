@@ -235,6 +235,47 @@ def test_apply_snapshot_cache_write_failure_leaves_catalog_unchanged(
     assert catalog.version == original_version
 
 
+def test_supabase_url_whitelist_enforced_outside_http_api(tmp_paths: AppPaths, monkeypatch) -> None:
+    from local_ai_hub.supabase_sync import resolve_config
+
+    monkeypatch.setenv("SUPABASE_URL", "http://evil.example")
+    monkeypatch.setenv("SUPABASE_ANON_KEY", "test-anon-key-1234567890")
+    with pytest.raises(SupabaseError, match="https://"):
+        resolve_config(tmp_paths)
+    with pytest.raises(SupabaseError, match="https:\\/\\/|https://"):
+        SupabaseCatalogClient(SupabaseConfig(url="http://evil.example", anon_key="test-anon-key-1234567890"))
+    svc = HubService(paths=tmp_paths)
+    status = svc.sync_status()
+    assert status["configured"] is False
+    assert "config_error" in status
+    result = svc.sync_catalog()
+    assert result["status"] == "error"
+    assert "https://" in result["message"]
+
+
+def test_apply_snapshot_rejects_untrusted_remote_source_url(catalog: ModelCatalog, tmp_paths: AppPaths) -> None:
+    payload = _valid_payload(catalog, catalog.version + 1)
+    payload["models"][0]["source_url"] = "https://evil.example/model"
+    snapshot = {"version": payload["version"], "updated_at": "2026-12-17", "payload": payload}
+    result = apply_snapshot(catalog, tmp_paths, snapshot)
+    assert result["status"] == "invalid"
+    assert "trusted host" in result["message"]
+    assert catalog.version == payload["version"] - 1
+
+
+def test_apply_snapshot_reports_catalog_diff_summary(catalog: ModelCatalog, tmp_paths: AppPaths) -> None:
+    payload = _valid_payload(catalog, catalog.version + 1)
+    extra = copy.deepcopy(payload["models"][0])
+    extra["id"] = "extra-model"
+    payload["models"].append(extra)
+    snapshot = {"version": payload["version"], "updated_at": "2026-12-17", "payload": payload}
+    result = apply_snapshot(catalog, tmp_paths, snapshot)
+    assert result["status"] == "updated"
+    assert result["changes"]["added"] == ["extra-model"]
+    assert result["changes"]["added_count"] == 1
+    assert result["changes"]["removed_count"] == 0
+
+
 def test_remote_cache_invalid_payload_returns_none(tmp_paths: AppPaths) -> None:
     save_remote_cache(tmp_paths, {"version": 1, "payload": {"models": "not-a-list"}})
     assert load_remote_cache(tmp_paths) is None

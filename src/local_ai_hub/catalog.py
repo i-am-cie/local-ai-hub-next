@@ -16,6 +16,7 @@ RUNTIME_IDS = ("ollama", "llama.cpp", "comfyui", "python")
 SUPPORTED_SCHEMA_VERSION = 1
 RELEASE_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 WORKFLOW_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_]*$")
+TRUSTED_SOURCE_HOSTS = ("huggingface.co", "github.com", "ollama.com")
 REQUIRED_MODEL_FIELDS = (
     "id",
     "name",
@@ -112,8 +113,18 @@ def _validate_deploy(label: str, runtime: Any, deploy: Any, issues: list[str]) -
         issues.append(f"{label}: deploy.{key}.port must be a valid port number")
 
 
-def validate_catalog(data: Any) -> list[str]:
-    """Return a list of human-readable validation issues (empty means valid)."""
+def _trusted_source_host(host: str) -> bool:
+    lowered = host.lower().rstrip(".")
+    return any(lowered == domain or lowered.endswith(f".{domain}") for domain in TRUSTED_SOURCE_HOSTS)
+
+
+def validate_catalog(data: Any, *, trusted_sources: bool = False) -> list[str]:
+    """Return a list of human-readable validation issues (empty means valid).
+
+    ``trusted_sources`` is enabled for remote Supabase snapshots: links shown
+    to users must be HTTPS and live on a small allowlist of official model
+    hosts, so a compromised catalog cannot steer users to arbitrary sites.
+    """
 
     issues: list[str] = []
     if not isinstance(data, dict):
@@ -205,6 +216,13 @@ def validate_catalog(data: Any) -> list[str]:
             valid_local = parsed.scheme == "local" and bool(source_url.strip()[len("local://") :])
             if not (valid_http or valid_local):
                 issues.append(f"{label}: source_url must be an http(s):// URL or a local:// reference")
+            elif trusted_sources and valid_http:
+                host = parsed.hostname or ""
+                if parsed.scheme != "https" or not _trusted_source_host(host):
+                    issues.append(
+                        f"{label}: remote source_url must use https:// on a trusted host "
+                        f"({', '.join(TRUSTED_SOURCE_HOSTS)})"
+                    )
         tier_tags = model.get("tier_tags")
         if not isinstance(tier_tags, list) or not tier_tags:
             issues.append(f"{label}: tier_tags must be a non-empty list")
@@ -330,12 +348,16 @@ class ModelCatalog:
             by_runtime[model.get("runtime", "?")] = by_runtime.get(model.get("runtime", "?"), 0) + 1
             for tier in model.get("tier_tags") or []:
                 by_tier[tier] = by_tier.get(tier, 0) + 1
+        local_only = sum(1 for model in models if model.get("local_match"))
+        downloadable = len(models) - local_only
         return {
             "version": self.version,
             "updated_at": self.updated_at,
             "name": self._data.get("name"),
             "disclaimer": self._data.get("disclaimer"),
             "total": len(models),
+            "downloadable": downloadable,
+            "local_only": local_only,
             "categories": len(self._data.get("categories", [])),
             "by_category": by_category,
             "by_runtime": by_runtime,

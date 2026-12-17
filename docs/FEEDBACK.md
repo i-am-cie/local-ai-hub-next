@@ -27,17 +27,17 @@
 
 ## 3. 不使用 GitHub 的反馈方式
 
-把脱敏后的 `local-ai-hub export --scan --output plan.json` 输出、问题描述与截图发给项目维护者。**发送前请删除**：
+把 `local-ai-hub export --scan --output plan.json` 的默认脱敏输出、问题描述与截图发给项目维护者。导出已自动把 `hardware.hostname` 置空，并把绝对路径替换为 basename；分享前仍请确认并删除：
 
-- `hardware.hostname`、`.local-ai-hub/settings.json` 中的任何 key；
-- 本机扫描结果里的绝对路径（可只保留文件名与体积）；
+- `.local-ai-hub/settings.json` 中的任何 key（不会出现在导出中）；
+- 截图或其他附件里可能出现的用户名、绝对路径；
 - 任何 `SUPABASE_SERVICE_ROLE_KEY` 或 `anon_key`。
 
 ## 4. 反馈模板（可直接复制）
 
 ```text
 【环境】Windows 11 / Python 3.12 / RTX 5060 Laptop 8GB / 16GB RAM
-【版本】Local AI Hub 0.3.0，模型目录 v4（2026-12-17）
+【版本】Local AI Hub 0.3.0，模型目录 v5（2026-12-17）
 【入口】控制台 / CLI / HTTP API / Supabase 同步
 【现象】选择「吃力」档位时，图像品类首选是 ...
 【期望】...

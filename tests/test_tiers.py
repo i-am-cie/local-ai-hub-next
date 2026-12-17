@@ -450,6 +450,44 @@ def test_launch_commands_resolve_placeholders(catalog: ModelCatalog, fake_instal
     assert "{MODEL_DIR}" in raw_entry and "{MODEL_ROOT}" not in raw_entry
 
 
+def test_installed_model_uses_local_size_for_planning(
+    tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict
+) -> None:
+    tiers = {t["id"]: t for t in tiers_data["tiers"]}
+    model = catalog.require("qwen4-35b-a3b-local")
+    assert model["size_gb"] == 29.8
+    declared = evaluate_model(model, reference_hardware, tiers["extreme"])
+    installed = evaluate_model(
+        model,
+        reference_hardware,
+        tiers["extreme"],
+        installed={
+            "installed": True,
+            "local_size_gb": 31.99,
+            "paths": [],
+            "disk": reference_hardware["data_disk"],
+        },
+    )
+    assert installed["required_gb"] > declared["required_gb"]
+    assert installed["required_gb"] == round(31.99 * 1.05 + 0.6, 2)
+
+
+def test_comfyui_launch_uses_launch_context_and_never_hardcodes_bat(catalog: ModelCatalog, tmp_path: Path) -> None:
+    from local_ai_hub.tiers import _placeholder_values, launch_for_model
+
+    comfy = tmp_path / "ComfyUI"
+    comfy.mkdir()
+    commands = launch_for_model(catalog.require("realesrgan-x4plus"), context={"comfyui_dir": str(comfy)})
+    joined = "\n".join(commands)
+    assert f'cd "{comfy}"' in joined
+    assert "python main.py --port 8188" in joined
+    assert "run_nvidia_gpu.bat" not in joined
+
+    values = _placeholder_values(None, context={"comfyui_dir": str(comfy)})
+    assert values["{COMFYUI_DIR}"] == str(comfy)
+    assert values["{TOOLS_ROOT}"] == str(tmp_path)
+
+
 def test_disk_streaming_uses_model_disk_not_largest_free_disk(
     tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict
 ) -> None:

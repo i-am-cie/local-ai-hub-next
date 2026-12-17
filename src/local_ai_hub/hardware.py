@@ -488,7 +488,8 @@ def _disk_for_path(path_str: str, disks: list[dict[str, Any]]) -> dict[str, Any]
         prefix = "/" if mount_raw == "/" else mount_raw.rstrip("/")
         if not prefix:
             continue
-        if (path == prefix or path.startswith(prefix + "/")) and len(prefix) > best_len:
+        contained = path.startswith("/") if prefix == "/" else path == prefix or path.startswith(prefix + "/")
+        if contained and len(prefix) > best_len:
             best = disk
             best_len = len(prefix)
     return best
@@ -738,7 +739,12 @@ def detect_environment(
         root = comfy_roots[0]
         models_dir = root / "models"
         custom_nodes_dir = root / "custom_nodes"
-        nodes = sorted(p.name for p in custom_nodes_dir.iterdir() if p.is_dir()) if custom_nodes_dir.is_dir() else []
+        nodes: list[str] = []
+        if custom_nodes_dir.is_dir():
+            try:
+                nodes = sorted(p.name for p in custom_nodes_dir.iterdir() if p.is_dir())
+            except OSError:
+                nodes = []
         tools.append(
             {
                 "id": "comfyui",
