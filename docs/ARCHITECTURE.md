@@ -1,0 +1,315 @@
+# 架构设计
+
+Local AI Hub 是一个**单进程、零外部数据库、前后端分离（同源托管）** 的本地 AI 配置管家。它不负责下载大模型，也不代替 ComfyUI / llama.cpp 推理；它负责把「机器能力、本机资产、模型目录、四档位方案、在线更新」五件事统一到一个可验证的数据模型里。
+
+## 1. 设计目标与非目标
+
+**目标**
+
+1. 5 秒内回答：「我这台 8GB 显存 / 16GB 内存的机器，轻松 / 中等 / 吃力 / 榨干四档分别跑什么？」
+2. 只读识别本机已装权重（ComfyUI、GGUF、HF、TTS/ASR、3D），已装的优先复用，不重复下载。
+3. 模型目录是可在线热更新的数据（Supabase/PostgREST），版本只进不退、坏数据不落地。
+4. 用一条命令启动深色控制台与 HTTP API；测试全离线可跑。
+
+**非目标（首期不承担）**
+
+- 不做多用户聊天/RAG 平台（Open WebUI 的定位）。
+- 不自动下载、移动或删除权重（AMM 的 `install` 能力不放进客户端）。
+- 不做模型推理调度器；只生成配置与启动命令，实际执行交给 llama.cpp / ComfyUI / Ollama / 项目脚本。
+- 不收集遥测、不上传本机路径或模型列表。
+
+## 2. 竞品对照与取舍
+
+完整调研见 [`research-amm-openwebui.md`](research-amm-openwebui.md)，这里只列架构层的取舍：
+
+| 维度 | AMM (AI Model Manager) | Open WebUI | Local AI Hub |
+| --- | --- | --- | --- |
+| 核心定位 | CLI 模型清单/downloader | 自托管 AI 对话与 RAG 平台 | 本地 AI 配置与模型目录管家 |
+| 技术栈 | Python CLI + `amm.json` + wget | SvelteKit 5 + FastAPI + SQLAlchemy 2 + SQLite/PG | FastAPI + 原生 JS 深色控制台 + JSON 目录 |
+| 清单驱动 | ✅ `amm.json` | ❌（数据库存配置） | ✅ `model_catalog.json`（数据与代码分离） |
+| 硬件适配 | ❌ | ❌（偏 serving） | ✅ GPU/内存/磁盘画像 + 四档位 fit |
+| 在线更新 | ❌ | 应用/容器镜像升级 | ✅ Supabase 快照 + 版本防回滚 |
+| 插件机制 | ❌ | ✅ Pipe/Filter/Action/Tool + Valves | 预留 `deploy` / `workbench` 扩展位，首期不引入动态插件 |
+| 存储 | 本地文件 | SQLite / PostgreSQL / PGVector | 本地 JSON（settings / 缓存）+ Supabase 只读 |
+
+## 3. 总体架构
+
+```mermaid
+flowchart LR
+    subgraph Client[浏览器 / CLI / 外部脚本]
+        UI[深色控制台<br/>static/index.html + app.js]
+        CLI[local-ai-hub CLI]
+        API_C[HTTP 客户端]
+    end
+
+    subgraph App[FastAPI 单进程 local_ai_hub]
+        API[api.py<br/>REST /api/v1/*]
+        SVC[service.py<br/>HubService 聚合]
+        HW[hardware.py<br/>硬件 & 工具链探针]
+        CAT[catalog.py<br/>ModelCatalog 校验/查询]
+        TIER[tiers.py<br/>四档位预算 & fit]
+        SCAN[scanner.py<br/>只读扫描 & local_match]
+        SYNC[supabase_sync.py<br/>PostgREST 拉取/缓存/防回滚]
+    end
+
+    subgraph Data[数据与外部]
+        CATJSON[(data/model_catalog.json)]
+        TIERJSON[(data/tiers.json)]
+        RUNTIME[(~/.local-ai-hub/<br/>settings / scan_cache / remote_catalog)]
+        SUPA[(Supabase<br/>public.model_catalog)]
+        LOCAL[(本机模型目录<br/>ComfyUI / GGUF / TTS / ASR / 3D)]
+        TOOLS[llama.cpp / ComfyUI / CUDA / Ollama]
+    end
+
+    UI --> API
+    CLI --> SVC
+    API_C --> API
+    API --> SVC
+    SVC --> HW --> TOOLS
+    SVC --> CAT --> CATJSON
+    SVC --> TIER --> TIERJSON
+    SVC --> SCAN --> LOCAL
+    SVC --> SYNC --> SUPA
+    SVC --> RUNTIME
+    SYNC --> RUNTIME
+    SCAN --> RUNTIME
+```
+
+### 目录职责
+
+```text
+src/local_ai_hub/
+├── config.py          # AppPaths、路径解析、环境变量（LAH_DATA_DIR 等）
+├── catalog.py         # Catalog 数据校验、模型查询、远端快照替换
+├── hardware.py        # nvidia-smi 解析、CPU/内存/磁盘、工具链探测
+├── tiers.py           # 四档位配置加载、fit 算法、启动命令生成
+├── scanner.py         # 默认根目录、只读扫描、local_match 匹配
+├── supabase_sync.py   # SupabaseConfig、PostgREST Client、缓存、apply_snapshot
+├── service.py         # HubService：聚合上述所有模块并做缓存
+├── api.py             # FastAPI 路由与静态文件
+├── cli.py             # serve / doctor / scan / tiers / models / sync / export
+├── data/
+│   ├── model_catalog.json   # 25 个模型（2026-12-17 v1）
+│   └── tiers.json           # 四档位预算、偏好与警告
+└── static/
+    ├── index.html
+    ├── styles.css
+    └── app.js
+```
+
+## 4. 核心数据流
+
+### 4.1 启动
+
+1. `AppPaths.resolve()` 确定仓库根、包目录、`~/.local-ai-hub/`（或 `LAH_DATA_DIR`）。
+2. `HubService.__init__` 加载并校验 `model_catalog.json` 与 `tiers.json`。
+3. 若 `remote_catalog.json` 存在且版本高于内置目录，自动应用（启动即吃到上次同步的新目录）。
+4. `serve` 启动 FastAPI；控制台加载后并发请求 `/api/v1/dashboard`、`/api/v1/tiers`、`/api/v1/catalog/status`。
+5. 若本机从未扫描过，前端自动调用一次 `POST /api/v1/local-models/scan`。
+
+### 4.2 硬件画像
+
+`hardware.detect_hardware()` 返回纯 JSON：
+
+- GPU：优先 `nvidia-smi --query-gpu=... --format=csv,noheader,nounits`；8151 MiB 会归一到市场口径 **8.0 GB**；读取 CUDA Version / driver；非 NVIDIA 走 Windows `Win32_VideoController` 兜底（多数为集显，不用于加速评估）。
+- CPU / 内存：`psutil` 优先，缺失时回退 `/proc` 或 Win32 API。
+- 磁盘：所有分区，选剩余空间最大的作为 `data_disk`（用于流式预算）。
+- 画像：`vram_gb`、`ram_gb`、`label`（旗舰级 / 高性能级 / 8GB 级笔记本 / 入门级 / CPU 级）。
+
+`detect_environment()` 逐项探测 `python / git / node / uv / docker / ollama / llama.cpp / comfyui / cuda`，超时 3–4 秒，缺失不会抛错。识别 `D:/ComfyUI/ComfyUI_windows_portable`、`D:/llm/llama-win` 等参考实机路径，也支持 `COMFYUI_DIR`、`LLAMA_CPP_DIR` 覆盖。
+
+### 4.3 本机模型扫描与匹配
+
+`scanner.scan_local()` **只读**：
+
+- 默认根目录：`~/.cache/huggingface/hub`、`~/.ollama/models`、LM Studio、`D:/ComfyUI/.../models`、`D:/hf_models`、`D:/AItools/models`、`D:/AItools/HY3D2/.../HuggingFaceHub`、`D:/llm/models`、`E:/llm/models`、`D:/asr_models` 等；`LAH_MODEL_ROOTS` 可追加（分号或 `os.pathsep` 分隔）。
+- ComfyUI 目录按子目录扫描：`checkpoints / diffusion_models / unet / text_encoders / vae / loras / clip_vision / upscale_models / audio_encoders / frame_interpolation`；文件阈值 10MB；记录 `folder`、`category`、`size_gb`。
+- 通用目录：遇到权重文件、HF 模型目录（`config.json` / `model_index.json` / `models--*`）或 TTS 标记文件（`cosyvoice3.yaml`、`gpt.pth` 等）时，把一个目录聚合为一个模型单元，并记录内部文件路径（上限 300）。
+- 去重：按解析后绝对路径（大小写不敏感）去重；`SKIP_DIRS` 跳过 `.git/node_modules/site-packages/blobs` 等；单次最多 800 项。
+- 单位统一为 GiB（`/1024**3`），与 catalog 的 `size_gb` 一致。
+
+`match_catalog()` 对每个带 `local_match.patterns` 的模型，要求**每个 pattern 至少命中一个文件（或目录路径）** 才算 `installed`。命中结果聚合 `local_size_gb`、`paths`、`matched_files`、`matched_items`，并注入 tier planner 用于「本机已有」标记与启动命令路径填充。
+
+### 4.4 四档位 fit 算法
+
+对每个 `(model, tier)`：
+
+```text
+size          = model.size_gb
+required      = size * 1.05 + 0.6                     # 权重 + KV/激活/VAE 暂存
+vram_cap      = min(vram_total, budgets.vram_gb)       # 若检测不到 GPU 则为 0
+reserve       = budgets.reserve_ram_gb                # 默认 2.5 GB
+ram_offload   = min(budgets.ram_offload_gb, max(0, ram_total - reserve))
+disk_stream   = budgets.disk_stream_gb  if disk_free >= size*1.15 + 8  else 0
+usable        = vram_cap + ram_offload + disk_stream
+```
+
+判定顺序：
+
+1. `size > budgets.max_model_size_gb` → `insufficient`
+2. `required <= 0.9 * vram_cap` → `ideal`（全量驻留）
+3. `required <= vram_cap + ram_offload` → `good`（需内存卸载）
+4. `required <= usable and disk_stream > 0` → `extreme`（SSD mmap / 页面文件流式）
+5. `required <= usable` → `tight`
+6. 否则 → `insufficient`
+
+例外与警告：
+
+- 图像/视频/超分/3D 在无 CUDA 时为 `insufficient`。
+- `fit in {good, extreme}` 且空闲显存 < 45% 时提示关闭后台程序。
+- `extreme` 追加页面文件与 OOM 风险提示；`requires_pagefile_gb` 写入具体建议值。
+- 档位 `allowed_fits` 决定该 fit 是否「可用」；例如 medium 只接受 `ideal/good`，hard 接受 `ideal/good/tight/extreme`（因为 hard 有 12GB SSD 流式预算），extreme 全接受。
+
+**候选选择**：先在 `model.tier_tags` 包含当前档位的模型中过滤，只保留 `fit.usable=True`；排序键为 `(preferred 排名, -fit 等级, -quality_score, -speed_score, id)`。`tiers.json` 的 `preferred[category]` 保证「本机已装/指定模型」优先，未列出的模型按 fit 与质量分竞争——新目录条目无需改代码即可进入方案。
+
+**all_local_roster**：`extreme` 配置了 `include_all_local: true`，planner 会把所有 `installed` 的目录模型逐项评估并输出 `all_local_roster`，这就是「本机全资产上阵」清单。
+
+### 4.5 启动命令生成
+
+`tiers.launch_for_model()` 不执行任何命令，只生成可复制文本：
+
+- `ollama`：`ollama pull <model>` + `ollama run <model>`。
+- `llama.cpp`：优先用 `local_match` 命中的主分片与 `mmproj` 路径替换占位符；若 `deploy.llama_cpp.script` 存在（本机 Qwen4），先输出一键 PowerShell 脚本，再输出等价参数命令。
+- `comfyui`：ComfyUI 启动命令 + 工作流提示 + 本机命中权重路径。
+- `python`：项目入口命令。
+
+### 4.6 新模型推荐
+
+`HubService.new_model_recommendations()`：
+
+1. 过滤 `installed` 的模型；
+2. `badge == "new"`，或 `release[:7] >= 当前目录 updated_at 往前 6 个月` 视为新模型；
+3. 用其最高档位（`tier_tags` 中最靠后的）计算 fit，只留 `usable`；
+4. 同品类已有本机模型且 `quality_score` 更低时附 `upgrade_from`；
+5. 排序：`is_new desc, quality_score desc, release desc`。
+
+### 4.7 Supabase 同步状态机
+
+```text
+POST /api/v1/catalog/sync
+        │
+        ├─ 未配置 URL/anon key ─────────────► not_configured
+        ├─ HTTP 404/401/403/超时/坏 JSON ───► error（保留本地目录）
+        ├─ remote.version < local.version ──► stale（拒绝回滚）
+        ├─ remote.version == local.version ─► up_to_date（force=True 可覆盖）
+        └─ remote.version > local.version ──► validate_catalog
+                                                 ├─ 失败 ─► invalid
+                                                 └─ 成功 ─► updated
+                                                             ├─ catalog.replace()
+                                                             └─ 写 remote_catalog.json
+```
+
+`payload` 既可为 JSON object，也兼容 PostgREST 返回的 JSON 字符串。客户端只带 `apikey` + `Authorization: Bearer <anon key>`；`anon` 在数据库层只有 `SELECT` 权限。
+
+## 5. 数据模型
+
+### 5.1 `model_catalog.json`
+
+```jsonc
+{
+  "schema_version": 1,
+  "name": "Local AI Hub 2026-12 精选目录",
+  "version": 1,
+  "updated_at": "2026-12-17",
+  "disclaimer": "...",
+  "changelog": ["..."],
+  "categories": [
+    { "id": "text", "name": "文本生成", "name_en": "...", "icon": "chat", "description": "..." }
+  ],
+  "models": [
+    {
+      "id": "qwen4-35b-a3b-local",
+      "name": "Qwen4 35B-A3B Uncensored（本机 AD-IQ3_S）",
+      "category": "text",
+      "vendor": "Alibaba Qwen / AtomicChat 社区",
+      "release": "2026-12",
+      "quant": "AD-IQ3_S（Q3 动态量化，2 分片）",
+      "size_gb": 29.8,
+      "min_vram_gb": 8, "recommended_vram_gb": 32,
+      "min_ram_gb": 15.5, "recommended_ram_gb": 24,
+      "min_disk_gb": 40,
+      "license": "Apache-2.0（上游 Qwen4）/ 社区微调变体",
+      "runtime": "llama.cpp",
+      "capabilities": ["chat", "reasoning", "vision"],
+      "tags": ["本机已有", "榨干档主力"],
+      "description": "...",
+      "highlights": ["..."],
+      "quality_score": 9.6, "speed_score": 5.2,
+      "source_url": "https://huggingface.co/Qwen/Qwen4-35B-A3B",
+      "tier_tags": ["extreme"],
+      "badge": "new",
+      "requires_pagefile_gb": 48,
+      "local_match": { "patterns": ["...00001-of-00002.gguf", "...00002-of-00002.gguf", "mmproj-...gguf"] },
+      "deploy": { "llama_cpp": { "...": "..." } }
+    }
+  ]
+}
+```
+
+校验规则（`catalog.validate_catalog`）：根为对象；`version` 正整数；`updated_at` 非空；`categories`/`models` 非空；分类 id 唯一；模型 id 唯一；22 个必填字段齐全；数值字段非负；`capabilities/highlights/tier_tags` 为列表；`deploy` 为非空对象；`local_match.patterns` 为列表（如存在）。任何不满足都会让远程快照 `invalid`，不影响本地目录。
+
+### 5.2 `tiers.json`
+
+```jsonc
+{
+  "schema_version": 1,
+  "reference_machine": { "vram_gb": 8, "ram_gb": 16, "disk_free_gb": 60 },
+  "tiers": [
+    {
+      "id": "extreme", "name": "榨干", "english": "Extreme",
+      "tagline": "...", "description": "...", "strategy": "...",
+      "risk": "极高", "latency": "分钟级", "color": "#f43f5e",
+      "include_all_local": true,
+      "budgets": { "vram_gb": 8, "ram_gb": 16, "ram_offload_gb": 12.5,
+                   "disk_stream_gb": 48, "max_model_size_gb": 80, "reserve_ram_gb": 2.5 },
+      "allowed_fits": ["ideal", "good", "tight", "extreme"],
+      "preferred": { "text": ["qwen4-35b-a3b-local", "..."], "...": [] },
+      "warnings": ["..."]
+    }
+  ]
+}
+```
+
+`load_tiers()` 强制四档位顺序固定为 `easy → balanced → hard → extreme`，缺少关键字段会抛 `TierConfigError`。
+
+### 5.3 运行时数据（`~/.local-ai-hub/`）
+
+| 文件 | 内容 | 写入时机 |
+| --- | --- | --- |
+| `settings.json` | Supabase `url / anon_key / auto_sync` | 控制台保存或 `update_config` |
+| `scan_cache.json` | 最近一次扫描结果（items/roots/errors） | 扫描后原子式覆盖 |
+| `remote_catalog.json` | `{version, updated_at, fetched_at, source, payload}` | 成功应用远程快照后 |
+| `logs/` | 预留日志目录 | 预留 |
+
+`anon_key` 永不出现在 GET 响应中（只返回 `anon_key_masked`），也不写日志。
+
+## 6. API 与前端
+
+- 统一前缀 `/api/v1`，错误使用 FastAPI `HTTPException`：未知分类/模型/档位返回 404，Supabase URL 非 http(s) 返回 422。
+- `create_app(service=None, paths=None)` 支持测试注入 `HubService`，避免触碰真实用户目录。
+- 前端是 3 个静态文件，无 npm 构建：
+  - `app.js` 维护单一 `state`，首次进入视图时懒加载（models/local/recommendations）；
+  - 所有动态 HTML 经 `esc()` 转义后再注入，避免把模型名/路径当 HTML；
+  - Tier 卡片、类别 chip、启动命令按钮全部用事件委托；
+  - 启动命令通过 `<dialog>` 展示并可复制。
+- 深色视觉令牌集中在 `styles.css` 的 `:root`（背景 `#05070c`、主文本 `#f3f6fb`、荧光绿 `#d9ff5b`、青 `#5eeaff`）。
+
+## 7. 安全与隐私
+
+| 风险 | 缓解 |
+| --- | --- |
+| 误传私钥 | 客户端只接受 anon key；`settings.json` 只存本机；响应脱敏；发布脚本从环境变量读 service_role key，不落盘 |
+| 数据库被客户端改写 | RLS 开启，`anon/authenticated` 仅 `SELECT`；写权限只给 `service_role` |
+| 恶意/损坏远程目录 | `validate_catalog` 全量校验再替换；版本必须更高；失败保持原目录并写 `invalid` 结果 |
+| 扫描越权或破坏文件 | 扫描只读元数据，不打开权重内容；不跟随符号链接目录；跳过系统/缓存目录；结果仅本地缓存 |
+| 路径/模型名 XSS | 前端所有动态值 `esc()` 转义 |
+| 命令注入 | 后端只生成命令文本，不执行、不拼 shell；前端只展示/复制 |
+| 局域网暴露 | 默认绑定 `127.0.0.1`；Qwen4 脚本的 `0.0.0.0` 是用户原有配置，文档提示可改回本地 |
+
+## 8. 扩展点（后续版本）
+
+1. **插件插槽**：借鉴 Open WebUI 的 Pipe/Filter/Action，按品类在 `deploy` 增加 `workbench` 定义（输入/输出 schema、默认参数），前端渲染通用表单。
+2. **Provider Registry**：`runtime` 从字符串升级为注册表（ollama/llama.cpp/comfyui/openai-compatible），统一健康检查与端点探测。
+3. **哈希校验与硬链接去重**：AMM 的 manifest 补上 SHA256 与同盘硬链接，避免重复占用。
+4. **目录签名**：Supabase 快照可增加 Ed25519 签名，客户端离线验签。
+5. **多机配置**：把 `export_plan()` JSON 通过 Supabase 私有表同步到多台机器。

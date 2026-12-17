@@ -1,0 +1,218 @@
+"""Command line interface for Local AI Hub."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from .config import APP_NAME, APP_VERSION, AppPaths
+from .service import HubService
+
+
+def _print_json(data: Any) -> None:
+    print(json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def _fmt_hardware(hw: dict[str, Any]) -> str:
+    acc = hw.get("accelerator") or {}
+    mem = hw.get("memory") or {}
+    cpu = hw.get("cpu") or {}
+    lines = [
+        f"设备: {hw.get('hostname')} · {hw.get('os')} {hw.get('os_version')}",
+        f"CPU : {cpu.get('model')} ({cpu.get('physical_cores')}C/{cpu.get('logical_cores')}T)",
+        f"内存: {mem.get('total_gb')} GB（可用 {mem.get('available_gb')} GB）",
+        f"显卡: {acc.get('primary_gpu') or '未检测到'} · 显存 {acc.get('vram_total_gb')} GB"
+        f"（空闲 {acc.get('vram_free_gb')} GB）· CUDA {acc.get('cuda_version') or '未知'}",
+    ]
+    for disk in hw.get("disks") or []:
+        lines.append(f"磁盘: {disk.get('mount')} 可用 {disk.get('free_gb')} GB / {disk.get('total_gb')} GB")
+    return "\n".join(lines)
+
+
+def _fmt_env(env: dict[str, Any]) -> str:
+    lines = []
+    for tool in env.get("tools") or []:
+        mark = "✓" if tool.get("status") == "ready" else "✗"
+        lines.append(f" {mark} {tool.get('name'):<18} {tool.get('version') or '-':<12} {tool.get('path') or tool.get('hint') or ''}")
+    return "\n".join(lines)
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    from .api import create_app
+
+    paths = AppPaths.resolve(data_dir=args.data_dir) if args.data_dir else None
+    svc = HubService(paths=paths, auto_scan=args.scan)
+    app = create_app(service=svc)
+    print(f"{APP_NAME} v{APP_VERSION} → http://{args.host}:{args.port}")
+    uvicorn.run(app, host=args.host, port=args.port, log_level=args.log_level)
+    return 0
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    svc = HubService(paths=AppPaths.resolve(data_dir=args.data_dir) if args.data_dir else None)
+    hw = svc.hardware(refresh=True)
+    env = svc.environment(refresh=True)
+    if args.json:
+        _print_json({"hardware": hw, "environment": env})
+        return 0
+    print("=== 硬件 ===")
+    print(_fmt_hardware(hw))
+    print("\n=== 工具链 ===")
+    print(_fmt_env(env))
+    print(f"\n已就绪: {env['ready_count']}/{len(env.get('tools') or [])} 项")
+    return 0
+
+
+def cmd_scan(args: argparse.Namespace) -> int:
+    svc = HubService(paths=AppPaths.resolve(data_dir=args.data_dir) if args.data_dir else None)
+    svc.scan_local(roots=args.roots or None)
+    inv = svc.local_inventory()
+    if args.json:
+        _print_json(inv)
+        return 0
+    print(f"扫描完成：{inv['count']} 个模型单元 / {inv['total_size_gb']} GB / 用时 {inv.get('duration_ms')} ms")
+    print("分类:", ", ".join(f"{k}={v}" for k, v in sorted(inv.get("by_category", {}).items())))
+    print(f"命中目录模型: {len(inv.get('installed_models') or [])} 个")
+    for m in inv.get("installed_models") or []:
+        print(f"  ✓ {m['model_name']}  ({m['local_size_gb']} GB, {len(m['matched_files'])} 个文件)")
+    if inv.get("unmatched_count"):
+        print(f"未匹配条目: {inv['unmatched_count']} 个（前 10 项）")
+        for item in (inv.get("unmatched") or [])[:10]:
+            print(f"  · {item['name']}  {item['size_gb']} GB  [{item['category']}]")
+    return 0
+
+
+def cmd_tiers(args: argparse.Namespace) -> int:
+    svc = HubService(paths=AppPaths.resolve(data_dir=args.data_dir) if args.data_dir else None)
+    data = svc.tier(args.tier) if args.tier else svc.tiers()
+    if args.json:
+        _print_json(data)
+        return 0
+    plans = [data] if args.tier else data["tiers"]
+    for plan in plans:
+        tier = plan["tier"]
+        summary = plan["summary"]
+        print(f"\n【{tier['name']} · {tier['english']}】{tier.get('tagline') or ''}")
+        print(f"  策略: {tier.get('strategy')}  风险: {tier.get('risk')}  耗时: {tier.get('latency')}")
+        print(f"  覆盖: {summary['covered_categories']}/{summary['category_count']} 类 · 合计 {summary['total_model_size_gb']} GB · 本机就绪 {summary['local_ready_count']} 项")
+        for cat in plan["categories"]:
+            primary = cat.get("primary")
+            if primary:
+                m = primary["model"]
+                fit = primary["fit"]
+                local = " [本机已有]" if primary["installed"] else ""
+                print(f"  - {cat['name']}: {m['name']} ({m['quant']}, {m['size_gb']} GB) · {fit['fit_label']}{local}")
+            else:
+                print(f"  - {cat['name']}: 暂无满足条件的模型")
+        for warning in summary.get("warnings") or []:
+            print(f"  ! {warning}")
+    return 0
+
+
+def cmd_models(args: argparse.Namespace) -> int:
+    svc = HubService(paths=AppPaths.resolve(data_dir=args.data_dir) if args.data_dir else None)
+    data = svc.list_models(category=args.category, query=args.query, tier=args.tier, installed_only=args.installed_only)
+    if args.json:
+        _print_json(data)
+        return 0
+    print(f"目录 v{data['catalog_version']}（{data['catalog_updated_at']}）· {data['count']} 个模型")
+    for m in data["models"]:
+        flags = []
+        if m["installed"]:
+            flags.append("本机")
+        if m.get("is_new"):
+            flags.append("NEW")
+        fit = m["fit"]
+        print(
+            f"  {m['id']:<28} {m['category']:<7} {m['size_gb']:>5} GB "
+            f"{m['release']:<8} {m['quant']:<28} {fit['fit_label']:<12} {' '.join(flags)}"
+        )
+    return 0
+
+
+def cmd_sync(args: argparse.Namespace) -> int:
+    svc = HubService(paths=AppPaths.resolve(data_dir=args.data_dir) if args.data_dir else None)
+    result = svc.sync_catalog(force=args.force)
+    if args.json:
+        _print_json(result)
+    else:
+        print(f"[{result['status']}] {result['message']}")
+        print(f"本地目录 v{result.get('local_version')} · 远程 v{result.get('remote_version', '-')}")
+    return 0 if result["status"] in {"updated", "up_to_date", "stale", "not_configured", "error"} else 1
+
+
+def cmd_export(args: argparse.Namespace) -> int:
+    svc = HubService(paths=AppPaths.resolve(data_dir=args.data_dir) if args.data_dir else None)
+    if args.scan:
+        svc.scan_local()
+    out = svc.write_plan(args.output)
+    print(f"已导出完整配置方案：{out}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="local-ai-hub", description=f"{APP_NAME} — 本地 AI 模型四档位配置管家")
+    parser.add_argument("--version", action="version", version=f"{APP_NAME} {APP_VERSION}")
+    parser.add_argument("--data-dir", default=None, help="运行时数据目录（默认 ~/.local-ai-hub）")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("serve", help="启动 Web 服务与深色控制台")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--log-level", default="info")
+    p.add_argument("--scan", action="store_true", help="启动前扫描一次本机模型")
+    p.set_defaults(func=cmd_serve)
+
+    p = sub.add_parser("doctor", help="检测硬件与本机工具链")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_doctor)
+
+    p = sub.add_parser("scan", help="扫描本机模型目录并匹配目录")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--roots", nargs="*", default=None, help="手动指定模型根目录")
+    p.set_defaults(func=cmd_scan)
+
+    p = sub.add_parser("tiers", help="输出四档位配置方案")
+    p.add_argument("--tier", choices=["easy", "balanced", "hard", "extreme"], default=None)
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_tiers)
+
+    p = sub.add_parser("models", help="列出模型目录")
+    p.add_argument("--category", default=None)
+    p.add_argument("--query", default=None)
+    p.add_argument("--tier", default=None)
+    p.add_argument("--installed-only", action="store_true")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_models)
+
+    p = sub.add_parser("sync", help="从 Supabase 拉取最新模型目录")
+    p.add_argument("--force", action="store_true", help="版本相同时仍用远程覆盖（禁止回滚到旧版本）")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_sync)
+
+    p = sub.add_parser("export", help="导出完整 JSON 配置方案")
+    p.add_argument("--output", default="local-ai-hub-plan.json")
+    p.add_argument("--scan", action="store_true")
+    p.set_defaults(func=cmd_export)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return int(args.func(args) or 0)
+    except KeyboardInterrupt:
+        return 130
+    except Exception as exc:  # noqa: BLE001
+        print(f"错误: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

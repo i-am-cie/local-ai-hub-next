@@ -1,0 +1,180 @@
+"""Four-tier planning, preferred selection, local roster and fit judgement."""
+
+from __future__ import annotations
+
+import pytest
+
+from local_ai_hub.catalog import ModelCatalog
+from local_ai_hub.tiers import (
+    TIER_ORDER,
+    build_all_tiers,
+    build_tier_plan,
+    evaluate_model,
+    load_tiers,
+)
+
+
+def _by_id(plans: list[dict]) -> dict[str, dict]:
+    return {p["tier"]["id"]: p for p in plans}
+
+
+def test_four_tiers_generated_on_reference_machine(
+    tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict
+) -> None:
+    result = build_all_tiers(tiers_data, reference_hardware, catalog)
+    plans = result["tiers"]
+    assert [p["tier"]["id"] for p in plans] == list(TIER_ORDER)
+    for plan in plans:
+        assert plan["summary"]["category_count"] >= 6
+        assert "warnings" in plan["summary"]
+        assert plan["hardware_profile"]["vram_gb"] == 8.0
+
+
+def test_four_tiers_generated_on_high_end_machine(
+    tiers_data: dict, catalog: ModelCatalog, high_end_hardware: dict
+) -> None:
+    result = build_all_tiers(tiers_data, high_end_hardware, catalog)
+    assert len(result["tiers"]) == 4
+    plans = _by_id(result["tiers"])
+    assert plans["extreme"]["hardware_profile"]["vram_gb"] == 16.0
+
+
+def test_extreme_preferred_models(
+    tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict
+) -> None:
+    extreme = build_tier_plan(
+        next(t for t in tiers_data["tiers"] if t["id"] == "extreme"),
+        reference_hardware,
+        catalog,
+    )
+    by_cat = {c["category"]: c for c in extreme["categories"]}
+    assert by_cat["text"]["primary"]["model"]["id"] == "qwen4-35b-a3b-local"
+    assert by_cat["video"]["primary"]["model"]["id"] == "minimax-h3-ref2va-local"
+    assert by_cat["upscale"]["primary"]["model"]["id"] == "seedvr2-7b-int8-local"
+    assert by_cat["3d"]["primary"]["model"]["id"] == "trellis-2-int8-local"
+
+
+def test_hard_preferred_models(
+    tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict
+) -> None:
+    hard = build_tier_plan(
+        next(t for t in tiers_data["tiers"] if t["id"] == "hard"),
+        reference_hardware,
+        catalog,
+    )
+    by_cat = {c["category"]: c for c in hard["categories"]}
+    assert by_cat["text"]["primary"]["model"]["id"] == "qwen3.8-27b"
+    assert by_cat["image"]["primary"]["model"]["id"] == "qwen-image-2.1-int8-local"
+    # Hard tier must include SSD streaming strategy.
+    assert hard["summary"]["has_disk_streaming"] or hard["tier"]["budgets"]["disk_stream_gb"] > 0
+
+
+def test_extreme_all_local_roster_includes_every_installed_model(
+    tiers_data: dict,
+    catalog: ModelCatalog,
+    reference_hardware: dict,
+    fake_installed_map: dict,
+) -> None:
+    extreme = build_tier_plan(
+        next(t for t in tiers_data["tiers"] if t["id"] == "extreme"),
+        reference_hardware,
+        catalog,
+        installed=fake_installed_map,
+    )
+    roster = extreme["all_local_roster"]
+    roster_ids = {entry["model"]["id"] for entry in roster}
+    expected = set(fake_installed_map.keys())
+    assert expected <= roster_ids
+    assert extreme["summary"]["all_local_count"] == len(expected)
+    assert extreme["all_local_total_gb"] > 0
+    # Every roster entry carries launch commands.
+    for entry in roster:
+        assert isinstance(entry["launch"], list)
+
+
+def test_easy_roster_is_not_all_local(
+    tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict, fake_installed_map: dict
+) -> None:
+    easy = build_tier_plan(
+        next(t for t in tiers_data["tiers"] if t["id"] == "easy"),
+        reference_hardware,
+        catalog,
+        installed=fake_installed_map,
+    )
+    assert easy["all_local_roster"] == []
+    assert easy["summary"]["all_local_count"] == 0
+
+
+def test_fit_judgement_levels(
+    tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict
+) -> None:
+    tiers = {t["id"]: t for t in tiers_data["tiers"]}
+
+    # Small 4B ollama on easy: fully resident -> ideal.
+    small = catalog.require("qwen3.5-4b")
+    fit = evaluate_model(small, reference_hardware, tiers["easy"])
+    assert fit["fit"] == "ideal"
+    assert fit["usable"] is True
+
+    # 27B on hard: VRAM + RAM offload -> good.
+    large = catalog.require("qwen3.8-27b")
+    fit = evaluate_model(large, reference_hardware, tiers["hard"])
+    assert fit["fit"] == "good"
+    assert fit["usable"] is True
+
+    # 35B-A3B local on extreme: disk streaming -> extreme.
+    local_35b = catalog.require("qwen4-35b-a3b-local")
+    fit = evaluate_model(local_35b, reference_hardware, tiers["extreme"])
+    assert fit["fit"] == "extreme"
+    assert fit["uses_disk_streaming"] is True
+    assert fit["usable"] is True
+
+    # Same huge model on easy: over the tier size cap -> insufficient.
+    fit = evaluate_model(local_35b, reference_hardware, tiers["easy"])
+    assert fit["fit"] == "insufficient"
+    assert fit["usable"] is False
+
+
+def test_insufficient_on_cpu_only_machine_for_media_categories(
+    tiers_data: dict, catalog: ModelCatalog
+) -> None:
+    cpu_hw = {
+        "accelerator": {"has_cuda": False, "vram_total_gb": 0.0},
+        "memory": {"total_gb": 16.0},
+        "gpus": [],
+        "data_disk": {"free_gb": 100.0},
+        "disks": [],
+    }
+    tiers = {t["id"]: t for t in tiers_data["tiers"]}
+    image = catalog.require("qwen-image-2.1-int8-local")
+    fit = evaluate_model(image, cpu_hw, tiers["hard"])
+    assert fit["fit"] == "insufficient"
+    assert fit["usable"] is False
+
+    # A small text model can still run from system RAM on CPU; the hard tier
+    # allows "tight" fits, so it stays usable.
+    text = catalog.require("qwen3.5-4b")
+    fit = evaluate_model(text, cpu_hw, tiers["hard"])
+    assert fit["fit"] in {"good", "tight", "ideal"}
+    assert fit["usable"] is True
+
+
+def test_plan_marks_installed_models(
+    tiers_data: dict,
+    catalog: ModelCatalog,
+    reference_hardware: dict,
+    fake_installed_map: dict,
+) -> None:
+    plan = build_tier_plan(
+        next(t for t in tiers_data["tiers"] if t["id"] == "hard"),
+        reference_hardware,
+        catalog,
+        installed=fake_installed_map,
+    )
+    primaries = [c["primary"] for c in plan["categories"] if c["primary"]]
+    installed_primaries = [p for p in primaries if p["installed"]]
+    assert installed_primaries, "at least one installed primary should be flagged"
+    for primary in primaries:
+        if primary["installed"]:
+            assert primary["local_paths"]
+            assert primary["local_size_gb"] is not None

@@ -1,0 +1,270 @@
+"""Supabase (PostgREST) catalog synchronisation.
+
+Only the public ``anon`` key is needed on the client because the catalog table
+is intended to be read-only under Row Level Security. Publishing uses a
+service-role key from a local script and never ships with the app.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+import httpx
+
+from .catalog import CatalogError, ModelCatalog, validate_catalog
+from .config import AppPaths
+
+DEFAULT_TABLE = "model_catalog"
+DEFAULT_CATALOG_ID = "latest"
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class SupabaseError(RuntimeError):
+    """Raised when Supabase is unreachable or returns an invalid response."""
+
+
+@dataclass
+class SupabaseConfig:
+    url: str = ""
+    anon_key: str = ""
+    table: str = DEFAULT_TABLE
+    catalog_id: str = DEFAULT_CATALOG_ID
+    timeout_seconds: float = 10.0
+    auto_sync: bool = False
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.url.strip() and self.anon_key.strip())
+
+    def masked(self) -> dict[str, Any]:
+        key = self.anon_key.strip()
+        masked = ""
+        if key:
+            masked = key[:6] + "…" + key[-4:] if len(key) > 12 else "••••••"
+        return {
+            "url": self.url,
+            "anon_key_masked": masked,
+            "table": self.table,
+            "catalog_id": self.catalog_id,
+            "auto_sync": self.auto_sync,
+            "configured": self.configured,
+        }
+
+
+def read_settings(paths: AppPaths) -> dict[str, Any]:
+    if not paths.settings_file.is_file():
+        return {}
+    try:
+        data = json.loads(paths.settings_file.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def write_settings(paths: AppPaths, data: dict[str, Any]) -> None:
+    paths.data_dir.mkdir(parents=True, exist_ok=True)
+    paths.settings_file.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def resolve_config(paths: AppPaths) -> SupabaseConfig:
+    settings = read_settings(paths).get("supabase") or {}
+    url = str(os.environ.get("SUPABASE_URL") or settings.get("url") or "").strip()
+    anon_key = str(
+        os.environ.get("SUPABASE_ANON_KEY")
+        or os.environ.get("SUPABASE_KEY")
+        or settings.get("anon_key")
+        or ""
+    ).strip()
+    table = str(os.environ.get("SUPABASE_TABLE") or settings.get("table") or DEFAULT_TABLE).strip()
+    catalog_id = str(os.environ.get("SUPABASE_CATALOG_ID") or settings.get("catalog_id") or DEFAULT_CATALOG_ID).strip()
+    auto_sync = str(os.environ.get("SUPABASE_AUTO_SYNC") or settings.get("auto_sync") or "").lower() in {"1", "true", "yes", "on"}
+    return SupabaseConfig(url=url.rstrip("/"), anon_key=anon_key, table=table, catalog_id=catalog_id, auto_sync=auto_sync)
+
+
+def update_config(paths: AppPaths, url: str | None = None, anon_key: str | None = None, auto_sync: bool | None = None) -> SupabaseConfig:
+    settings = read_settings(paths)
+    current = dict(settings.get("supabase") or {})
+    if url is not None:
+        current["url"] = url.strip().rstrip("/")
+    if anon_key is not None and anon_key.strip():
+        current["anon_key"] = anon_key.strip()
+    if auto_sync is not None:
+        current["auto_sync"] = bool(auto_sync)
+    settings["supabase"] = current
+    write_settings(paths, settings)
+    return resolve_config(paths)
+
+
+class SupabaseCatalogClient:
+    """Minimal PostgREST reader for the single-row catalog snapshot table."""
+
+    def __init__(
+        self,
+        config: SupabaseConfig,
+        transport: httpx.BaseTransport | None = None,
+        client_factory: Callable[..., httpx.Client] | None = None,
+    ):
+        if not config.configured:
+            raise SupabaseError("Supabase 尚未配置：请设置 SUPABASE_URL 与 SUPABASE_ANON_KEY，或在界面「目录同步」中填写")
+        self.config = config
+        self.transport = transport
+        self.client_factory = client_factory
+
+    def _headers(self) -> dict[str, str]:
+        return {
+            "apikey": self.config.anon_key,
+            "Authorization": f"Bearer {self.config.anon_key}",
+            "Accept": "application/json",
+        }
+
+    def fetch_latest(self) -> dict[str, Any]:
+        endpoint = f"{self.config.url}/rest/v1/{self.config.table}"
+        params = {
+            "id": f"eq.{self.config.catalog_id}",
+            "select": "id,version,updated_at,payload",
+            "limit": "1",
+        }
+        try:
+            if self.client_factory is not None:
+                client = self.client_factory(timeout=self.config.timeout_seconds, transport=self.transport)
+            else:
+                client = httpx.Client(timeout=self.config.timeout_seconds, transport=self.transport)
+            with client:
+                response = client.get(endpoint, params=params, headers=self._headers())
+        except httpx.HTTPError as exc:
+            raise SupabaseError(f"无法连接 Supabase：{exc}") from exc
+
+        if response.status_code == 404:
+            raise SupabaseError(
+                f"表 '{self.config.table}' 不存在（HTTP 404）。请先在 Supabase SQL Editor 执行 scripts/supabase_schema.sql"
+            )
+        if response.status_code == 401 or response.status_code == 403:
+            raise SupabaseError(
+                f"Supabase 拒绝访问（HTTP {response.status_code}）：请检查 anon key 与 RLS 只读策略"
+            )
+        if response.status_code >= 400:
+            raise SupabaseError(f"Supabase 返回 HTTP {response.status_code}：{response.text[:200]}")
+        try:
+            rows = response.json()
+        except ValueError as exc:
+            raise SupabaseError("Supabase 返回的不是合法 JSON") from exc
+        if not isinstance(rows, list) or not rows:
+            raise SupabaseError(
+                f"目录表 '{self.config.table}' 中没有 id='{self.config.catalog_id}' 的记录；请先运行 scripts/publish_catalog.py 发布目录"
+            )
+        row = rows[0] if isinstance(rows[0], dict) else {}
+        payload = row.get("payload")
+        if isinstance(payload, str):
+            try:
+                payload = json.loads(payload)
+            except json.JSONDecodeError as exc:
+                raise SupabaseError("payload 不是合法 JSON 字符串") from exc
+        issues = validate_catalog(payload)
+        if issues:
+            raise SupabaseError("远程目录校验失败：" + "; ".join(issues[:5]))
+        return {
+            "id": row.get("id") or self.config.catalog_id,
+            "version": int(row.get("version") or payload.get("version") or 0),
+            "updated_at": row.get("updated_at") or payload.get("updated_at"),
+            "payload": payload,
+            "fetched_at": _now(),
+            "source": f"{self.config.url}/rest/v1/{self.config.table}",
+        }
+
+
+def load_remote_cache(paths: AppPaths) -> dict[str, Any] | None:
+    path = paths.remote_catalog_file
+    if not path.is_file():
+        return None
+    try:
+        envelope = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(envelope, dict):
+        return None
+    payload = envelope.get("payload")
+    if validate_catalog(payload):
+        return None
+    return envelope
+
+
+def save_remote_cache(paths: AppPaths, snapshot: dict[str, Any]) -> None:
+    paths.data_dir.mkdir(parents=True, exist_ok=True)
+    paths.remote_catalog_file.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def apply_snapshot(
+    catalog: ModelCatalog,
+    paths: AppPaths,
+    snapshot: dict[str, Any],
+    force: bool = False,
+) -> dict[str, Any]:
+    """Apply a validated snapshot if it is newer than the active catalog."""
+
+    remote_version = int(snapshot.get("version") or snapshot["payload"].get("version") or 0)
+    current_version = catalog.version
+    if remote_version < current_version:
+        return {
+            "status": "stale",
+            "updated": False,
+            "message": f"远程目录 v{remote_version} 旧于本地 v{current_version}，已忽略（防止回滚）",
+            "local_version": current_version,
+            "remote_version": remote_version,
+        }
+    if remote_version == current_version and not force:
+        return {
+            "status": "up_to_date",
+            "updated": False,
+            "message": f"目录已是最新（v{current_version}，{catalog.updated_at}）",
+            "local_version": current_version,
+            "remote_version": remote_version,
+        }
+    try:
+        catalog.replace(snapshot["payload"])
+    except CatalogError as exc:
+        return {
+            "status": "invalid",
+            "updated": False,
+            "message": str(exc),
+            "local_version": current_version,
+            "remote_version": remote_version,
+        }
+    envelope = dict(snapshot)
+    envelope.setdefault("fetched_at", _now())
+    try:
+        save_remote_cache(paths, envelope)
+    except OSError:
+        pass
+    return {
+        "status": "updated",
+        "updated": True,
+        "message": f"目录已从 v{current_version} 更新到 v{remote_version}（{snapshot.get('updated_at') or catalog.updated_at}）",
+        "local_version": remote_version,
+        "remote_version": remote_version,
+        "updated_at": snapshot.get("updated_at") or catalog.updated_at,
+        "source": snapshot.get("source"),
+    }
+
+
+def config_public(paths: AppPaths) -> dict[str, Any]:
+    cfg = resolve_config(paths)
+    public = cfg.masked()
+    cache = load_remote_cache(paths)
+    public["last_sync"] = (
+        {"version": cache.get("version"), "fetched_at": cache.get("fetched_at"), "source": cache.get("source")}
+        if cache
+        else None
+    )
+    return public
+
+
+def config_as_dict(cfg: SupabaseConfig) -> dict[str, Any]:
+    return asdict(cfg)

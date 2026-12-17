@@ -1,0 +1,524 @@
+"""Hardware and local toolchain detection.
+
+All probes are defensive: a missing command, permission error or timeout
+degrades to ``None`` / an empty list instead of raising. Every external
+command runs with a short timeout.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+import re
+import shutil
+import socket
+import subprocess
+import sys
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+try:  # optional, present in requirements.txt
+    import psutil  # type: ignore
+except Exception:  # pragma: no cover - exercised only without psutil
+    psutil = None  # type: ignore
+
+CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+PROBE_TIMEOUT = 4.0
+
+
+def _run(cmd: list[str], timeout: float = PROBE_TIMEOUT) -> tuple[int, str, str]:
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            creationflags=CREATE_NO_WINDOW,
+        )
+        return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
+    except Exception as exc:  # noqa: BLE001 - probe failures are non-fatal
+        return -1, "", str(exc)
+
+
+def _to_float(value: Any) -> float | None:
+    try:
+        text = str(value).strip()
+        if not text or text.lower() in {"n/a", "[n/a]", "not supported", "unknown", "none"}:
+            return None
+        return float(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_nvidia_smi(output: str) -> list[dict[str, Any]]:
+    """Parse ``--query-gpu=... --format=csv,noheader,nounits`` output."""
+
+    gpus: list[dict[str, Any]] = []
+    for line in (output or "").splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) < 5:
+            continue
+        total_mb = _to_float(parts[2])
+        free_mb = _to_float(parts[3])
+        used_mb = _to_float(parts[4])
+        if total_mb is None:
+            continue
+        # 8151 MiB on an "8 GB" laptop GPU: snap to the marketed half-GB class.
+        vram_total = round(round((total_mb / 1024.0) * 2) / 2, 2)
+        raw_index = _to_float(parts[0])
+        gpus.append(
+            {
+                "index": int(raw_index) if raw_index is not None else len(gpus),
+                "name": parts[1],
+                "vendor": "nvidia",
+                "vram_total_gb": vram_total,
+                "vram_free_gb": round(free_mb / 1024.0, 2) if free_mb is not None else None,
+                "vram_used_gb": round(used_mb / 1024.0, 2) if used_mb is not None else None,
+                "driver_version": parts[5] if len(parts) > 5 else None,
+                "temperature_c": _to_float(parts[6]) if len(parts) > 6 else None,
+                "utilization_percent": _to_float(parts[7]) if len(parts) > 7 else None,
+                "source": "nvidia-smi",
+            }
+        )
+    return gpus
+
+
+def _detect_nvidia() -> tuple[list[dict[str, Any]], str | None]:
+    smi = shutil.which("nvidia-smi")
+    if not smi and os.name == "nt":
+        candidate = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "nvidia-smi.exe"
+        if candidate.exists():
+            smi = str(candidate)
+    if not smi:
+        return [], None
+    rc, out, _ = _run(
+        [
+            smi,
+            "--query-gpu=index,name,memory.total,memory.free,memory.used,driver_version,temperature.gpu,utilization.gpu",
+            "--format=csv,noheader,nounits",
+        ]
+    )
+    if rc != 0 or not out:
+        return [], None
+    gpus = parse_nvidia_smi(out)
+    cuda_version = None
+    # The CUDA version is not part of the query fields; read the banner cheaply.
+    rc2, out2, _ = _run([smi], timeout=2.5)
+    if rc2 == 0 and out2:
+        match = re.search(r"CUDA(?:\s+UMD)?\s+Version:\s*([^\s|]+)", out2)
+        if match and re.match(r"^\d", match.group(1)):
+            cuda_version = match.group(1)
+    if not cuda_version:
+        nvcc = shutil.which("nvcc")
+        if nvcc:
+            rc3, out3, _ = _run([nvcc, "--version"], timeout=2.5)
+            if rc3 == 0:
+                match = re.search(r"release\s+([\d.]+)", out3)
+                if match:
+                    cuda_version = match.group(1)
+    return gpus, cuda_version
+
+
+def _detect_other_gpus() -> list[dict[str, Any]]:
+    gpus: list[dict[str, Any]] = []
+    if os.name == "nt":
+        script = (
+            "Get-CimInstance Win32_VideoController | "
+            "Select-Object Name,AdapterRAM,DriverVersion | ConvertTo-Json -Compress"
+        )
+        exe = shutil.which("powershell") or shutil.which("pwsh")
+        if not exe:
+            return gpus
+        rc, out, _ = _run([exe, "-NoProfile", "-NonInteractive", "-Command", script], timeout=6.0)
+        if rc != 0 or not out:
+            return gpus
+        try:
+            raw = json.loads(out)
+            if isinstance(raw, dict):
+                raw = [raw]
+        except json.JSONDecodeError:
+            return gpus
+        for idx, item in enumerate(raw):
+            name = str(item.get("Name") or f"GPU {idx}").strip()
+            low = name.lower()
+            vendor = "nvidia" if "nvidia" in low else "amd" if ("amd" in low or "radeon" in low) else "intel" if "intel" in low else "other"
+            virtual = bool(re.search(r"virtual|remote|parsec|todesk|basic display", low))
+            ram = _to_float(item.get("AdapterRAM")) or 0.0
+            if virtual or vendor != "nvidia":
+                continue
+            gpus.append(
+                {
+                    "index": idx,
+                    "name": name,
+                    "vendor": vendor,
+                    "vram_total_gb": round(ram / 1024**3, 1) if ram else None,
+                    "vram_free_gb": None,
+                    "vram_used_gb": None,
+                    "driver_version": item.get("DriverVersion"),
+                    "temperature_c": None,
+                    "utilization_percent": None,
+                    "source": "win32_videocontroller",
+                }
+            )
+    return gpus
+
+
+def _detect_cpu() -> dict[str, Any]:
+    model = platform.processor() or ""
+    physical = logical = 0
+    if psutil is not None:
+        try:
+            physical = psutil.cpu_count(logical=False) or 0
+            logical = psutil.cpu_count(logical=True) or 0
+        except Exception:  # noqa: BLE001
+            pass
+    if os.name == "nt":
+        try:
+            import winreg
+
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
+                value, _ = winreg.QueryValueEx(key, "ProcessorNameString")
+                model = str(value).strip() or model
+        except Exception:  # noqa: BLE001
+            pass
+    elif sys.platform.startswith("linux"):
+        try:
+            for line in Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.lower().startswith("model name"):
+                    model = line.split(":", 1)[1].strip()
+                    break
+        except Exception:  # noqa: BLE001
+            pass
+    model = re.sub(r"\s+", " ", model).strip() or "Unknown CPU"
+    return {
+        "model": model,
+        "physical_cores": physical or None,
+        "logical_cores": logical or os.cpu_count() or 1,
+    }
+
+
+def _detect_memory() -> dict[str, Any]:
+    if psutil is not None:
+        try:
+            vm = psutil.virtual_memory()
+            return {
+                "total_gb": round(vm.total / 1024**3, 2),
+                "available_gb": round(vm.available / 1024**3, 2),
+                "used_percent": round(vm.percent, 1),
+            }
+        except Exception:  # noqa: BLE001
+            pass
+    total = available = 0.0
+    if sys.platform.startswith("linux"):
+        try:
+            info: dict[str, str] = {}
+            for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+                key, _, rest = line.partition(":")
+                info[key.strip()] = rest.strip()
+            total = float(info.get("MemTotal", "0 kB").split()[0]) / 1024**2
+            available = float(info.get("MemAvailable", "0 kB").split()[0]) / 1024**2
+        except Exception:  # noqa: BLE001
+            pass
+    elif os.name == "nt":
+        try:
+            import ctypes
+
+            class _MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            stat = _MEMORYSTATUSEX()
+            stat.dwLength = ctypes.sizeof(stat)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+                total = stat.ullTotalPhys / 1024**3
+                available = stat.ullAvailPhys / 1024**3
+        except Exception:  # noqa: BLE001
+            pass
+    return {
+        "total_gb": round(total, 2),
+        "available_gb": round(available, 2),
+        "used_percent": round((total - available) / total * 100, 1) if total else None,
+    }
+
+
+def _detect_disks() -> list[dict[str, Any]]:
+    disks: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    if psutil is not None:
+        try:
+            partitions = psutil.disk_partitions(all=False)
+        except Exception:  # noqa: BLE001
+            partitions = []
+        for part in partitions:
+            try:
+                if os.name == "nt" and ("cdrom" in (part.opts or "").lower() or not part.fstype):
+                    continue
+                usage = psutil.disk_usage(part.mountpoint)
+            except Exception:  # noqa: BLE001
+                continue
+            key = part.mountpoint.lower()
+            if key in seen or usage.total <= 0:
+                continue
+            seen.add(key)
+            disks.append(
+                {
+                    "mount": part.mountpoint,
+                    "total_gb": round(usage.total / 1024**3, 1),
+                    "free_gb": round(usage.free / 1024**3, 1),
+                    "used_percent": round(usage.percent, 1),
+                }
+            )
+    if not disks:
+        try:
+            usage = shutil.disk_usage(os.path.abspath(os.sep))
+            disks.append(
+                {
+                    "mount": os.path.abspath(os.sep),
+                    "total_gb": round(usage.total / 1024**3, 1),
+                    "free_gb": round(usage.free / 1024**3, 1),
+                    "used_percent": round(usage.used / usage.total * 100, 1) if usage.total else 0.0,
+                }
+            )
+        except Exception:  # noqa: BLE001
+            pass
+    disks.sort(key=lambda d: d.get("free_gb", 0), reverse=True)
+    return disks
+
+
+def detect_hardware() -> dict[str, Any]:
+    """Collect a fresh hardware snapshot as a JSON-serialisable dict."""
+
+    cpu = _detect_cpu()
+    memory = _detect_memory()
+    disks = _detect_disks()
+    gpus, cuda_version = _detect_nvidia()
+    if not gpus:
+        gpus = _detect_other_gpus()
+    primary = max(gpus, key=lambda g: g.get("vram_total_gb") or 0) if gpus else None
+    vram = float(primary.get("vram_total_gb") or 0.0) if primary else 0.0
+    ram = float(memory.get("total_gb") or 0.0)
+    has_cuda = bool(primary and primary.get("vendor") == "nvidia" and vram > 0)
+
+    data_disk = max(disks, key=lambda d: d.get("free_gb", 0)) if disks else None
+    accelerator = {
+        "has_cuda": has_cuda,
+        "backend": "cuda" if has_cuda else "cpu",
+        "vram_total_gb": round(vram, 2),
+        "vram_free_gb": primary.get("vram_free_gb") if primary else None,
+        "cuda_version": cuda_version,
+        "driver_version": primary.get("driver_version") if primary else None,
+        "primary_gpu": primary.get("name") if primary else None,
+    }
+    score = 0
+    if vram >= 24:
+        score = 4
+    elif vram >= 12:
+        score = 3
+    elif vram >= 6:
+        score = 2
+    elif vram >= 3:
+        score = 1
+    profile_label = {4: "旗舰级", 3: "高性能级", 2: "8GB 级笔记本", 1: "入门级", 0: "CPU 级"}[score]
+
+    return {
+        "captured_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "hostname": socket.gethostname(),
+        "os": platform.system() or "Unknown",
+        "os_version": platform.version() or platform.release() or "",
+        "architecture": platform.machine() or "",
+        "python_version": platform.python_version(),
+        "cpu": cpu,
+        "memory": memory,
+        "gpus": gpus,
+        "disks": disks,
+        "data_disk": data_disk,
+        "accelerator": accelerator,
+        "profile": {
+            "vram_gb": round(vram, 1),
+            "ram_gb": round(ram, 1),
+            "label": profile_label,
+            "summary": (
+                f"{accelerator['primary_gpu'] or '未检测到独立 GPU'} · "
+                f"{vram:.1f} GB 显存 · {ram:.1f} GB 内存 · {cpu['model']}"
+            ),
+        },
+    }
+
+
+def _version_of(cmd: list[str], pattern: str) -> str | None:
+    rc, out, err = _run(cmd, timeout=3.0)
+    text = f"{out}\n{err}"
+    match = re.search(pattern, text, re.I)
+    return match.group(1).strip() if match else (out.splitlines()[0].strip() if rc == 0 and out else None)
+
+
+def _find_comfyui_roots() -> list[Path]:
+    candidates: list[Path] = []
+    env_dir = os.environ.get("COMFYUI_DIR")
+    if env_dir:
+        candidates.append(Path(env_dir))
+    candidates.extend(
+        [
+            Path("D:/ComfyUI/ComfyUI_windows_portable"),
+            Path("C:/ComfyUI"),
+            Path.home() / "ComfyUI",
+            Path("/opt/ComfyUI"),
+        ]
+    )
+    roots: list[Path] = []
+    for candidate in candidates:
+        try:
+            if (candidate / "ComfyUI" / "main.py").is_file():
+                roots.append((candidate / "ComfyUI").resolve())
+            elif (candidate / "main.py").is_file():
+                roots.append(candidate.resolve())
+        except OSError:
+            continue
+    return list(dict.fromkeys(roots))
+
+
+def _find_llama_cpp() -> Path | None:
+    env_dir = os.environ.get("LLAMA_CPP_DIR")
+    candidates: list[Path] = []
+    if env_dir:
+        candidates.append(Path(env_dir))
+    for name in ("llama-server", "llama-server.exe", "llama-cli", "llama-cli.exe"):
+        found = shutil.which(name)
+        if found:
+            candidates.append(Path(found).parent)
+    candidates.extend([Path("D:/llm/llama-win"), Path.home() / "llama.cpp", Path("/usr/local/bin")])
+    for candidate in candidates:
+        try:
+            if any((candidate / name).exists() for name in ("llama-cli.exe", "llama-cli", "llama-server.exe", "llama-server")):
+                return candidate.resolve()
+        except OSError:
+            continue
+    return None
+
+
+def detect_environment() -> dict[str, Any]:
+    """Detect runtimes useful for local AI on this machine."""
+
+    tools: list[dict[str, Any]] = []
+    python_exe = sys.executable
+    tools.append(
+        {
+            "id": "python",
+            "name": "Python",
+            "status": "ready",
+            "path": python_exe,
+            "version": platform.python_version(),
+            "hint": "本应用与 Python 推理脚本的运行时",
+        }
+    )
+
+    def add_binary(tool_id: str, name: str, cmd: str, version_args: list[str], pattern: str, hint: str) -> None:
+        path = shutil.which(cmd)
+        if not path:
+            tools.append({"id": tool_id, "name": name, "status": "missing", "path": None, "version": None, "hint": hint})
+            return
+        tools.append(
+            {
+                "id": tool_id,
+                "name": name,
+                "status": "ready",
+                "path": path,
+                "version": _version_of([path, *version_args], pattern),
+                "hint": hint,
+            }
+        )
+
+    add_binary("git", "Git", "git", ["--version"], r"git version\s+([\w.]+)", "版本管理与开源协作")
+    add_binary("node", "Node.js", "node", ["--version"], r"v?([\d.]+)", "前端构建与 TypeScript 工具")
+    add_binary("uv", "uv", "uv", ["--version"], r"uv\s+([\w.]+)", "高速 Python 环境管理")
+    add_binary("docker", "Docker", "docker", ["--version"], r"Docker version\s+([\w.]+)", "容器化部署可选")
+    add_binary("ollama", "Ollama", "ollama", ["--version"], r"([\d.]+)", "文本模型一键拉取/运行（可选）")
+
+    llama_dir = _find_llama_cpp()
+    if llama_dir:
+        exe = next((llama_dir / n for n in ("llama-server.exe", "llama-server", "llama-cli.exe", "llama-cli") if (llama_dir / n).exists()), None)
+        version = _version_of([str(exe), "--version"], r"build\s+(\d+)") if exe else None
+        tools.append(
+            {
+                "id": "llama.cpp",
+                "name": "llama.cpp",
+                "status": "ready",
+                "path": str(llama_dir),
+                "version": version,
+                "hint": "GGUF 本地推理；「榨干」档位用它运行 Qwen4-35B-A3B",
+            }
+        )
+    else:
+        tools.append(
+            {
+                "id": "llama.cpp",
+                "name": "llama.cpp",
+                "status": "missing",
+                "path": None,
+                "version": None,
+                "hint": "安装 llama.cpp（需支持 Qwen4 与 --n-cpu-moe 的新版）",
+            }
+        )
+
+    comfy_roots = _find_comfyui_roots()
+    if comfy_roots:
+        root = comfy_roots[0]
+        models_dir = root / "models"
+        custom_nodes_dir = root / "custom_nodes"
+        nodes = sorted(p.name for p in custom_nodes_dir.iterdir() if p.is_dir()) if custom_nodes_dir.is_dir() else []
+        tools.append(
+            {
+                "id": "comfyui",
+                "name": "ComfyUI",
+                "status": "ready",
+                "path": str(root),
+                "models_dir": str(models_dir),
+                "custom_nodes": nodes,
+                "version": None,
+                "hint": "图像 / 视频 / 3D 工作流运行时",
+            }
+        )
+    else:
+        tools.append(
+            {
+                "id": "comfyui",
+                "name": "ComfyUI",
+                "status": "missing",
+                "path": None,
+                "version": None,
+                "hint": "安装 ComfyUI（可选，用于图像/视频/3D 模型）",
+            }
+        )
+
+    gpu = detect_hardware()["accelerator"]
+    tools.append(
+        {
+            "id": "cuda",
+            "name": "CUDA / NVIDIA 驱动",
+            "status": "ready" if gpu.get("has_cuda") else "missing",
+            "path": None,
+            "version": gpu.get("cuda_version") or gpu.get("driver_version"),
+            "hint": "NVIDIA GPU 加速；显存决定可加载的模型规模",
+        }
+    )
+    return {
+        "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "tools": tools,
+        "comfyui_roots": [str(p) for p in comfy_roots],
+        "llama_cpp_dir": str(llama_dir) if llama_dir else None,
+        "ready_count": sum(1 for t in tools if t["status"] == "ready"),
+    }

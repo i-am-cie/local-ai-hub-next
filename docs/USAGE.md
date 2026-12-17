@@ -1,0 +1,200 @@
+# 使用指南
+
+## 1. 安装与启动
+
+```powershell
+# Windows
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+pip install -e .
+local-ai-hub serve --port 8765
+```
+
+```bash
+# macOS / Linux
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+pip install -e .
+local-ai-hub serve --port 8765
+```
+
+打开 <http://127.0.0.1:8765>。API 文档在 <http://127.0.0.1:8765/docs>。
+
+> 依赖只有 `fastapi`、`uvicorn[standard]`、`httpx`、`psutil`；不需要 Node.js，不需要数据库。
+
+## 2. 控制台五个页面
+
+### 2.1 总览
+
+- **Hero**：本机 GPU、显存、内存、CPU、目录版本。
+- **仪表盘**：显存总量、内存总量、可用磁盘（取剩余空间最大的盘）。
+- **统计卡**：本机已匹配模型数、目录模型数、最高档位覆盖、目录版本。
+- **四档位速览**：轻松 / 中等 / 吃力 / 榨干，点击任一卡片进入方案。
+- **本机模型资产 / 2026 新模型推荐 / 本机工具链**。
+
+首次打开若从未扫描过，会自动触发一次只读扫描（约 0.2–0.6 秒）。
+
+### 2.2 四档位方案
+
+顶部四个 tab 切换档位，每个档位展示：
+
+- 策略、风险、耗时、覆盖品类数、方案体积、待下载体积、本机就绪数；
+- 逐品类卡片：首选模型、量化、运行时、许可证、fit 说明（工作集 / 可用内存 / 显存 / 内存卸载 / SSD 流式）、本机命中路径、备选与未入选原因；
+- 「启动命令」按钮：弹窗展示可复制命令（不自动执行）；
+- 「来源」按钮：打开模型的上游页面；
+- **榨干档专属**：页面底部「本机全资产上阵」列出所有已命中的本机模型及各自命令。
+
+### 2.3 模型目录
+
+- 分类 chip：全部 / 文本 / 图像 / 视频 / 语音 / 超分 / 3D；
+- 搜索框：对名称、厂商、量化、描述、标签做多关键词 AND 过滤；
+- 「只看本机已有」开关；
+- 模型卡片：本机/NEW/fit 徽标、关键参数、3 条亮点、质量/速度分、启动命令与来源。
+
+### 2.4 本机扫描
+
+- 显示扫描单元数、总体积、命中目录的模型数、未匹配组件数；
+- 「已命中目录的模型」：模型名、匹配文件路径、体积；
+- 「未匹配的模型文件 / 组件」：列出 LoRA、VAE、文本编码器、旧模型等未归入目录条目的资产；
+- 点击「开始扫描」重新扫描（只读，不修改/移动/删除任何文件）。
+
+### 2.5 在线更新
+
+- 填写 Supabase Project URL 与 **anon key**（只读）；anon key 保存后不回显；
+- 「保存配置」写入 `~/.local-ai-hub/settings.json`；
+- 「立即拉取最新目录」调用 `POST /api/v1/catalog/sync`，在下方显示 `updated / up_to_date / stale / invalid / error / not_configured` 结果；
+- 下方「值得升级的新模型」列出未安装、硬件可跑的新模型以及可替换的旧模型。
+
+## 3. 命令行
+
+```text
+local-ai-hub [-h] [--version] [--data-dir DATA_DIR] <command> ...
+```
+
+> `--data-dir` 是全局参数，需放在子命令前，例如 `local-ai-hub --data-dir .local-ai-hub-dev tiers`。
+
+| 命令 | 作用 | 常用参数 |
+| --- | --- | --- |
+| `serve` | 启动 Web 服务与控制台 | `--host` `--port` `--log-level` `--scan` |
+| `doctor` | 检测硬件与工具链 | `--json` |
+| `scan` | 扫描本机模型目录并匹配目录 | `--json` `--roots D:\models E:\llm\models` |
+| `tiers` | 输出四档位方案 | `--tier easy\|balanced\|hard\|extreme` `--json` |
+| `models` | 列出/搜索目录 | `--category` `--query` `--tier` `--installed-only` `--json` |
+| `sync` | 从 Supabase 拉取目录 | `--force` `--json` |
+| `export` | 导出完整 JSON 方案 | `--output` `--scan` |
+
+示例：
+
+```bash
+# 查看本机硬件
+local-ai-hub doctor
+
+# 扫描并只看汇总
+local-ai-hub scan
+
+# 导出完整方案给同事/排错
+local-ai-hub export --scan --output plan.json
+
+# 只看榨干档 JSON
+local-ai-hub tiers --tier extreme --json
+```
+
+## 4. 环境变量
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `LAH_DATA_DIR` | `~/.local-ai-hub` | 运行时数据目录 |
+| `LAH_MODEL_ROOTS` | 内置默认根目录 | 追加扫描根目录，Windows 用 `;` 分隔，POSIX 用 `:` |
+| `COMFYUI_DIR` / `COMFYUI_MODELS_DIR` | 自动探测 | ComfyUI 根目录 / models 目录 |
+| `LLAMA_CPP_DIR` | 自动探测 | llama.cpp 可执行文件目录 |
+| `SUPABASE_URL` | 空 | Supabase 项目 URL（优先于设置文件） |
+| `SUPABASE_ANON_KEY` | 空 | 只读 anon key（也兼容 `SUPABASE_KEY`） |
+| `SUPABASE_TABLE` | `model_catalog` | 目录表名 |
+| `SUPABASE_CATALOG_ID` | `latest` | 目录行 id |
+| `SUPABASE_AUTO_SYNC` | 空 | `true/1/yes` 时启动自动检查远程目录（目前 CLI 与显式调用为主） |
+
+示例（PowerShell）：
+
+```powershell
+$env:LAH_MODEL_ROOTS = "D:\models;E:\llm\models"
+$env:SUPABASE_URL = "https://xxxxx.supabase.co"
+$env:SUPABASE_ANON_KEY = "eyJhbGciOi..."
+local-ai-hub scan
+local-ai-hub sync
+```
+
+## 5. HTTP API 调用示例
+
+```bash
+# 健康检查
+curl http://127.0.0.1:8765/api/health
+
+# 四档位
+curl http://127.0.0.1:8765/api/v1/tiers/extreme
+
+# 只搜索本机已安装的视频/图像模型
+curl "http://127.0.0.1:8765/api/v1/models?installed_only=true&category=image&q=qwen"
+
+# 触发扫描
+curl -X POST http://127.0.0.1:8765/api/v1/local-models/scan \
+  -H "Content-Type: application/json" -d "{}"
+
+# 在线同步
+curl -X POST http://127.0.0.1:8765/api/v1/catalog/sync
+
+# 保存 Supabase 配置
+curl -X PUT http://127.0.0.1:8765/api/v1/settings/supabase \
+  -H "Content-Type: application/json" \
+  -d '{"url":"https://xxxxx.supabase.co","anon_key":"eyJ...","auto_sync":true}'
+```
+
+PowerShell：
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/local-models/scan `
+  -ContentType 'application/json' -Body '{}'
+```
+
+## 6. 四档位怎么选
+
+| 场景 | 建议档位 |
+| --- | --- |
+| 边开会/写文档边用，要求秒回 | 轻松 |
+| 日常问答、代码辅助、SDXL 出图 | 中等 |
+| 做 AI 漫剧/短片：27B 文本、Qwen-Image、Wan 视频、SeedVR2 超分、3D | 吃力（先把后台关干净） |
+| 离线长任务、愿意等十几分钟换最强效果 | 榨干（按阶段串行，先看风险提示） |
+
+**榨干档的正确打开方式**
+
+1. 先把页面文件设在装有模型的 NVMe 盘（建议初始 32GB / 最大 64GB），保证该盘剩余 ≥ 60GB；
+2. 关闭浏览器硬件加速、游戏、录屏、其他 ComfyUI / llama-server 实例；
+3. 文本：`powershell -ExecutionPolicy Bypass -File D:\llm\start-llama-server.ps1`，确认 `http://127.0.0.1:8081/health` 返回 200、`/props` 的 `model_alias` 为 `qwen4-35b`；客户端地址 `http://127.0.0.1:8081/v1`；
+4. 图像 / 图像编辑 / 视频 / 3D：一次只开一个 ComfyUI 工作流，用完释放显存再切下一个；
+5. 超分：960×540 ×2 → 1920×1080 优先 SeedVR2；追求速度用 RelayVSR；单图 4× 用 RealESRGAN/UltraSharp；最后用 RIFE 4.7 补帧；
+6. 语音：IndexTTS 2.5 与 CosyVoice3 不要同时加载；转写优先 faster-whisper small（快），精修字幕用 medium。
+
+## 7. 故障排查
+
+| 现象 | 原因与处理 |
+| --- | --- |
+| 首页显示「无法连接到 Local AI Hub 服务」 | 服务未启动或端口被占用；重新运行 `local-ai-hub serve`，检查 `--port` |
+| 扫描结果为空 | 模型不在默认根目录；用 `LAH_MODEL_ROOTS` 或 `local-ai-hub scan --roots ...` 指定 |
+| 某些模型没被识别 | 文件名与 `local_match.patterns` 不一致，或缺少某个配套文件（如 `mmproj`）；运行 `local-ai-hub scan --json` 查看未匹配项 |
+| 本机有 8GB 显存但识别成 8.0GB / 15.7GB 内存 | 正常：显存/MiB 与内存 GiB 换算后的真实值；低配警告阈值已按 7.5GB / 15GB 放宽 |
+| `local-ai-hub sync` 返回 `not_configured` | 未设置 `SUPABASE_URL` 与 `SUPABASE_ANON_KEY`，或设置文件里没有保存 |
+| 同步返回 `error`：表不存在 | 在 Supabase SQL Editor 执行 `scripts/supabase_schema.sql` |
+| 同步返回 `error`：没有 id='latest' 的记录 | 先运行 `python scripts/publish_catalog.py` 发布目录 |
+| 同步返回 `stale` | 远程版本号没有提高；更新 `model_catalog.json` 的 `version` 后重新发布 |
+| 同步返回 `invalid` | 远程 payload 缺字段/重复 id/未知分类；先本地 `validate_catalog` 检查 |
+| 榨干档跑 Qwen4 很慢 | 确认模型在 E 盘 NVMe、`ncmoe=38`、`-c 131072` 与脚本一致；D 盘 QLC 或 WSL 读盘会明显降速 |
+| ComfyUI 报 OOM | 关掉 llama-server/浏览器硬件加速；降低分辨率/帧数；把 `ram_offload` 类工作流分阶段执行 |
+| Qwen4 传图报 `image input is not supported` | 启动时缺少 `--mmproj`；用 `start-llama-server.ps1` 默认参数即可 |
+| 端口 8080 被占 | 本机 Qwen4 默认已改 8081；ComfyUI 默认 8188 |
+
+## 8. 数据与隐私
+
+- 运行时文件只在 `~/.local-ai-hub/`（或 `--data-dir`）；
+- 不上传本机扫描结果；
+- `export` 的 JSON 含本机路径，分享前请自行脱敏；
+- 模型许可证以各自模型卡为准，特别是 MiniMax H3（地区限制）与 Gemma 4（以模型卡为准）。

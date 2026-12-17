@@ -1,0 +1,316 @@
+# Local AI Hub
+
+> **一句话：** 扫描你电脑上已经装好的本地模型，按「轻松 / 中等 / 吃力 / 榨干」四档给出能直接跑的方案，并用 Supabase 在线刷新 2026 最新模型目录。
+
+[![CI](https://github.com/i-am-cie/local-ai-hub-next/actions/workflows/ci.yml/badge.svg)](https://github.com/i-am-cie/local-ai-hub-next/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-d9ff5b.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-5eeaff.svg)](pyproject.toml)
+[![FastAPI](https://img.shields.io/badge/API-FastAPI-009688.svg)](https://fastapi.tiangolo.com/)
+
+面向 **8GB 显存 + 16GB 内存** 笔记本的本地 AI 配置管家。不收集你的文件、不替你下载大模型，只做三件事：**看清本机资产、给出四档位可执行配置、把模型目录做成可联网更新的活数据**。
+
+![Local AI Hub 总览（深色主题）](docs/screenshots/dashboard.png)
+
+![榨干档位：本机全资产上阵](docs/screenshots/tiers-extreme.png)
+
+---
+
+## 目录
+
+- [为什么是它](#为什么是它)
+- [四档位：从轻松到把机器榨干](#四档位从轻松到把机器榨干)
+- [本机实测：207 GB 资产怎么被用起来](#本机实测207-gb-资产怎么被用起来)
+- [快速安装](#快速安装)
+- [基础使用](#基础使用)
+- [Supabase 在线更新模型目录](#supabase-在线更新模型目录)
+- [模型目录的时效性原则](#模型目录的时效性原则)
+- [项目结构](#项目结构)
+- [开发与测试](#开发与测试)
+- [调研与设计依据](#调研与设计依据)
+- [用户反馈入口](#用户反馈入口)
+- [License](#license)
+
+---
+
+## 为什么是它
+
+| 痛点 | Local AI Hub 的做法 |
+| --- | --- |
+| 电脑里模型越装越多，不知道哪个能跑、要卸载多少层 | 只读扫描 ComfyUI / HuggingFace / Ollama / llama.cpp / AI 工具目录，自动匹配 25 个目录条目，算出工作集与显存/内存/SSD 预算 |
+| 网上「8GB 显存推荐」互相矛盾，还停留在 2024 年 | 目录更新到 **2026-12-17**：Qwen4-35B-A3B、Qwen3.8-27B、Qwen3.5-9B、Gemma 4、Qwen-Image 2.1、MiniMax H3、SeedVR2、TRELLIS 2、Hunyuan3D 2.1、IndexTTS 2.5、CosyVoice3 |
+| 推荐清单只是「模型名」，落地还要自己查量化、端口、启动参数 | 每个模型带量化体积、许可证、运行时、`source_url` 和可直接复制的启动命令；本机已有模型优先复用 |
+| 新模型两个月一代，客户端发版跟不上 | 目录快照存 Supabase `model_catalog` 表，客户端只读拉取；版本更高才覆盖，旧版本拒绝回滚；自动给「未安装且硬件可跑」的新模型打推荐 |
+| 桌面工具依赖多、安装重 | 单进程 FastAPI + 零构建深色前端，`pip install` 后一条命令启动，SQLite 都不需要 |
+
+核心原则：**面向 8GB 显存 / 16GB 内存标定，但实机更大自动向上兼容；不伪造「能跑」——每档都写清楚卸载、SSD 流式、耗时与 OOM 风险。**
+
+---
+
+## 四档位：从轻松到把机器榨干
+
+四档位不是简单换模型，而是四套不同的资源策略：
+
+| 档位 | 定位 | 资源策略 | 文本 | 图像 | 视频 | 超分 | 语音 | 3D |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **轻松** Easy | 轻量日常，即开即用 | 全量驻留，不卸载，秒级 | Qwen3.5 4B / Gemma 4 E4B | SDXL 1.0 | LTX-Video 2B | — | CosyVoice3 + faster-whisper | — |
+| **中等** Balanced | 8GB 甜品区 | 少量内存卸载，质量/速度平衡 | Qwen3.5 9B | SDXL 1.0 | LTX-Video 2B | — | CosyVoice3 + faster-whisper | — |
+| **吃力** Hard | 压满 8GB 显存 + 16GB 内存，再借 SSD 页面文件 | 12GB 内存卸载 + 12GB SSD 流式 | Qwen3.8 27B / Qwen3.6 35B-A3B | Qwen-Image 2.1 / Edit 2511 | Wan 2.2 TI2V 5B | SeedVR2 / RelayVSR | IndexTTS 2.5 / CosyVoice3 | TRELLIS 2 / Hunyuan3D 2.1 |
+| **榨干** Extreme | 本机全资产上阵，按实测调优参数推到物理极限 | 12.5GB 内存卸载 + 48GB SSD 流式 + 阶段串行 | Qwen4-35B-A3B（128K ctx、ncmoe=38） | Qwen-Image 2.1 + Edit 2511 + 全 LoRA | MiniMax H3 Ref2VA 33B + FL2V/Ref2V/Pika LoRA | SeedVR2 + RelayVSR + RealESRGAN + RIFE 补帧 | IndexTTS 2.5 + CosyVoice3 + faster-whisper | TRELLIS 2 + Hunyuan3D 2.1 |
+
+**榨干档位的真实配置（不是保守演示）**
+
+- 文本：本机 `E:\llm\models\Qwen4-35B-A3B-Uncensored-AD-IQ3_S`（两分片 29.8GB + F16 mmproj），通过 `D:\llm\start-llama-server.ps1` 启动：`-ngl 99 -ncmoe 38 -c 131072 -b 4096 -ub 1024 -t 16 -tb 16 --reasoning-budget 0 --port 8081`。脚本注释记录 **ncmoe=38 解码 15.7 tok/s**（ncmoe=34 为 9.6），模型放在 E 盘 Samsung PM9A1 NVMe 做磁盘流式。
+- 图像：Qwen-Image 2.1 INT8（6.76GB）+ Qwen3.5-9B 编码器（8.82GB）；Qwen-Image-Edit 2511 Q4_K_M（11.96GB）+ Lightning 4-step、多角度、一致性 LoRA + Qwen2.5-VL-7B 编码器。
+- 视频：MiniMax H3 Ref2VA 33B INT8（19.53GB）+ Qwen3-VL-32B NVFP4（14.61GB）+ 视频/音频 VAE + FL2V turbo 8-step / Ref2V turbo 4-step / Pika Flex Ref2VA / H3 turbo v4 LoRA；配套 `ComfyUI-H3-Motion-Context`、`ComfyUI-Drama3Panel` 自定义节点。**官方社区最低 12GB 显存 + 32GB 内存，8GB+16GB 属于超极限尝试**，需要 640×360、低帧数、64GB 页面文件，且许可证有地区限制。
+- 超分/补帧：SeedVR2 7B INT8 + EMA VAE（960×540 ×2 → 1920×1080）、RelayVSR ×2 LightX2V、RealESRGAN x4plus / 4x-UltraSharp、RIFE 4.7。
+- 语音：IndexTTS 2.5、CosyVoice3-0.5B-2512、faster-whisper medium + small。
+- 3D：TRELLIS 2 INT8 + shape/texture VAE + DINOv3 ViT-L（`D:\AItools\TRELLIS2` 512/1024/1536 工作流）、Hunyuan3D 2.1 便携版双栈（约 25GB）。
+
+「榨干」档位会把这些**全部**列进「本机全资产上阵」清单，不只展示每类一个首选；执行时按「LLM → 图像/编辑 → 视频 → 超分 → 3D → 语音」阶段串行，避免同时抢内存。
+
+---
+
+## 本机实测：207 GB 资产怎么被用起来
+
+在参考实机（i7-13700HX · RTX 5060 Laptop 8GB · 15.72GB 内存 · Windows 11 · D/E 两块 NVMe）上只读扫描结果：
+
+| 指标 | 结果 |
+| --- | --- |
+| 扫描模型单元 | **44 个**（ComfyUI 权重、组件、LoRA、VAE、GGUF 分片、TTS/ASR/3D 目录） |
+| 模型总体积 | **207.16 GB** |
+| 命中目录条目 | **14 个**：Qwen4-35B-A3B、Qwen-Image 2.1、Qwen-Image-Edit 2511、MiniMax H3 Ref2VA、SeedVR2、RelayVSR、CosyVoice3、IndexTTS 2.5、faster-whisper medium/small、TRELLIS 2、Hunyuan3D 2.1、RealESRGAN/UltraSharp、RIFE 4.7 |
+| 扫描耗时 | 约 0.2–0.6 秒（仅读元数据，不读权重内容） |
+| 未匹配组件 | Qwen3-VL-32B / 8B、Qwen2.5-VL-7B、Qwen3.5-9B 文本编码器、MiniMax H3 视频/音频 VAE 与 LoRA、Hunyuan3D DiT/PaintPBR、DINOv2 giant 等 —— 作为「本机资产」展示，不强行算作独立模型 |
+
+> 你的机器不同，扫描结果也会不同。默认根目录可见 `src/local_ai_hub/scanner.py`，用环境变量 `LAH_MODEL_ROOTS` 追加目录（Windows 用分号分隔）。
+
+---
+
+## 快速安装
+
+需要 **Python 3.11+**（推荐 3.12）与 Git。
+
+### Windows PowerShell
+
+```powershell
+git clone https://github.com/i-am-cie/local-ai-hub-next.git
+cd local-ai-hub-next
+
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+pip install -e .
+```
+
+### macOS / Linux
+
+```bash
+git clone https://github.com/i-am-cie/local-ai-hub-next.git
+cd local-ai-hub-next
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+pip install -e .
+```
+
+### 一键开发脚本
+
+```powershell
+# Windows：创建 .venv、安装依赖，并直接启动服务
+powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 -Serve
+```
+
+```bash
+# macOS / Linux
+bash scripts/dev.sh --serve
+```
+
+启动后打开 **http://127.0.0.1:8765**。首次进入会自动扫描一次本机模型目录；也可以手动 `local-ai-hub scan`。
+
+> 默认把缓存、设置写到 `~/.local-ai-hub/`，不会污染仓库；用 `--data-dir` 或 `LAH_DATA_DIR` 可以改。
+
+---
+
+## 基础使用
+
+### 1）启动深色控制台
+
+```bash
+local-ai-hub serve --port 8765
+# 或
+python -m local_ai_hub serve --host 127.0.0.1 --port 8765
+```
+
+- `/`：深色控制台（总览 / 四档位 / 模型目录 / 本机扫描 / 在线更新）
+- `/docs`：FastAPI 自动 API 文档
+- `/api/v1/dashboard`：一次拿到硬件、目录、档位、本机扫描、推荐与新模型数量
+
+### 2）命令行快速查看
+
+```bash
+# 检测硬件与本机工具链（CUDA、llama.cpp、ComfyUI、Ollama、Docker…）
+local-ai-hub doctor
+
+# 扫描本机模型（只读），命中目录条目
+local-ai-hub scan
+
+# 查看四档位；只看榨干档
+local-ai-hub tiers
+local-ai-hub tiers --tier extreme
+
+# 搜索模型目录
+local-ai-hub models --category video
+local-ai-hub models --tier extreme --query qwen4
+
+# 导出完整 JSON 方案（含硬件、档位、本机资产、推荐）
+local-ai-hub export --scan --output local-ai-hub-plan.json
+```
+
+### 3）直接调用 Python API
+
+```python
+from local_ai_hub.service import HubService
+
+svc = HubService()
+plan = svc.tier("extreme")
+for cat in plan["categories"]:
+    p = cat["primary"]
+    if p:
+        print(cat["name"], "→", p["model"]["name"], p["fit"]["fit_label"])
+print("本机全资产：", [(r["model"]["name"], r["local_size_gb"]) for r in plan["all_local_roster"]])
+```
+
+更多可运行代码见 [`examples/`](examples/)：`quickstart.py`、`custom_hardware_plan.py`、`supabase_sync_demo.py`。
+
+### 4）HTTP API 速查
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/health` | 健康检查 |
+| GET | `/api/v1/dashboard` | 首页聚合数据 |
+| GET | `/api/v1/hardware?refresh=true` | 硬件快照（nvidia-smi / psutil / 兜底） |
+| GET | `/api/v1/environment` | 本机工具链检测 |
+| GET | `/api/v1/tiers`、`/api/v1/tiers/{easy\|balanced\|hard\|extreme}` | 四档位方案 |
+| GET | `/api/v1/models?category=&q=&tier=&installed_only=` | 模型目录（带 fit / installed / launch） |
+| GET / POST | `/api/v1/local-models`、`/api/v1/local-models/scan` | 本机资产（扫描为只读） |
+| GET | `/api/v1/recommendations/new` | 未安装且硬件可跑的新模型推荐 |
+| POST | `/api/v1/catalog/sync` | 从 Supabase 拉取新版目录 |
+| GET / PUT | `/api/v1/catalog/status`、`/api/v1/settings/supabase` | 同步状态与配置（anon key 不回显） |
+
+---
+
+## Supabase 在线更新模型目录
+
+模型有时效性，**目录与代码解耦**：不用发新版应用，只要往 Supabase 推一份更高 `version` 的 JSON 快照。
+
+1. 在 Supabase SQL Editor 执行 [`scripts/supabase_schema.sql`](scripts/supabase_schema.sql)：建 `public.model_catalog` 表，开启 RLS，`anon` 只读 `SELECT`，写入只允许 `service_role`。
+2. 更新 `src/local_ai_hub/data/model_catalog.json`：提高 `version`、更新 `updated_at`，在 `models` 里加新模型（带 `release`、`size_gb`、`source_url`、`tier_tags`、`deploy`）。
+3. 发布（需要环境变量 `SUPABASE_URL` 与 `SUPABASE_SERVICE_ROLE_KEY`，**service_role key 只放发布机，不进客户端**）：
+
+   ```bash
+   python scripts/publish_catalog.py --dry-run   # 先看将要上传的版本与摘要
+   python scripts/publish_catalog.py            # 真正 upsert 到 model_catalog(id='latest')
+   ```
+
+4. 客户端拉取（三选一）：
+   - 控制台「在线更新」填 Project URL + **anon key**，点「立即拉取最新目录」；
+   - `local-ai-hub sync`（环境变量 `SUPABASE_URL` / `SUPABASE_ANON_KEY`）；
+   - `SUPABASE_AUTO_SYNC=true local-ai-hub serve`。
+
+规则：
+
+- 远程 `version` **必须大于** 本地版本才会覆盖；同版本 `up_to_date`；旧版本返回 `stale` 并拒绝回滚。
+- 远程 payload 先通过 `validate_catalog`，缺字段、重复 id、未知分类都会被拒，且不会破坏当前内存目录。
+- 拉取成功后写到 `~/.local-ai-hub/remote_catalog.json`，下次启动自动加载更高版本。
+- `new_model_recommendations` 只推荐「近 6 个月发布或 `badge: new`、未安装、当前硬件能跑」的模型；有同品类旧模型已安装时附带 `upgrade_from` 对比。
+
+详细建表、RLS、排错与目录发布流程见 [`docs/SUPABASE.md`](docs/SUPABASE.md)。
+
+---
+
+## 模型目录的时效性原则
+
+- **目录版本化而非写死在代码里**：`model_catalog.json` 是数据，Supabase 是分发通道，代码只负责校验、匹配与推荐。
+- **新旧同屏对比**：每个模型都有 `release`、`quality_score`、`speed_score` 与 `source_url`；新模型不会因为「旧推荐没删」被埋没。
+- **本机优先**：`local_match.patterns` 让已装模型自动命中，`榨干` 档位把 14 个本机模型全部列入清单；未装的更新模型进入「可升级推荐」，不强迫重复下载。
+- **诚实标注**：社区估算、厂商自报、本机实测分开写；来源 URL 留在条目和调研报告里。本机脚本注释的 Qwen4 15.7 tok/s 属于本机实测口径，不外推到其他显卡。
+- **2026-12 新模型重点**：Qwen4-35B-A3B（2026-12-03，Apache-2.0，35B/3.8B 激活 + 20B n-gram embedding table + 2B MTP，1M 上下文）、Qwen3.8-27B、Qwen3.5-9B、Gemma 4、Qwen-Image 2.1 / Edit 2511、MiniMax H3、SeedVR2、TRELLIS 2、IndexTTS 2.5。第三方评测与官方口径的差异、AMM / Open WebUI 对标细节见 [`docs/research-amm-openwebui.md`](docs/research-amm-openwebui.md)。
+
+---
+
+## 项目结构
+
+```text
+my-project/
+├── src/local_ai_hub/           # 核心业务源码
+│   ├── data/                   # model_catalog.json（25 模型）/ tiers.json（四档位）
+│   ├── static/                 # 零构建深色控制台（index.html / styles.css / app.js）
+│   ├── api.py                  # FastAPI 路由与静态托管
+│   ├── catalog.py              # 目录校验/查询/远程快照替换
+│   ├── config.py               # 路径与环境配置
+│   ├── hardware.py             # GPU/CPU/内存/磁盘与工具链检测
+│   ├── scanner.py              # 只读本机扫描 + local_match 匹配
+│   ├── service.py              # 聚合服务与推荐逻辑
+│   ├── supabase_sync.py        # PostgREST 只读同步、版本防回滚
+│   ├── tiers.py                # 四档位预算、fit 评估与启动命令
+│   ├── cli.py / __main__.py    # 命令行入口
+├── tests/                      # 单元测试、集成测试（pytest）
+├── docs/                       # 架构 / 开发 / 使用 / Supabase / 调研报告 / 截图
+├── examples/                   # 可直接运行的示例
+├── scripts/                    # 建表 SQL、目录发布、开发与打包脚本
+├── .github/                    # Issue / PR 模板、CI 与 Release 工作流
+├── README.md
+├── LICENSE                     # MIT
+├── .gitignore
+├── requirements.txt / requirements-dev.txt
+└── pyproject.toml
+```
+
+---
+
+## 开发与测试
+
+```bash
+pip install -r requirements.txt -r requirements-dev.txt
+pip install -e .
+
+ruff check src tests examples scripts
+pytest -q
+```
+
+```powershell
+# Windows 快速自检
+powershell -ExecutionPolicy Bypass -File scripts/doctor.ps1
+```
+
+架构分层、数据流、扩展新模型/新档位的步骤见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) 与 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)，完整使用说明见 [`docs/USAGE.md`](docs/USAGE.md)。
+
+---
+
+## 调研与设计依据
+
+本项目在动手前完成了竞品与模型情报调研（独立调研子智能体产出，含 78 个来源 URL）：
+
+- **AMM（AI Model Manager，`blaesus/amm`）**：早期极轻量 CLI 原型，`amm.json` 清单 + `init/probe/install` 的「声明式清单」思路被吸收；其缺少哈希校验、硬件适配、插件生态的短板被补上。
+- **Open WebUI**：SvelteKit 5 + FastAPI + SQLAlchemy 2、按域拆 routers、Pipe/Filter/Action/Tool + Valves 插件机制；本项目取「前后端分离 + FastAPI + 深色 UI + 插件插槽预留」，但不承担完整聊天/RAG 平台的重范围。
+- **设计落点**：manifest 化目录、provider/runtime 字段、OpenAI-compatible 端点（本机 llama-server `:8081/v1`）、只读同步与防回滚、版本化推荐。
+
+完整报告：[`docs/research-amm-openwebui.md`](docs/research-amm-openwebui.md)。
+
+---
+
+## 用户反馈入口
+
+- **Bug / 功能建议**：使用 [GitHub Issues](https://github.com/i-am-cie/local-ai-hub-next/issues/new/choose)（已配置 Bug Report / Feature Request 模板）。
+- **发 PR 前**：请阅读 [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md) 并确保 `pytest -q` 与 `ruff check` 通过。
+- **不想用 GitHub**：把 `local-ai-hub export --scan --output plan.json` 的脱敏输出（不要包含路径中的用户名与 key）连同问题描述提交，见 [`docs/FEEDBACK.md`](docs/FEEDBACK.md)。
+
+---
+
+## License
+
+[MIT](LICENSE) © 2026 Local AI Hub Contributors
+
+模型权重不随本项目分发；每个模型的许可证（Apache-2.0、MIT、Gemma Terms、CreativeML OpenRAIL++-M、MiniMax H3 Community License 等）以各自模型卡为准，使用前请自行核对，尤其是地区限制与商业使用条款。

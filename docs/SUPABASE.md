@@ -1,0 +1,165 @@
+# Supabase 在线目录同步
+
+模型有时效性，Local AI Hub 把模型目录做成**可在线更新的数据快照**：应用不升级也能看到 2026 新模型。
+
+## 1. 架构一览
+
+```text
+本地 model_catalog.json ──publish_catalog.py（service_role）──► Supabase PostgREST
+                                                                  public.model_catalog
+                                                                  id='latest' / version / updated_at / payload
+客户端 local-ai-hub ──GET /rest/v1/model_catalog?id=eq.latest──► 只读（anon key + RLS）
+        │
+        ├─ 校验 payload
+        ├─ 版本更高才替换
+        └─ 缓存到 ~/.local-ai-hub/remote_catalog.json
+```
+
+## 2. 建表（一次）
+
+1. 登录 <https://supabase.com>，进入项目 → **SQL Editor** → New query。
+2. 粘贴并运行 [`../scripts/supabase_schema.sql`](../scripts/supabase_schema.sql) 的内容。脚本会：
+   - 创建 `public.model_catalog` 表：`id text primary key default 'latest'`、`version integer not null check (version >= 1)`、`updated_at timestamptz not null default now()`、`payload jsonb not null`、`enabled boolean not null default true`、`created_at timestamptz default now()`；
+   - 开启 RLS；
+   - 创建 `anon`、`authenticated` 的只读 `SELECT` 策略（仅 `enabled = true`）；
+   - **不创建**任何 anon/authenticated 的 INSERT/UPDATE/DELETE 策略；`service_role` 天然绕过 RLS，仅发布脚本使用。
+3. 在 Project Settings → API 复制：
+   - Project URL → 客户端与发布脚本共用；
+   - `anon` public key → 客户端与发布脚本的读取测试；
+   - `service_role` secret key → **只放发布机环境变量，绝不放进客户端或 Git**。
+
+## 3. 发布目录
+
+更新 `src/local_ai_hub/data/model_catalog.json`（提高 `version`、更新 `updated_at`、追加模型与 `changelog`）后：
+
+```powershell
+# 预览（不联网）
+python scripts/publish_catalog.py --dry-run
+
+# 配置发布环境变量（仅当前终端）
+$env:SUPABASE_URL = "https://xxxxx.supabase.co"
+$env:SUPABASE_SERVICE_ROLE_KEY = "eyJhbGciOi..."
+
+# 正式 upsert 到 id='latest'
+python scripts/publish_catalog.py
+```
+
+脚本行为：
+
+- 读取 `model_catalog.json`，用内置 `validate_catalog` 校验；不合法直接退出，不请求网络；
+- `POST {SUPABASE_URL}/rest/v1/model_catalog?on_conflict=id`；
+- Headers：`apikey: <service_role>`、`Authorization: Bearer <service_role>`、`Content-Type: application/json`、`Prefer: resolution=merge-duplicates,return=representation`；
+- Body：`{"id": "latest", "version": <catalog.version>, "updated_at": "<updated_at>", "payload": <完整 catalog>}`；
+- 可选参数：`--file` 指定其他目录文件、`--id` 指定其他快照 id、`--table` 指定表名（保持默认即可）；
+- 输出不打印完整 key（仅前 6 后 4 位脱敏）。
+
+> 手动在 SQL Editor 更新也可以：
+> ```sql
+> update public.model_catalog
+> set version = 2,
+>     updated_at = now(),
+>     payload = '<完整 JSON>'::jsonb
+> where id = 'latest';
+> ```
+
+## 4. 客户端配置
+
+三种方式任选其一：
+
+### A. 控制台（推荐）
+
+打开 `http://127.0.0.1:8765` → 左侧「在线更新」：
+
+- Project URL：`https://xxxxx.supabase.co`
+- Anon Key：Supabase `anon` public key
+- 勾选「应用启动时自动检查更新」（可选）
+- 保存配置 → 立即拉取最新目录
+
+保存后写入 `~/.local-ai-hub/settings.json`；再次打开时输入框留空表示保持原 key；GET 接口只返回 `anon_key_masked`。
+
+### B. 环境变量
+
+```powershell
+$env:SUPABASE_URL = "https://xxxxx.supabase.co"
+$env:SUPABASE_ANON_KEY = "eyJhbGciOi..."
+local-ai-hub serve
+# 另一个终端
+local-ai-hub sync
+```
+
+### C. 直接调 API
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/catalog/sync
+Invoke-RestMethod -Uri http://127.0.0.1:8765/api/v1/catalog/status
+```
+
+## 5. 读取请求与返回
+
+客户端实际请求：
+
+```http
+GET /rest/v1/model_catalog?id=eq.latest&select=id,version,updated_at,payload&limit=1
+apikey: <anon key>
+Authorization: Bearer <anon key>
+Accept: application/json
+```
+
+返回示例（数组一行）：
+
+```json
+[
+  {
+    "id": "latest",
+    "version": 2,
+    "updated_at": "2026-12-20T08:00:00+00:00",
+    "payload": { "schema_version": 1, "version": 2, "updated_at": "2026-12-20", "models": [] }
+  }
+]
+```
+
+`sync` 返回的状态：
+
+| status | HTTP 结果 | 含义 | 本地目录 |
+| --- | --- | --- | --- |
+| `updated` | 200 | 远程版本更高且 payload 合法 | 替换并写 `remote_catalog.json` |
+| `up_to_date` | 200 | 版本相同（`force=true` 可覆盖） | 不变 |
+| `stale` | 200 | 远程版本更低 | 拒绝回滚，不变 |
+| `invalid` | 200 | payload 校验失败 | 不变 |
+| `not_configured` | — | 缺少 URL 或 anon key | 不变 |
+| `error` | 4xx/5xx/网络/JSON | 见 `message` | 不变 |
+
+## 6. 新模型如何变成推荐
+
+`model_catalog.json` 里新模型只要满足：
+
+- 不在本机扫描命中列表（`installed = false`）；
+- `badge == "new"` 或 `release` 落在目录 `updated_at` 往前 6 个月内；
+- 按它所属的最高档位计算 fit 为可用（`usable = true`）；
+
+就会出现在 `/api/v1/recommendations/new` 与「在线更新」页；如果同品类已有本机旧模型且新模型 `quality_score` 更高，会附 `upgrade_from` 字段，例如「相比已安装的 Qwen3.5 9B 质量评分更高」。
+
+示例：把 Qwen4-35B-A3B 的更新量化版本加进目录，`version` 提到 2，重新发布；客户端点一次同步，无需重启即可在推荐里看到。
+
+## 7. RLS 与安全注意事项
+
+- **千万不要把 `service_role` key 写进 `settings.json`、前端、Dockerfile 或 GitHub Secrets 以外的任何地方。** 发布脚本只从环境变量读取。
+- `anon` key 是公开客户端 key，安全性依赖 RLS：本表只开 `SELECT`。不要为方便给 `anon` 加 `INSERT/UPDATE` 策略。
+- 可用 Supabase 的 `enabled = false` 快速下架某个快照；客户端查询未过滤 `enabled`，如需下架可把行 id 改掉或删除（`service_role` 操作）。
+- v1 尚未做签名；如果目录将托管在公共 Supabase 项目，建议后续在 payload 上加 Ed25519 签名并在客户端离线验签（见 `docs/ARCHITECTURE.md` 扩展点）。
+- 不要将本机绝对路径写进远程 payload 的公开字段之外；`local_match.patterns` 只包含文件名，不含用户名。
+
+## 8. 排错速查
+
+| 客户端返回 | 排查 |
+| --- | --- |
+| `not_configured` | 检查 `SUPABASE_URL` / `SUPABASE_ANON_KEY` 是否为空、是否在正确的终端/设置文件 |
+| `error` HTTP 404「表不存在」 | 没执行 `scripts/supabase_schema.sql`，或 table 名不是 `model_catalog` |
+| `error` HTTP 401/403 | anon key 错、RLS 策略未创建、或表 `enabled` 为 false |
+| `error` 没有 `id='latest'` 记录 | 还没发布；运行 `publish_catalog.py` |
+| `error` 「远程目录校验失败」 | payload 缺字段/重复 id/未知分类；本地先 `python -c "from local_ai_hub.catalog import validate_catalog, ..."` 检查 |
+| `stale` | 忘了提高 `version`；每次发布必须 `version + 1` |
+| 发布脚本 401/403 | 用了 anon key 而不是 service_role，或 key 所在项目 URL 不匹配 |
+| 发布脚本 409 | `on_conflict=id` 或主键冲突；确认 `id` 与 `--id` 一致，或改用 `Prefer: resolution=merge-duplicates`（脚本已带） |
+| 同步后没看到新模型 | 新模型可能因硬件 fit 不满足或已安装被过滤；看 `/api/v1/models` 与 `tiers --tier extreme` |
+| 客户端重启又变回旧目录 | 检查 `~/.local-ai-hub/remote_catalog.json` 是否写入成功（目录权限） |

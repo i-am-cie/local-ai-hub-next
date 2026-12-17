@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""把本地模型目录 UPSERT 到 Supabase ``model_catalog`` 表。
+
+用法示例::
+
+    # 干跑：只组装请求体并打印，不联网
+    python scripts/publish_catalog.py --dry-run
+
+    # 正式发布（需要环境变量 SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY）
+    python scripts/publish_catalog.py
+
+说明：
+    * 默认读取 ``src/local_ai_hub/data/model_catalog.json``，可用 ``--file`` 覆盖。
+    * 密钥只从环境变量读取，不会写进脚本、日志或报错信息。
+    * 使用 service_role 密钥发起 UPSERT（``on_conflict=id``，
+      ``Prefer: resolution=merge-duplicates``）；anon 端只有只读权限。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+DEFAULT_CATALOG = (
+    Path(__file__).resolve().parent.parent / "src" / "local_ai_hub" / "data" / "model_catalog.json"
+)
+DEFAULT_TABLE = "model_catalog"
+DEFAULT_ID = "latest"
+
+
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="将本地模型目录 UPSERT 到 Supabase model_catalog 表"
+    )
+    parser.add_argument(
+        "--file",
+        type=Path,
+        default=DEFAULT_CATALOG,
+        help=f"目录 JSON 文件路径（默认 {DEFAULT_CATALOG}）",
+    )
+    parser.add_argument(
+        "--table",
+        default=DEFAULT_TABLE,
+        help=f"Supabase 表名（默认 {DEFAULT_TABLE}）",
+    )
+    parser.add_argument(
+        "--id",
+        default=DEFAULT_ID,
+        help=f"记录主键 id（默认 {DEFAULT_ID}）",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="只组装并打印请求体，不发起网络请求",
+    )
+    return parser.parse_args(argv)
+
+
+def load_catalog(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        raise SystemExit(f"错误: 目录文件不存在: {path}")
+    try:
+        with path.open("r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"错误: 目录 JSON 解析失败: {exc}") from exc
+    if not isinstance(data, dict):
+        raise SystemExit("错误: 目录文件根节点必须是 JSON 对象")
+    return data
+
+
+def build_record(catalog: dict[str, Any], record_id: str) -> dict[str, Any]:
+    version = catalog.get("version")
+    if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+        raise SystemExit("错误: 目录字段 version 必须是 >= 1 的整数")
+    updated_at = catalog.get("updated_at") or datetime.now(timezone.utc).isoformat()
+    return {
+        "id": record_id,
+        "version": version,
+        "updated_at": updated_at,
+        "payload": catalog,
+    }
+
+
+def _mask(value: str) -> str:
+    """脱敏：只保留首尾各 2 个字符，避免日志里泄露完整密钥。"""
+    if not value:
+        return "<空>"
+    if len(value) <= 4:
+        return "***"
+    return f"{value[:2]}…{value[-2:]}"
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+
+    catalog = load_catalog(args.file)
+    record = build_record(catalog, args.id)
+
+    url = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
+    key = (
+        os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
+        or os.environ.get("SERVICE_ROLE_KEY")
+        or ""
+    ).strip()
+
+    if args.dry_run:
+        print("[dry-run] 即将发布的记录（不含密钥）:")
+        print(json.dumps(record, ensure_ascii=False, indent=2))
+        if not url:
+            print("[dry-run] 未设置 SUPABASE_URL，跳过联网请求。")
+        else:
+            print(f"[dry-run] 目标: {url}/rest/v1/{args.table}?on_conflict=id")
+        return 0
+
+    if not url:
+        print("错误: 未设置环境变量 SUPABASE_URL", file=sys.stderr)
+        return 2
+    if not key:
+        print(
+            "错误: 未设置环境变量 SUPABASE_SERVICE_ROLE_KEY（或 SERVICE_ROLE_KEY）",
+            file=sys.stderr,
+        )
+        return 2
+
+    endpoint = f"{url}/rest/v1/{args.table}?on_conflict=id"
+    headers = {
+        "apikey": key,
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+        "Prefer": "resolution=merge-duplicates",
+    }
+
+    try:
+        import httpx
+    except ImportError:
+        print("错误: 缺少 httpx，请先安装运行依赖（requirements.txt）", file=sys.stderr)
+        return 2
+
+    try:
+        resp = httpx.post(endpoint, headers=headers, json=record, timeout=30.0)
+        resp.raise_for_status()
+    except httpx.HTTPError as exc:
+        # 只记录异常类型与脱敏后的密钥指纹，绝不打印完整 key 或 Authorization 头
+        detail = getattr(exc, "response", None)
+        status = detail.status_code if detail is not None else "无响应"
+        print(
+            f"错误: 发布请求失败: {type(exc).__name__}（HTTP {status}，key={_mask(key)}）",
+            file=sys.stderr,
+        )
+        return 1
+
+    print(f"已发布目录 v{record['version']} → {endpoint}（HTTP {resp.status_code}）")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

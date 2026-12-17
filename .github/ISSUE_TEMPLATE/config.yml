@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 项目讨论
+    url: https://github.com/i-am-cie/local-ai-hub-next/discussions
+    about: 一般使用问题、配置经验交流，请先在这里讨论
+  - name: 文档
+    url: https://github.com/i-am-cie/local-ai-hub-next/tree/main/docs
+    about: 查看现有文档与研究资料

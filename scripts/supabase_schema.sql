@@ -1,0 +1,82 @@
+-- =============================================================================
+-- Local AI Hub — 模型目录表结构（Supabase / Postgres）
+--
+-- 本脚本可重复执行：建表与策略均使用 IF NOT EXISTS / DROP POLICY IF EXISTS。
+-- 在 Supabase SQL Editor 或 psql 中直接运行即可。
+-- =============================================================================
+
+-- -----------------------------------------------------------------------------
+-- 1. 表：public.model_catalog
+--    id          记录主键，默认 'latest'（当前发布目录）
+--    version     目录版本号，必须 >= 1，用于新旧版本比对
+--    updated_at  最近发布时间，默认 now()，更新时由 trigger 自动刷新
+--    payload     完整目录 JSON（分类、模型条目、档位方案等）
+--    enabled     是否对外可见；anon/authenticated 只能读到 enabled = true 的条目
+--    created_at  首次入库时间
+-- -----------------------------------------------------------------------------
+create table if not exists public.model_catalog (
+    id          text primary key default 'latest',
+    version     integer not null check (version >= 1),
+    updated_at  timestamptz not null default now(),
+    payload     jsonb not null,
+    enabled     boolean not null default true,
+    created_at  timestamptz not null default now()
+);
+
+-- -----------------------------------------------------------------------------
+-- 2. 开启 Row Level Security
+-- -----------------------------------------------------------------------------
+alter table public.model_catalog enable row level security;
+
+-- -----------------------------------------------------------------------------
+-- 3. 清理旧策略，保证脚本可重复执行
+-- -----------------------------------------------------------------------------
+drop policy if exists "anon: 只读已启用目录" on public.model_catalog;
+drop policy if exists "authenticated: 只读已启用目录" on public.model_catalog;
+
+-- -----------------------------------------------------------------------------
+-- 4. anon / authenticated 只读策略：仅可见 enabled = true 的条目
+--    注意：这里刻意只授予 SELECT，不授予 INSERT / UPDATE / DELETE。
+-- -----------------------------------------------------------------------------
+create policy "anon: 只读已启用目录"
+    on public.model_catalog
+    for select
+    to anon
+    using (enabled = true);
+
+create policy "authenticated: 只读已启用目录"
+    on public.model_catalog
+    for select
+    to authenticated
+    using (enabled = true);
+
+-- -----------------------------------------------------------------------------
+-- 5. 权限说明（无需在 SQL 中执行）
+--
+--    * service_role 绕过 RLS，对本表拥有全权读写权限；
+--      目录发布（UPSERT）必须使用 SUPABASE_SERVICE_ROLE_KEY，
+--      严禁把 service_role 密钥下发到前端、客户端或匿名端。
+--    * anon / authenticated 不具备任何写权限，无法修改目录。
+--    * 若需要下线某个目录，由服务端将对应记录的 enabled 置为 false 即可，
+--      匿名端随即不再读到该条目。
+-- -----------------------------------------------------------------------------
+
+-- -----------------------------------------------------------------------------
+-- 6. 可选 trigger：UPDATE 时自动刷新 updated_at
+-- -----------------------------------------------------------------------------
+create or replace function public.set_model_catalog_updated_at()
+returns trigger
+language plpgsql
+as $$
+begin
+    new.updated_at = now();
+    return new;
+end;
+$$;
+
+drop trigger if exists model_catalog_set_updated_at on public.model_catalog;
+
+create trigger model_catalog_set_updated_at
+    before update on public.model_catalog
+    for each row
+    execute function public.set_model_catalog_updated_at();

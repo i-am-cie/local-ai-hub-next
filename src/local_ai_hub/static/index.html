@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Local AI Hub · 本地 AI 四档位配置管家</title>
+  <meta name="description" content="面向 8GB 显存 / 16GB 内存笔记本的本地 AI 模型目录、四档位配置推荐与 Supabase 在线更新控制台。" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23070b12'/%3E%3Cpath d='M16 42V22l16 20V22' stroke='%23d9ff5b' stroke-width='6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='46' cy='24' r='5' fill='%235eeaff'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/styles.css?v=0.2.0" />
+</head>
+<body>
+  <div class="ambient ambient-a"></div>
+  <div class="ambient ambient-b"></div>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 64 64" width="34" height="34"><rect width="64" height="64" rx="16" fill="#0c121d"/><path d="M15 44V20l17 21V20" stroke="#d9ff5b" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="46" cy="23" r="5" fill="#5eeaff"/></svg>
+        </div>
+        <div>
+          <div class="brand-name">LOCAL AI HUB</div>
+          <div class="brand-sub">本地 AI 配置管家</div>
+        </div>
+      </div>
+
+      <nav class="nav" aria-label="主导航">
+        <button class="nav-item active" data-view="dashboard">
+          <span class="nav-ico">◈</span><span>总览</span>
+        </button>
+        <button class="nav-item" data-view="tiers">
+          <span class="nav-ico">▤</span><span>四档位方案</span>
+        </button>
+        <button class="nav-item" data-view="models">
+          <span class="nav-ico">◇</span><span>模型目录</span>
+        </button>
+        <button class="nav-item" data-view="local">
+          <span class="nav-ico">⌂</span><span>本机扫描</span>
+        </button>
+        <button class="nav-item" data-view="sync">
+          <span class="nav-ico">↻</span><span>在线更新</span>
+        </button>
+      </nav>
+
+      <div class="side-card">
+        <div class="side-card-title">模型目录</div>
+        <div class="side-version" id="side-catalog-version">v—</div>
+        <div class="side-muted" id="side-catalog-date">加载中…</div>
+        <div class="side-status"><span class="dot" id="side-conn-dot"></span><span id="side-supabase-state">Supabase 未配置</span></div>
+      </div>
+
+      <div class="side-foot">
+        <span>v0.2.0</span>
+        <span>MIT License</span>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h1 id="page-title">总览</h1>
+          <p id="page-subtitle" class="muted">本机硬件、四档位推荐与模型目录实时状态</p>
+        </div>
+        <div class="top-actions">
+          <button class="btn ghost" id="btn-rescan" title="重新扫描本机模型目录">↻ 扫描本机</button>
+          <button class="btn primary" id="btn-quick-sync" title="从 Supabase 拉取最新目录">☁ 同步目录</button>
+        </div>
+      </header>
+
+      <section class="view" id="view-dashboard">
+        <div class="hero card">
+          <div class="hero-copy">
+            <div class="eyebrow">REFERENCE MACHINE · 8GB VRAM / 16GB RAM</div>
+            <h2 id="hero-title">正在检测本机配置…</h2>
+            <p id="hero-desc" class="muted">把四档位方案当作可执行的资源预算：轻松、 中等、吃力、榨干，每一档都告诉你跑什么模型、为什么能跑、代价是什么。</p>
+            <div class="hero-tags" id="hero-tags"></div>
+          </div>
+          <div class="hero-gauges" id="hero-gauges"></div>
+        </div>
+
+        <div class="stat-grid" id="stat-grid"></div>
+
+        <div class="section-head">
+          <div>
+            <h3>四档位速览</h3>
+            <p class="muted">点击任意档位查看逐品类模型清单与启动命令</p>
+          </div>
+          <button class="link-btn" data-goto="tiers">查看完整方案 →</button>
+        </div>
+        <div class="tier-strip" id="tier-strip"></div>
+
+        <div class="two-col">
+          <div class="card pad">
+            <div class="section-head compact">
+              <h3>本机模型资产</h3>
+              <button class="link-btn" data-goto="local">管理 →</button>
+            </div>
+            <div id="dash-local-summary" class="local-summary">尚未扫描本机模型</div>
+          </div>
+          <div class="card pad">
+            <div class="section-head compact">
+              <h3>2026 新模型推荐</h3>
+              <button class="link-btn" data-goto="sync">规则 →</button>
+            </div>
+            <div id="dash-recs" class="rec-list"></div>
+          </div>
+        </div>
+
+        <div class="card pad">
+          <div class="section-head compact">
+            <h3>本机工具链</h3>
+            <span class="muted small" id="env-ready"></span>
+          </div>
+          <div class="tool-grid" id="tool-grid"></div>
+        </div>
+      </section>
+
+      <section class="view hidden" id="view-tiers">
+        <div class="tier-tabs" id="tier-tabs" role="tablist"></div>
+        <div class="tier-banner card" id="tier-banner"></div>
+        <div class="plan-grid" id="plan-grid"></div>
+        <div class="card pad">
+          <div class="section-head compact">
+            <h3>档位说明与风险提示</h3>
+          </div>
+          <div id="tier-notes" class="notes"></div>
+        </div>
+        <div class="card pad hidden" id="tier-roster" style="margin-top:16px"></div>
+      </section>
+
+      <section class="view hidden" id="view-models">
+        <div class="filter-bar card">
+          <div class="filter-chips" id="category-chips"></div>
+          <div class="filter-right">
+            <input type="search" id="model-search" class="input" placeholder="搜索模型、厂商、量化…" autocomplete="off" />
+            <label class="switch"><input type="checkbox" id="installed-only" /><span>只看本机已有</span></label>
+          </div>
+        </div>
+        <div class="muted small" id="models-count"></div>
+        <div class="model-grid" id="model-grid"></div>
+      </section>
+
+      <section class="view hidden" id="view-local">
+        <div class="local-actions card pad">
+          <div>
+            <h3>本机模型扫描</h3>
+            <p class="muted small">只读扫描 ComfyUI、HuggingFace、Ollama、AI 工具与 LLM 目录；不会移动或删除任何文件。可通过环境变量 <code>LAH_MODEL_ROOTS</code> 追加根目录。</p>
+          </div>
+          <button class="btn primary" id="btn-scan-now">开始扫描</button>
+        </div>
+        <div class="stat-grid" id="local-stats"></div>
+        <div class="card pad">
+          <div class="section-head compact"><h3>已命中目录的模型</h3></div>
+          <div id="local-installed" class="local-list"></div>
+        </div>
+        <div class="card pad">
+          <div class="section-head compact"><h3>未匹配的模型文件 / 组件</h3><span class="muted small" id="local-unmatched-count"></span></div>
+          <div id="local-unmatched" class="local-list"></div>
+        </div>
+      </section>
+
+      <section class="view hidden" id="view-sync">
+        <div class="two-col sync-grid">
+          <div class="card pad">
+            <div class="section-head compact">
+              <h3>Supabase 在线目录</h3>
+              <span class="pill" id="sync-status-pill">未配置</span>
+            </div>
+            <p class="muted small">把目录快照存到 Supabase 的 <code>model_catalog</code> 表；客户端只读（RLS + anon key），新模型发布后更新远程版本号即可自动推送。旧版本会被拒绝，不会回滚。</p>
+            <form id="sync-form" class="form">
+              <label>Project URL
+                <input class="input" type="url" id="sb-url" placeholder="https://xxxxx.supabase.co" required />
+              </label>
+              <label>Anon Key（只读，留空表示保持已保存的 Key）
+                <input class="input" type="password" id="sb-key" placeholder="eyJhbGciOi…" autocomplete="off" />
+              </label>
+              <label class="switch"><input type="checkbox" id="sb-auto" /><span>应用启动时自动检查更新</span></label>
+              <div class="form-actions">
+                <button type="submit" class="btn primary">保存配置</button>
+                <button type="button" class="btn ghost" id="btn-sync-manual">立即拉取最新目录</button>
+              </div>
+            </form>
+            <div id="sync-result" class="sync-result"></div>
+          </div>
+          <div class="card pad">
+            <div class="section-head compact"><h3>如何让目录保持最新</h3></div>
+            <ol class="steps">
+              <li><b>建表：</b>在 Supabase SQL Editor 执行 <code>scripts/supabase_schema.sql</code>。</li>
+              <li><b>发目录：</b>本地更新 <code>model_catalog.json</code>（提高 <code>version</code> 与 <code>updated_at</code>），运行 <code>python scripts/publish_catalog.py</code>。</li>
+              <li><b>客户端拉取：</b>点击「立即拉取」或 <code>local-ai-hub sync</code>；版本更高才会覆盖本地缓存。</li>
+              <li><b>推荐新模型：</b>新发布（近 6 个月）或带 <code>badge: new</code> 且未安装、能满足硬件的模型会进入推荐。</li>
+            </ol>
+            <div class="callout">
+              <b>时效性优先：</b>模型发布 3–6 个月就可能被下一代超越。目录与推荐算法分离，更新目录无需发新版应用；<code>source_url</code> 保留每个模型的出处。
+            </div>
+          </div>
+        </div>
+        <div class="card pad">
+          <div class="section-head compact"><h3>值得升级的新模型</h3><span class="muted small" id="rec-meta"></span></div>
+          <div id="sync-recs" class="rec-list wide"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <dialog id="command-dialog" class="dialog">
+    <div class="dialog-head">
+      <div><div class="eyebrow">LAUNCH COMMANDS</div><h3 id="dialog-title">启动命令</h3></div>
+      <button class="icon-btn" id="dialog-close" aria-label="关闭">✕</button>
+    </div>
+    <pre id="dialog-code" class="code"></pre>
+    <div class="dialog-actions">
+      <button class="btn primary" id="dialog-copy">复制命令</button>
+    </div>
+  </dialog>
+  <script src="/static/app.js?v=0.2.0" defer></script>
+</body>
+</html>

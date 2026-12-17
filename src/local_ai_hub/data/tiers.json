@@ -1,0 +1,137 @@
+{
+  "schema_version": 1,
+  "reference_machine": {
+    "vram_gb": 8,
+    "ram_gb": 16,
+    "disk_free_gb": 60,
+    "note": "四档位按 8GB 显存 / 16GB 内存笔记本标定；实机更大时可向上兼容，更低配置会给出降级警告。"
+  },
+  "tiers": [
+    {
+      "id": "easy",
+      "name": "轻松",
+      "english": "Easy",
+      "tagline": "轻量日常，即开即用",
+      "description": "所有模型都能完整驻留显存与内存，不启用任何 CPU 卸载。适合边开会边用、追求秒级响应的场景。",
+      "strategy": "4B 级文本模型 + 轻量图像/视频 + 0.5B 语音；单任务显存占用控制在 5GB 以内。",
+      "risk": "低",
+      "latency": "秒级",
+      "color": "#34d399",
+      "budgets": {
+        "vram_gb": 8.0,
+        "ram_gb": 10.0,
+        "ram_offload_gb": 0.0,
+        "disk_stream_gb": 0.0,
+        "max_model_size_gb": 9.0,
+        "reserve_ram_gb": 2.5
+      },
+      "allowed_fits": ["ideal", "good"],
+      "preferred": {
+        "text": ["qwen3.5-4b", "gemma4-e4b", "gemma4-e2b"],
+        "image": ["sdxl-base-1.0"],
+        "video": ["ltx-video-2b"],
+        "audio": ["cosyvoice3-0.5b-local", "faster-whisper-medium-local"],
+        "upscale": [],
+        "3d": []
+      },
+      "warnings": []
+    },
+    {
+      "id": "balanced",
+      "name": "中等",
+      "english": "Balanced",
+      "tagline": "8GB 甜品区，质量与速度平衡",
+      "description": "主力文本升级到 9B 级，允许少量 CPU 卸载；图像继续使用稳妥的 SDXL，视频用轻量 LTX，语音链路完整。",
+      "strategy": "9B 文本模型（Q4_K_M，8K 上下文）+ SDXL 1024 + LTX-Video 2B + CosyVoice3 / faster-whisper。",
+      "risk": "中",
+      "latency": "数秒至数十秒",
+      "color": "#38bdf8",
+      "budgets": {
+        "vram_gb": 8.0,
+        "ram_gb": 14.0,
+        "ram_offload_gb": 3.0,
+        "disk_stream_gb": 0.0,
+        "max_model_size_gb": 12.0,
+        "reserve_ram_gb": 2.5
+      },
+      "allowed_fits": ["ideal", "good"],
+      "preferred": {
+        "text": ["qwen3.5-9b", "gemma4-e4b"],
+        "image": ["sdxl-base-1.0"],
+        "video": ["ltx-video-2b"],
+        "audio": ["cosyvoice3-0.5b-local", "faster-whisper-medium-local"],
+        "upscale": [],
+        "3d": []
+      },
+      "warnings": []
+    },
+    {
+      "id": "hard",
+      "name": "吃力",
+      "english": "Hard",
+      "tagline": "压满 8GB 显存 + 16GB 内存，再借 SSD 页面文件",
+      "description": "把显存、内存和高速 SSD 页面文件一起用上：Qwen3.8-27B 与 Qwen3.6-35B-A3B 可跑，Qwen-Image 2.1/Edit 2511、Wan 2.2、SeedVR2、IndexTTS 2.5、TRELLIS 2、Hunyuan3D 2.1 全部进入可运行区。代价是单任务串行、速度慢、需要关闭后台。",
+      "strategy": "27B 稠密 / 35B MoE 文本 + Qwen-Image 2.1 / Edit 2511 + Wan 2.2 + SeedVR2 / RelayVSR + IndexTTS 2.5 + TRELLIS 2 / Hunyuan3D 2.1；18–22GB 工作流启用 SSD 流式。",
+      "risk": "高",
+      "latency": "数十秒至数分钟",
+      "color": "#f59e0b",
+      "budgets": {
+        "vram_gb": 8.0,
+        "ram_gb": 16.0,
+        "ram_offload_gb": 12.0,
+        "disk_stream_gb": 12.0,
+        "max_model_size_gb": 28.0,
+        "reserve_ram_gb": 2.5
+      },
+      "allowed_fits": ["ideal", "good", "tight", "extreme"],
+      "preferred": {
+        "text": ["qwen3.8-27b", "qwen3.6-35b-a3b", "gemma4-12b", "qwen3.5-9b"],
+        "image": ["qwen-image-2.1-int8-local", "qwen-image-edit-2511-local", "sdxl-base-1.0"],
+        "video": ["wan2.2-ti2v-5b", "ltx-video-2b"],
+        "audio": ["indextts-2.5-local", "cosyvoice3-0.5b-local", "faster-whisper-medium-local"],
+        "upscale": ["seedvr2-7b-int8-local", "relayvsr-x2-local"],
+        "3d": ["trellis-2-int8-local", "hunyuan3d-2.1-local"]
+      },
+      "warnings": [
+        "运行前关闭浏览器硬件加速、游戏、录屏和其他 ComfyUI / llama-server 实例，否则 8GB 显存容易 OOM",
+        "18–22GB 工作流需要 32GB 以上页面文件并放在 NVMe SSD；建议按「单模型单任务」串行执行",
+        "Qwen3.8-27B / Qwen3.6-35B-A3B 依赖 llama.cpp 动态卸载，首 token 较慢，解码速度取决于 SSD 与内存带宽"
+      ]
+    },
+    {
+      "id": "extreme",
+      "name": "榨干",
+      "english": "Extreme",
+      "tagline": "本机全资产上阵，按实测调优参数把机器推到物理极限",
+      "description": "不保守：直接把本机已装的整套栈全部列入方案——Qwen4-35B-A3B Uncensored AD-IQ3_S（128K 上下文、ncmoe=38，本机注释实测 15.7 tok/s）、Qwen-Image 2.1 INT8、Qwen-Image-Edit 2511 + Lightning/多角度/一致性 LoRA、MiniMax H3 Ref2VA 33B INT8 + FL2V/Ref2V/Pika LoRA + 音频 VAE、SeedVR2 7B、RelayVSR ×2、RealESRGAN/UltraSharp、RIFE 补帧、IndexTTS 2.5、CosyVoice3、faster-whisper、TRELLIS 2、Hunyuan3D 2.1，以及 DSH/Tela/ComfyUI 编排。",
+      "strategy": "Qwen4-35B-A3B 128K ctx + ncmoe=38（E 盘 PM9A1 NVMe 流式）+ 图像/图像编辑双开（分批）+ MiniMax H3 全套 LoRA（低分辨率低帧数极限尝试）+ SeedVR2/RelayVSR/RealESRGAN/RIFE 超分补帧 + 双 TTS + TRELLIS 2/Hunyuan3D 2.1；按阶段串行、不同时抢内存。",
+      "risk": "极高",
+      "latency": "分钟级（LLM 15.7 tok/s，视频/编辑可能 5–20 分钟/任务）",
+      "color": "#f43f5e",
+      "include_all_local": true,
+      "budgets": {
+        "vram_gb": 8.0,
+        "ram_gb": 16.0,
+        "ram_offload_gb": 12.5,
+        "disk_stream_gb": 48.0,
+        "max_model_size_gb": 80.0,
+        "reserve_ram_gb": 2.5
+      },
+      "allowed_fits": ["ideal", "good", "tight", "extreme"],
+      "preferred": {
+        "text": ["qwen4-35b-a3b-local", "qwen4-35b-a3b", "qwen3.6-35b-a3b", "qwen3.8-27b"],
+        "image": ["qwen-image-2.1-int8-local", "qwen-image-edit-2511-local", "sdxl-base-1.0"],
+        "video": ["minimax-h3-ref2va-local", "wan2.2-ti2v-5b", "ltx-video-2b"],
+        "audio": ["indextts-2.5-local", "cosyvoice3-0.5b-local", "faster-whisper-medium-local"],
+        "upscale": ["seedvr2-7b-int8-local", "relayvsr-x2-local", "realesrgan-x4plus-local", "rife47-local"],
+        "3d": ["trellis-2-int8-local", "hunyuan3d-2.1-local"]
+      },
+      "warnings": [
+        "Qwen4 直接使用本机 D:\\llm\\start-llama-server.ps1：-ngl 99 -ncmoe 38 -c 131072 -b 4096 -ub 1024 -t 16 -tb 16 --reasoning-budget 0 --port 8081；模型在 E 盘 Samsung PM9A1 NVMe，放 D 盘 QLC 会明显变慢",
+        "MiniMax H3 INT8 全管线约 39.5GB，官方社区最低要求 12GB 显存 + 32GB 内存；8GB+16GB 属于超极限尝试，仅建议 640×360 / 低帧数 + 关闭全部后台 + 64GB 页面文件，许可证存在地区限制",
+        "不要同时启动 LLM、ComfyUI 视频与 3D：按「LLM → 图像/编辑 → 视频 → 超分 → 3D → 语音」阶段串行，每阶段结束释放显存",
+        "16GB 内存下建议页面文件设在 E 盘 NVMe（初始 32GB / 最大 64GB），并保证 E 盘剩余 ≥ 60GB"
+      ]
+    }
+  ]
+}
