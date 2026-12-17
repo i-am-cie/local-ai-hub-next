@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ipaddress
 import os
 import secrets
 from collections.abc import Sequence
@@ -11,14 +10,13 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from .catalog import RUNTIME_IDS, TIER_IDS
-from .config import APP_NAME, APP_VERSION, AppPaths, configure_logging
+from .config import APP_NAME, APP_VERSION, AppPaths, LocalOverridesError, configure_logging
 from .service import HubService, OperationBusyError
 from .supabase_sync import SupabaseError, validate_supabase_url
 
@@ -48,28 +46,6 @@ DOCS_CSP_HEADER = (
 )
 
 
-def _middleware_allowed_hosts(patterns: Sequence[str]) -> list[str]:
-    """Include bracketed IPv6 literals expected by Starlette's host parser."""
-
-    allowed: list[str] = []
-    for raw in patterns:
-        host = str(raw or "").strip()
-        if not host or host == "*":
-            continue
-        if host not in allowed:
-            allowed.append(host)
-        bare = host.strip("[]")
-        try:
-            is_ipv6 = isinstance(ipaddress.ip_address(bare), ipaddress.IPv6Address)
-        except ValueError:
-            is_ipv6 = False
-        if is_ipv6:
-            bracketed = f"[{bare}]"
-            if bracketed not in allowed:
-                allowed.append(bracketed)
-    return allowed
-
-
 def _host_allowed(hostname: str, patterns: Sequence[str]) -> bool:
     """Exact hostname match only; wildcards are deliberately not accepted."""
 
@@ -83,6 +59,44 @@ def _host_allowed(hostname: str, patterns: Sequence[str]) -> bool:
         if host == pattern:
             return True
     return False
+
+
+class _HostAllowlistMiddleware:
+    """ASGI host allowlist that parses IPv6 Host headers correctly.
+
+    Starlette's TrustedHostMiddleware (0.46 and earlier) splits ``Host`` on the
+    first colon, so ``[::1]:8765`` never matches. Parsing with ``urlsplit``
+    handles bracketed IPv6 literals and port suffixes consistently across
+    Starlette versions.
+    """
+
+    def __init__(self, app: Any, allowed_hosts: Sequence[str]) -> None:
+        self.app = app
+        self.allowed_hosts = tuple(str(h).strip() for h in allowed_hosts if str(h).strip())
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") in {"http", "websocket"}:
+            host_header = ""
+            for key, value in scope.get("headers") or []:
+                if key.lower() == b"host":
+                    host_header = value.decode("latin-1")
+                    break
+            try:
+                hostname = urlsplit(f"//{host_header}").hostname or ""
+            except ValueError:
+                hostname = ""
+            if not _host_allowed(hostname, self.allowed_hosts):
+                if scope.get("type") == "websocket":
+                    await send({"type": "websocket.close", "code": 1008})
+                    return
+                response = JSONResponse(
+                    status_code=400,
+                    content={"detail": "Invalid host header"},
+                    headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+                )
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
 
 
 def _validate_supabase_url(url: str) -> None:
@@ -288,7 +302,18 @@ class SettingsResponse(ApiModel):
     local_catalog_version: int | None = None
     local_catalog_updated_at: str | None = None
     cache_present: bool | None = None
+    catalog_source: str | None = None
     last_error: str | None = None
+
+
+class RemoteCatalogResetResponse(ApiModel):
+    status: str | None = None
+    updated: bool | None = None
+    cache_removed: bool | None = None
+    message: str | None = None
+    local_version: int | None = None
+    local_updated_at: str | None = None
+    catalog_source: str | None = None
 
 
 class LocalInventoryResponse(ApiModel):
@@ -337,6 +362,7 @@ class RootsSettingsResponse(ApiModel):
     effective_roots: list[str] = Field(default_factory=list)
     config_file: str | None = None
     env_locks: list[str] = Field(default_factory=list)
+    config_error: str | None = None
     scan: dict[str, Any] | None = None
 
 
@@ -365,7 +391,6 @@ def create_app(
     host_allowlist = [h for h in (allowed_hosts or LOCAL_HOSTNAMES) if str(h or "").strip() and str(h).strip() != "*"]
     if not host_allowlist:
         host_allowlist = list(LOCAL_HOSTNAMES)
-    middleware_hosts = _middleware_allowed_hosts(host_allowlist)
     app = FastAPI(
         title=APP_NAME,
         version=APP_VERSION,
@@ -374,7 +399,27 @@ def create_app(
         redoc_url=None,
     )
     app.state.service = svc
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=middleware_hosts)
+    app.add_middleware(_HostAllowlistMiddleware, allowed_hosts=host_allowlist)
+    if expected_token:
+        base_openapi = app.openapi
+
+        def _openapi_with_auth() -> dict[str, Any]:
+            schema = base_openapi()
+            components = schema.setdefault("components", {})
+            components["securitySchemes"] = {
+                "BearerAuth": {"type": "http", "scheme": "bearer", "bearerFormat": "API token"},
+                "ApiKeyHeader": {"type": "apiKey", "in": "header", "name": "X-API-Token"},
+            }
+            security: list[dict[str, list[str]]] = [{"BearerAuth": []}, {"ApiKeyHeader": []}]
+            for path, item in (schema.get("paths") or {}).items():
+                if not path.startswith("/api/") or path == "/api/health":
+                    continue
+                for method, operation in item.items():
+                    if method.lower() in {"get", "post", "put", "patch", "delete"} and isinstance(operation, dict):
+                        operation["security"] = security
+            return schema
+
+        app.openapi = _openapi_with_auth  # type: ignore[method-assign]
 
     @app.get("/docs", include_in_schema=False)
     def swagger_ui():
@@ -491,6 +536,19 @@ def create_app(
     def catalog_status() -> dict:
         return get_service().sync_status()
 
+    @app.delete(
+        f"{API_PREFIX}/catalog/remote",
+        tags=["catalog"],
+        response_model=RemoteCatalogResetResponse,
+    )
+    def reset_remote_catalog() -> dict:
+        try:
+            return get_service().reset_remote_catalog()
+        except OperationBusyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
     @app.get(f"{API_PREFIX}/models", tags=["catalog"], response_model=ModelsResponse)
     def models(
         category: str | None = Query(default=None),
@@ -600,6 +658,10 @@ def create_app(
                 tools_root=payload.tools_root,
                 rescan=payload.rescan,
             )
+        except OperationBusyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except LocalOverridesError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 

@@ -435,6 +435,10 @@ def evaluate_model(
     }
 
 
+VRAM_LOW_WATERMARK = 0.55
+RAM_LOW_WATERMARK = 0.55
+
+
 def vram_free_low(hardware: dict[str, Any]) -> bool:
     acc = hardware.get("accelerator") or {}
     total = float(acc.get("vram_total_gb") or 0.0)
@@ -442,7 +446,7 @@ def vram_free_low(hardware: dict[str, Any]) -> bool:
     if total <= 0 or free is None:
         return False
     try:
-        return float(free) < total * 0.55
+        return float(free) < total * VRAM_LOW_WATERMARK
     except (TypeError, ValueError):
         return False
 
@@ -454,7 +458,7 @@ def ram_free_low(hardware: dict[str, Any]) -> bool:
     if total <= 0 or available is None:
         return False
     try:
-        return float(available) < total * 0.45
+        return float(available) < total * RAM_LOW_WATERMARK
     except (TypeError, ValueError):
         return False
 

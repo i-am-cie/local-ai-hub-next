@@ -209,10 +209,10 @@ print("本机全资产：", [(r["model"]["name"], r["local_size_gb"]) for r in p
 | GET | `/api/v1/models?category=&q=&tier=&installed_only=` | 模型目录（带 fit / installed / launch） |
 | GET / POST | `/api/v1/local-models`、`/api/v1/local-models/scan` | 本机资产（GET 默认省略 `items`，需要时传 `include_items=true`；HTTP 扫描为预览不覆盖缓存，`roots: []` 返回 422） |
 | GET | `/api/v1/recommendations/new` | 未安装且硬件可跑的新模型推荐 |
-| POST | `/api/v1/catalog/sync` | 从 Supabase 拉取新版目录 |
-| GET / PUT | `/api/v1/catalog/status`、`/api/v1/settings/supabase`、`/api/v1/settings/roots` | 同步状态、Supabase 配置与模型/工具目录配置（保存 roots 后热重载 `local_overrides.json` 并默认重扫；可传 `rescan:false` 仅保存） |
+| POST / DELETE | `/api/v1/catalog/sync`、`/api/v1/catalog/remote` | 从 Supabase 拉取新版目录；`DELETE /catalog/remote` 删除远程快照并恢复内置目录 |
+| GET / PUT | `/api/v1/catalog/status`、`/api/v1/settings/supabase`、`/api/v1/settings/roots` | 同步状态、Supabase 配置与模型/工具目录配置（保存 roots 后热重载 `local_overrides.json` 并默认重扫；可传 `rescan:false` 仅保存；扫描占用中返回 409 不写盘，损坏的 `local_overrides.json` 返回 422 并保留原文件） |
 
-**本地服务安全边界**：不启用通配 CORS；`TrustedHostMiddleware` 默认仅允许 `127.0.0.1 / localhost / ::1`（并自动补充 `[::1]`；防 DNS rebinding）；绑定非回环 `--host` 时必须配套 `--allow-host`（只接受明确主机名/IP，不支持通配）。**`--allow-host` 不是访问控制**：它只校验请求自带的 `Host` 头，局域网内任意客户端仍可伪造 `Host/Origin`；非回环绑定时建议同时设置 `--token` / `LAH_API_TOKEN`，启用后 `/api/*`（`/api/health` 除外）需携带 `Authorization: Bearer <token>` 或 `X-API-Token` 请求头（不再接受 cookie，避免扩大 CSRF 攻击面），否则返回 401；控制台可用 `#token=<token>`（URL fragment，不会进入访问日志；访问日志中的 `token=` 查询参数也会被脱敏为 `***`）首次写入 sessionStorage。所有写请求必须携带同源 `Origin/Referer`（netloc 必须与 `Host` 一致且主机名在允许列表），缺失或跨源返回 403；带 `Sec-Fetch-Site: cross-site` 的 `/api/*` 请求（含昂贵 GET，如 `/api/v1/hardware?refresh=true`）直接 403。响应带 `Content-Security-Policy: default-src 'self'` 等安全头，非 `/static/` 响应带 `Cache-Control: no-store`；`POST /local-models/scan` 的自定义 `roots` 必须位于已配置模型根目录之内且不覆盖缓存；`/api/v1/settings/roots` 要求目录真实存在（最多 16 个根），扫描默认最长 20 秒并返回 `timed_out`；`/api/v1/hardware` 与 `/api/v1/dashboard` 不返回主机名。**注意：非回环访问时 GET 仍返回本机模型/工具链绝对路径（可能含用户名），请只在可信局域网内使用并启用 `--token`，不要暴露到公网。** Supabase URL 强制 `https://` 且默认只允许 `*.supabase.co`（自建需 `LAH_ALLOW_CUSTOM_SUPABASE=1`）；配置原子写入，`settings.json` 在 POSIX 权限 `0600`（Windows 不改变 ACL）；损坏配置（顶层非对象或 `supabase` 节点不是对象）按默认值降级并记录 warning，不会阻塞启动。日志级别可用 `LAH_LOG_LEVEL` 调整（默认 INFO），同步状态包含 `last_error`。`LAH_DISABLE_NETWORK=1` 拒绝所有外呼（CI 默认开启）。
+**本地服务安全边界**：不启用通配 CORS；自写 ASGI Host 白名单中间件默认仅允许 `127.0.0.1 / localhost / ::1`（用 `urlsplit` 解析 `Host`，正确处理 `[::1]:8765` 等 IPv6 带端口写法；防 DNS rebinding）；绑定非回环 `--host` 时必须配套 `--allow-host`（只接受明确主机名/IP，不支持通配）。**`--allow-host` 不是访问控制**：它只校验请求自带的 `Host` 头，局域网内任意客户端仍可伪造 `Host/Origin`；非回环绑定时建议同时设置 `--token` / `LAH_API_TOKEN`，启用后 `/api/*`（`/api/health` 除外）需携带 `Authorization: Bearer <token>` 或 `X-API-Token` 请求头（不再接受 cookie，避免扩大 CSRF 攻击面），否则返回 401；`/openapi.json` 会声明这两种 `securitySchemes` 并标注受保护操作，Swagger/ReDoc 可点 Authorize 后 Try it out；控制台可用 `#token=<token>`（URL fragment，不会进入访问日志；访问日志中的 `token=` 查询参数也会被脱敏为 `***`）首次写入 sessionStorage。所有写请求必须携带同源 `Origin/Referer`（netloc 必须与 `Host` 一致且主机名在允许列表），缺失或跨源返回 403；带 `Sec-Fetch-Site: cross-site` 的 `/api/*` 请求（含昂贵 GET，如 `/api/v1/hardware?refresh=true`）直接 403。响应带 `Content-Security-Policy: default-src 'self'` 等安全头，非 `/static/` 响应带 `Cache-Control: no-store`；`POST /local-models/scan` 的自定义 `roots` 必须位于已配置模型根目录之内且不覆盖缓存；`/api/v1/settings/roots` 要求目录真实存在（最多 16 个根），扫描默认最长 20 秒并返回 `timed_out`；`/api/v1/hardware` 与 `/api/v1/dashboard` 不返回主机名。**注意：非回环访问时 GET 仍返回本机模型/工具链绝对路径（可能含用户名），请只在可信局域网内使用并启用 `--token`，不要暴露到公网。** Supabase URL 强制 `https://` 且默认只允许 `*.supabase.co`（自建需 `LAH_ALLOW_CUSTOM_SUPABASE=1`）；配置原子写入，`settings.json` 在 POSIX 权限 `0600`（Windows 不改变 ACL）；损坏配置（顶层非对象或 `supabase` 节点不是对象）按默认值降级并记录 warning，不会阻塞启动。日志级别可用 `LAH_LOG_LEVEL` 调整（默认 INFO），同步状态包含 `last_error`。`LAH_DISABLE_NETWORK=1` 拒绝所有外呼（CI 默认开启）。
 
 ---
 
@@ -241,9 +241,9 @@ print("本机全资产：", [(r["model"]["name"], r["local_size_gb"]) for r in p
 
 - 远程 `version` **必须大于**本地版本才会覆盖；同版本 `up_to_date`（`sync --force` 可同版本覆盖）；旧版本返回 `stale` 并拒绝回滚。
 - 远程 payload 先通过严格版 `validate_catalog`（`schema_version`、`release: YYYY-MM`、`tier_tags` 白名单、`runtime/deploy` 枚举、`workflow` id、`source_url` 协议、字符串数组元素类型，以及 `tags` / `description` / `badge` / `requires_pagefile_gb` / `changelog` / `deploy` 等可选字段类型；畸形远程快照会被拒绝，不会让搜索接口 500），且表行 `version` 必须等于 payload 内 `version`；响应体以流式读取并在超过 2MB 上限前中止，拒绝跟随重定向（避免自定义 `apikey` 头被带到其他域），不合法都会被拒，且不会破坏当前内存目录。
-- 拉取成功后原子写入 `~/.local-ai-hub/remote_catalog.json`（临时文件 + `os.replace`），下次启动自动加载更高版本；同步/重载后 `_installed_cache` 与本机扫描缓存立即失效。
+- 拉取成功后原子写入 `~/.local-ai-hub/remote_catalog.json`（临时文件 + `os.replace`），下次启动自动加载更高版本；同步/重载后 `_installed_cache` 与本机扫描缓存立即失效。`sync_status` 暴露当前生效来源 `catalog_source`（`builtin` / `remote`），按 mtime/size 缓存远程文件读取；想退回内置目录可执行 `local-ai-hub catalog reset`、调用 `DELETE /api/v1/catalog/remote` 或点击控制台「恢复内置目录」。
 - `new_model_recommendations` 只推荐「`release` 在目录 `updated_at` 往前 6 个月内（按日期解析）或 `badge: new`、未安装、当前硬件能跑」的模型；目录 `updated_at` 距当前日期超过 180 天视为过期（`catalog_stats` / 推荐 / 总览带 `age_days / stale / stale_after_days`），过期目录不再凭 `badge: new` 推荐旧模型，并改以当前日期往前 6 个月作为新鲜度截止线；带 `local_match` 的本机专属条目在未命中时不会进入下载推荐；有同品类旧模型已安装时附带 `upgrade_from` 对比，推荐理由中的截止月份为动态生成。
-- `local-ai-hub sync` 只有 `updated / up_to_date / stale / not_configured` 返回退出码 0，`error / invalid` 返回 1。
+- `local-ai-hub sync` 只有 `updated / up_to_date / stale / not_configured` 返回退出码 0，`error / invalid` 返回 1；`local-ai-hub catalog reset [--json]` 删除远程缓存并恢复内置目录。
 
 详细建表、RLS、排错与目录发布流程见 [`docs/SUPABASE.md`](docs/SUPABASE.md)。
 
@@ -285,7 +285,7 @@ local-ai-hub-next/
 ├── LICENSE                     # MIT
 ├── .gitignore
 ├── requirements.txt / requirements-dev.txt
-├── uv.lock                     # 可选可复现解析（uv sync --extra dev）
+├── uv.lock                     # 可复现解析（官方 PyPI，uv sync --extra dev）
 └── pyproject.toml
 ```
 

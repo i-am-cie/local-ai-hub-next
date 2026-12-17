@@ -275,6 +275,92 @@ def test_roots_settings_roundtrip_and_validation(client: TestClient, tmp_path: P
     assert saved_only.json()["model_roots"] == [str(root_dir.resolve())]
 
 
+def test_roots_update_while_scan_busy_returns_409_without_writing(client: TestClient, tmp_path: Path) -> None:
+    svc = client.app.state.service
+    root_dir = tmp_path / "busy-models"
+    root_dir.mkdir()
+    with svc._ops_lock:
+        svc._active_ops.add("scan")
+    try:
+        resp = client.put("/api/v1/settings/roots", json={"model_roots": [str(root_dir)]})
+    finally:
+        with svc._ops_lock:
+            svc._active_ops.discard("scan")
+    assert resp.status_code == 409
+    assert "scan" in resp.json()["detail"]
+    assert not (tmp_path / "local_overrides.json").exists()
+
+    # Once the scan slot is free the same request succeeds and persists.
+    ok = client.put("/api/v1/settings/roots", json={"model_roots": [str(root_dir)]})
+    assert ok.status_code == 200
+    assert ok.json()["model_roots"] == [str(root_dir.resolve())]
+
+
+def test_corrupt_local_overrides_is_reported_and_never_overwritten(tmp_path: Path, reference_hardware: dict) -> None:
+    from local_ai_hub.config import LocalOverridesError, read_local_overrides
+
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    original = '{"local_match": {"qwen3.5-4b": ["qwen.gguf"]}, "broken":'
+    paths.local_overrides_file.write_text(original, encoding="utf-8")
+    svc = HubService(paths=paths)
+    assert svc.roots_status()["config_error"]
+    assert svc.overrides == {}
+    app = create_app(service=svc)
+    with TestClient(app, base_url="http://127.0.0.1", headers={"Origin": "http://127.0.0.1"}) as c:
+        status = c.get("/api/v1/settings/roots")
+        assert status.status_code == 200
+        assert status.json()["config_error"]
+        refused = c.put("/api/v1/settings/roots", json={"model_roots": [str(tmp_path)], "rescan": False})
+        assert refused.status_code == 422
+        assert "local_overrides.json" in refused.json()["detail"]
+    assert paths.local_overrides_file.read_text(encoding="utf-8") == original
+    with pytest.raises(LocalOverridesError):
+        read_local_overrides(paths, strict=True)
+
+
+def test_reset_remote_catalog_endpoint_restores_builtin(client: TestClient) -> None:
+    svc = client.app.state.service
+    builtin_version = svc.catalog.version
+    payload = copy.deepcopy(svc.catalog.data)
+    payload["version"] = builtin_version + 1
+    snapshot = {
+        "version": payload["version"],
+        "updated_at": "2026-12-18",
+        "payload": payload,
+        "source": "https://demo.supabase.co/rest/v1/model_catalog",
+    }
+    from local_ai_hub.supabase_sync import apply_snapshot
+
+    assert apply_snapshot(svc.catalog, svc.paths, snapshot)["status"] == "updated"
+    svc._catalog_source = "remote"
+    svc._invalidate_remote_cache()
+    svc._invalidate_derived_caches()
+
+    before = client.get("/api/v1/catalog/status").json()
+    assert before["catalog_source"] == "remote"
+    assert before["cache_present"] is True
+    assert before["local_catalog_version"] == builtin_version + 1
+
+    reset = client.delete("/api/v1/catalog/remote")
+    assert reset.status_code == 200
+    body = reset.json()
+    assert body["status"] == "reset"
+    assert body["cache_removed"] is True
+    assert body["catalog_source"] == "builtin"
+    assert body["local_version"] == builtin_version
+    assert not svc.paths.remote_catalog_file.exists()
+
+    after = client.get("/api/v1/catalog/status").json()
+    assert after["catalog_source"] == "builtin"
+    assert after["cache_present"] is False
+    assert after["local_catalog_version"] == builtin_version
+
+    # With no cache left, the reset endpoint stays idempotent.
+    again = client.delete("/api/v1/catalog/remote")
+    assert again.status_code == 200
+    assert again.json()["cache_removed"] is False
+
+
 def test_model_detail(client: TestClient) -> None:
     resp = client.get("/api/v1/models/qwen3.5-4b")
     assert resp.status_code == 200
@@ -310,9 +396,17 @@ def test_scan_empty_roots_list_rejected(client: TestClient) -> None:
 def test_openapi_documents_response_fields(client: TestClient) -> None:
     schema = client.get("/openapi.json").json()
     schemas = schema["components"]["schemas"]
-    assert {"RootsSettingsResponse", "RootsSettingsRequest"} <= set(schemas)
+    assert {"RootsSettingsResponse", "RootsSettingsRequest", "RemoteCatalogResetResponse"} <= set(schemas)
     settings_fields = set(schemas["SettingsResponse"]["properties"])
-    assert {"configured", "url", "auto_sync", "config_error", "last_sync", "cache_present"} <= settings_fields
+    assert {
+        "configured",
+        "url",
+        "auto_sync",
+        "config_error",
+        "last_sync",
+        "cache_present",
+        "catalog_source",
+    } <= settings_fields
     stats_fields = set(schemas["CatalogStatsResponse"]["properties"])
     assert {"total", "downloadable", "local_only", "by_category", "by_runtime", "by_tier"} <= stats_fields
     dashboard_fields = set(schemas["DashboardResponse"]["properties"])
@@ -385,6 +479,13 @@ def test_put_supabase_settings(client: TestClient) -> None:
 def test_put_supabase_bad_url_rejected(client: TestClient) -> None:
     resp = client.put("/api/v1/settings/supabase", json={"url": "ftp://bad", "anon_key": "key-1234567890"})
     assert resp.status_code == 422
+    for bad in (
+        "https://evil.com\\.supabase.co",
+        "https://evil.com%2f.supabase.co",
+        "https://.supabase.co",
+    ):
+        resp = client.put("/api/v1/settings/supabase", json={"url": bad, "anon_key": "key-1234567890"})
+        assert resp.status_code == 422, bad
 
 
 def test_new_recommendations(client: TestClient) -> None:
@@ -669,6 +770,18 @@ def test_api_token_auth_and_cross_site_get_guard(
         assert c.post("/api/v1/catalog/sync", headers=spoof_headers).status_code == 401
         ok = c.post("/api/v1/catalog/sync", headers={**spoof_headers, "Authorization": "Bearer s3cret-token"})
         assert ok.status_code == 200
+
+        # OpenAPI advertises both supported token transports so Try-it-out and
+        # generated SDKs know how to authenticate.
+        spec = c.get("/openapi.json").json()
+        schemes = spec["components"]["securitySchemes"]
+        assert schemes["BearerAuth"] == {"type": "http", "scheme": "bearer", "bearerFormat": "API token"}
+        assert schemes["ApiKeyHeader"] == {"type": "apiKey", "in": "header", "name": "X-API-Token"}
+        assert spec["paths"]["/api/v1/dashboard"]["get"]["security"] == [
+            {"BearerAuth": []},
+            {"ApiKeyHeader": []},
+        ]
+        assert "security" not in spec["paths"]["/api/health"]["get"]
 
         # Cross-site browser GETs cannot trigger expensive probes even with a token.
         cross = c.get(

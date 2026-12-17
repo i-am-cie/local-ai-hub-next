@@ -177,6 +177,7 @@ function bindEvents() {
   $('#btn-scan-now').addEventListener('click', () => scanLocal());
   $('#btn-quick-sync').addEventListener('click', () => syncCatalog());
   $('#btn-sync-manual').addEventListener('click', () => syncCatalog());
+  $('#btn-catalog-reset').addEventListener('click', resetRemoteCatalog);
   $('#sync-form').addEventListener('submit', saveSupabase);
   $('#roots-form').addEventListener('submit', saveRoots);
   $('#tier-tabs').addEventListener('keydown', (event) => {
@@ -840,6 +841,15 @@ function renderSync() {
   pill.textContent = pillText;
   pill.className = `pill ${pillCls}`;
 
+  const sourceEl = $('#sync-catalog-source');
+  if (sourceEl) {
+    const remoteActive = st.catalog_source === 'remote';
+    sourceEl.textContent = `当前生效目录：${remoteActive ? '远程快照' : '内置目录'} · v${st.local_catalog_version ?? '—'}`
+      + (st.cache_present ? ` · 远程缓存${remoteActive ? '已应用' : '待生效'}` : ' · 无远程缓存');
+  }
+  const resetBtn = $('#btn-catalog-reset');
+  if (resetBtn) resetBtn.disabled = !st.cache_present;
+
   if (!state.syncFormInitialized) {
     $('#sb-url').value = st.url || '';
     $('#sb-auto').checked = !!st.auto_sync;
@@ -956,6 +966,41 @@ async function syncCatalog() {
   renderAll();
   if (state.view === 'sync') ensureSyncView();
   if (failed.length) toast(`目录同步已完成，但刷新${failed.join('、')}失败，请稍后重试`);
+}
+
+async function resetRemoteCatalog() {
+  if (!window.confirm('确定删除远程目录快照并恢复内置目录？')) return;
+  const btn = $('#btn-catalog-reset');
+  if (btn) btn.disabled = true;
+  let res;
+  try {
+    res = await api('/api/v1/catalog/remote', { method: 'DELETE' });
+  } catch (err) {
+    state.syncResult = { status: 'error', updated: false, message: '恢复失败：' + err.message };
+    toast('恢复失败：' + err.message);
+    renderSync();
+    if (btn) btn.disabled = false;
+    return;
+  }
+  state.syncResult = res;
+  state.modelsLoaded = false;
+  state.fullRecs = null;
+  toast(res.message);
+  const [dashboardRes, tiersRes, statusRes] = await Promise.allSettled([
+    api('/api/v1/dashboard'),
+    api('/api/v1/tiers'),
+    api('/api/v1/catalog/status'),
+  ]);
+  const failed = [];
+  if (dashboardRes.status === 'fulfilled') state.dashboard = dashboardRes.value;
+  else failed.push('总览');
+  if (tiersRes.status === 'fulfilled') state.tiers = tiersRes.value;
+  else failed.push('档位方案');
+  if (statusRes.status === 'fulfilled') state.syncStatus = statusRes.value;
+  else failed.push('同步状态');
+  renderAll();
+  if (state.view === 'sync') ensureSyncView();
+  if (failed.length) toast(`已恢复内置目录，但刷新${failed.join('、')}失败，请稍后重试`);
 }
 
 /* ------------------------------------------------------------- dialog */

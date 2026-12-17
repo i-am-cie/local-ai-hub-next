@@ -5,17 +5,45 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 
+import pytest
+
 from local_ai_hub.catalog import ModelCatalog
 from local_ai_hub.tiers import (
+    RAM_LOW_WATERMARK,
     TIER_ORDER,
     build_all_tiers,
     build_tier_plan,
     evaluate_model,
+    ram_free_low,
+    vram_free_low,
 )
 
 
 def _by_id(plans: list[dict]) -> dict[str, dict]:
     return {p["tier"]["id"]: p for p in plans}
+
+
+@pytest.mark.parametrize(
+    ("available", "expected"),
+    [
+        (7.0, True),  # 44.5% of 15.72 GB
+        (7.86, True),  # 50%
+        (8.64, True),  # 55% below/at boundary uses strict <
+        (8.80, False),  # 56%
+    ],
+)
+def test_ram_free_low_uses_documented_55_percent_watermark(available: float, expected: bool) -> None:
+    assert RAM_LOW_WATERMARK == 0.55
+    hardware = {"memory": {"total_gb": 15.72, "available_gb": available}}
+    assert ram_free_low(hardware) is expected
+    assert ram_free_low({"memory": {"total_gb": 0, "available_gb": 1}}) is False
+    assert ram_free_low({"memory": {"total_gb": 16, "available_gb": None}}) is False
+
+
+def test_vram_free_low_uses_55_percent_watermark() -> None:
+    assert vram_free_low({"accelerator": {"vram_total_gb": 8.0, "vram_free_gb": 4.39}}) is True
+    assert vram_free_low({"accelerator": {"vram_total_gb": 8.0, "vram_free_gb": 4.4}}) is False
+    assert vram_free_low({"accelerator": {"vram_total_gb": 0, "vram_free_gb": 0}}) is False
 
 
 def test_four_tiers_generated_on_reference_machine(

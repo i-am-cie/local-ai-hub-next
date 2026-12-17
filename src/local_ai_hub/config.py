@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "Local AI Hub"
-APP_VERSION = "0.3.2"
+APP_VERSION = "0.3.3"
 SCHEMA_VERSION = 1
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -127,19 +127,35 @@ def get_paths() -> AppPaths:
     return AppPaths.resolve()
 
 
-def read_local_overrides(paths: AppPaths) -> dict[str, Any]:
+class LocalOverridesError(ValueError):
+    """Raised when ``local_overrides.json`` exists but cannot be parsed safely."""
+
+
+def read_local_overrides(paths: AppPaths, *, strict: bool = False) -> dict[str, Any]:
     """Load optional machine-specific paths from ``<data_dir>/local_overrides.json``.
 
     Keeping user paths in a data-dir file (see ``examples/local_overrides.example.json``)
     lets the repository stay free of author-specific drive letters while still
     allowing a workstation to opt into its own model/tool roots and custom
     ``local_match`` patterns.
+
+    A missing file is an empty override set. A corrupt file is also tolerated
+    for read-only startup (best-effort defaults), but callers that are about to
+    rewrite the file must pass ``strict=True`` so hand-written ``local_match``
+    rules are never silently discarded.
     """
 
-    try:
-        if not paths.local_overrides_file.is_file():
-            return {}
-        data = json.loads(paths.local_overrides_file.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    path = paths.local_overrides_file
+    if not path.exists():
         return {}
-    return data if isinstance(data, dict) else {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        if strict:
+            raise LocalOverridesError(f"{path.name} 无法解析（{exc}）；请修复或删除该文件后重试") from exc
+        return {}
+    if not isinstance(data, dict):
+        if strict:
+            raise LocalOverridesError(f"{path.name} 顶层必须是 JSON 对象")
+        return {}
+    return data
