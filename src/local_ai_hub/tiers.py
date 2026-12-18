@@ -117,6 +117,12 @@ def load_tiers(tiers_file: Path | str) -> dict[str, Any]:
     return data
 
 
+def _comment_text(value: Any) -> str:
+    """Collapse free text before embedding it into a shell comment line."""
+
+    return " ".join(str(value).split())
+
+
 def _effective_disk(hardware: dict[str, Any], installed: dict[str, Any] | None = None) -> dict[str, Any]:
     """Pick the disk that actually holds the model (installed > model root > largest)."""
 
@@ -153,13 +159,24 @@ def hardware_metrics(
     # whatever apps happen to be open; available RAM only drives live warnings.
     ram_planning = ram if ram > 0 else available
     disk_info = disk or _effective_disk(hardware)
-    disk_free = float(disk_info.get("free_gb") or 0.0) if disk_info else 0.0
+    raw_free = disk_info.get("free_gb") if isinstance(disk_info, dict) else None
+    disk_known = False
+    disk_free = 0.0
+    if raw_free is not None and not isinstance(raw_free, bool):
+        try:
+            parsed_free = float(raw_free)
+        except (TypeError, ValueError):
+            parsed_free = float("nan")
+        if math.isfinite(parsed_free) and parsed_free >= 0:
+            disk_known = True
+            disk_free = parsed_free
     return {
         "vram_gb": round(vram, 2),
         "ram_gb": round(ram, 2),
         "ram_available_gb": round(available, 2),
         "ram_planning_gb": round(ram_planning, 2),
         "disk_free_gb": round(disk_free, 2),
+        "disk_known": 1.0 if disk_known else 0.0,
         "has_cuda": 1.0 if accelerator.get("has_cuda") else 0.0,
     }
 
@@ -201,7 +218,7 @@ def _requirement_diagnostics(
         below_min.append(f"显存 {vram:g} GB < 最低 {requirements['min_vram_gb']:g} GB")
     if _below(ram, requirements["min_ram_gb"]):
         below_min.append(f"内存 {ram:g} GB < 最低 {requirements['min_ram_gb']:g} GB")
-    if _below(disk_free, requirements["min_disk_gb"]):
+    if bool(metrics.get("disk_known", 1.0)) and _below(disk_free, requirements["min_disk_gb"]):
         below_min.append(f"磁盘剩余 {disk_free:g} GB < 最低 {requirements['min_disk_gb']:g} GB")
     if not cpu_only and _below(vram, requirements["recommended_vram_gb"]):
         below_recommended.append(f"显存建议 {requirements['recommended_vram_gb']:g} GB（当前 {vram:g} GB）")
@@ -216,7 +233,8 @@ def planning_basis(hardware: dict[str, Any]) -> dict[str, Any]:
     metrics = hardware_metrics(hardware)
     disk = _effective_disk(hardware)
     disk_mount = str(disk.get("mount") or "") or None
-    disk_free = round(float(disk.get("free_gb") or 0.0), 2) if disk else 0.0
+    disk_known = bool(metrics.get("disk_known"))
+    disk_free = round(float(metrics.get("disk_free_gb") or 0.0), 2)
     source = hardware.get("model_disk_source")
     note = hardware.get("model_disk_note")
     if not source:
@@ -227,7 +245,9 @@ def planning_basis(hardware: dict[str, Any]) -> dict[str, Any]:
         else:
             source = "unknown"
     if not note:
-        if source in {"data_disk", "largest_free_fallback"}:
+        if not disk_known:
+            note = "磁盘容量未知，跳过磁盘余量限制"
+        elif source in {"data_disk", "largest_free_fallback"}:
             note = f"未配置模型目录，暂用最大空闲盘（判定基于 {disk_mount or '未知盘'}）"
         else:
             note = f"判定基于 {disk_mount or '未知盘'}"
@@ -241,6 +261,7 @@ def planning_basis(hardware: dict[str, Any]) -> dict[str, Any]:
         ),
         "disk_mount": disk_mount,
         "disk_free_gb": disk_free,
+        "disk_known": disk_known,
         "disk_source": source,
         "disk_note": note,
     }
@@ -260,6 +281,7 @@ def evaluate_model(
     vram = metrics["vram_gb"]
     ram_planning = metrics["ram_planning_gb"]
     disk_free = metrics["disk_free_gb"]
+    disk_known = bool(metrics.get("disk_known"))
     disk_mount = str(disk.get("mount") or "") or None
     has_cuda = metrics["has_cuda"] >= 1
     cpu_only = not has_cuda
@@ -287,9 +309,11 @@ def evaluate_model(
     # themselves back the mmap window (never plan to map more bytes than the
     # file actually has).
     download_size = (size * DISK_MODEL_FACTOR) if size and not is_installed else 0.0
-    disk_ok = not size or (disk_free - download_size >= DISK_HEADROOM_GB)
+    disk_ok = not size or not disk_known or (disk_free - download_size >= DISK_HEADROOM_GB)
     disk_stream = min(disk_cap, size) if disk_cap > 0 and disk_ok else 0.0
-    disk_label = f"{disk_mount or '未知盘'}（剩余 {disk_free:.1f} GB）"
+    disk_label = (
+        f"{disk_mount or '目标盘'}（剩余 {disk_free:.1f} GB）" if disk_known else "磁盘容量未知（跳过磁盘余量限制）"
+    )
 
     if cpu_only:
         # No CUDA: SSD streaming and GPU offload are meaningless. Plan against
@@ -401,8 +425,11 @@ def evaluate_model(
         fit = "insufficient"
         reasons.append(f"工作集约 {required:g} GB，超过本档位可用内存上限 {usable:g} GB（磁盘判定基于 {disk_label}）")
 
-    if not any("判定基于" in reason for reason in reasons):
-        reasons.append(f"磁盘判定基于 {disk_label}")
+    if not any("判定基于" in reason or "跳过磁盘" in reason for reason in reasons):
+        if disk_known:
+            reasons.append(f"磁盘判定基于 {disk_label}")
+        else:
+            reasons.append("磁盘容量未知，跳过磁盘余量限制")
     needs_offload = fit == "extreme" or (fit == "good" and required > vram_cap)
     if fit != "insufficient":
         if needs_offload and vram_free_low(hardware):
@@ -741,7 +768,7 @@ def _launch_for_model(
         if workflow:
             extras = []
             if note:
-                extras.append(str(note))
+                extras.append(_comment_text(note))
             if port:
                 extras.append(f"服务端口 {port}")
             suffix = f"（{'；'.join(extras)}）" if extras else ""
@@ -761,7 +788,7 @@ def _launch_for_model(
             else:
                 source_url = str(model.get("source_url") or "").strip()
                 if source_url.startswith(("https://huggingface.co/", "https://github.com/")):
-                    note_suffix = f"（工作流说明：{note}）" if note else ""
+                    note_suffix = f"（工作流说明：{_comment_text(note)}）" if note else ""
                     cmds.append(f"# 模型未安装：从 {source_url} 下载权重并放入 ComfyUI/models 对应子目录{note_suffix}")
         if installed and installed.get("paths"):
             main = next((p for p in installed["paths"] if p.lower().endswith((".safetensors", ".gguf", ".ckpt"))), None)
@@ -824,7 +851,10 @@ def build_tier_plan(
         unusable: list[dict[str, Any]],
     ) -> str:
         tier_index = TIER_ORDER.index(tier["id"]) if tier["id"] in TIER_ORDER else len(TIER_ORDER) - 1
-        higher_tier = tier_index < len(TIER_ORDER) - 1
+        higher_tiers = set(TIER_ORDER[tier_index + 1 :])
+        has_higher_tier_models = bool(higher_tiers) and any(
+            any(str(tag) in higher_tiers for tag in (model.get("tier_tags") or [])) for model in category_models
+        )
         if not category_models:
             return "目录中暂无该品类模型"
         if not candidates:
@@ -833,7 +863,7 @@ def build_tier_plan(
                     "目录中该品类当前只有本机专属条目，未检测到本机权重"
                     "（可在 local_overrides.json 配置 local_match，或等待目录补充可下载条目）"
                 )
-            if higher_tier:
+            if has_higher_tier_models:
                 return f"「{tier['name']}」档暂无可选模型；该品类有适用于更高档位的条目"
             return "目录中该品类暂无可用于当前档位的条目"
         reason = ""
@@ -842,7 +872,7 @@ def build_tier_plan(
             if reasons:
                 reason = str(reasons[0])
         tail = "可查看最接近候选及原因"
-        if higher_tier:
+        if has_higher_tier_models:
             tail += "，或切换到更高档位"
         detail = f"：{reason}" if reason else ""
         return f"当前档位有 {len(candidates)} 个候选但均不满足预算/硬件要求{detail}；{tail}"
@@ -904,11 +934,17 @@ def build_tier_plan(
 
         if primary:
             chosen_ids.append(primary["model"]["id"])
-            total_size += float(primary["model"].get("size_gb") or 0.0)
+            nominal_size = float(primary["model"].get("size_gb") or 0.0)
+            selected_size = (
+                float(primary["local_size_gb"])
+                if primary["installed"] and primary["local_size_gb"] is not None
+                else nominal_size
+            )
+            total_size += selected_size
             if primary["installed"]:
                 local_ready += 1
             else:
-                total_download += float(primary["model"].get("size_gb") or 0.0)
+                total_download += nominal_size * DISK_MODEL_FACTOR
 
         category_plans.append(
             {
@@ -955,7 +991,7 @@ def build_tier_plan(
     )
     disk_required_total = total_download + pagefile_gb
     disk_free = float(metrics["disk_free_gb"] or 0.0)
-    disk_known = disk_free > 0
+    disk_known = bool(metrics.get("disk_known"))
     disk_sufficient = (not disk_known) or disk_free >= disk_required_total
     disk_mount = str((_effective_disk(hardware) or {}).get("mount") or "")
     if disk_known and not disk_sufficient:
@@ -966,6 +1002,7 @@ def build_tier_plan(
         )
     disk_budget = {
         "disk_free_gb": round(disk_free, 2),
+        "disk_known": disk_known,
         "estimated_download_gb": round(total_download, 2),
         "pagefile_gb": round(pagefile_gb, 2),
         "required_total_gb": round(disk_required_total, 2),

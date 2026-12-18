@@ -467,6 +467,13 @@ def test_iter_ollama_maps_manifest_layers_to_blobs(tmp_path: Path, monkeypatch, 
     assert scan["count"] == 1
     assert scan["items"][0]["runtime"] == "ollama"
 
+    # Explicit roots (custom/env/override origin) must still use shape-based
+    # Ollama dispatch and keep the semantic "ollama" origin.
+    explicit_scan = scanner.scan_local(roots=[str(root)])
+    assert explicit_scan["count"] == 1
+    assert explicit_scan["items"][0]["runtime"] == "ollama"
+    assert explicit_scan["roots"][0]["origin"] == "ollama"
+
     matched = scanner.match_catalog(catalog.models(), scan)
     assert "qwen3.5-4b" in matched["installed"]
     installed = matched["installed"]["qwen3.5-4b"]
@@ -640,3 +647,41 @@ def test_atomic_write_retries_permission_errors_and_scan_cache_logs(tmp_path: Pa
     with caplog.at_level(logging.WARNING, logger="local_ai_hub.scanner"):
         scanner.save_scan_cache({"items": []}, tmp_path / "scan_cache.json")
     assert any("failed to persist scan cache" in record.getMessage() for record in caplog.records)
+
+
+def test_ollama_dir_listed_in_model_roots_is_not_deduped_away(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(scanner, "MIN_WEIGHT_BYTES", 1)
+    monkeypatch.setattr(scanner, "MIN_GENERIC_GB", 0.0)
+    home = tmp_path / "home"
+    root = home / ".ollama" / "models"
+    manifest = root / "manifests" / "registry.ollama.ai" / "library" / "qwen3.5" / "4b"
+    manifest.parent.mkdir(parents=True)
+    blob = root / "blobs" / "sha256-abc123"
+    blob.parent.mkdir(parents=True)
+    blob.write_bytes(b"x" * 32)
+    manifest.write_text(
+        json.dumps(
+            {"layers": [{"mediaType": "application/vnd.ollama.image.model", "digest": "sha256:abc123", "size": 32}]}
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.delenv("LAH_MODEL_ROOTS", raising=False)
+
+    # Same path appears first as an explicit override and later as the default
+    # Ollama root; dedupe must keep one entry with the semantic ollama origin.
+    roots = scanner.default_model_roots({"model_roots": [str(root)]})
+    assert len(roots) == 1
+    assert roots[0]["origin"] == "ollama"
+    scan = scanner.scan_local(overrides={"model_roots": [str(root)]})
+    assert scan["count"] == 1
+    assert scan["items"][0]["name"] == "qwen3.5:4b"
+    assert scan["roots"][0]["origin"] == "ollama"
+
+    # LAH_MODEL_ROOTS behaves the same.
+    monkeypatch.setenv("LAH_MODEL_ROOTS", str(root))
+    scan_env = scanner.scan_local()
+    assert scan_env["count"] == 1
+    assert scan_env["items"][0]["runtime"] == "ollama"
+    assert scan_env["roots"][0]["origin"] == "ollama"

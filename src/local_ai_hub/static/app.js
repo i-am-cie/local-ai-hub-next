@@ -817,8 +817,11 @@ function renderLocal() {
     </div>`).join('') : `<div class="muted small">没有未匹配项。</div>`;
 }
 
+const MAX_STARTUP_SCAN_RETRIES = 5;
+
 async function scanLocal(opts = {}) {
   if (state.scanning) return;
+  const startupRetry = Number.isInteger(opts.startupRetry) ? opts.startupRetry : 0;
   state.scanning = true;
   const btns = [$('#btn-rescan'), $('#btn-scan-now')];
   btns.forEach((b) => { if (b) { b.disabled = true; if (b.id === 'btn-scan-now') b.textContent = '扫描中…'; } });
@@ -836,8 +839,14 @@ async function scanLocal(opts = {}) {
     if (!opts.silent) toast(`扫描完成：${local.count} 个单元 / ${local.total_size_gb} GB / 命中 ${(local.installed_models || []).length} 个目录模型${scanTruncationText(local)}`);
   } catch (err) {
     if (opts.silent && err.status === 409) {
-      // A background startup scan is still running; retry quietly shortly.
-      setTimeout(() => scanLocal({ silent: true }), 1000);
+      // A background startup scan is still running; retry quietly with a
+      // bounded backoff instead of looping forever.
+      if (startupRetry < MAX_STARTUP_SCAN_RETRIES) {
+        const nextRetry = startupRetry + 1;
+        setTimeout(() => scanLocal({ silent: true, startupRetry: nextRetry }), Math.min(1000 * nextRetry, 5000));
+      } else {
+        toast('后台扫描仍在进行，请稍后手动点击“开始扫描”');
+      }
       return;
     }
     toast('扫描失败：' + err.message);

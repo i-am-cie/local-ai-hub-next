@@ -112,6 +112,7 @@ def test_publish_quotes_table_name_in_url(tmp_path: Path, capsys, monkeypatch: p
     module = _load_publish_module()
     path = _write_catalog(tmp_path, module)
     urls: list[str] = []
+    bodies: list[dict] = []
 
     class Resp:
         status_code = 200
@@ -134,6 +135,7 @@ def test_publish_quotes_table_name_in_url(tmp_path: Path, capsys, monkeypatch: p
         @staticmethod
         def post(url, **kwargs):
             urls.append(url)
+            bodies.append(kwargs["json"])
             return Resp()
 
     monkeypatch.setitem(sys.modules, "httpx", FakeHttpx("httpx"))
@@ -143,6 +145,20 @@ def test_publish_quotes_table_name_in_url(tmp_path: Path, capsys, monkeypatch: p
     assert all("/rest/v1/weird%2Ftable%20name" in url for url in urls)
     assert any("/rest/v1/weird%2Ftable%20name?on_conflict=id" in url for url in urls)
     assert len(urls) == 2
+    # Upsert must explicitly re-enable a previously disabled row.
+    assert bodies and bodies[0]["enabled"] is True
+
+
+def test_publish_rejects_record_over_client_size_limit(tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch) -> None:
+    module = _load_publish_module()
+    catalog = json.loads(Path(module.DEFAULT_CATALOG).read_text(encoding="utf-8"))
+    catalog["disclaimer"] = "x" * (2 * 1024 * 1024)
+    path = tmp_path / "huge.json"
+    path.write_text(json.dumps(catalog, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setenv("SUPABASE_URL", "https://demo.supabase.co")
+    with pytest.raises(SystemExit) as exc:
+        module.main(["--file", str(path), "--dry-run"])
+    assert "2 MB" in str(exc.value)
 
 
 def test_vendor_manifest_and_license_files_are_valid(tmp_path: Path) -> None:
@@ -198,6 +214,7 @@ def test_docs_and_version_metadata_stay_in_sync() -> None:
     assert "const bom = isWindows ? '\\ufeff' : '';" in form
     assert "刷新数据失败，请手动刷新" in form
     assert "dialog-remote-warning" in form
+    assert "MAX_STARTUP_SCAN_RETRIES" in form
     assert "dialog-remote-warning" in (root / "src/local_ai_hub/static/index.html").read_text(encoding="utf-8")
     schema = (root / "scripts/supabase_schema.sql").read_text(encoding="utf-8").lower()
     assert "revoke all privileges on table public.model_catalog from anon, authenticated" in schema
