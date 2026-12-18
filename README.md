@@ -137,6 +137,27 @@ bash scripts/dev.sh --serve
 
 > 默认把缓存、设置写到 `~/.local-ai-hub/`，不会污染仓库；用 `--data-dir` 或 `LAH_DATA_DIR` 可以改。
 
+### 原生桌面应用（PySide6，无 WebUI、不监听端口）
+
+v0.3.7 内置原生 Windows 桌面客户端，覆盖与 Web 控制台相同的服务能力：**总览、四档位方案、模型目录、本机扫描、在线更新、设置**。与 CLI/Web 共用 `~/.local-ai-hub/` 数据目录。
+
+```powershell
+# 安装桌面依赖（PySide6-Essentials + PyInstaller + editable 核心包）
+.\.venv\Scripts\python.exe -m pip install -r requirements-desktop.txt
+
+# 直接从源码启动
+.\.venv\Scripts\python.exe -m local_ai_hub.desktop_app
+
+# 打包单文件 Windows EXE → dist\LocalAIHub.exe（内嵌 0.3.7 版本信息与品牌图标）
+powershell -ExecutionPolicy Bypass -File scripts\build_desktop.ps1
+
+# 打包后离屏冒烟测试（依次打开全部页面并退出）
+$env:QT_QPA_PLATFORM = 'offscreen'
+.\dist\LocalAIHub.exe --smoke-test --data-dir "$env:TEMP\lah-smoke"
+```
+
+源码运行与打包后的 EXE 使用同一套 `HubService`；`--data-dir` 可临时覆盖数据目录。`PySide6` 是可选桌面依赖，CI 未安装时 `tests/test_desktop.py` 自动跳过。
+
 ---
 
 ## 基础使用

@@ -1,0 +1,7 @@
+# Native Windows desktop (PySide6) runtime + EXE builder.
+# Install into the project virtualenv alongside the core package:
+#   python -m venv .venv
+#   .\.venv\Scripts\python.exe -m pip install -r requirements-desktop.txt
+-r requirements.txt
+PySide6-Essentials>=6.10,<7
+pyinstaller>=6.10,<7

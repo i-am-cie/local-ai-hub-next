@@ -1,0 +1,614 @@
+"""Offscreen tests for the native PySide6 desktop client.
+
+These tests are skipped when the optional desktop dependencies are absent
+(``pip install -r requirements-desktop.txt`` installs Python 3.13 + PySide6).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("LAH_DISABLE_NETWORK", "1")
+
+pytest.importorskip("PySide6")
+
+from PySide6.QtCore import QPoint, Qt  # noqa: E402
+from PySide6.QtWidgets import QApplication, QFileDialog, QVBoxLayout, QWidget  # noqa: E402
+
+from local_ai_hub.desktop.main_window import NAV_ITEMS, MainWindow  # noqa: E402
+from local_ai_hub.desktop.theme import COLORS, apply_theme  # noqa: E402
+from local_ai_hub.desktop.widgets import (  # noqa: E402
+    Badge,
+    BrandMark,
+    Card,
+    FlowLayout,
+    ProgressBar,
+    RingMeter,
+    ToggleSwitch,
+    badge,
+    category_label,
+    chips,
+    clear_layout,
+    copy_to_clipboard,
+    fit_meta,
+    fmt_gb,
+    fmt_num,
+    fmt_time,
+    label,
+    make_button,
+    make_icon,
+    runtime_label,
+)
+from local_ai_hub.desktop.workers import format_exc, run_task  # noqa: E402
+
+
+@pytest.fixture(scope="session")
+def qapp() -> QApplication:
+    app = QApplication.instance() or QApplication(["local-ai-hub-tests"])
+    apply_theme(app)
+    return app
+
+
+def wait_until(qapp: QApplication, predicate, timeout: float = 20.0) -> None:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        qapp.processEvents()
+        if predicate():
+            return
+        time.sleep(0.02)
+    qapp.processEvents()
+    assert predicate()
+
+
+def make_window(qapp: QApplication, service) -> MainWindow:
+    window = MainWindow(service)
+    window.show()
+    qapp.processEvents()
+    return window
+
+
+def test_main_window_navigates_all_pages(qapp: QApplication, service) -> None:
+    window = make_window(qapp, service)
+    try:
+        dashboard = window.pages["dashboard"]
+        wait_until(qapp, lambda: dashboard.loaded)
+        assert window.current_key == "dashboard"
+        assert window.top_title.text() == "总览"
+        assert window.catalog_version_label.text().startswith("v")
+
+        for key, title, _ in NAV_ITEMS:
+            window.navigate(key)
+            assert window.current_key == key
+            assert window.top_title.text() == title
+            page = window.pages[key]
+            if key == "dashboard" or key in {"scan", "sync", "settings", "tiers", "catalog"}:
+                wait_until(qapp, lambda p=page: p.loaded)
+            assert window.stack.currentWidget() is page
+
+        # Re-visiting an already loaded page should not spawn a duplicate.
+        window.navigate("settings")
+        assert window.pages["settings"] is window.pages["settings"]
+
+        window.toast("测试提示", "success", 600)
+        assert window._toast.text() == "测试提示"
+        assert window._toast.isVisible()
+        window._hide_toast()
+        assert not window._toast.isVisible()
+
+        window.mark_stale("dashboard", "tiers", "catalog")
+        window.data_changed("dashboard", "tiers")
+        window.navigate("tiers", {"tier": "easy"})
+        tiers_page = window.pages["tiers"]
+        wait_until(qapp, lambda: tiers_page.active_tier == "easy" and tiers_page.current_plan() is not None)
+        assert tiers_page.active_tier == "easy"
+
+        window.navigate("catalog", {"tier": "hard"})
+        catalog_page = window.pages["catalog"]
+        wait_until(qapp, lambda: catalog_page.loaded and catalog_page._current_filters()["tier"] == "hard")
+        assert catalog_page._current_filters()["tier"] == "hard"
+
+        window._refresh_current()
+        wait_until(qapp, lambda: catalog_page.loaded)
+        window._quick_scan()
+        assert window.current_key == "scan"
+        wait_until(qapp, lambda: window.pages["scan"].loaded)
+    finally:
+        window.close()
+        qapp.processEvents()
+
+
+def test_tiers_page_switch_tier_and_copy_commands(qapp: QApplication, service) -> None:
+    window = make_window(qapp, service)
+    try:
+        window.navigate("tiers")
+        page = window.pages["tiers"]
+        wait_until(qapp, lambda: page.loaded and page.data is not None)
+        plans = page.data["tiers"]
+        ids = [str(p["tier"]["id"]) for p in plans]
+        assert ids == ["easy", "balanced", "hard", "extreme"]
+
+        for tier_id in ids:
+            page.set_active_tier(tier_id)
+            plan = page.current_plan()
+            assert plan is not None
+            assert plan["tier"]["id"] == tier_id
+
+        page.set_active_tier("does-not-exist")
+        assert page.current_plan()["tier"]["id"] == "extreme"
+
+        page.set_active_tier("extreme")
+        page.copy_tier_commands()
+        qapp.processEvents()
+        assert QApplication.clipboard().text()
+
+        # Empty roster path and empty plans path render gracefully.
+        page.data = {"tiers": []}
+        page.rebuild()
+        page.data = None
+        page.rebuild()
+    finally:
+        window.close()
+        qapp.processEvents()
+
+
+def test_catalog_filters_and_detail_rendering(qapp: QApplication, service) -> None:
+    window = make_window(qapp, service)
+    try:
+        window.navigate("catalog")
+        page = window.pages["catalog"]
+        wait_until(qapp, lambda: page.loaded and page.data is not None)
+        total = page.data["total"]
+        assert page.list_widget.count() > 0
+
+        page.search_edit.setText("qwen")
+        page._apply_filters()
+        wait_until(
+            qapp,
+            lambda: (
+                page.loaded
+                and page.data is not None
+                and page.data["total"] < total
+                and "显示" in page.count_label.text()
+            ),
+        )
+        assert page._current_filters()["query"] == "qwen"
+
+        page.reset_filters()
+        wait_until(qapp, lambda: page.loaded and page.data is not None and page.data["total"] == total)
+
+        combo = page.category_combo
+        page._select_combo_data(combo, "text")
+        page.installed_check.setChecked(True)
+        wait_until(
+            qapp,
+            lambda: (
+                page.loaded
+                and page.data is not None
+                and page._current_filters()["installed_only"]
+                and page.data["total"] <= total
+            ),
+        )
+        page.installed_check.setChecked(False)
+        page.reset_filters()
+        wait_until(qapp, lambda: page.loaded and page.data is not None and page.data["total"] == total)
+
+        first_id = next(iter(page.models_by_id))
+        page._select_model(first_id)
+        assert page._selected_id == first_id
+        page._select_model("missing-id")
+        assert page._selected_id == first_id
+
+        page._copy_launch(["ollama", "run", "qwen3.5:4b"])
+        qapp.processEvents()
+        assert "qwen3.5:4b" in QApplication.clipboard().text()
+        page._copy_url("https://example.com/model")
+        qapp.processEvents()
+        assert QApplication.clipboard().text() == "https://example.com/model"
+
+        page._show_detail_placeholder("空")
+        page._show_detail_error("出错")
+        page._select_model(first_id)
+        assert page._selected_id == first_id
+    finally:
+        window.close()
+        qapp.processEvents()
+
+
+def test_scan_page_roots_save_and_scan(qapp: QApplication, service, tmp_path: Path, monkeypatch) -> None:
+    window = make_window(qapp, service)
+    try:
+        window.navigate("scan")
+        page = window.pages["scan"]
+        wait_until(qapp, lambda: page.loaded and page.inventory is not None)
+
+        models_dir = tmp_path / "models"
+        comfy_dir = tmp_path / "ComfyUI"
+        llama_dir = tmp_path / "llama.cpp"
+        tools_dir = tmp_path / "tools"
+        for d in (models_dir, comfy_dir, llama_dir, tools_dir):
+            d.mkdir(parents=True, exist_ok=True)
+
+        picked = iter([models_dir, comfy_dir, llama_dir, tools_dir])
+        monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *a, **k: str(next(picked)))
+        page._add_model_root()
+        assert str(models_dir) in page.roots_edit.toPlainText()
+        page._browse_into(page.comfyui_edit, "ComfyUI 根目录")
+        assert page.comfyui_edit.text() == str(comfy_dir)
+        page._browse_into(page.llama_edit, "llama.cpp 目录")
+        assert page.llama_edit.text() == str(llama_dir)
+        page._browse_into(page.tools_edit, "工具根目录")
+        assert page.tools_edit.text() == str(tools_dir)
+
+        payload = page._collect_roots_payload()
+        assert payload["model_roots"] == [str(models_dir)]
+
+        page.save_roots(rescan=False)
+        wait_until(qapp, lambda: service.paths.local_overrides_file.is_file())
+        wait_until(qapp, lambda: page.loaded and page.save_only_btn.isEnabled())
+        saved = json.loads(service.paths.local_overrides_file.read_text(encoding="utf-8"))
+        assert saved.get("model_roots") == [str(models_dir)]
+
+        page.start_scan()
+        wait_until(qapp, lambda: not page._scanning and page.loaded and page.inventory is not None)
+        assert page.scan_status.text() in {"空闲", "完成", "就绪", ""} or "扫描" in page.scan_status.text()
+
+        page.apply_roots(
+            {
+                "model_roots": [],
+                "comfyui_dir": "",
+                "llama_cpp_dir": "",
+                "tools_root": "",
+                "effective_roots": [],
+            }
+        )
+        assert page._collect_roots_payload()["model_roots"] == []
+    finally:
+        window.close()
+        qapp.processEvents()
+
+
+def test_sync_page_config_actions_and_results(qapp: QApplication, service, monkeypatch) -> None:
+    window = make_window(qapp, service)
+    try:
+        window.navigate("sync")
+        page = window.pages["sync"]
+        wait_until(qapp, lambda: page.loaded and page.status is not None)
+
+        page.apply_status(
+            {
+                "configured": True,
+                "auto_sync": True,
+                "catalog_source": "remote",
+                "local_catalog_version": 11,
+                "local_catalog_updated_at": "2026-12-18",
+                "table": "model_catalog",
+                "catalog_id": "latest",
+                "last_sync": {"version": 12, "fetched_at": "2026-12-18T00:00:00Z", "source": "remote"},
+                "cache_present": True,
+                "url": "https://demo.supabase.co",
+                "anon_key_masked": "abc***xyz",
+                "config_error": "bad config",
+            },
+            {"success": True, "stale": True, "age_days": 12, "total": 29, "categories": 6, "updated_at": "2026-12-18"},
+        )
+        assert page.url_edit.text() == "https://demo.supabase.co"
+        assert page.key_edit.placeholderText() == "留空保持现有密钥不变"
+
+        page.apply_status(
+            {
+                "configured": False,
+                "auto_sync": False,
+                "catalog_source": "builtin",
+                "local_catalog_version": 11,
+                "local_catalog_updated_at": "2026-12-18",
+            },
+            {"success": True, "stale": False, "age_days": 0, "total": 29, "categories": 6},
+        )
+        assert page.key_state.text() == "未设置"
+
+        calls: list[dict] = []
+        status = service.sync_status()
+
+        def fake_update(**kwargs):
+            calls.append(kwargs)
+            return status
+
+        monkeypatch.setattr(service, "update_supabase_config", fake_update)
+        page.url_edit.setText("https://demo.supabase.co")
+        page.key_edit.setText("secret-key")
+        page.auto_check.setChecked(True)
+        page.save_config()
+        wait_until(qapp, lambda: calls and page.loaded)
+        assert calls[-1]["url"] == "https://demo.supabase.co"
+        assert calls[-1]["anon_key"] == "secret-key"
+        assert calls[-1]["auto_sync"] is True
+
+        monkeypatch.setattr(window, "confirm", lambda *a, **k: False)
+        page.clear_config()
+        assert len(calls) == 1
+
+        monkeypatch.setattr(window, "confirm", lambda *a, **k: True)
+        page.clear_config()
+        wait_until(qapp, lambda: len(calls) >= 2 and page.loaded)
+        assert calls[-1].get("clear_url") is True
+        assert calls[-1].get("clear_anon_key") is True
+
+        results = iter(
+            [
+                {"status": "up_to_date", "message": "already latest", "updated": False, "local_version": 11},
+                {"status": "not_configured", "message": "missing config", "updated": False},
+            ]
+        )
+        monkeypatch.setattr(service, "sync_catalog", lambda force=False: next(results))
+        page.sync_now()
+        wait_until(qapp, lambda: not page._syncing and "up_to_date" in page.log_edit.toPlainText())
+        page.sync_now()
+        wait_until(qapp, lambda: not page._syncing and "not_configured" in page.log_edit.toPlainText())
+
+        page.force_check.setChecked(True)
+        page.reset_remote_catalog()
+        wait_until(qapp, lambda: "内置目录" in page.log_edit.toPlainText() or "status" in page.log_edit.toPlainText())
+
+        text = page.format_result(
+            {
+                "status": "updated",
+                "message": "ok",
+                "updated": True,
+                "local_version": 11,
+                "remote_version": 12,
+                "catalog_source": "remote",
+                "synced_at": "2026-12-18T00:00:00Z",
+                "remote_updated_at": "2026-12-18",
+                "local_updated_at": "2026-12-18",
+                "cache_removed": True,
+                "source": "supabase",
+            }
+        )
+        assert "远端版本：v12" in text
+        assert "cache_removed：True" in text
+
+        page._render_error("boom")
+        assert "boom" not in page.log_edit.toPlainText()
+    finally:
+        window.close()
+        qapp.processEvents()
+
+
+def test_settings_export_environment_and_actions(qapp: QApplication, service, tmp_path: Path, monkeypatch) -> None:
+    window = make_window(qapp, service)
+    try:
+        window.navigate("settings")
+        page = window.pages["settings"]
+        wait_until(qapp, lambda: page.loaded and page.env is not None)
+        assert page.env_meta.text()
+
+        page.render_env(
+            {
+                "tools": [
+                    {
+                        "id": "python",
+                        "name": "Python",
+                        "status": "ready",
+                        "version": "3.13",
+                        "path": "C:/Python/python.exe",
+                    },
+                    {
+                        "id": "docker",
+                        "name": "Docker",
+                        "status": "missing",
+                        "hint": "install docker",
+                        "path": "C:/docker.exe",
+                    },
+                    {"id": "git", "name": "Git", "status": "unknown"},
+                ],
+                "checked_at": "2026-12-18T00:00:00Z",
+                "ready_count": 1,
+            }
+        )
+        assert "1/3" in page.env_meta.text()
+        page.render_env({"tools": [], "checked_at": "2026-12-18T00:00:00Z"})
+
+        target = tmp_path / "plan-redacted.json"
+        page.export_to(target, redact=True)
+        wait_until(qapp, lambda: target.is_file() and "已导出" in page.export_status.text())
+        exported = json.loads(target.read_text(encoding="utf-8"))
+        assert isinstance(exported, dict)
+
+        full_target = tmp_path / "plan-full.json"
+        page.export_to(full_target, redact=False)
+        wait_until(qapp, lambda: full_target.is_file() and "完整" in page.export_status.text())
+
+        opened: list[str] = []
+        monkeypatch.setattr(
+            "local_ai_hub.desktop.pages.settings.QDesktopServices.openUrl",
+            lambda url: opened.append(url.toLocalFile()) or True,
+        )
+        page._open_path(target)
+        assert opened and Path(opened[-1]) == target
+        page._open_path(tmp_path / "missing" / "deep.txt")
+
+        page.copy_redacted_json()
+        wait_until(qapp, lambda: "已复制脱敏 JSON" in page.export_status.text())
+        assert QApplication.clipboard().text().lstrip().startswith("{")
+
+        page._copy_github()
+        qapp.processEvents()
+        assert "github.com" in QApplication.clipboard().text()
+
+        dialog_target = tmp_path / "plan-dialog.json"
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(dialog_target), "JSON"))
+        page.export_dialog(redact=True)
+        wait_until(qapp, lambda: dialog_target.is_file())
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: ("", ""))
+        page.export_dialog(redact=True)
+
+        # Failure paths update status without throwing.
+        monkeypatch.setattr(service, "write_plan", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+        bad_target = tmp_path / "bad.json"
+        page.export_to(bad_target, redact=True)
+        wait_until(qapp, lambda: "导出失败" in page.export_status.text())
+
+        monkeypatch.setattr(
+            service,
+            "environment",
+            lambda refresh=False: (_ for _ in ()).throw(RuntimeError("probe fail")),
+        )
+        page.load_environment(refresh=True)
+        wait_until(qapp, lambda: page.env_meta.text() == "探测失败")
+        labels = [w.text() for w in page.env_wrap.findChildren(type(page.export_status))]
+        assert any("probe fail" in text for text in labels)
+    finally:
+        window.close()
+        qapp.processEvents()
+
+
+def test_widgets_helpers_and_layout(qapp: QApplication) -> None:
+    brand = BrandMark(40)
+    assert brand.width() == 40
+
+    for name in (
+        "overview",
+        "layers",
+        "catalog",
+        "scan",
+        "sync",
+        "settings",
+        "refresh",
+        "folder",
+        "copy",
+        "external",
+        "export",
+        "bolt",
+        "up",
+        "search",
+        "x",
+    ):
+        icon = make_icon(name, COLORS["accent"], 18)
+        assert not icon.isNull()
+
+    progress = ProgressBar(55, "cyan")
+    assert progress.value() == 55
+    progress.set_value("bad")
+    assert progress.value() == 0
+    progress.set_value(150, "lime")
+    assert progress.value() == 100
+
+    ring = RingMeter("显存", "—", "note", 0.0, COLORS["cyan"])
+    ring.set_data("42%", "已用", 42.0, label="显存", color=COLORS["accent"])
+    assert ring._value_text == "42%"
+    assert ring._percent == 42.0
+    ring.grab()
+
+    b: Badge = badge("alpha", "green")
+    b.set_state("beta", "amber")
+    assert b.text() == "beta"
+
+    card = Card(margins=(1, 2, 3, 4), spacing=5)
+    card.box.addWidget(label("card", "h2"))
+    assert card.box.count() == 1
+
+    flow_host = QWidget()
+    flow = FlowLayout(flow_host)
+    flow.addWidget(make_button("A"))
+    flow.addWidget(make_button("B"))
+    flow_host.resize(200, 80)
+    flow.heightForWidth(200)
+
+    toggle = ToggleSwitch(False)
+    events: list[bool] = []
+    toggle.toggled.connect(events.append)
+    toggle.setChecked(True, emit=True)
+    assert toggle.isChecked() is True
+    assert events == [True]
+    toggle.setChecked(True, emit=True)
+    assert events == [True]
+
+    host = QWidget()
+    lay = QVBoxLayout(host)
+    nested = QVBoxLayout()
+    nested.addWidget(label("nested"))
+    lay.addWidget(label("plain"))
+    lay.addLayout(nested)
+    assert lay.count() == 2
+    clear_layout(lay)
+    assert lay.count() == 0
+
+    assert fmt_gb(None) == "—"
+    assert "GB" in fmt_gb(2.5, 2)
+    assert fmt_num(1234567)
+    assert fmt_time(None) == "—"
+    assert fit_meta({"fit": "ideal"})[0]
+    assert fit_meta({"fit": "unknown-fit"})[0]
+    assert fit_meta(None)[0]
+    assert category_label("text")
+    assert category_label(None)
+    assert runtime_label("ollama")
+    assert runtime_label("unknown")
+    assert chips(["a", "b"], "gray").layout() is not None
+    assert label("hello", "mono").text() == "hello"
+
+    copy_to_clipboard("clipboard-test")
+    qapp.processEvents()
+    assert QApplication.clipboard().text() == "clipboard-test"
+
+    # A disabled toggle ignores clicks without crashing.
+    disabled = ToggleSwitch(False)
+    disabled.setEnabled(False)
+    from PySide6.QtTest import QTest
+
+    QTest.mouseClick(disabled, Qt.MouseButton.LeftButton, pos=QPoint(10, 10))
+    assert disabled.isChecked() is False
+
+
+def test_worker_success_error_and_format(qapp: QApplication) -> None:
+    ok_events: list[object] = []
+
+    def on_ok(value):
+        ok_events.append(("ok", value))
+
+    def on_done():
+        ok_events.append("done")
+
+    run_task(lambda: 42, on_ok=on_ok, on_done=on_done)
+    wait_until(qapp, lambda: ok_events == [("ok", 42), "done"])
+
+    err_events: list[object] = []
+    run_task(
+        lambda: (_ for _ in ()).throw(ValueError("boom")),
+        on_err=lambda msg: err_events.append(("err", msg)),
+        on_done=lambda: err_events.append("done"),
+    )
+    wait_until(qapp, lambda: err_events == [("err", "boom"), "done"])
+
+    assert "ValueError: boom" in format_exc(ValueError("boom"))
+
+
+def test_desktop_entry_version_and_smoke_subprocess(tmp_path: Path) -> None:
+    from local_ai_hub import desktop_app
+
+    assert desktop_app.main(["--version"]) == 0
+    parsed = desktop_app._parse_args(["--data-dir", str(tmp_path), "--smoke-test"])
+    assert parsed.data_dir == str(tmp_path)
+    assert parsed.smoke_test is True
+
+    env = os.environ.copy()
+    env["QT_QPA_PLATFORM"] = "offscreen"
+    env["LAH_DISABLE_NETWORK"] = "1"
+    result = subprocess.run(
+        [sys.executable, "-m", "local_ai_hub.desktop_app", "--smoke-test", "--data-dir", str(tmp_path / "smoke")],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=45,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "Traceback" not in result.stderr

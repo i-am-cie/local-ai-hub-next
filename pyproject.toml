@@ -42,6 +42,9 @@ Issues = "https://github.com/i-am-cie/local-ai-hub-next/issues"
 [project.scripts]
 local-ai-hub = "local_ai_hub.cli:main"
 
+[project.gui-scripts]
+local-ai-hub-desktop = "local_ai_hub.desktop_app:main"
+
 # ---- src 布局 ----
 [tool.setuptools]
 package-dir = { "" = "src" }
@@ -54,6 +57,7 @@ local_ai_hub = [
     "data/*.json",
     "static/*",
     "static/vendor/*",
+    "assets/*.ico",
     "py.typed",
 ]
 
@@ -84,3 +88,11 @@ no_implicit_optional = true
 testpaths = ["tests"]
 addopts = "-ra --import-mode=importlib"
 pythonpath = ["src"]
+
+# Native Qt widgets are exercised by tests/test_desktop.py when PySide6 is installed;
+# keep the core service coverage gate independent of the optional GUI toolkit.
+[tool.coverage.run]
+omit = [
+    "*/local_ai_hub/desktop/*",
+    "*/local_ai_hub/desktop_app.py",
+]
