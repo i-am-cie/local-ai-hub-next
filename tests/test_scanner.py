@@ -685,3 +685,77 @@ def test_ollama_dir_listed_in_model_roots_is_not_deduped_away(tmp_path: Path, mo
     assert scan_env["count"] == 1
     assert scan_env["items"][0]["runtime"] == "ollama"
     assert scan_env["roots"][0]["origin"] == "ollama"
+
+
+def test_round14_comfy_marker_does_not_hide_generic_models(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(scanner, "MIN_WEIGHT_BYTES", 1)
+    monkeypatch.setattr(scanner, "MIN_GENERIC_GB", 0.0)
+    for marker in ("checkpoints", "diffusion_models", "unet"):
+        root = tmp_path / f"root_{marker}"
+        comfy_dir = root / marker
+        comfy_dir.mkdir(parents=True)
+        (comfy_dir / "sd_xl_base_1.0.safetensors").write_bytes(b"placeholder")
+        qwen_dir = root / "Qwen3.5-9B"
+        qwen_dir.mkdir()
+        (qwen_dir / "Qwen3.5-9B-Q4_K_M.gguf").write_bytes(b"placeholder")
+
+        assert scanner.classify_root(root) == "comfyui"
+        result = scanner.scan_local(roots=[str(root)])
+        assert result["count"] == 2, (marker, result)
+        names = {item["name"] for item in result["items"]}
+        assert "Qwen3.5-9B" in names
+        assert any("sd_xl_base_1.0" in name for name in names)
+        assert any(item["kind"] == "comfyui" for item in result["items"])
+
+
+def test_round14_tilde_model_roots_are_expanded(tmp_path: Path, monkeypatch) -> None:
+    home = tmp_path / "home"
+    models = home / "my_models"
+    models.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.delenv("LAH_MODEL_ROOTS", raising=False)
+    expected = str(models.resolve())
+
+    override_roots = scanner.default_model_roots({"model_roots": ["~/my_models"]})
+    by_path = {root["path"]: root["origin"] for root in override_roots}
+    assert by_path.get(expected) == "override"
+
+    monkeypatch.setenv("LAH_MODEL_ROOTS", "~/my_models")
+    env_roots = scanner.default_model_roots()
+    by_path = {root["path"]: root["origin"] for root in env_roots}
+    assert by_path.get(expected) == "env"
+
+
+def test_round14_ollama_shared_blob_keeps_every_tag(tmp_path: Path, monkeypatch, catalog: ModelCatalog) -> None:
+    monkeypatch.setattr(scanner, "MIN_WEIGHT_BYTES", 1)
+    monkeypatch.setattr(scanner, "MIN_GENERIC_GB", 0.0)
+    root = tmp_path / "ollama"
+    blob = root / "blobs" / "sha256-shared"
+    blob.parent.mkdir(parents=True)
+    blob.write_bytes(b"x" * 32)
+    manifest_dir = root / "manifests" / "registry.ollama.ai" / "library" / "qwen3.5"
+    for tag in ("4b", "9b"):
+        manifest = manifest_dir / tag
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text(
+            json.dumps(
+                {
+                    "layers": [
+                        {
+                            "mediaType": "application/vnd.ollama.image.model",
+                            "digest": "sha256:shared",
+                            "size": 32,
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    result = scanner.scan_local(roots=[str(root)])
+    assert result["count"] == 2
+    assert {item["name"] for item in result["items"]} == {"qwen3.5:4b", "qwen3.5:9b"}
+    matched = scanner.match_catalog(catalog.models(), result)
+    assert "qwen3.5-4b" in matched["installed"]
+    assert "qwen3.5-9b" in matched["installed"]

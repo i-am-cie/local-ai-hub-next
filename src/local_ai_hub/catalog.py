@@ -15,8 +15,8 @@ CATEGORY_IDS = ("text", "image", "video", "audio", "upscale", "3d")
 TIER_IDS = ("easy", "balanced", "hard", "extreme")
 RUNTIME_IDS = ("ollama", "llama.cpp", "comfyui", "python")
 SUPPORTED_SCHEMA_VERSION = 1
-RELEASE_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
-WORKFLOW_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_]*$")
+RELEASE_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])\Z")
+WORKFLOW_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_]*\Z")
 TRUSTED_SOURCE_HOSTS = ("huggingface.co", "github.com", "ollama.com")
 REQUIRED_MODEL_FIELDS = (
     "id",
@@ -104,22 +104,22 @@ def _valid_iso_datetime(value: Any) -> bool:
     return True
 
 
-_REMOTE_OLLAMA_RE = re.compile(r"^[A-Za-z0-9._/-]+(?::[A-Za-z0-9._-]+)?$")
+_REMOTE_OLLAMA_RE = re.compile(r"^[A-Za-z0-9._/-]+(?::[A-Za-z0-9._-]+)?\Z")
 _REMOTE_NOTE_MAX_LEN = 160
-_REMOTE_NOTE_RE = re.compile(r"^[^\x00-\x1f\x7f-\x9f\u2028\u2029]{0,160}$")
-_REMOTE_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-_REMOTE_FILENAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
-_REMOTE_INCLUDE_RE = re.compile(r"^[A-Za-z0-9._*?-]+$")
-_REMOTE_ARG_RE = re.compile(r"^[A-Za-z0-9._/:+@=,%-]+$")
-_REMOTE_PATH_RE = re.compile(r"^[A-Za-z0-9_{}./:_ -]+$")
+_REMOTE_NOTE_RE = re.compile(r"^[^\x00-\x1f\x7f-\x9f\u2028\u2029]{0,160}\Z")
+_REMOTE_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
+_REMOTE_FILENAME_RE = re.compile(r"^[A-Za-z0-9._-]+\Z")
+_REMOTE_INCLUDE_RE = re.compile(r"^[A-Za-z0-9._*?-]+\Z")
+_REMOTE_ARG_RE = re.compile(r"^[A-Za-z0-9._/:+@=,%-]+\Z")
+_REMOTE_PATH_RE = re.compile(r"^[A-Za-z0-9_{}./:_ -]+\Z")
 _REMOTE_SCRIPT_RE = re.compile(
-    r"^powershell -ExecutionPolicy Bypass -File \{(?:TOOLS_ROOT|LLAMA_CPP_DIR)\}/[A-Za-z0-9._/-]+\.ps1$"
+    r"^powershell -ExecutionPolicy Bypass -File \{(?:TOOLS_ROOT|LLAMA_CPP_DIR)\}/[A-Za-z0-9._/-]+\.ps1\Z"
 )
 _REMOTE_PYTHON_ENTRY_RE = re.compile(
     r'^(?:cd "\{(?:TOOLS_ROOT|COMFYUI_DIR|LLAMA_CPP_DIR)\}/[A-Za-z0-9._ /-]+"; )?'
     r"\{PYTHON\} (?:(?:[A-Za-z0-9_./-]+\.py)(?: [A-Za-z0-9_./:=+-]+)*"
     r"|-m [A-Za-z0-9_.]+(?: [A-Za-z0-9_./:=+-]+)*"
-    r'|-c "from faster_whisper import WhisperModel; WhisperModel\(r\'\{(?:MODEL_DIR|MODEL_ROOT)\}\'\)")$'
+    r'|-c "from faster_whisper import WhisperModel; WhisperModel\(r\'\{(?:MODEL_DIR|MODEL_ROOT)\}\'\)")\Z'
 )
 _ALLOWED_COMMAND_PLACEHOLDERS = frozenset(
     {
@@ -132,6 +132,69 @@ _ALLOWED_COMMAND_PLACEHOLDERS = frozenset(
         "{PYTHON}",
     }
 )
+
+
+_REMOTE_LLAMA_INT_RANGES: dict[str, tuple[int, int]] = {
+    "-ngl": (0, 999),
+    "--n-gpu-layers": (0, 999),
+    "-ncmoe": (0, 999),
+    "--n-cpu-moe": (0, 999),
+    "-c": (1, 1_048_576),
+    "--ctx-size": (1, 1_048_576),
+    "-b": (1, 1_048_576),
+    "--batch-size": (1, 1_048_576),
+    "-ub": (1, 1_048_576),
+    "--ubatch-size": (1, 1_048_576),
+    "-t": (1, 1024),
+    "--threads": (1, 1024),
+    "-tb": (1, 1024),
+    "--threads-batch": (1, 1024),
+    "--reasoning-budget": (0, 1_048_576),
+}
+_CACHE_TYPES = frozenset(
+    {"f32", "f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1", "q2_k", "q3_k", "q4_k", "q5_k", "q6_k"}
+)
+_REMOTE_LLAMA_ENUM_VALUES: dict[str, frozenset[str]] = {
+    "--flash-attn": frozenset({"on", "off", "auto"}),
+    "--cache-type-k": _CACHE_TYPES,
+    "--cache-type-v": _CACHE_TYPES,
+}
+_REMOTE_LLAMA_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _validate_remote_llama_args(label: str, args: Any, issues: list[str]) -> None:
+    if args is None:
+        return
+    if not isinstance(args, list) or not all(isinstance(arg, str) for arg in args):
+        issues.append(f"{label}: deploy.llama_cpp.args must be a list of strings for a remote catalog")
+        return
+    known_flags = set(_REMOTE_LLAMA_INT_RANGES) | set(_REMOTE_LLAMA_ENUM_VALUES) | {"--host", "--port"}
+    index = 0
+    while index < len(args):
+        flag = args[index]
+        if flag not in known_flags:
+            issues.append(f"{label}: deploy.llama_cpp.args contains an unsupported flag or token: {flag!r}")
+            index += 1
+            continue
+        if index + 1 >= len(args):
+            issues.append(f"{label}: deploy.llama_cpp.args flag {flag} requires a value")
+            break
+        value = args[index + 1]
+        if not _REMOTE_ARG_RE.fullmatch(value):
+            issues.append(f"{label}: deploy.llama_cpp.args contains an unsafe token: {value!r}")
+        elif flag in _REMOTE_LLAMA_INT_RANGES:
+            low, high = _REMOTE_LLAMA_INT_RANGES[flag]
+            if not re.fullmatch(r"[0-9]{1,7}", value) or not low <= int(value) <= high:
+                issues.append(f"{label}: deploy.llama_cpp.args {flag} value {value!r} is out of range")
+        elif flag in _REMOTE_LLAMA_ENUM_VALUES:
+            if value not in _REMOTE_LLAMA_ENUM_VALUES[flag]:
+                issues.append(f"{label}: deploy.llama_cpp.args {flag} value {value!r} is not allowed")
+        elif flag == "--host":
+            if value not in _REMOTE_LLAMA_LOOPBACK_HOSTS:
+                issues.append(f"{label}: deploy.llama_cpp.args --host must stay on loopback for a remote catalog")
+        elif flag == "--port" and (not re.fullmatch(r"[0-9]{1,5}", value) or not 1 <= int(value) <= 65535):
+            issues.append(f"{label}: deploy.llama_cpp.args --port value {value!r} is invalid")
+        index += 2
 
 
 def _remote_placeholders_ok(value: str) -> bool:
@@ -175,11 +238,7 @@ def _validate_remote_deploy(label: str, runtime: str, spec: dict[str, Any], issu
                 continue
             if not _REMOTE_PATH_RE.fullmatch(value.strip()) or not _remote_placeholders_ok(value):
                 issues.append(f"{label}: deploy.llama_cpp.{field} contains unsupported characters for a remote catalog")
-        args = spec.get("args")
-        if isinstance(args, list):
-            for arg in args:
-                if isinstance(arg, str) and not _REMOTE_ARG_RE.fullmatch(arg):
-                    issues.append(f"{label}: deploy.llama_cpp.args contains an unsafe token: {arg!r}")
+        _validate_remote_llama_args(label, spec.get("args"), issues)
     elif runtime == "comfyui":
         note = spec.get("note")
         if isinstance(note, str) and (len(note) > _REMOTE_NOTE_MAX_LEN or not _REMOTE_NOTE_RE.fullmatch(note)):

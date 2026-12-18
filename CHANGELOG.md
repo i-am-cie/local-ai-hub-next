@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.7] - 2026-12-18
+
+### Fixed
+
+- Scan roots are classified by directory shape through `classify_root()` (`ollama`, `comfyui`, `generic`). A ComfyUI-shaped root now runs the generic walker as a fallback over all non-ComfyUI top-level directories, so an incidental `checkpoints/`, `diffusion_models/` or `unet/` child no longer hides unrelated models (such as `Qwen3.5-9B`) in the same root. Ollama roots also run the generic fallback while excluding `manifests/` and `blobs/`.
+- `~` paths in `LAH_MODEL_ROOTS`, `local_overrides.json` (`model_roots` / `comfyui_dir`) and `COMFYUI_MODELS_DIR` are expanded with `expanduser()` before scanning; explicit roots keep or upgrade their semantic `ollama` / `comfyui` origin during deduplication.
+- Ollama manifests that share one weight blob are no longer collapsed to a single tag: all tags produce items and dedupe keys Ollama entries by manifest-relative path, so every installed tag can match `local_match` (for example `qwen3.5:4b` and `qwen3.5:9b` both resolve).
+- Export redaction uses a token-classifying path scanner instead of chained regexes: CJK prose containing slashes (`轻松 / 中等 / 吃力 / 榨干`, `图像/视频/3D`) is preserved verbatim, CJK-adjacent drive paths, comma/space/parenthesis paths and URLs/ratios are still handled, and user-home roots (`C:\Users\<name>`, `/Users/<name>`, `/home/<name>`) redact to `<用户目录>` so the Windows username no longer leaks through `model_disk_root` or diagnostic notes.
+- Catalog regexes (`RELEASE_RE`, `WORKFLOW_ID_RE`, remote deploy field validators and hostname labels) anchor with `\Z`, rejecting trailing newlines. Remote `deploy.llama_cpp.args` now validates against an explicit whitelist (bounded integer flags, enum flags, loopback-only `--host`, `--port` 1–65535, string-list shape) while local catalogs remain permissive.
+- `validate_supabase_url()` validates explicit ports: malformed values and trailing colons are rejected, remote hosts accept only the default HTTPS port 443 (or none), and localhost hosts accept any valid port; the hostname regex also rejects trailing newlines.
+
+### Changed
+
+- Documentation synchronized for 0.3.7 (README, ARCHITECTURE, DEVELOPMENT, USAGE, SUPABASE, SECURITY, FEEDBACK); no catalog data changes (catalog remains v11).
+
 ## [0.3.6] - 2026-12-18
 
 ### Fixed
