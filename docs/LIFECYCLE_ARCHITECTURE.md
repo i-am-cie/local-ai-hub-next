@@ -56,8 +56,8 @@
 
 ### 3.2 模型目录与推荐（`app/core/catalog.py`, `recommender.py`, `app/data/model_catalog.json`）
 
-- 目录共 **25 个模型 / 4 大品类**：文本生成 10、图像生成/编辑 6、视频生成/处理 5、3D 生成/渲染 4。
-- 每个模型声明：`id`、`name`、`category`、`runtime`（`ollama` / `comfyui` / `python`）、`params`、`quantization`、`size_gb`、显存 / 内存 / 磁盘需求、许可证、支持级别（稳定可用 / 实验性）、亮点、`deploy` 运行时配置与 `workbench` 默认参数。
+- 目录共 **31 个模型 / 4 大品类**：文本生成 16（官方 10 + 社区无审查 6）、图像生成/编辑 6、视频生成/处理 5、3D 生成/渲染 4。
+- 每个模型声明：`id`、`name`、`category`、`source_type`（`official` 官方模型 / `community` 社区无审查）、`runtime`（`ollama` / `comfyui` / `python`）、`params`、`quantization`、`size_gb`、显存 / 内存 / 磁盘需求、许可证、支持级别（稳定可用 / 实验性）、亮点、`deploy` 运行时配置与 `workbench` 默认参数；`ModelCatalog.models(source_type=...)` 与 `/api/catalog/models?source_type=` 可按来源过滤，默认选型仍优先官方模型。
 - `Recommender.build_plan(hw, toolchain)` 按品类给出：
   - `primary`：最高分可用模型（评分、适配标签、理由）；
   - `alternatives`：其余可用候选；

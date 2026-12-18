@@ -213,6 +213,7 @@ class ToolRegistry:
                 category=args.get("category"),
                 query=args.get("query"),
                 runtime=args.get("runtime"),
+                source_type=args.get("source_type"),
             )
             items = payload["models"]
             if _bool(args.get("only_usable"), False):
@@ -226,6 +227,8 @@ class ToolRegistry:
                         "name": m["name"],
                         "category": m["category"],
                         "runtime": m["runtime"],
+                        "source_type": c.catalog.model_source(m),
+                        "uncensored": bool(m.get("uncensored")),
                         "vendor": m.get("vendor"),
                         "size_gb": m.get("size_gb"),
                         "min_vram_gb": m.get("min_vram_gb"),
@@ -242,11 +245,12 @@ class ToolRegistry:
 
         self._add(
             "list_catalog_models",
-            "列出平台模型库（25 个可选模型）及当前硬件适配评级，可按品类/关键词/运行时过滤。",
+            "列出平台模型库（31 个可选模型：官方模型 + 社区无审查模型）及当前硬件适配评级，可按品类/关键词/运行时/模型来源过滤。",
             {
                 "category": {"type": "string", "enum": ["text", "image", "video", "3d"]},
                 "query": {"type": "string"},
                 "runtime": {"type": "string", "enum": ["ollama", "comfyui", "python"]},
+                "source_type": {"type": "string", "enum": ["official", "community"]},
                 "only_usable": {"type": "boolean"},
             },
             list_catalog_models,

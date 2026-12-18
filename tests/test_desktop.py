@@ -672,6 +672,41 @@ def test_lifecycle_pages_mode_skill_mcp_and_deploy(qapp: QApplication, service) 
         qapp.processEvents()
 
 
+def test_model_plaza_source_filter_and_community_deploy(qapp: QApplication, service) -> None:
+    window = make_window(qapp, service)
+    try:
+        window.navigate("model_plaza")
+        page = window.pages["model_plaza"]
+        wait_until(qapp, lambda: page._loaded)
+        assert page.source_combo.findData("community") >= 0
+        page.source_combo.setCurrentIndex(page.source_combo.findData("community"))
+        wait_until(qapp, lambda: page.count_label.text().startswith("共 6 个模型"))
+        assert page._source == "community"
+
+        submitted: list[tuple[str, str | None]] = []
+        dialogs: list[str] = []
+
+        def fake_submit(model_id: str, runtime: str | None = None, options=None):
+            submitted.append((model_id, runtime))
+            return {"id": "dep-community"}
+
+        def fake_confirm(title: str, text: str, ok_text: str = "确认", **kwargs) -> bool:
+            dialogs.append(text)
+            return True
+
+        window.lifecycle.engine.submit = fake_submit
+        window.confirm = fake_confirm
+        window.confirm_deploy("qwen3-8b-abliterated")
+        wait_until(qapp, lambda: submitted and window.current_key == "deploy")
+        assert submitted == [("qwen3-8b-abliterated", None)]
+        assert dialogs and "模型来源：社区无审查模型" in dialogs[0]
+        assert "社区无审查" in dialogs[0]
+    finally:
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()
+
+
 def test_workbench_comfyui_comic_entry(qapp: QApplication, service, monkeypatch) -> None:
     window = make_window(qapp, service)
     try:

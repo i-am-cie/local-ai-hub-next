@@ -82,10 +82,13 @@ def catalog_models(
     category: str | None = None,
     q: str | None = None,
     runtime: str | None = None,
+    source_type: str | None = None,
     refresh_hw: bool = False,
 ) -> dict[str, Any]:
     c = container_of(request)
-    return c.catalog_payload(category=category, query=q, runtime=runtime, refresh_hw=refresh_hw)
+    return c.catalog_payload(
+        category=category, query=q, runtime=runtime, source_type=source_type, refresh_hw=refresh_hw
+    )
 
 
 @router.get("/catalog/models/{model_id}", tags=["catalog"])

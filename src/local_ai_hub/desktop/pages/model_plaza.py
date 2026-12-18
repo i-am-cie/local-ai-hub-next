@@ -1,4 +1,4 @@
-"""Model catalog page: 25 curated models across text / image / video / 3D."""
+"""Model catalog page: 31 curated models across text / image / video / 3D and official / community sources."""
 
 from __future__ import annotations
 
@@ -20,12 +20,15 @@ from ..widgets import (
     fmt_size,
     label,
     make_button,
+    model_source_key,
+    model_source_meta,
     pill_button,
 )
 from ..workers import run_task
 
 CATEGORY_FILTERS = [("all", "全部"), ("text", "文本生成"), ("image", "图像生成"), ("video", "视频生成"), ("3d", "3D 生成")]
 RUNTIME_FILTERS = [("", "全部运行时"), ("ollama", "Ollama"), ("comfyui", "ComfyUI"), ("python", "Python 运行时")]
+SOURCE_FILTERS = [("", "全部来源"), ("official", "官方模型"), ("community", "社区无审查")]
 
 
 class CatalogPage(QWidget):
@@ -38,6 +41,7 @@ class CatalogPage(QWidget):
         self._category = "all"
         self._search = ""
         self._runtime = ""
+        self._source = ""
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -81,6 +85,14 @@ class CatalogPage(QWidget):
         self.runtime_combo.setFixedWidth(150)
         self.runtime_combo.currentIndexChanged.connect(self._runtime_changed)
         row2.addWidget(self.runtime_combo)
+
+        self.source_combo = QComboBox()
+        for value, text in SOURCE_FILTERS:
+            self.source_combo.addItem(text, value)
+        self.source_combo.setFixedWidth(160)
+        self.source_combo.setToolTip("官方模型来自模型官方仓库；社区无审查模型为 abliterated 等社区变体，内容限制较少")
+        self.source_combo.currentIndexChanged.connect(self._source_changed)
+        row2.addWidget(self.source_combo)
         row2.addStretch(1)
         self.count_label = label("共 0 个模型", "muted")
         row2.addWidget(self.count_label)
@@ -105,6 +117,10 @@ class CatalogPage(QWidget):
         self._runtime = str(self.runtime_combo.currentData() or "")
         self.reload(quiet=True)
 
+    def _source_changed(self) -> None:
+        self._source = str(self.source_combo.currentData() or "")
+        self.reload(quiet=True)
+
     def on_show(self, params: dict[str, Any] | None = None) -> None:
         self.reload(quiet=self._loaded)
 
@@ -116,6 +132,7 @@ class CatalogPage(QWidget):
         category = None if self._category == "all" else self._category
         runtime = self._runtime or None
         query = self._search or None
+        source_type = self._source or None
 
         def _ok(payload: Any) -> None:
             if token != self._token:
@@ -129,7 +146,9 @@ class CatalogPage(QWidget):
             self.scroll.error(message, retry=lambda: self.reload(quiet=False))
 
         run_task(
-            lambda: self.container.catalog_payload(category=category, query=query, runtime=runtime),
+            lambda: self.container.catalog_payload(
+                category=category, query=query, runtime=runtime, source_type=source_type
+            ),
             on_ok=_ok,
             on_err=_err,
         )
@@ -164,6 +183,8 @@ class CatalogPage(QWidget):
         top.addWidget(label(str(model.get("name") or model.get("id")), "h2"))
         f_label, f_tone = fit_meta(fit)
         top.addWidget(badge(f_label, f_tone))
+        src_label, src_tone = model_source_meta(model)
+        top.addWidget(badge(src_label, src_tone))
         top.addStretch(1)
         card.layout.addLayout(top)
 
@@ -173,6 +194,8 @@ class CatalogPage(QWidget):
         desc = label(str(model.get("description") or ""), "muted", wrap=True)
         desc.setMinimumHeight(36)
         card.layout.addWidget(desc)
+        if model_source_key(model) == "community":
+            card.layout.addWidget(label("⚠ 社区无审查模型：内容限制较少，请遵守适用法律法规。", "warn", wrap=True))
 
         tags = model.get("tags") or []
         if isinstance(tags, str):

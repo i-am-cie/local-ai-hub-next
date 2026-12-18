@@ -593,14 +593,22 @@ class MainWindow(QMainWindow):
         runtime = str(model.get("runtime") or "")
         category = CATEGORY_LABEL.get(str(model.get("category") or ""), model.get("category") or "—")
         runtime_label = RUNTIME_LABEL.get(runtime, runtime or "—")
+        is_community = str(model.get("source_type") or "").lower() == "community" or bool(model.get("uncensored"))
+        source_label = "社区无审查模型" if is_community else "官方模型"
         lines = [
             f"模型：{model.get('name')}（{model_id}）",
+            f"模型来源：{source_label}",
             f"品类：{category} · 运行时：{runtime_label}",
             f"下载体积：{fmt_gb(model.get('size_gb'), 2)} · 推荐显存：{model.get('recommended_vram_gb', '—')} GB",
             "",
             "确认后将自动执行七阶段部署：环境预检 → 准备运行时 → 下载模型 → 配置与扩展 → "
             "安装依赖 → 启动服务 → 服务验证。",
         ]
+        if is_community:
+            lines.append("")
+            lines.append(
+                "提示：社区无审查（abliterated）模型的内容限制少于官方模型，请遵守适用法律法规并自行评估输出风险。"
+            )
         if existing:
             lines.append("")
             lines.append(

@@ -113,13 +113,14 @@ class AppContainer:
         category: str | None = None,
         query: str | None = None,
         runtime: str | None = None,
+        source_type: str | None = None,
         refresh_hw: bool = False,
     ) -> dict[str, Any]:
         hw = self.snapshot(refresh=refresh_hw)
         data_disk = pick_data_disk(hw.disks, self.paths.data_dir)
         disk_free = float((data_disk or {}).get("free_gb") or 0.0)
         fits = self.recommender.fit_map(hw, disk_free)
-        models = self.catalog.models(category=category, query=query, runtime=runtime)
+        models = self.catalog.models(category=category, query=query, runtime=runtime, source_type=source_type)
         show_infeasible = bool(self.settings.get().get("features", {}).get("show_infeasible_models", True))
         if not show_infeasible:
             models = [m for m in models if fits.get(m["id"], {}).get("usable", True)]
@@ -130,6 +131,7 @@ class AppContainer:
             enriched.append(item)
         return {
             "categories": self.catalog.categories(),
+            "source_types": self.catalog.source_types(),
             "models": enriched,
             "total": len(enriched),
             "stats": self.catalog.stats(),

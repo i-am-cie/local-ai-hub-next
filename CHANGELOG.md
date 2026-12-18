@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.3] - 2026-12-19
+
+### Added
+
+- Lifecycle model catalog (`src/local_ai_hub/lifecycle/data/model_catalog.json`) now distinguishes `source_type: official` vs `community` (with `uncensored: true`) and includes six community abliterated text models pulled through Ollama: Qwen3 4B / 8B / 14B, DeepSeek-R1 7B / 14B, and Qwen4 35B-A3B UD-IQ3_S.
+- `ModelCatalog.models(source_type=...)`, `ModelCatalog.stats()["by_source"]`, `AppContainer.catalog_payload(source_type=...)`, `GET /api/catalog/models?source_type=`, and the MCP `list_catalog_models` tool all support filtering official vs community models.
+- Desktop「模型广场」adds a 模型来源 filter (全部来源 / 官方模型 / 社区无审查), shows source badges and risk notices on model cards, model details, and the one-click deployment confirmation dialog.
+- Default recommendation plans prefer official models as primary picks; community uncensored models remain selectable in the catalog and act as fallback primaries only when no official model fits.
+
+### Changed
+
+- Model catalog count rises from 25 to 31 (text 10 → 16); MCP/docs/tests updated accordingly. Version bumped to 0.4.3 and desktop EXE rebuilt.
+
 ## [0.3.7] - 2026-12-18
 
 ### Fixed

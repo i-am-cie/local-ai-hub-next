@@ -78,6 +78,26 @@ def test_tool_registry_read_write_gating(container):
     assert container.tools.execute("get_settings", {})["mode"] == "simple"
 
 
+def test_catalog_tools_and_api_support_model_source_filter(container):
+    tool = container.tools.execute("list_catalog_models", {"source_type": "community"})
+    assert tool["total"] == 6
+    assert all(m["source_type"] == "community" and m["uncensored"] is True for m in tool["models"])
+    official = container.tools.execute("list_catalog_models", {"source_type": "official"})
+    assert official["total"] == 25
+    assert all(m["source_type"] == "official" for m in official["models"])
+
+    app = create_app(container)
+    with TestClient(app) as client:
+        response = client.get("/api/catalog/models", params={"source_type": "community"})
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["total"] == 6
+        assert [item["id"] for item in payload["source_types"]] == ["official", "community"]
+        assert all(m["source_type"] == "community" for m in payload["models"])
+        combined = client.get("/api/catalog/models", params={"category": "text", "source_type": "community"}).json()
+        assert combined["total"] == 6
+
+
 def test_mcp_jsonrpc_protocol(container):
     server = container.mcp
     init = server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "pytest", "version": "1"}}})
