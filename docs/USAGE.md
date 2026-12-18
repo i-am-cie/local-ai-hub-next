@@ -127,7 +127,7 @@ local-ai-hub tiers --tier extreme --json
 
 本机专属路径推荐写到 `~/.local-ai-hub/local_overrides.json`（示例见 [`examples/local_overrides.example.json`](../examples/local_overrides.example.json)），支持 `model_roots`（数组）、`comfyui_dir`、`llama_cpp_dir`、`tools_root`、可选的 `python_exe`（覆盖启动命令 `{PYTHON}`，等价环境变量 `LAH_PYTHON` 优先），以及可选的 `local_match`（`{"<model-id>": ["my-file.gguf"]}`，整体覆盖该模型的目录匹配 patterns，适配不同文件名/量化版本）；也可在控制台「本机扫描 → 模型与工具目录配置」保存并热重载；源码与内置目录数据不包含任何作者机器盘符路径。
 
-> 内存缓存与进程内锁只对单进程有效，多 worker 部署不支持缓存共享，请保持单 worker（`--workers 1`）；终端多开时如需共享最新状态请以 API/文件缓存为准。损坏的 `settings.json`（含非 UTF-8 字节、顶层非对象或 `supabase` 节点不是对象）会按默认值降级并记录 warning，不会导致服务无法启动；`local_overrides.json` 损坏（含非 UTF-8 字节）时读取按空覆盖降级但 `/api/v1/settings/roots` 返回 `config_error`，保存会被 422 拒绝且不会覆盖原文件，扫描进行中保存返回 409 且不落盘；`remote_catalog.json` 损坏或非 UTF-8 时记录 warning 并按无远程缓存启动。
+> 内存缓存与进程内锁只对单进程有效，多 worker 部署不支持缓存共享，请保持单 worker（`--workers 1`）；终端多开时如需共享最新状态请以 API/文件缓存为准。损坏的 `settings.json`（含非 UTF-8 字节、顶层非对象或 `supabase` 节点不是对象）会按默认值降级并记录 warning，不会导致服务无法启动；损坏的 `scan_cache.json` 会改名为 `scan_cache.json.corrupt` 并置空，不阻塞启动，只有开启自动扫描（`serve` 默认/`auto_scan=True`）时才会在后台重扫，`serve --no-scan` 保持不扫描；`local_overrides.json` 损坏（含非 UTF-8 字节）时读取按空覆盖降级但 `/api/v1/settings/roots` 返回 `config_error`，保存会被 422 拒绝且不会覆盖原文件，扫描进行中保存返回 409 且不落盘；`remote_catalog.json` 损坏或非 UTF-8 时记录 warning 并按无远程缓存启动。
 
 示例（PowerShell）：
 
@@ -233,5 +233,5 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/local-models/sc
 - 不上传本机扫描结果；`/api/v1/hardware` 与 `/api/v1/dashboard` 不返回主机名；
 - 不启用通配 CORS；写接口强制校验同源 Origin/Referer，带 `Sec-Fetch-Site: cross-site` 的 `/api/*` 请求直接 403，防任意网页操控本地服务或触发昂贵探针；`--allow-host` 只接受明确主机名/IP（仅 Host 头校验，不是访问控制），非回环绑定推荐配合 `--token` / `LAH_API_TOKEN`；非 `/static/` 响应带 `Cache-Control: no-store`；
 - 非回环（`--host` + `--allow-host`）模式下 GET 仍会返回本机绝对路径（可能含系统用户名），请只在可信局域网使用；
-- `export` 默认脱敏（主机名置空；任意盘符、任意挂载点 POSIX 路径、UNC 路径统一替换为 basename，包含空格/引号/中文路径；`llama_cpp_dir / comfyui_roots / tools_root / disk_mount / mount` 等字段仅留 basename 或盘符/共享名；URL 不误伤；体积与档位信息保留）；不要随意加 `--raw` 分享含本机路径的完整 JSON；
+- `export` 默认脱敏（主机名置空；任意盘符、任意挂载点 POSIX 路径、UNC 路径统一替换为 basename，包含空格/引号/括号/逗号/中文路径，紧贴中文的 `位于D:/...` 也会替换；`llama_cpp_dir / comfyui_roots / tools_root / disk_mount / mount` 等字段仅留 basename 或盘符/共享名；URL 不误伤；体积与档位信息保留）；不要随意加 `--raw` 分享含本机路径的完整 JSON；
 - 模型许可证以各自模型卡为准，特别是 MiniMax H3（地区限制）与 Gemma 4（以模型卡为准）。

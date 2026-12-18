@@ -154,6 +154,10 @@ def _comfy_models_dir(d: Path) -> bool:
     return any(_is_dir(d / sub) for sub in ("checkpoints", "diffusion_models", "unet"))
 
 
+def _is_ollama_dir(d: Path) -> bool:
+    return _is_dir(d / "manifests") and _is_dir(d / "blobs")
+
+
 def default_model_roots(overrides: dict[str, Any] | None = None) -> list[dict[str, str]]:
     """Return existing default roots, driven by env vars, overrides and user dirs.
 
@@ -198,6 +202,12 @@ def default_model_roots(overrides: dict[str, Any] | None = None) -> list[dict[st
             key = str(path).lower()
         if key in seen or not _is_dir(path):
             continue
+        # Directory shape determines the scanner; origin is display metadata.
+        # Upgrade the semantic origin even when an explicit root appeared first.
+        if _is_ollama_dir(path):
+            origin = "ollama"
+        elif _comfy_models_dir(path):
+            origin = "comfyui"
         seen.add(key)
         result.append({"path": str(path.resolve()), "origin": origin})
     return result
@@ -499,6 +509,7 @@ def scan_local(
     if roots is None:
         resolved_roots = default_model_roots(overrides)
     else:
+        seen_roots: set[str] = set()
         for raw in roots:
             if isinstance(raw, dict):
                 path_str = raw.get("path")
@@ -509,8 +520,18 @@ def scan_local(
             if not path_str:
                 continue
             p = Path(path_str).expanduser()
-            if _is_dir(p):
-                resolved_roots.append({"path": str(p.resolve()), "origin": origin})
+            if not _is_dir(p):
+                continue
+            resolved = p.resolve()
+            key = str(resolved).lower()
+            if key in seen_roots:
+                continue
+            seen_roots.add(key)
+            if _is_ollama_dir(resolved):
+                origin = "ollama"
+            elif _comfy_models_dir(resolved):
+                origin = "comfyui"
+            resolved_roots.append({"path": str(resolved), "origin": origin})
 
     items: list[dict[str, Any]] = []
     errors: list[str] = []
@@ -534,7 +555,11 @@ def scan_local(
             is_comfy = _comfy_models_dir(root)
             if is_comfy:
                 found = _iter_comfy(root, deadline=deadline)
-            elif root_info["origin"] == "ollama":
+            elif _is_ollama_dir(root):
+                # Dispatch by directory shape: explicit model_roots entries
+                # pointing at ~/.ollama/models must still use the manifest
+                # scanner even when their origin is "env"/"override"/"custom".
+                root_info["origin"] = "ollama"
                 found = _iter_ollama(root, deadline=deadline)
             else:
                 found = _iter_generic(root, root_info["origin"], deadline=deadline)

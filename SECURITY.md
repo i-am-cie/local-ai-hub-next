@@ -78,7 +78,7 @@ Local AI Hub is a localhost tool by default:
   on trusted hosts (`huggingface.co`, `github.com`, `ollama.com`), reject
   `NaN`/`Infinity` numbers, and enforce strict command templates for
   `deploy.*` fields (Ollama pull tags, llama.cpp repo/file/args/exe/script,
-  ComfyUI download paths, Python entry/download placeholders). When a remote
+  ComfyUI download paths, Python entry/download placeholders). Remote `comfyui.note` is limited to a single line (no control characters, max 160 chars) and `ollama.pull` is matched against the raw unstripped value; launch-command comments collapse note text to one line so a crafted note cannot inject shell commands. When a remote
   snapshot is active, the console command dialog shows a remote-source warning
   and disables script downloads. Malformed payloads are rejected before
   replacement and report a `changes` summary before/after updating.
@@ -92,10 +92,16 @@ Local AI Hub is a localhost tool by default:
   comments or CJK model paths. `{PYTHON}` resolves `LAH_PYTHON` >
   `local_overrides.python_exe` > `sys.executable`, matching the environment
   panel. `serve` performs its initial scan in a background thread by default
-  (`--no-scan` disables it). `local-ai-hub export`
+  (`--no-scan` disables it). A corrupt `scan_cache.json` is quarantined as
+  `scan_cache.json.corrupt` and left empty instead of triggering a synchronous
+  startup rescan; only `auto_scan=True` starts the background rebuild.
+  `scripts/publish_catalog.py` rejects records above the client 2 MB limit and
+  upserts `enabled: true` so disabled snapshots are re-enabled. `local-ai-hub export`
   redacts the hostname and arbitrary Windows/POSIX/UNC absolute paths to
-  basenames by default, including spaced, quoted and CJK paths; bare drive
-  mounts are never used as replacement prefixes. `--raw` is opt-in. Malformed
+  basenames by default, including spaced, quoted, parenthesized, comma-containing
+  and CJK paths (slashes are normalized before matching so paths touching CJK
+  text are still caught); bare drive mounts are never used as replacement
+  prefixes. `--raw` is opt-in. Malformed
   `settings.json` (invalid UTF-8 bytes, top-level non-object or non-dict
   `supabase` node), `local_overrides.json`, and `remote_catalog.json` (invalid
   UTF-8 / bad JSON / invalid payload) degrade with `config_error` or a warning

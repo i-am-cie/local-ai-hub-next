@@ -4,6 +4,26 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.6] - 2026-12-18
+
+### Fixed
+
+- Remote `deploy.comfyui.note` is constrained to a single line without control characters (max 160 chars) when `trusted_sources=True`; `launch_for_model()` collapses all note text with `" ".join(str(note).split())` before embedding it in `#` comments, and remote `deploy.ollama.pull` is validated with `fullmatch` on the raw unstripped value. This closes a newline command-injection path through catalog notes.
+- Ollama scanning is dispatched by directory shape (`manifests/` + `blobs/`) rather than `origin == "ollama"`. Explicit `model_roots` / `LAH_MODEL_ROOTS` entries pointing at an Ollama store are no longer swallowed by default-root deduplication, and dedupe preserves the semantic `ollama`/`comfyui` origin.
+- Corrupt `scan_cache.json` is atomically renamed to `scan_cache.json.corrupt` and left empty instead of triggering a synchronous rebuild during `HubService.__init__`; only `auto_scan=True` starts the asynchronous rebuild, so `serve --no-scan` keeps startup non-blocking.
+- Export redaction now normalizes slashes before matching, uses ASCII path boundaries (paths directly after CJK prose like `位于D:/...` are redacted), handles unquoted paths containing commas, spaces and ASCII parentheses, and strips known prefixes surrounded directly by CJK text without breaking URLs or ratios.
+- Disk capacity probe failures are no longer treated as 0 GB: `hardware_metrics()` reports `disk_known`; `evaluate_model()`, requirement diagnostics and `planning_basis()` skip disk capacity restrictions when capacity is unknown (`disk_budget` also exposes `disk_known`), so uninstalled models are not falsely rejected as `insufficient`.
+- `empty_note()` only suggests switching to a higher tier when that category actually has models tagged for a higher tier.
+- Tier summary totals now use `local_size_gb` for installed primaries and apply `DISK_MODEL_FACTOR` (1.05) to estimated downloads, matching the planner's disk budget.
+- `scripts/publish_catalog.py` rejects records over the client's 2 MB limit and explicitly upserts `enabled: true` so disabled remote rows are re-enabled on publish.
+- Frontend startup-scan retry on HTTP 409 is bounded (5 attempts with backoff) instead of retrying forever.
+- `ModelView` now declares `deploy`, `local_match`, description/score/threshold fields and typed `fit_by_tier` items in the OpenAPI schema.
+- `tiers()` / `tier()` warm the environment probe before computing the cache token and recheck the token under the lock before publishing results, avoiding an extra full tier rebuild on first screen and preventing stale cache backfill.
+
+### Changed
+
+- Documentation synchronized for 0.3.6 (README, ARCHITECTURE, DEVELOPMENT, USAGE, SUPABASE, SECURITY, FEEDBACK); no catalog data changes (catalog remains v11).
+
 ## [0.3.5] - 2026-12-18
 
 ### Fixed

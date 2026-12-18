@@ -138,7 +138,7 @@ def test_auto_sync_runs_on_startup(tmp_path: Path, monkeypatch) -> None:
     assert svc.catalog.version == expected
 
 
-def test_corrupt_scan_cache_is_rebuilt_on_startup(tmp_path: Path, monkeypatch) -> None:
+def test_corrupt_scan_cache_is_quarantined_without_blocking_startup(tmp_path: Path, monkeypatch) -> None:
     paths = AppPaths.resolve(data_dir=tmp_path)
     paths.scan_cache_file.write_text('{"items": "oops"}', encoding="utf-8")
     scans = []
@@ -158,14 +158,25 @@ def test_corrupt_scan_cache_is_rebuilt_on_startup(tmp_path: Path, monkeypatch) -
         }
 
     monkeypatch.setattr(service_module, "scan_local", fake_scan_local)
-    svc = HubService(paths=paths)
-    assert scans == [True]
+    svc = HubService(paths=paths, auto_scan=False)
+    assert scans == []
+    assert not paths.scan_cache_file.exists()
+    assert (tmp_path / "scan_cache.json.corrupt").is_file()
     inv = svc.local_inventory()
-    assert inv.get("never_scanned") is not True
+    assert inv.get("never_scanned") is True
     assert inv["count"] == 0
+
+    # Only auto_scan=True starts the asynchronous rebuild after quarantining.
+    auto_dir = tmp_path / "auto"
+    auto_paths = AppPaths.resolve(data_dir=auto_dir)
+    auto_paths.scan_cache_file.write_text('{"items": "oops"}', encoding="utf-8")
+    svc_auto = HubService(paths=auto_paths, auto_scan=True)
+    svc_auto.wait_for_auto_scan(3)
+    assert scans == [True]
     from local_ai_hub.scanner import load_scan_cache
 
-    assert load_scan_cache(paths.scan_cache_file) is not None
+    assert load_scan_cache(auto_paths.scan_cache_file) is not None
+    assert (auto_dir / "scan_cache.json.corrupt").is_file()
 
 
 def test_auto_sync_runs_in_background_and_does_not_block_startup(tmp_path: Path, monkeypatch) -> None:
@@ -1106,3 +1117,40 @@ def test_non_utf8_local_overrides_and_remote_cache_do_not_crash_startup(tmp_path
     with pytest.raises(LocalOverridesError):
         svc.update_roots_config(model_roots=[str(tmp_path)], rescan=False)
     assert paths.local_overrides_file.read_bytes() == b"\xff\xfe"
+
+
+def test_round13_redact_paths_in_free_text_handles_cjk_commas_and_spaces() -> None:
+    redact = service_module._redact_paths_in_text
+    # Path tight against CJK prose (no space after 位于) must still be redacted.
+    assert redact("模型位于D:/Users/alice/models/bundle，大小 2GB") == "模型位于bundle，大小 2GB"
+    # Commas inside an unquoted path must not leave a trailing path fragment.
+    assert redact("路径 D:\\Users\\alice\\a,b\\c.gguf 可用") == "路径 c.gguf 可用"
+    # Spaces and ASCII parentheses inside unquoted paths must not truncate them.
+    assert redact("路径 D:/Users/alice/My Models (v2)/final model.gguf 可用") == "路径 final model.gguf 可用"
+    # Known prefixes work even when surrounded directly by CJK prose.
+    assert redact("位于D:\\Users\\alice\\models中", ("D:\\Users\\alice\\models",)) == "位于models中"
+    # URLs and ratios remain untouched.
+    assert redact("见 https://host/org/repo 与 3/4 比例") == "见 https://host/org/repo 与 3/4 比例"
+
+
+def test_round13_tiers_cache_stays_hot_after_first_environment_probe(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(service_module, "detect_hardware", _sample_hardware)
+    monkeypatch.setattr(
+        service_module,
+        "detect_environment",
+        lambda gpu=None, overrides=None: {"accelerator": gpu or {}, "tools": [], "ready_count": 0},
+    )
+    calls: list[bool] = []
+    original = service_module.build_all_tiers
+
+    def counting_build(*args, **kwargs):
+        calls.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(service_module, "build_all_tiers", counting_build)
+    svc = HubService(paths=AppPaths.resolve(data_dir=tmp_path), auto_scan=False)
+    svc.tiers()
+    token = svc._tiers_cache_key
+    svc.tiers()
+    assert len(calls) == 1
+    assert svc._tiers_cache_key == token

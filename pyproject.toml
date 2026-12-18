@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "local-ai-hub"
-version = "0.3.5"
+version = "0.3.6"
 description = "本地 AI 模型四档位配置管家：硬件探测、目录匹配、档位方案与本地服务"
 readme = "README.md"
 license = "MIT"

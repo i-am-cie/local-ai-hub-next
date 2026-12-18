@@ -420,7 +420,16 @@ def test_openapi_documents_response_fields(client: TestClient) -> None:
     dashboard_fields = set(schemas["DashboardResponse"]["properties"])
     assert {"generated_at", "local_scan", "supabase", "new_recommendations", "catalog_new_count"} <= dashboard_fields
     model_fields = set(schemas["ModelView"]["properties"])
-    assert {"installed", "downloadable", "local", "fit", "fit_by_tier", "launch"} <= model_fields
+    assert {
+        "installed",
+        "downloadable",
+        "local",
+        "fit",
+        "fit_by_tier",
+        "launch",
+        "deploy",
+        "local_match",
+    } <= model_fields
     assert "fit_by_tier" not in schemas["ModelFit"]["properties"]
 
 

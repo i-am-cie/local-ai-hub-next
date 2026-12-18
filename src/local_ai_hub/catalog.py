@@ -105,6 +105,8 @@ def _valid_iso_datetime(value: Any) -> bool:
 
 
 _REMOTE_OLLAMA_RE = re.compile(r"^[A-Za-z0-9._/-]+(?::[A-Za-z0-9._-]+)?$")
+_REMOTE_NOTE_MAX_LEN = 160
+_REMOTE_NOTE_RE = re.compile(r"^[^\x00-\x1f\x7f-\x9f\u2028\u2029]{0,160}$")
 _REMOTE_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _REMOTE_FILENAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _REMOTE_INCLUDE_RE = re.compile(r"^[A-Za-z0-9._*?-]+$")
@@ -150,7 +152,7 @@ def _validate_remote_deploy(label: str, runtime: str, spec: dict[str, Any], issu
 
     if runtime == "ollama":
         pull = spec.get("pull")
-        if isinstance(pull, str) and not _REMOTE_OLLAMA_RE.fullmatch(pull.strip()):
+        if isinstance(pull, str) and not _REMOTE_OLLAMA_RE.fullmatch(pull):
             issues.append(f"{label}: deploy.ollama.pull contains unsupported characters for a remote catalog")
     elif runtime == "llama.cpp":
         for field in ("repo",):
@@ -179,6 +181,12 @@ def _validate_remote_deploy(label: str, runtime: str, spec: dict[str, Any], issu
                 if isinstance(arg, str) and not _REMOTE_ARG_RE.fullmatch(arg):
                     issues.append(f"{label}: deploy.llama_cpp.args contains an unsafe token: {arg!r}")
     elif runtime == "comfyui":
+        note = spec.get("note")
+        if isinstance(note, str) and (len(note) > _REMOTE_NOTE_MAX_LEN or not _REMOTE_NOTE_RE.fullmatch(note)):
+            issues.append(
+                f"{label}: deploy.comfyui.note must be a single line without control characters "
+                f"(max {_REMOTE_NOTE_MAX_LEN} chars) for a remote catalog"
+            )
         download = spec.get("download")
         if isinstance(download, dict):
             repo = download.get("repo")

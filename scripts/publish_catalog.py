@@ -35,7 +35,7 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from local_ai_hub.catalog import validate_catalog  # noqa: E402
-from local_ai_hub.supabase_sync import SupabaseError, validate_supabase_url  # noqa: E402
+from local_ai_hub.supabase_sync import MAX_REMOTE_BYTES, SupabaseError, validate_supabase_url  # noqa: E402
 
 DEFAULT_CATALOG = SRC_DIR / "local_ai_hub" / "data" / "model_catalog.json"
 DEFAULT_TABLE = "model_catalog"
@@ -94,12 +94,19 @@ def build_record(catalog: dict[str, Any], record_id: str) -> dict[str, Any]:
     if not isinstance(version, int) or isinstance(version, bool) or version < 1:
         raise SystemExit("错误: 目录字段 version 必须是 >= 1 的整数")
     updated_at = catalog.get("updated_at") or datetime.now(UTC).isoformat()
-    return {
+    record = {
         "id": record_id,
         "version": version,
         "updated_at": updated_at,
+        "enabled": True,
         "payload": catalog,
     }
+    encoded_size = len(json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    if encoded_size > MAX_REMOTE_BYTES:
+        raise SystemExit(
+            f"错误: 发布记录大小 {encoded_size} 字节超过客户端 {MAX_REMOTE_BYTES} 字节（2 MB）上限，已中止发布"
+        )
+    return record
 
 
 def catalog_digest(payload: dict[str, Any]) -> str:

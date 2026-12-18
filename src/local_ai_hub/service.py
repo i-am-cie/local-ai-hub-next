@@ -77,24 +77,31 @@ _PATH_LIST_KEYS = {
     "model_roots",
     "comfyui_roots",
 }
-# Path components may contain single spaces when the next piece is ASCII
-# (e.g. "D:\My Models\qwen"); stopping before CJK prose avoids eating text.
-_PATH_SEG = r"[^\s\\/\r\n\"'<>|,;，。；：、（）【】《》「」“”‘’]+"
-_PATH_SEG_SPACED = rf"{_PATH_SEG}(?: (?=[A-Za-z0-9_.$@~+-]){_PATH_SEG})*"
+# Input text is slash-normalized before matching. Path components may contain
+# single spaces when the next piece is ASCII (e.g. "D:/My Models (v2)/qwen"),
+# commas followed by path characters, and ASCII/full-width punctuation is
+# treated as a boundary rather than path content. Path boundaries use ASCII
+# word classes so paths immediately after CJK prose ("位于D:/...") still match.
+_PATH_CHAR = r"""(?:[^\s/"'<>|,;，。；：、（）【】《》「」“”‘’]|,(?=[A-Za-z0-9_.()\-]))"""
+_PATH_SEG = rf"{_PATH_CHAR}+"
+_PATH_SEG_SPACED = rf"{_PATH_SEG}(?: (?=[A-Za-z0-9_.$@~+(\[-]){_PATH_SEG})*"
 # Absolute POSIX paths on arbitrary mount points (/ssd2/..., /usr/local/...)
-# plus Windows drive paths (including spaced/quoted paths) and UNC shares.
-# The lookbehind keeps URLs such as https://host/org/repo and ratios like 3/4
-# untouched.
+# plus Windows drive paths (including spaced/parenthesized/quoted paths) and
+# UNC shares. The ASCII lookbehind keeps URLs (https://host/org/repo) and
+# ratios (3/4) untouched while allowing CJK prose directly before a drive path.
 _WIN_OR_POSIX_PATH_RE = re.compile(
-    r"(?<![\w:/])("
-    rf"[A-Za-z]:[\\/](?:{_PATH_SEG_SPACED}[\\/])*{_PATH_SEG_SPACED}"
-    r"|[A-Za-z]:[\\/](?=$|[\s，。；：、（）【】《》「」“”‘’\"'<>|,;])"
-    rf"|/(?:{_PATH_SEG_SPACED}/)*{_PATH_SEG_SPACED}"
-    rf"|\\\\{_PATH_SEG_SPACED}(?:\\{_PATH_SEG_SPACED})+"
+    r"(?<![A-Za-z0-9_:/])("
+    rf"[A-Za-z]:/(?:{_PATH_SEG_SPACED}/)*{_PATH_SEG_SPACED}"
+    r"|[A-Za-z]:/(?=$|[\s，。；：、（）【】《》「」“”‘’\"'<>|,;])"
+    rf"|//{_PATH_SEG_SPACED}(?:/{_PATH_SEG_SPACED})+"
+    rf"|/(?:{_PATH_SEG_SPACED}/)+{_PATH_SEG_SPACED}"
+    r")"
+    r"|(?<![\w:/])("
+    rf"/{_PATH_SEG_SPACED}"
     r")"
 )
 _QUOTE_PAIRS = {'"': '"', "'": "'", "`": "`", "“": "”", "‘": "’"}
-_QUOTED_PATH_RE = re.compile(r"(?P<open>[\"'`“‘])(?P<inner>(?:[A-Za-z]:[\\/]|\\\\|/)[^\"'`”’\r\n]*)(?P<close>[\"'`”’])")
+_QUOTED_PATH_RE = re.compile(r"""(?P<open>["'`“‘])(?P<inner>(?:[A-Za-z]:/|//|/)[^"'`”’\r\n]*)(?P<close>["'`”’])""")
 
 
 def _basename(value: str) -> str:
@@ -111,8 +118,8 @@ def _is_redactable_prefix(path: str) -> bool:
     return bool(_basename(path))
 
 
-_BOUNDARY_BEFORE = r"(?<![\w:/\\])"
-_BOUNDARY_AFTER = r"(?=$|[\s/\\,;:，。；：、（）【】《》「」“”‘’\"'<>|)\]])"
+_BOUNDARY_BEFORE = r"(?<![A-Za-z0-9_:/])"
+_BOUNDARY_AFTER = r"(?![A-Za-z0-9_.\-/])"
 
 
 def _path_basename_replacement(match: re.Match[str], *, value: str) -> str:
@@ -121,10 +128,11 @@ def _path_basename_replacement(match: re.Match[str], *, value: str) -> str:
 
 def _replace_known_prefixes(text: str, known_paths: tuple[str, ...]) -> str:
     result = text
-    for path in known_paths:
+    for raw_path in known_paths:
+        path = raw_path.strip().replace("\\", "/")
         if not _is_redactable_prefix(path) or path not in result:
             continue
-        pattern = re.compile(rf"{_BOUNDARY_BEFORE}{re.escape(path)}(?![\\/]?[\w.\-]){_BOUNDARY_AFTER}")
+        pattern = re.compile(rf"{_BOUNDARY_BEFORE}{re.escape(path)}{_BOUNDARY_AFTER}")
         result = pattern.sub(partial(_path_basename_replacement, value=_basename(path)), result)
     return result
 
@@ -141,7 +149,11 @@ def _redact_quoted_paths(text: str, known_paths: tuple[str, ...] = ()) -> str:
     def replace_unquoted(match: re.Match[str]) -> str:
         return _basename(match.group(0))
 
-    result = _replace_known_prefixes(text, known_paths)
+    # Normalize slash direction before matching so known prefixes recorded
+    # with Windows backslashes also match forward-slash prose (and vice versa).
+    normalized_text = text.replace("\\", "/")
+    normalized_known = tuple(path.strip().replace("\\", "/") for path in known_paths)
+    result = _replace_known_prefixes(normalized_text, normalized_known)
     result = _QUOTED_PATH_RE.sub(replace_quoted, result)
     return _WIN_OR_POSIX_PATH_RE.sub(replace_unquoted, result)
 
@@ -269,6 +281,15 @@ class HubService:
         self._remote_cache_value: dict[str, Any] | None = None
         had_scan_cache = self.paths.scan_cache_file.is_file()
         self._scan_cache: dict[str, Any] | None = load_scan_cache(self.paths.scan_cache_file)
+        if had_scan_cache and self._scan_cache is None:
+            # Quarantine a corrupt/outdated cache instead of rebuilding it
+            # synchronously (which would block startup even with auto_scan=False).
+            corrupt_path = self.paths.scan_cache_file.with_name(self.paths.scan_cache_file.name + ".corrupt")
+            try:
+                os.replace(self.paths.scan_cache_file, corrupt_path)
+                logger.warning("quarantined corrupt scan cache to %s", corrupt_path)
+            except OSError as exc:
+                logger.warning("failed to quarantine corrupt scan cache: %s", exc)
         self._installed_cache: dict[str, dict[str, Any]] | None = None
         self._inventory_cache_key: tuple[Any, int] | None = None
         self._inventory_cache: dict[str, Any] | None = None
@@ -282,11 +303,9 @@ class HubService:
         self._auto_sync_thread: threading.Thread | None = None
         self._auto_scan_thread: threading.Thread | None = None
         self._apply_remote_cache()
-        if had_scan_cache and self._scan_cache is None:
-            # Corrupt or outdated caches are rebuilt instead of crashing request
-            # handlers later; a genuinely missing cache starts a background scan.
-            self._run_startup_scan()
-        elif auto_scan and not self._scan_cache:
+        if auto_scan and not self._scan_cache:
+            # Missing or quarantined caches are rebuilt asynchronously, never
+            # during __init__; auto_scan=False leaves the cache empty.
             self._auto_scan_thread = threading.Thread(
                 target=self._run_startup_scan,
                 name="local-ai-hub-auto-scan",
@@ -739,6 +758,11 @@ class HubService:
 
     def tiers(self) -> dict[str, Any]:
         hw = self.hardware()
+        # Resolve launch context (and warm the environment probe) before the
+        # cache token is computed; environment probing bumps _env_revision, so
+        # computing the token first caused an extra full tier rebuild on the
+        # first screen.
+        context = self._launch_context()
         token = self._tiers_cache_token(hw)
         with self._lock:
             if self._tiers_cache is not None and self._tiers_cache_key == token:
@@ -748,17 +772,21 @@ class HubService:
             hw,
             self.catalog,
             installed=self.installed_map(),
-            launch_context=self._launch_context(),
+            launch_context=context,
         )
         with self._lock:
-            self._tiers_cache = plan
-            self._tiers_cache_key = token
+            # Recheck under the lock before publishing: a concurrent refresh
+            # may have changed config/env while we were building.
+            if self._tiers_cache_token(hw) == token:
+                self._tiers_cache = plan
+                self._tiers_cache_key = token
             return copy.deepcopy(plan)
 
     def tier(self, tier_id: str) -> dict[str, Any]:
         if tier_id not in TIER_ORDER:
             raise KeyError(f"Unknown tier: {tier_id}")
         hw = self.hardware()
+        context = self._launch_context()
         token = self._tiers_cache_token(hw)
         with self._lock:
             cached = self._tier_cache.get(tier_id)
@@ -770,13 +798,14 @@ class HubService:
             hw,
             self.catalog,
             installed=self.installed_map(),
-            launch_context=self._launch_context(),
+            launch_context=context,
         )
         with self._lock:
             cached = self._tier_cache.get(tier_id)
             if cached is not None and cached[0] == token:
                 return copy.deepcopy(cached[1])
-            self._tier_cache[tier_id] = (token, plan)
+            if self._tiers_cache_token(hw) == token:
+                self._tier_cache[tier_id] = (token, plan)
             return copy.deepcopy(plan)
 
     # ----------------------------------------------------------------- models

@@ -163,15 +163,28 @@ class ModelView(ApiModel):
     runtime: str | None = None
     license: str | None = None
     source_url: str | None = None
+    description: str | None = None
+    badge: str | None = None
+    tags: list[str] = Field(default_factory=list)
     tier_tags: list[str] = Field(default_factory=list)
     capabilities: list[str] = Field(default_factory=list)
     highlights: list[str] = Field(default_factory=list)
+    quality_score: float | None = None
+    speed_score: float | None = None
+    min_vram_gb: float | None = None
+    recommended_vram_gb: float | None = None
+    min_ram_gb: float | None = None
+    recommended_ram_gb: float | None = None
+    min_disk_gb: float | None = None
+    requires_pagefile_gb: float | None = None
+    deploy: dict[str, Any] | None = None
+    local_match: dict[str, Any] | None = None
     installed: bool = False
     downloadable: bool = True
     is_new: bool = False
     local: LocalModelInfo | None = None
     fit: ModelFit | None = None
-    fit_by_tier: dict[str, Any] = Field(default_factory=dict)
+    fit_by_tier: dict[str, ModelFit] = Field(default_factory=dict)
     launch: list[str] = Field(default_factory=list)
 
 
