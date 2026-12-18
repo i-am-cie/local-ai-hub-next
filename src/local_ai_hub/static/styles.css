@@ -382,6 +382,8 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .dialog-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 12px; }
 .dialog-head h3 { margin: 0; font-size: 16px; }
 .icon-btn { background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line); color: var(--muted); border-radius: 9px; width: 30px; height: 30px; }
+.dialog-warning { margin: 0 0 10px; padding: 10px 12px; border: 1px solid rgba(255, 176, 74, 0.45); border-radius: 10px; background: rgba(255, 176, 74, 0.1); color: #ffd18a; font-size: 12px; line-height: 1.6; }
+.dialog-warning[hidden] { display: none; }
 .code { margin: 0; padding: 14px; background: #05080e; border: 1px solid var(--line); border-radius: 12px; font-family: var(--mono); font-size: 11.5px; line-height: 1.75; whitespace: pre-wrap; word-break: break-all; color: #cfe6ff; max-height: 48vh; overflow: auto; }
 .dialog-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
 .toast {

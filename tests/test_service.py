@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 import local_ai_hub.service as service_module
+from local_ai_hub.catalog import is_local_only
 from local_ai_hub.config import AppPaths
 from local_ai_hub.service import HubService
 from local_ai_hub.supabase_sync import update_config
@@ -251,7 +252,7 @@ def test_is_new_date_compare_and_dynamic_reason(
         assert item["why"]
         assert "2026 下半年" not in item["why"]
         # Local-only entries must never be advertised as downloadable models.
-        assert not item["model"].get("local_match")
+        assert not is_local_only(item["model"])
 
 
 def test_stale_catalog_flags_freshness_and_suppresses_badge_new(tmp_path: Path) -> None:
@@ -815,6 +816,50 @@ def test_launch_context_resolves_first_configured_model_root(tmp_path: Path) -> 
     target = root / "qwen3.8-27b"
     assert f'--local-dir "{target}"' in joined
     assert f'--model "{target / "UD-IQ3_S.gguf"}"' in joined
+
+
+def test_auto_scan_runs_in_background_and_does_not_block_startup(tmp_path: Path, monkeypatch) -> None:
+    import threading
+    import time
+
+    started = threading.Event()
+    release = threading.Event()
+    calls: list[str] = []
+
+    def slow_scan(self):
+        calls.append("scan")
+        started.set()
+        release.wait(3)
+        return {"scanned_at": "2026-12-18T00:00:00+00:00", "items": []}
+
+    monkeypatch.setattr(HubService, "scan_local", slow_scan)
+    t0 = time.monotonic()
+    svc = HubService(paths=AppPaths.resolve(data_dir=tmp_path), auto_scan=True)
+    elapsed = time.monotonic() - t0
+    assert elapsed < 1.0
+    assert started.wait(1.0)
+    release.set()
+    svc.wait_for_auto_scan(3)
+    assert calls == ["scan"]
+
+    # Without auto_scan and without a cache no background scan is started.
+    monkeypatch.setattr(HubService, "scan_local", lambda self: calls.append("unexpected"))
+    HubService(paths=AppPaths.resolve(data_dir=tmp_path / "disabled"), auto_scan=False)
+    assert calls == ["scan"]
+
+
+def test_launch_context_python_prefers_env_then_override(tmp_path: Path, monkeypatch) -> None:
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    svc = HubService(paths=paths)
+    monkeypatch.setattr(svc, "environment", lambda: {"tools": []})
+    monkeypatch.setenv("LAH_PYTHON", "/custom/env-python")
+    assert svc._launch_context()["python"] == "/custom/env-python"
+    monkeypatch.delenv("LAH_PYTHON")
+    import sys
+
+    assert svc._launch_context()["python"] == sys.executable
+    svc.overrides["python_exe"] = "/custom/override-python"
+    assert svc._launch_context()["python"] == "/custom/override-python"
 
 
 def test_family_dedupe_suppresses_paired_download_recommendations(

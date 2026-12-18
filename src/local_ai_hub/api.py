@@ -387,8 +387,10 @@ def create_app(
     auth_token: str | None = None,
 ) -> FastAPI:
     configure_logging()
-    svc = service or HubService(paths=paths, auto_scan=auto_scan)
     expected_token = (auth_token if auth_token is not None else os.environ.get("LAH_API_TOKEN", "")).strip()
+    if expected_token and not all(33 <= ord(ch) <= 126 for ch in expected_token):
+        raise ValueError("LAH_API_TOKEN 仅支持可见 ASCII 字符（不含空格与控制字符）")
+    svc = service or HubService(paths=paths, auto_scan=auto_scan)
     host_allowlist = [h for h in (allowed_hosts or LOCAL_HOSTNAMES) if str(h or "").strip() and str(h).strip() != "*"]
     if not host_allowlist:
         host_allowlist = list(LOCAL_HOSTNAMES)
@@ -463,7 +465,9 @@ def create_app(
                 provided = authorization[7:].strip()
             if not provided:
                 provided = request.headers.get("x-api-token", "").strip()
-            if not provided or not secrets.compare_digest(provided, expected_token):
+            # compare_digest() only accepts ASCII strings; compare UTF-8 bytes
+            # so a malformed header can never turn auth into a 500.
+            if not provided or not secrets.compare_digest(provided.encode("utf-8"), expected_token.encode("utf-8")):
                 return JSONResponse(
                     status_code=401,
                     content={"detail": "API token required"},

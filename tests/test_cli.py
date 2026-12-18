@@ -470,6 +470,19 @@ def test_cli_serve_host_guard_and_uvicorn(tmp_path: Path, capsys, monkeypatch) -
     monkeypatch.setitem(sys.modules, "uvicorn", FakeUvicorn("uvicorn"))
     created = []
     tokens = []
+    svc_scan_flags: list[bool] = []
+
+    class FakeHubService:
+        def __init__(self, paths=None, auto_scan=False):
+            svc_scan_flags.append(auto_scan)
+
+        def wait_for_auto_scan(self, timeout=1.0):
+            pass
+
+        def wait_for_auto_sync(self, timeout=1.0):
+            pass
+
+    monkeypatch.setattr(cli, "HubService", FakeHubService)
 
     def fake_create_app(service=None, allowed_hosts=None, auth_token=None):
         created.append(allowed_hosts)
@@ -484,6 +497,9 @@ def test_cli_serve_host_guard_and_uvicorn(tmp_path: Path, capsys, monkeypatch) -
 
     assert main(["--data-dir", str(tmp_path), "serve", "--host", "127.0.0.1", "--port", "9999"]) == 0
     assert runs == [("127.0.0.1", 9999, "info")]
+    assert svc_scan_flags[-1] is True  # headless serve scans in the background by default
+    assert main(["--data-dir", str(tmp_path), "serve", "--no-scan"]) == 0
+    assert svc_scan_flags[-1] is False
     assert created[-1] is None
     assert tokens[-1] == ""
     capsys.readouterr()

@@ -767,6 +767,10 @@ def test_api_token_auth_and_cross_site_get_guard(
         lambda gpu=None, overrides=None: {"accelerator": gpu or {}, "tools": [], "ready_count": 0},
     )
     svc = HubService(paths=AppPaths.resolve(data_dir=tmp_path))
+    # Non-ASCII tokens are rejected up front with a clear error instead of
+    # crashing every protected request with TypeError from compare_digest.
+    with pytest.raises(ValueError, match="ASCII"):
+        create_app(service=svc, auth_token="密码123")
     app = create_app(
         service=svc,
         allowed_hosts=["127.0.0.1", "localhost", "::1", "192.168.1.50"],
@@ -776,6 +780,8 @@ def test_api_token_auth_and_cross_site_get_guard(
         assert c.get("/api/health").status_code == 200
         assert c.get("/api/v1/dashboard").status_code == 401
         assert c.get("/api/v1/dashboard", headers={"Authorization": "Bearer wrong"}).status_code == 401
+        # A malformed non-ASCII header is still just a mismatch (401), never a 500.
+        assert c.get("/api/v1/dashboard", headers={"X-API-Token": "café".encode("latin-1")}).status_code == 401
         assert c.get("/api/v1/dashboard", headers={"Authorization": "Bearer s3cret-token"}).status_code == 200
         assert c.get("/api/v1/dashboard", headers={"X-API-Token": "s3cret-token"}).status_code == 200
         # Legacy cookie transport is no longer accepted (only header tokens).

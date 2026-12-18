@@ -36,8 +36,12 @@ drop policy if exists "authenticated: 只读已启用目录" on public.model_cat
 
 -- -----------------------------------------------------------------------------
 -- 4. anon / authenticated 只读策略：仅可见 enabled = true 的条目
---    注意：这里刻意只授予 SELECT，不授予 INSERT / UPDATE / DELETE。
+--    显式回收表级写权限并只授予 SELECT；RLS 是第二层防线，而不是唯一防线
+--    （Supabase 默认的 default privileges 可能给 anon/authenticated 留下写授权）。
 -- -----------------------------------------------------------------------------
+revoke all privileges on table public.model_catalog from anon, authenticated;
+grant select on table public.model_catalog to anon, authenticated;
+
 create policy "anon: 只读已启用目录"
     on public.model_catalog
     for select
@@ -56,7 +60,8 @@ create policy "authenticated: 只读已启用目录"
 --    * service_role 绕过 RLS，对本表拥有全权读写权限；
 --      目录发布（UPSERT）必须使用 SUPABASE_SERVICE_ROLE_KEY，
 --      严禁把 service_role 密钥下发到前端、客户端或匿名端。
---    * anon / authenticated 不具备任何写权限，无法修改目录。
+--    * 上面的 REVOKE ALL + GRANT SELECT 已从表级权限上保证 anon / authenticated 只能读；
+--      RLS 策略再保证只能读到 enabled = true 的条目。
 --    * 若需要下线某个目录，由服务端将对应记录的 enabled 置为 false 即可，
 --      匿名端随即不再读到该条目。
 -- -----------------------------------------------------------------------------

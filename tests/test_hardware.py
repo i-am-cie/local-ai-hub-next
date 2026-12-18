@@ -599,3 +599,27 @@ def test_detect_hardware_profiles_and_backend_notes(monkeypatch) -> None:
     snap_none = hw.detect_hardware()
     assert snap_none["accelerator"]["note"] == "未检测到 NVIDIA CUDA GPU，规划按 CPU 模式处理"
     assert snap_none["profile"]["label"] == "CPU 级"
+
+
+def test_detect_environment_uses_configured_python_executable(tmp_path: Path, monkeypatch) -> None:
+    custom = tmp_path / "custom-python"
+    custom.write_text("", encoding="utf-8")
+    monkeypatch.setenv("LAH_PYTHON", str(custom))
+    env = hw.detect_environment(gpu={"has_cuda": False})
+    python_tool = next(tool for tool in env["tools"] if tool["id"] == "python")
+    assert python_tool["path"] == str(custom)
+    assert python_tool["status"] == "ready"
+
+    monkeypatch.delenv("LAH_PYTHON", raising=False)
+    override = tmp_path / "override-python"
+    override.write_text("", encoding="utf-8")
+    env = hw.detect_environment(gpu={"has_cuda": False}, overrides={"python_exe": str(override)})
+    python_tool = next(tool for tool in env["tools"] if tool["id"] == "python")
+    assert python_tool["path"] == str(override)
+    assert python_tool["status"] == "ready"
+
+    missing = tmp_path / "does-not-exist-python"
+    env = hw.detect_environment(gpu={"has_cuda": False}, overrides={"python_exe": str(missing)})
+    python_tool = next(tool for tool in env["tools"] if tool["id"] == "python")
+    assert python_tool["status"] == "missing"
+    assert python_tool["path"] == str(missing)

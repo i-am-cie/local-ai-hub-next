@@ -36,7 +36,7 @@
 
 | 痛点 | Local AI Hub 的做法 |
 | --- | --- |
-| 电脑里模型越装越多，不知道哪个能跑、要卸载多少层 | 只读扫描 ComfyUI / HuggingFace / Ollama / llama.cpp / AI 工具目录；内置 29 个目录模型（目录 v10，含 15 个可下载 + 14 个本机专属条目，配对的本地/可下载条目共享 `family`），14 个带 `local_match` 特征的本机条目可自动匹配本机权重（也可在 `local_overrides.json` 用自己的文件名覆盖），算出工作集与显存/内存/SSD 预算；干净的 16GB/32GB 机器四档位均可覆盖 6 个品类（8GB 参考机的轻松档在 0.75GB 显存预留下可能把 6.94GB 的 SDXL 判为不足） |
+| 电脑里模型越装越多，不知道哪个能跑、要卸载多少层 | 只读扫描 ComfyUI / HuggingFace / Ollama / llama.cpp / AI 工具目录；内置 29 个目录模型（目录 v11，含 15 个可下载 + 14 个本机专属条目，配对的本地/可下载条目共享 `family`），14 个本机专属条目与 5 个 Ollama 条目（`downloadable: true`，按 `model:tag` 命中本机 manifest）共 19 个带 `local_match` 特征，可自动匹配本机权重（也可在 `local_overrides.json` 用自己的文件名覆盖），算出工作集与显存/内存/SSD 预算；干净的 16GB/32GB 机器四档位均可覆盖 6 个品类（8GB 参考机的轻松档在 0.75GB 显存预留下可能把 6.94GB 的 SDXL 判为不足） |
 | 网上「8GB 显存推荐」互相矛盾，还停留在 2024 年 | 目录更新到 **2026-12-18**：Qwen4-35B-A3B、Qwen3.8-27B、Qwen3.5-9B、Gemma 4、Qwen-Image 2.1、MiniMax H3、SeedVR2、TRELLIS 2、Hunyuan3D 2.1、IndexTTS 2.5、CosyVoice3 |
 | 推荐清单只是「模型名」，落地还要自己查量化、端口、启动参数 | 每个模型带量化体积、许可证、运行时、`source_url` 和可直接复制的启动命令；本机已有模型优先复用 |
 | 新模型两个月一代，客户端发版跟不上 | 目录快照存 Supabase `model_catalog` 表，客户端只读拉取；版本更高才覆盖，旧版本拒绝回滚；自动给「未安装且硬件可跑」的新模型打推荐 |
@@ -54,12 +54,12 @@
 
 | 档位 | 定位 | 资源策略 | 文本 | 图像 | 视频 | 超分 | 语音 | 3D |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **轻松** Easy | 轻量日常，即开即用 | 全量驻留，不卸载，秒级 | Qwen3.5 4B / Gemma 4 E4B | SDXL 1.0 * | LTX-Video 2B | — | CosyVoice3 + faster-whisper | — |
-| **中等** Balanced | 8GB 甜品区 | 少量内存卸载，质量/速度平衡 | Qwen3.5 9B | SDXL 1.0 | LTX-Video 2B | — | CosyVoice3 + faster-whisper | — |
-| **吃力** Hard | 压满 8GB 显存 + 16GB 内存，再借 SSD 页面文件 | 12GB 内存卸载 + 12GB SSD 流式 | Qwen3.8 27B / Qwen3.6 35B-A3B | Qwen-Image 2.1 / Edit 2511 | Wan 2.2 TI2V 5B | SeedVR2 / RelayVSR | IndexTTS 2.5 / CosyVoice3 | TRELLIS 2 / Hunyuan3D 2.1 |
+| **轻松** Easy | 轻量日常，即开即用 | 全量驻留，不卸载，秒级 | Qwen3.5 4B / Gemma 4 E4B | SDXL 1.0 * | LTX-Video 2B | RealESRGAN x4plus | CosyVoice3* + faster-whisper | TripoSR |
+| **中等** Balanced | 8GB 甜品区 | 少量内存卸载，质量/速度平衡 | Qwen3.5 9B | SDXL 1.0 * | LTX-Video 2B | RealESRGAN x4plus | CosyVoice3* + faster-whisper | TripoSR |
+| **吃力** Hard | 压满 8GB 显存 + 16GB 内存，再借 SSD 页面文件 | 12GB 内存卸载 + 12GB SSD 流式 | Qwen3.8 27B* / Qwen3.6 35B-A3B* / Gemma 4 12B | Qwen-Image 2.1* / Edit 2511* | Wan 2.2 TI2V 5B | SeedVR2* / RelayVSR* / RealESRGAN x4plus | IndexTTS 2.5* / CosyVoice3* / faster-whisper | TRELLIS 2 / Hunyuan3D 2.1* |
 | **榨干** Extreme | 本机全资产上阵，按实测调优参数推到物理极限 | 12.5GB 内存卸载 + 48GB SSD 流式 + 阶段串行 | Qwen4-35B-A3B（128K ctx、ncmoe=38） | Qwen-Image 2.1 + Edit 2511 + 全 LoRA | MiniMax H3 Ref2VA 33B + FL2V/Ref2V/Pika LoRA | SeedVR2 + RelayVSR + RealESRGAN + RIFE 补帧 | IndexTTS 2.5 + CosyVoice3 + faster-whisper | TRELLIS 2 + Hunyuan3D 2.1 |
 
-> \* 8GB 参考机（0.75GB 显存预留）在干净环境下轻松档的 SDXL 1.0（约 6.94GB）会判为显存不足，实际覆盖 5/6；16GB/32GB 对照机可覆盖 6/6。
+> \* 带 `*` 的条目是参考机上已安装的本机专属权重；普通干净机器上未命中的本机专属条目会自动回退到可下载目录模型（如 `Qwen3.5 4B/9B` Ollama、Gemma 4、`faster-whisper-medium`、RealESRGAN x4plus、TripoSR / TRELLIS 2）。8GB 参考机（0.75GB 显存预留）在干净环境下轻松档的 SDXL 1.0（约 6.94GB）会判为显存不足，实际覆盖 5/6；16GB/32GB 对照机四档位均可覆盖 6/6。
 
 **榨干档位的真实配置（不是保守演示）**
 
@@ -133,7 +133,7 @@ powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 -Serve
 bash scripts/dev.sh --serve
 ```
 
-启动后打开 **http://127.0.0.1:8765**。首次进入会自动扫描一次本机模型目录；也可以手动 `local-ai-hub scan`。
+启动后打开 **http://127.0.0.1:8765**。`serve` 默认在后台扫描一次本机模型目录（`--no-scan` 可关闭，不阻塞启动）；前端在从未扫描过时也会触发一次扫描。也可以手动 `local-ai-hub scan`。
 
 > 默认把缓存、设置写到 `~/.local-ai-hub/`，不会污染仓库；用 `--data-dir` 或 `LAH_DATA_DIR` 可以改。
 
@@ -214,7 +214,7 @@ print("本机全资产：", [(r["model"]["name"], r["local_size_gb"]) for r in p
 | POST / DELETE | `/api/v1/catalog/sync`、`/api/v1/catalog/remote` | 从 Supabase 拉取新版目录；`DELETE /catalog/remote` 删除远程快照并恢复内置目录 |
 | GET / PUT | `/api/v1/catalog/status`、`/api/v1/settings/supabase`、`/api/v1/settings/roots` | 同步状态、Supabase 配置与模型/工具目录配置（保存 roots 后热重载 `local_overrides.json` 并默认重扫；可传 `rescan:false` 仅保存；扫描占用中返回 409 不写盘，损坏的 `local_overrides.json` 返回 422 并保留原文件） |
 
-**本地服务安全边界**：不启用通配 CORS；自写 ASGI Host 白名单中间件默认仅允许 `127.0.0.1 / localhost / ::1`（用 `urlsplit` 解析 `Host`，正确处理 `[::1]:8765` 等 IPv6 带端口写法；防 DNS rebinding）；绑定非回环 `--host` 时必须配套 `--allow-host`（只接受明确主机名/IP，不支持通配）。**`--allow-host` 不是访问控制**：它只校验请求自带的 `Host` 头，局域网内任意客户端仍可伪造 `Host/Origin`；非回环绑定时建议同时设置 `--token` / `LAH_API_TOKEN`，启用后 `/api/*`（`/api/health` 除外）需携带 `Authorization: Bearer <token>` 或 `X-API-Token` 请求头（不再接受 cookie，避免扩大 CSRF 攻击面），否则返回 401；`/openapi.json` 会声明这两种 `securitySchemes` 并标注受保护操作，Swagger/ReDoc 可点 Authorize 后 Try it out；控制台可用 `#token=<token>`（URL fragment，不会进入访问日志；访问日志中的 `token=` 查询参数也会被脱敏为 `***`）首次写入 sessionStorage。所有写请求必须携带同源 `Origin/Referer`（netloc 必须与 `Host` 一致且主机名在允许列表），缺失或跨源返回 403；带 `Sec-Fetch-Site: cross-site` 的 `/api/*` 请求（含昂贵 GET，如 `/api/v1/hardware?refresh=true`）直接 403。响应带 `Content-Security-Policy: default-src 'self'` 等安全头，非 `/static/` 响应带 `Cache-Control: no-store`；`POST /local-models/scan` 的自定义 `roots` 必须位于已配置模型根目录之内且不覆盖缓存；`/api/v1/settings/roots` 要求目录真实存在（最多 16 个根），扫描默认最长 20 秒并返回 `timed_out` / `truncated_reason`（`deadline` / `root_limit` / `item_limit`，根目录或条目超限不再误报超时）；`/api/v1/hardware` 与 `/api/v1/dashboard` 不返回主机名。**注意：非回环访问时 GET 仍返回本机模型/工具链绝对路径（可能含用户名），请只在可信局域网内使用并启用 `--token`，不要暴露到公网。** Supabase URL 强制 `https://` 且默认只允许 `*.supabase.co`（自建需 `LAH_ALLOW_CUSTOM_SUPABASE=1`）；配置原子写入，`settings.json` 在 POSIX 权限 `0600`（Windows 不改变 ACL）；损坏配置（含非 UTF-8 字节、顶层非对象或 `supabase` 节点不是对象）按默认值降级并记录 warning，不会阻塞启动。日志级别可用 `LAH_LOG_LEVEL` 调整（默认 INFO），同步状态包含 `last_error`。`LAH_DISABLE_NETWORK=1` 拒绝所有外呼（CI 默认开启）。
+**本地服务安全边界**：不启用通配 CORS；自写 ASGI Host 白名单中间件默认仅允许 `127.0.0.1 / localhost / ::1`（用 `urlsplit` 解析 `Host`，正确处理 `[::1]:8765` 等 IPv6 带端口写法；防 DNS rebinding）；绑定非回环 `--host` 时必须配套 `--allow-host`（只接受明确主机名/IP，不支持通配）。**`--allow-host` 不是访问控制**：它只校验请求自带的 `Host` 头，局域网内任意客户端仍可伪造 `Host/Origin`；非回环绑定时建议同时设置 `--token` / `LAH_API_TOKEN`，`LAH_API_TOKEN` / `--token` / 前端 `#token=` 仅接受可见 ASCII 字符（33–126），启动时校验非 ASCII 直接报错而不是放行后 500；启用后 `/api/*`（`/api/health` 除外）需携带 `Authorization: Bearer <token>` 或 `X-API-Token` 请求头（不再接受 cookie，避免扩大 CSRF 攻击面），比较使用 UTF-8 字节级定时安全比较，否则返回 401；`/openapi.json` 会声明这两种 `securitySchemes` 并标注受保护操作，Swagger/ReDoc 可点 Authorize 后 Try it out；控制台可用 `#token=<token>`（URL fragment，不会进入访问日志；访问日志中的 `token=` 查询参数也会被脱敏为 `***`）首次写入 sessionStorage。所有写请求必须携带同源 `Origin/Referer`（netloc 必须与 `Host` 一致且主机名在允许列表），缺失或跨源返回 403；带 `Sec-Fetch-Site: cross-site` 的 `/api/*` 请求（含昂贵 GET，如 `/api/v1/hardware?refresh=true`）直接 403。响应带 `Content-Security-Policy: default-src 'self'` 等安全头，非 `/static/` 响应带 `Cache-Control: no-store`；`POST /local-models/scan` 的自定义 `roots` 必须位于已配置模型根目录之内且不覆盖缓存；`/api/v1/settings/roots` 要求目录真实存在（最多 16 个根），扫描默认最长 20 秒并返回 `timed_out` / `truncated_reason`（`deadline` / `root_limit` / `item_limit`，根目录或条目超限不再误报超时）；`/api/v1/hardware` 与 `/api/v1/dashboard` 不返回主机名。**注意：非回环访问时 GET 仍返回本机模型/工具链绝对路径（可能含用户名），请只在可信局域网内使用并启用 `--token`，不要暴露到公网。** 远程目录对 `deploy` 命令字段（Ollama pull tag、llama.cpp repo/file/args、ComfyUI 下载、Python entry/下载模板）执行白名单校验，远程生效时控制台复制命令弹窗显示来源警告并禁用脚本下载；Supabase URL 强制 `https://` 且默认只允许 `*.supabase.co`（自建需 `LAH_ALLOW_CUSTOM_SUPABASE=1`）；客户端拉取带 `enabled=eq.true`，SQL 脚本显式 `REVOKE` 写权限并 `GRANT SELECT`；配置原子写入，`settings.json` 在 POSIX 权限 `0600`（Windows 不改变 ACL）；损坏配置（含非 UTF-8 字节、顶层非对象或 `supabase` 节点不是对象）按默认值降级并记录 warning，不会阻塞启动。日志级别可用 `LAH_LOG_LEVEL` 调整（默认 INFO），同步状态包含 `last_error`。启动命令中的 `{PYTHON}` 默认使用应用自身的 `sys.executable`，可用 `LAH_PYTHON` 或 `local_overrides.python_exe` 覆盖，环境面板展示同一解释器。`LAH_DISABLE_NETWORK=1` 拒绝所有外呼（CI 默认开启）。
 
 ---
 
@@ -266,7 +266,7 @@ print("本机全资产：", [(r["model"]["name"], r["local_size_gb"]) for r in p
 ```text
 local-ai-hub-next/
 ├── src/local_ai_hub/           # 核心业务源码
-│   ├── data/                   # model_catalog.json（29 模型 / v10，含 family 去重，ComfyUI 工作流需自备）、tiers.json（四档位）
+│   ├── data/                   # model_catalog.json（29 模型 / v11，含 family 去重，ComfyUI 工作流需自备）、tiers.json（四档位）
 │   ├── static/                 # 零构建深色控制台（index.html / styles.css / app.js）与 vendor/（自托管 Swagger UI、ReDoc）
 │   ├── py.typed                # 类型标记（随包分发）
 │   ├── api.py                  # FastAPI 路由与静态托管

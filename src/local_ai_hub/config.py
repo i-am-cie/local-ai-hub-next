@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "Local AI Hub"
-APP_VERSION = "0.3.4"
+APP_VERSION = "0.3.5"
 SCHEMA_VERSION = 1
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -79,6 +79,23 @@ def _default_data_dir() -> Path:
     if env:
         return Path(env).expanduser().resolve()
     return (Path.home() / ".local-ai-hub").resolve()
+
+
+def resolve_python_exe(overrides: dict[str, Any] | None = None) -> str:
+    """Resolve the Python interpreter shown in toolchain info and launch commands.
+
+    ``LAH_PYTHON`` wins so pipx / uv-tool / virtualenv users can point launch
+    commands at a specific interpreter; ``local_overrides.python_exe`` is the
+    persistent equivalent, otherwise the running application interpreter is
+    used instead of whatever ``python`` happens to be first on PATH.
+    """
+
+    env_value = os.environ.get("LAH_PYTHON")
+    override_value = (overrides or {}).get("python_exe")
+    for candidate in (env_value, override_value):
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate.strip()
+    return sys.executable or "python"
 
 
 def env_list(name: str) -> list[str]:

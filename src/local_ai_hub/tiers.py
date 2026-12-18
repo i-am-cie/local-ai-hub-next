@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 from pathlib import Path
 from typing import Any
 
-from .catalog import ModelCatalog
+from .catalog import ModelCatalog, is_local_only
 
 TIER_ORDER = ("easy", "balanced", "hard", "extreme")
 # Higher is better. "tight" must outrank "extreme" so a hard-tier plan never
@@ -32,7 +33,7 @@ VRAM_IDEAL_RATIO = 0.9
 # Tier size caps (budgets.max_model_size_gb) express tier intent and are NOT
 # scaled by detected VRAM: "easy" stays lightweight even on a 24GB card, while
 # large resident models belong to the hard/extreme tiers they are tagged for.
-DISK_MODEL_FACTOR = 1.15
+DISK_MODEL_FACTOR = 1.05
 DISK_HEADROOM_GB = 8.0
 # Desktop compositor/browser/driver overhead that is never available to a
 # model process even when the OS reports the full card as free.
@@ -81,8 +82,11 @@ def load_tiers(tiers_file: Path | str) -> dict[str, Any]:
     if not path.exists():
         raise TierConfigError(f"tiers file not found: {path}")
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
+        data = json.loads(
+            path.read_text(encoding="utf-8"),
+            parse_constant=lambda value: (_ for _ in ()).throw(ValueError(f"non-finite JSON number: {value}")),
+        )
+    except (json.JSONDecodeError, ValueError) as exc:
         raise TierConfigError(f"tiers JSON is invalid: {exc}") from exc
     tiers = data.get("tiers")
     if not isinstance(tiers, list) or not tiers:
@@ -100,7 +104,7 @@ def load_tiers(tiers_file: Path | str) -> dict[str, Any]:
             if key not in tier["budgets"]:
                 raise TierConfigError(f"tier {tier.get('id')} budgets missing '{key}'")
             value = tier["budgets"][key]
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
                 raise TierConfigError(f"tier {tier.get('id')} budget '{key}' must be a non-negative number")
         preferred = tier["preferred"]
         if not isinstance(preferred, dict):
@@ -275,10 +279,17 @@ def evaluate_model(
 
     reasons: list[str] = []
     warnings: list[str] = []
-    disk_stream = 0.0
     ram_offload = 0.0
-    disk_ok = True
-    disk_cap = 0.0
+    disk_cap = float(budgets.get("disk_stream_gb") or 0.0)
+    # Budget against the post-download state: installed weights already sit on
+    # disk and only need pagefile/temp headroom; an uninstalled model must
+    # first fit its download plus the same headroom. Once present, the weights
+    # themselves back the mmap window (never plan to map more bytes than the
+    # file actually has).
+    download_size = (size * DISK_MODEL_FACTOR) if size and not is_installed else 0.0
+    disk_ok = not size or (disk_free - download_size >= DISK_HEADROOM_GB)
+    disk_stream = min(disk_cap, size) if disk_cap > 0 and disk_ok else 0.0
+    disk_label = f"{disk_mount or '未知盘'}（剩余 {disk_free:.1f} GB）"
 
     if cpu_only:
         # No CUDA: SSD streaming and GPU offload are meaningless. Plan against
@@ -288,6 +299,12 @@ def evaluate_model(
         if category in CUDA_ONLY_CATEGORIES:
             fit = "insufficient"
             reasons.append("该品类需要 NVIDIA GPU 加速，当前未检测到可用 CUDA GPU（本版仅支持 NVIDIA CUDA）")
+        elif size and not disk_ok:
+            fit = "insufficient"
+            reasons.append(
+                f"模型体积 {size:g} GB，{disk_mount or '目标盘'} 剩余 {disk_free:.1f} GB，"
+                f"不足下载并保留 {DISK_HEADROOM_GB:g} GB 余量（判定基于 {disk_label}）"
+            )
         elif size > CPU_ONLY_MAX_TEXT_SIZE_GB:
             fit = "insufficient"
             reasons.append(f"纯 CPU 模式仅建议 ≤{CPU_ONLY_MAX_TEXT_SIZE_GB:g} GB 的模型（当前 {size:g} GB）")
@@ -339,20 +356,8 @@ def evaluate_model(
         }
 
     ram_offload = min(float(budgets.get("ram_offload_gb") or 0.0), max(0.0, ram_planning - reserve))
-    disk_cap = float(budgets.get("disk_stream_gb") or 0.0)
-    # Installed models already occupy their weights on disk; only pagefile /
-    # temporary headroom is required. Uninstalled models also need room for
-    # the downloaded weights themselves.
-    disk_min_gb = (DISK_HEADROOM_GB if is_installed else size * DISK_MODEL_FACTOR + DISK_HEADROOM_GB) if size else 0.0
-    disk_ok = disk_free >= disk_min_gb if size else True
-    # Streaming budget is capped by the free space that actually remains after
-    # reserving model files + pagefile headroom; it is not a flat tier allowance.
-    disk_stream = min(disk_cap, max(0.0, disk_free - disk_min_gb)) if disk_cap > 0 else 0.0
-    if not disk_ok:
-        disk_stream = 0.0
     usable = vram_cap + ram_offload + disk_stream
     vram_ideal = vram_cap * VRAM_IDEAL_RATIO
-    disk_label = f"{disk_mount or '未知盘'}（剩余 {disk_free:.1f} GB）"
 
     # Hardware capability is expressed by the fit thresholds below; the size cap
     # stays a tier-intent guard so a large GPU does not let an easy-tagged big
@@ -365,6 +370,18 @@ def evaluate_model(
         reasons.append(
             f"模型 {size:g} GB 超出「{tier['name']}」档位定位上限 {max_size:g} GB（档位意图护栏，不随显存放大）"
         )
+    elif size and not disk_ok:
+        fit = "insufficient"
+        if is_installed:
+            reasons.append(
+                f"模型已落盘（{size:g} GB），但 {disk_mount or '目标盘'} 剩余 {disk_free:.1f} GB，"
+                f"不足 {DISK_HEADROOM_GB:g} GB 页面文件/临时余量（判定基于 {disk_label}）"
+            )
+        else:
+            reasons.append(
+                f"模型体积 {size:g} GB，{disk_mount or '目标盘'} 剩余 {disk_free:.1f} GB，"
+                f"下载后不足 {DISK_HEADROOM_GB:g} GB 余量（判定基于 {disk_label}）"
+            )
     elif required <= vram_ideal:
         fit = "ideal"
         reasons.append(f"工作集约 {required:g} GB，可全量驻留 {vram:g} GB 显存")
@@ -379,12 +396,6 @@ def evaluate_model(
         reasons.append(
             f"工作集约 {required:g} GB，超出显存+内存可承载范围，需启用 SSD mmap/页面文件流式加载"
             f"（余量 {max(0.0, usable - required):.1f} GB；判定基于 {disk_label}）"
-        )
-    elif not disk_ok and disk_cap > 0:
-        fit = "insufficient"
-        reasons.append(
-            f"工作集约 {required:g} GB，超过显存+内存可承载范围，且 {disk_mount or '目标盘'} 剩余 {disk_free:.1f} GB，"
-            f"不足以支撑 {size:g} GB 模型流式加载（至少需 {disk_min_gb:.1f} GB；判定基于 {disk_label}）"
         )
     else:
         fit = "insufficient"
@@ -529,7 +540,15 @@ def _resolve_model_dir(first: Path) -> Path:
     """
 
     if not first.is_dir():
-        return first.parent if first.suffix else first
+        # Directory names may contain dots (Qwen3.5-9B / Hunyuan3D-2.1), so a
+        # non-empty suffix is not enough to call a missing path a weight file.
+        looks_like_file = first.suffix.lower() in _MODEL_WEIGHT_SUFFIXES
+        if not looks_like_file:
+            try:
+                looks_like_file = first.is_file()
+            except OSError:
+                looks_like_file = False
+        return first.parent if looks_like_file else first
     if first.name.startswith("models--"):
         snap_root = first / "snapshots"
         if snap_root.is_dir():
@@ -637,7 +656,10 @@ def _launch_for_model(
         spec = deploy.get("ollama") or {}
         pull = spec.get("pull") or deploy.get("pull") or deploy.get("model")
         if pull:
-            cmds.append(f"ollama pull {pull}")
+            if installed and installed.get("installed"):
+                cmds.append("# 本机已存在该 tag，可直接运行")
+            else:
+                cmds.append(f"ollama pull {pull}")
             hint_bits = []
             if spec.get("port"):
                 hint_bits.append(f"服务端口 {spec['port']}")
@@ -834,7 +856,7 @@ def build_tier_plan(
             "model": model,
             "fit": fit,
             "installed": is_installed,
-            "downloadable": not bool(model.get("local_match")),
+            "downloadable": not is_local_only(model),
             "local_size_gb": local.get("local_size_gb"),
             "local_paths": local.get("paths") or [],
             "matches": local.get("matched_files") or [],
@@ -855,7 +877,7 @@ def build_tier_plan(
             # Local-only bundles describe files that only exist on machines where
             # they were scanned. Never make an uninstalled local_match entry a
             # downloadable primary; it re-enters only once actually installed.
-            if model.get("local_match") and not local.get("installed"):
+            if is_local_only(model) and not local.get("installed"):
                 local_only_skipped += 1
                 continue
             fit = evaluate_model(model, hardware, tier, installed=local)
@@ -973,7 +995,7 @@ def build_tier_plan(
                         "fit": fit,
                         "usable": bool(fit["usable"]),
                         "installed": True,
-                        "downloadable": not bool(model.get("local_match")),
+                        "downloadable": not is_local_only(model),
                         "local_size_gb": local.get("local_size_gb"),
                         "local_paths": local.get("paths") or [],
                         "launch": _launch_for_model(model, local, launch_context),

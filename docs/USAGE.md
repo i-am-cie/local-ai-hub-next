@@ -53,7 +53,7 @@ local-ai-hub serve --port 8765
 - 搜索框：对名称、厂商、量化、描述、标签做多关键词 AND 过滤；
 - 「只看本机已有」开关；
 - 模型卡片：本机/NEW/仅本机权重/fit 徽标（遍历全部档位标签取最佳 fit，并标注「按 X 档最佳评估」与逐档 `fit_by_tier`，同时展示全部 fit 警告）、四档适配矩阵（轻松/中等/吃力/榨干各自 fit）、关键参数、3 条亮点、质量/速度分（界面明确标注为「编辑打分」，非厂商实测）、启动命令与来源；
-- 带 `local_match` 的本机专属条目在未命中时显示「仅本机权重」，不会进入档位首选或下载量。
+- 带 `local_match` 的本机专属条目在未命中时显示「仅本机权重」，不会进入档位首选或下载量；5 个 Ollama 条目声明了 `downloadable: true` 并可按 `model:tag` 命中本机 manifest，未安装时仍可下载。
 
 ### 2.4 本机扫描
 
@@ -83,7 +83,7 @@ local-ai-hub [-h] [--version] [--data-dir DATA_DIR] <command> ...
 
 | 命令 | 作用 | 常用参数 |
 | --- | --- | --- |
-| `serve` | 启动 Web 服务与控制台 | `--host` `--port` `--log-level` `--scan` `--allow-host` `--token` |
+| `serve` | 启动 Web 服务与控制台（默认后台扫描一次本机模型，`--no-scan` 关闭） | `--host` `--port` `--log-level` `--scan/--no-scan` `--allow-host` `--token` |
 | `doctor` | 检测硬件与工具链 | `--json` |
 | `scan` | 扫描本机模型目录并匹配目录（写入 `scan_cache.json`，`--roots` 也持久化并会覆盖全量扫描缓存）；文本输出打印实际生效根目录、来源与所在盘可用空间 | `--json` `--roots D:\models E:\llm\models` |
 | `tiers` | 输出四档位方案（含规划基准与每条 fit 警告） | `--tier easy\|balanced\|hard\|extreme` `--json` |
@@ -125,7 +125,7 @@ local-ai-hub tiers --tier extreme --json
 | `SUPABASE_AUTO_SYNC` | 空 | `true/1/yes` 时应用启动自动同步一次远程目录（失败不阻塞启动） |
 | `LAH_DISABLE_NETWORK` | 空 | `1/true` 时禁止所有 Supabase 外呼（CI 默认开启） |
 
-本机专属路径推荐写到 `~/.local-ai-hub/local_overrides.json`（示例见 [`examples/local_overrides.example.json`](../examples/local_overrides.example.json)），支持 `model_roots`（数组）、`comfyui_dir`、`llama_cpp_dir`、`tools_root`，以及可选的 `local_match`（`{"<model-id>": ["my-file.gguf"]}`，整体覆盖该模型的目录匹配 patterns，适配不同文件名/量化版本）；也可在控制台「本机扫描 → 模型与工具目录配置」保存并热重载；源码与内置目录数据不包含任何作者机器盘符路径。
+本机专属路径推荐写到 `~/.local-ai-hub/local_overrides.json`（示例见 [`examples/local_overrides.example.json`](../examples/local_overrides.example.json)），支持 `model_roots`（数组）、`comfyui_dir`、`llama_cpp_dir`、`tools_root`、可选的 `python_exe`（覆盖启动命令 `{PYTHON}`，等价环境变量 `LAH_PYTHON` 优先），以及可选的 `local_match`（`{"<model-id>": ["my-file.gguf"]}`，整体覆盖该模型的目录匹配 patterns，适配不同文件名/量化版本）；也可在控制台「本机扫描 → 模型与工具目录配置」保存并热重载；源码与内置目录数据不包含任何作者机器盘符路径。
 
 > 内存缓存与进程内锁只对单进程有效，多 worker 部署不支持缓存共享，请保持单 worker（`--workers 1`）；终端多开时如需共享最新状态请以 API/文件缓存为准。损坏的 `settings.json`（含非 UTF-8 字节、顶层非对象或 `supabase` 节点不是对象）会按默认值降级并记录 warning，不会导致服务无法启动；`local_overrides.json` 损坏（含非 UTF-8 字节）时读取按空覆盖降级但 `/api/v1/settings/roots` 返回 `config_error`，保存会被 422 拒绝且不会覆盖原文件，扫描进行中保存返回 409 且不落盘；`remote_catalog.json` 损坏或非 UTF-8 时记录 warning 并按无远程缓存启动。
 
