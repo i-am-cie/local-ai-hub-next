@@ -70,6 +70,9 @@ QFrame#hero {
 QFrame#tierCard { background: #0b121d; border: 1px solid #1a2635; border-radius: 12px; }
 QFrame#tierCard[active="true"] { border: 1px solid #d9ff5b; background: #101a20; }
 QFrame#modeCard { background: #0b121d; border: 1px solid #1a2635; border-radius: 12px; }
+QFrame#modeCard[selected="true"] { border: 1px solid #d9ff5b; background: rgba(217, 255, 91, 0.08); }
+QFrame#modeCard[clickable="true"]:hover { border-color: #2b3d52; }
+QFrame#modeCard[clickable="true"][selected="true"]:hover { border-color: #e8ff8f; }
 QFrame#divider { background: #182330; max-height: 1px; min-height: 1px; border: none; }
 QLabel { background: transparent; }
 QLabel[role="h1"] { font-size: 24px; font-weight: 800; color: #f4f7fb; }
@@ -166,9 +169,13 @@ QCheckBox:disabled { color: #526176; }
 
 QProgressBar { background: #111c2a; border: none; border-radius: 4px; height: 7px; text-align: center; color: transparent; }
 QProgressBar::chunk { background: #d9ff5b; border-radius: 4px; }
+QProgressBar[tone="lime"]::chunk { background: #d9ff5b; }
+QProgressBar[tone="green"]::chunk { background: #67e8a2; }
 QProgressBar[tone="cyan"]::chunk { background: #5eeaff; }
+QProgressBar[tone="blue"]::chunk { background: #69b7ff; }
 QProgressBar[tone="amber"]::chunk { background: #ffb84d; }
 QProgressBar[tone="red"]::chunk { background: #ff5c7a; }
+QProgressBar[tone="rose"]::chunk { background: #ff5c7a; }
 QProgressBar[tone="purple"]::chunk { background: #b18cff; }
 
 QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }

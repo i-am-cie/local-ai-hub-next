@@ -1,0 +1,1574 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-17",
+  "disclaimer": "模型清单为社区维护的部署参考，下载地址指向各模型官方或官方认可的 HuggingFace / Ollama 仓库；若上游地址变更，只需更新本文件即可，无需改动代码。",
+  "categories": [
+    {
+      "id": "text",
+      "name": "文本生成模型",
+      "name_en": "Text Generation",
+      "icon": "message-square",
+      "description": "对话、推理、代码与工具调用，基于 Ollama / OpenAI 兼容服务运行。"
+    },
+    {
+      "id": "image",
+      "name": "图像生成与编辑",
+      "name_en": "Image Generation & Editing",
+      "icon": "image",
+      "description": "文生图、图生图与重绘，基于 ComfyUI 管线运行。"
+    },
+    {
+      "id": "video",
+      "name": "视频生成与处理",
+      "name_en": "Video Generation & Processing",
+      "icon": "clapperboard",
+      "description": "文生视频、图生视频与视频超分/插帧，基于 ComfyUI 工作流运行。"
+    },
+    {
+      "id": "3d",
+      "name": "3D 生成与渲染",
+      "name_en": "3D Generation & Rendering",
+      "icon": "box",
+      "description": "单图/文本生成 3D 网格与纹理，基于 Python 推理服务或 ComfyUI 运行。"
+    }
+  ],
+  "models": [
+    {
+      "id": "qwen3-8b",
+      "name": "Qwen3 8B",
+      "category": "text",
+      "vendor": "Alibaba Qwen",
+      "params_b": 8.2,
+      "quant": "Q4_K_M",
+      "size_gb": 5.2,
+      "min_vram_gb": 6,
+      "recommended_vram_gb": 8,
+      "min_ram_gb": 12,
+      "recommended_ram_gb": 16,
+      "min_disk_gb": 15,
+      "license": "Apache-2.0",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "multilingual",
+        "tool-calling"
+      ],
+      "tags": [
+        "中文优先",
+        "综合首选",
+        "工具调用"
+      ],
+      "description": "通义千问 Qwen3 系列 8B 稠密模型，中文理解与逻辑推理均衡，原生支持思考模式与工具调用，是 8GB 显存档的默认主力文本模型。",
+      "highlights": [
+        "中文问答与写作表现优秀",
+        "支持函数调用，可驱动本平台自然语言管控",
+        "4-bit 量化后约 5.2 GB，8GB 显存可全量加载"
+      ],
+      "quality_score": 8.6,
+      "speed_score": 8.0,
+      "release": "2025-04",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/library/qwen3",
+      "deploy": {
+        "ollama": {
+          "model": "qwen3:8b",
+          "pull": "qwen3:8b",
+          "default_port": 11434,
+          "context_length": 32768
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.7,
+          "max_tokens": 1024,
+          "system_prompt": "你是一个运行在本地的中文 AI 助手。"
+        }
+      }
+    },
+    {
+      "id": "qwen3-4b",
+      "name": "Qwen3 4B",
+      "category": "text",
+      "vendor": "Alibaba Qwen",
+      "params_b": 4.0,
+      "quant": "Q4_K_M",
+      "size_gb": 2.6,
+      "min_vram_gb": 4,
+      "recommended_vram_gb": 6,
+      "min_ram_gb": 8,
+      "recommended_ram_gb": 12,
+      "min_disk_gb": 8,
+      "license": "Apache-2.0",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "multilingual",
+        "tool-calling"
+      ],
+      "tags": [
+        "轻量",
+        "响应快",
+        "中文友好"
+      ],
+      "description": "Qwen3 4B 在保持较强中文能力的同时体积更小、生成速度更快，适合 6GB 显存或希望快速响应的场景。",
+      "highlights": [
+        "约 2.6 GB，入门显卡即可流畅运行",
+        "工具调用能力完整"
+      ],
+      "quality_score": 8.0,
+      "speed_score": 9.0,
+      "release": "2025-04",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/library/qwen3",
+      "deploy": {
+        "ollama": {
+          "model": "qwen3:4b",
+          "pull": "qwen3:4b",
+          "default_port": 11434,
+          "context_length": 32768
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.7,
+          "max_tokens": 1024,
+          "system_prompt": "你是一个运行在本地的中文 AI 助手。"
+        }
+      }
+    },
+    {
+      "id": "qwen3-14b",
+      "name": "Qwen3 14B",
+      "category": "text",
+      "vendor": "Alibaba Qwen",
+      "params_b": 14.8,
+      "quant": "Q4_K_M",
+      "size_gb": 9.3,
+      "min_vram_gb": 10,
+      "recommended_vram_gb": 12,
+      "min_ram_gb": 16,
+      "recommended_ram_gb": 24,
+      "min_disk_gb": 20,
+      "license": "Apache-2.0",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "multilingual",
+        "tool-calling"
+      ],
+      "tags": [
+        "高质量",
+        "长文写作",
+        "复杂推理"
+      ],
+      "description": "Qwen3 14B 面向高质量长文写作与复杂推理，需要 12GB 级显存才能获得流畅体验。",
+      "highlights": [
+        "复杂推理与长文连贯性更好",
+        "建议 12GB 以上显存全量加载"
+      ],
+      "quality_score": 9.0,
+      "speed_score": 6.5,
+      "release": "2025-04",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/library/qwen3",
+      "deploy": {
+        "ollama": {
+          "model": "qwen3:14b",
+          "pull": "qwen3:14b",
+          "default_port": 11434,
+          "context_length": 32768
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.6,
+          "max_tokens": 1536,
+          "system_prompt": "你是一个运行在本地的中文 AI 助手。"
+        }
+      }
+    },
+    {
+      "id": "qwen3-0.6b",
+      "name": "Qwen3 0.6B",
+      "category": "text",
+      "vendor": "Alibaba Qwen",
+      "params_b": 0.6,
+      "quant": "Q4_K_M",
+      "size_gb": 0.5,
+      "min_vram_gb": 1,
+      "recommended_vram_gb": 2,
+      "min_ram_gb": 2,
+      "recommended_ram_gb": 4,
+      "min_disk_gb": 2,
+      "license": "Apache-2.0",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "capabilities": [
+        "chat",
+        "multilingual",
+        "fast-draft"
+      ],
+      "tags": [
+        "超轻量",
+        "秒级响应",
+        "部署验证"
+      ],
+      "description": "Qwen3 最小的稠密模型，约 0.5 GB，适合作为部署管线的首次冒烟验证、快速问答或低配设备常驻助手。",
+      "highlights": [
+        "极小体积，几乎不占显存",
+        "可用于验证一键部署全链路"
+      ],
+      "quality_score": 6.8,
+      "speed_score": 10.0,
+      "release": "2025-04",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/library/qwen3",
+      "deploy": {
+        "ollama": {
+          "model": "qwen3:0.6b",
+          "pull": "qwen3:0.6b",
+          "default_port": 11434,
+          "context_length": 32768
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.7,
+          "max_tokens": 512,
+          "system_prompt": "你是一个运行在本地的中文 AI 助手。"
+        }
+      }
+    },
+    {
+      "id": "deepseek-r1-7b",
+      "name": "DeepSeek-R1 Distill 7B",
+      "category": "text",
+      "vendor": "DeepSeek AI",
+      "params_b": 7.6,
+      "quant": "Q4_K_M",
+      "size_gb": 4.7,
+      "min_vram_gb": 5,
+      "recommended_vram_gb": 8,
+      "min_ram_gb": 12,
+      "recommended_ram_gb": 16,
+      "min_disk_gb": 12,
+      "license": "MIT",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "math",
+        "multilingual"
+      ],
+      "tags": [
+        "深度推理",
+        "数学",
+        "中文友好"
+      ],
+      "description": "基于 DeepSeek-R1 蒸馏的 7B 推理模型，会先输出思考过程再给出答案，适合数学、逻辑与代码分析。",
+      "highlights": [
+        "显式思维链，推理过程可读",
+        "约 4.7 GB，8GB 显存轻松运行"
+      ],
+      "quality_score": 8.4,
+      "speed_score": 8.5,
+      "release": "2025-01",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/library/deepseek-r1",
+      "deploy": {
+        "ollama": {
+          "model": "deepseek-r1:7b",
+          "pull": "deepseek-r1:7b",
+          "default_port": 11434,
+          "context_length": 16384
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.6,
+          "max_tokens": 1536,
+          "system_prompt": "你是一个严谨的推理助手，先思考再作答。"
+        }
+      }
+    },
+    {
+      "id": "deepseek-r1-14b",
+      "name": "DeepSeek-R1 Distill 14B",
+      "category": "text",
+      "vendor": "DeepSeek AI",
+      "params_b": 14.8,
+      "quant": "Q4_K_M",
+      "size_gb": 9.0,
+      "min_vram_gb": 10,
+      "recommended_vram_gb": 12,
+      "min_ram_gb": 16,
+      "recommended_ram_gb": 24,
+      "min_disk_gb": 20,
+      "license": "MIT",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "math",
+        "multilingual"
+      ],
+      "tags": [
+        "深度推理",
+        "高质量",
+        "数学"
+      ],
+      "description": "DeepSeek-R1 14B 蒸馏版，推理质量更高，适合 12GB+ 显存的设备处理复杂推理任务。",
+      "highlights": [
+        "更完整的推理链条",
+        "14B 规模下仍保持较高生成速度"
+      ],
+      "quality_score": 8.9,
+      "speed_score": 6.5,
+      "release": "2025-01",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/library/deepseek-r1",
+      "deploy": {
+        "ollama": {
+          "model": "deepseek-r1:14b",
+          "pull": "deepseek-r1:14b",
+          "default_port": 11434,
+          "context_length": 16384
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.6,
+          "max_tokens": 1536,
+          "system_prompt": "你是一个严谨的推理助手，先思考再作答。"
+        }
+      }
+    },
+    {
+      "id": "llama3.1-8b",
+      "name": "Llama 3.1 8B",
+      "category": "text",
+      "vendor": "Meta",
+      "params_b": 8.0,
+      "quant": "Q4_K_M",
+      "size_gb": 4.9,
+      "min_vram_gb": 5,
+      "recommended_vram_gb": 8,
+      "min_ram_gb": 12,
+      "recommended_ram_gb": 16,
+      "min_disk_gb": 12,
+      "license": "Llama 3.1 Community License",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "capabilities": [
+        "chat",
+        "tool-calling",
+        "multilingual"
+      ],
+      "tags": [
+        "英文通用",
+        "生态成熟",
+        "工具调用"
+      ],
+      "description": "Meta 的通用 8B 对话模型，英文任务可靠、生态与提示词模板成熟，适合作为英文场景基线。",
+      "highlights": [
+        "英文写作与问答稳定",
+        "Ollama 生态支持完善"
+      ],
+      "quality_score": 8.1,
+      "speed_score": 8.2,
+      "release": "2024-07",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/library/llama3.1",
+      "deploy": {
+        "ollama": {
+          "model": "llama3.1:8b",
+          "pull": "llama3.1:8b",
+          "default_port": 11434,
+          "context_length": 32768
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.7,
+          "max_tokens": 1024,
+          "system_prompt": "You are a helpful local AI assistant."
+        }
+      }
+    },
+    {
+      "id": "gemma3-4b",
+      "name": "Gemma 3 4B",
+      "category": "text",
+      "vendor": "Google",
+      "params_b": 4.3,
+      "quant": "Q4_K_M",
+      "size_gb": 3.3,
+      "min_vram_gb": 4,
+      "recommended_vram_gb": 6,
+      "min_ram_gb": 8,
+      "recommended_ram_gb": 12,
+      "min_disk_gb": 8,
+      "license": "Gemma Terms of Use",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "capabilities": [
+        "chat",
+        "vision",
+        "multilingual"
+      ],
+      "tags": [
+        "多模态",
+        "图文理解",
+        "轻量"
+      ],
+      "description": "Google Gemma 3 4B 支持文本与图像输入，适合轻量级图文问答与低显存多模态场景。",
+      "highlights": [
+        "支持图片理解",
+        "4B 体积仅约 3.3 GB"
+      ],
+      "quality_score": 8.0,
+      "speed_score": 9.0,
+      "release": "2025-03",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/library/gemma3",
+      "deploy": {
+        "ollama": {
+          "model": "gemma3:4b",
+          "pull": "gemma3:4b",
+          "default_port": 11434,
+          "context_length": 16384
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.7,
+          "max_tokens": 1024,
+          "system_prompt": "You are a helpful local AI assistant."
+        }
+      }
+    },
+    {
+      "id": "qwen2.5-coder-7b",
+      "name": "Qwen2.5-Coder 7B",
+      "category": "text",
+      "vendor": "Alibaba Qwen",
+      "params_b": 7.6,
+      "quant": "Q4_K_M",
+      "size_gb": 4.7,
+      "min_vram_gb": 5,
+      "recommended_vram_gb": 8,
+      "min_ram_gb": 12,
+      "recommended_ram_gb": 16,
+      "min_disk_gb": 12,
+      "license": "Apache-2.0",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "capabilities": [
+        "code-generation",
+        "code-completion",
+        "chat"
+      ],
+      "tags": [
+        "代码生成",
+        "代码补全",
+        "中文注释"
+      ],
+      "description": "面向代码的 7B 模型，擅长代码生成、解释与补全，适合作为本地编程助手。",
+      "highlights": [
+        "代码任务表现优于同规模通用模型",
+        "支持中文技术问答"
+      ],
+      "quality_score": 8.3,
+      "speed_score": 8.5,
+      "release": "2024-11",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/library/qwen2.5-coder",
+      "deploy": {
+        "ollama": {
+          "model": "qwen2.5-coder:7b",
+          "pull": "qwen2.5-coder:7b",
+          "default_port": 11434,
+          "context_length": 32768
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.3,
+          "max_tokens": 1536,
+          "system_prompt": "你是一个资深编程助手，回答简洁并给出可运行代码。"
+        }
+      }
+    },
+    {
+      "id": "phi4-mini",
+      "name": "Phi-4 Mini",
+      "category": "text",
+      "vendor": "Microsoft",
+      "params_b": 3.8,
+      "quant": "Q4_K_M",
+      "size_gb": 2.5,
+      "min_vram_gb": 3,
+      "recommended_vram_gb": 4,
+      "min_ram_gb": 6,
+      "recommended_ram_gb": 8,
+      "min_disk_gb": 8,
+      "license": "MIT",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "math"
+      ],
+      "tags": [
+        "小体积",
+        "低配友好",
+        "数学"
+      ],
+      "description": "微软 Phi-4 Mini 3.8B 小模型，体积小、延迟低，适合低显存设备与轻量问答。",
+      "highlights": [
+        "2.5 GB 即可运行",
+        "数学与逻辑在小模型中表现突出"
+      ],
+      "quality_score": 7.4,
+      "speed_score": 9.5,
+      "release": "2025-02",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/library/phi4-mini",
+      "deploy": {
+        "ollama": {
+          "model": "phi4-mini:latest",
+          "pull": "phi4-mini:latest",
+          "default_port": 11434,
+          "context_length": 16384
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.6,
+          "max_tokens": 1024,
+          "system_prompt": "You are a helpful local AI assistant."
+        }
+      }
+    },
+    {
+      "id": "sdxl-base-1.0",
+      "name": "Stable Diffusion XL Base 1.0",
+      "category": "image",
+      "vendor": "Stability AI",
+      "params_b": 3.5,
+      "quant": "fp16",
+      "size_gb": 6.94,
+      "min_vram_gb": 6,
+      "recommended_vram_gb": 8,
+      "min_ram_gb": 12,
+      "recommended_ram_gb": 16,
+      "min_disk_gb": 16,
+      "license": "CreativeML OpenRAIL++-M",
+      "runtime": "comfyui",
+      "runtimes": [
+        "comfyui"
+      ],
+      "capabilities": [
+        "text-to-image",
+        "img2img",
+        "inpainting"
+      ],
+      "tags": [
+        "画质均衡",
+        "生态成熟",
+        "LoRA 丰富"
+      ],
+      "description": "SDXL 1.0 是 1024×1024 文生图的主力基线模型，生态最成熟、LoRA 与控制插件最丰富，8GB 显存可稳定运行。",
+      "highlights": [
+        "1024 分辨率原生输出",
+        "ComfyUI 内置标准工作流即可驱动"
+      ],
+      "quality_score": 8.2,
+      "speed_score": 7.5,
+      "release": "2023-07",
+      "support_level": "ready",
+      "source_url": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0",
+      "deploy": {
+        "comfyui": {
+          "workflow": "checkpoint_txt2img",
+          "default_port": 8188,
+          "files": [
+            {
+              "url": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/main/sd_xl_base_1.0.safetensors",
+              "target": "checkpoints/sd_xl_base_1.0.safetensors",
+              "size_gb": 6.94
+            }
+          ]
+        }
+      },
+      "workbench": {
+        "type": "image",
+        "defaults": {
+          "width": 1024,
+          "height": 1024,
+          "steps": 25,
+          "cfg": 7.0,
+          "negative_prompt": "blurry, low quality, watermark, deformed",
+          "seed": -1
+        }
+      }
+    },
+    {
+      "id": "sd15",
+      "name": "Stable Diffusion 1.5",
+      "category": "image",
+      "vendor": "Runway / Stability AI",
+      "params_b": 0.86,
+      "quant": "fp16",
+      "size_gb": 2.13,
+      "min_vram_gb": 4,
+      "recommended_vram_gb": 6,
+      "min_ram_gb": 8,
+      "recommended_ram_gb": 12,
+      "min_disk_gb": 8,
+      "license": "CreativeML OpenRAIL-M",
+      "runtime": "comfyui",
+      "runtimes": [
+        "comfyui"
+      ],
+      "capabilities": [
+        "text-to-image",
+        "img2img",
+        "inpainting"
+      ],
+      "tags": [
+        "超轻量",
+        "极速出图",
+        "老显卡友好"
+      ],
+      "description": "经典 SD 1.5 模型，仅 2.1 GB，出图速度快，适合低显存设备与快速创意草图。",
+      "highlights": [
+        "4GB 显存即可运行",
+        "512–768 分辨率出图仅数秒"
+      ],
+      "quality_score": 7.0,
+      "speed_score": 9.0,
+      "release": "2022-10",
+      "support_level": "ready",
+      "source_url": "https://huggingface.co/Comfy-Org/stable-diffusion-v1-5-archive",
+      "deploy": {
+        "comfyui": {
+          "workflow": "checkpoint_txt2img",
+          "default_port": 8188,
+          "files": [
+            {
+              "url": "https://huggingface.co/Comfy-Org/stable-diffusion-v1-5-archive/resolve/main/v1-5-pruned-emaonly-fp16.safetensors",
+              "target": "checkpoints/v1-5-pruned-emaonly-fp16.safetensors",
+              "size_gb": 2.13
+            }
+          ]
+        }
+      },
+      "workbench": {
+        "type": "image",
+        "defaults": {
+          "width": 512,
+          "height": 512,
+          "steps": 25,
+          "cfg": 7.5,
+          "negative_prompt": "blurry, low quality, watermark, deformed",
+          "seed": -1
+        }
+      }
+    },
+    {
+      "id": "flux1-schnell",
+      "name": "FLUX.1 schnell",
+      "category": "image",
+      "vendor": "Black Forest Labs",
+      "params_b": 12.0,
+      "quant": "GGUF Q4_K_S + fp8 T5",
+      "size_gb": 9.5,
+      "min_vram_gb": 8,
+      "recommended_vram_gb": 12,
+      "min_ram_gb": 16,
+      "recommended_ram_gb": 32,
+      "min_disk_gb": 22,
+      "license": "Apache-2.0",
+      "runtime": "comfyui",
+      "runtimes": [
+        "comfyui"
+      ],
+      "capabilities": [
+        "text-to-image"
+      ],
+      "tags": [
+        "高画质",
+        "4 步出图",
+        "文字渲染"
+      ],
+      "description": "FLUX.1 schnell 为 12B 级高画质文生图模型，4 步即可出图，支持较准确的画面文字渲染；8GB 显存需 GGUF 量化并配合 ComfyUI 专用工作流。",
+      "highlights": [
+        "画质与提示词遵循度显著优于 SDXL",
+        "4 步蒸馏采样，速度极快"
+      ],
+      "quality_score": 8.8,
+      "speed_score": 8.8,
+      "release": "2024-08",
+      "support_level": "experimental",
+      "source_url": "https://huggingface.co/black-forest-labs/FLUX.1-schnell",
+      "deploy": {
+        "comfyui": {
+          "workflow": "flux_txt2img",
+          "default_port": 8188,
+          "custom_nodes": [
+            {
+              "name": "ComfyUI-GGUF",
+              "repo": "https://github.com/city96/ComfyUI-GGUF.git"
+            }
+          ],
+          "files": [
+            {
+              "url": "https://huggingface.co/city96/FLUX.1-schnell-gguf/resolve/main/flux1-schnell-Q4_K_S.gguf",
+              "target": "unet/flux1-schnell-Q4_K_S.gguf",
+              "size_gb": 6.8
+            },
+            {
+              "url": "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/clip_l.safetensors",
+              "target": "text_encoders/clip_l.safetensors",
+              "size_gb": 0.25
+            },
+            {
+              "url": "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/t5xxl_fp8_e4m3fn_scaled.safetensors",
+              "target": "text_encoders/t5xxl_fp8_e4m3fn_scaled.safetensors",
+              "size_gb": 4.9
+            },
+            {
+              "url": "https://huggingface.co/black-forest-labs/FLUX.1-schnell/resolve/main/ae.safetensors",
+              "target": "vae/ae.safetensors",
+              "size_gb": 0.33
+            }
+          ]
+        }
+      },
+      "workbench": {
+        "type": "image",
+        "defaults": {
+          "width": 1024,
+          "height": 1024,
+          "steps": 4,
+          "cfg": 1.0,
+          "negative_prompt": "",
+          "seed": -1
+        }
+      }
+    },
+    {
+      "id": "flux1-dev",
+      "name": "FLUX.1 dev",
+      "category": "image",
+      "vendor": "Black Forest Labs",
+      "params_b": 12.0,
+      "quant": "fp8 / GGUF Q4",
+      "size_gb": 17.5,
+      "min_vram_gb": 12,
+      "recommended_vram_gb": 16,
+      "min_ram_gb": 32,
+      "recommended_ram_gb": 48,
+      "min_disk_gb": 30,
+      "license": "FLUX.1-dev Non-Commercial License",
+      "runtime": "comfyui",
+      "runtimes": [
+        "comfyui"
+      ],
+      "capabilities": [
+        "text-to-image",
+        "img2img"
+      ],
+      "tags": [
+        "顶级画质",
+        "高显存",
+        "非商用许可"
+      ],
+      "description": "FLUX.1 dev 为 12B 高质量文生图模型，画质顶级但显存与磁盘占用高，建议 16GB 以上显存。",
+      "highlights": [
+        "细节与光影表现极佳",
+        "注意非商用许可证"
+      ],
+      "quality_score": 9.3,
+      "speed_score": 6.5,
+      "release": "2024-08",
+      "support_level": "experimental",
+      "source_url": "https://huggingface.co/black-forest-labs/FLUX.1-dev",
+      "deploy": {
+        "comfyui": {
+          "workflow": "flux_txt2img",
+          "default_port": 8188,
+          "files": [
+            {
+              "url": "https://huggingface.co/Comfy-Org/flux1-dev/resolve/main/flux1-dev-fp8.safetensors",
+              "target": "checkpoints/flux1-dev-fp8.safetensors",
+              "size_gb": 17.2
+            }
+          ]
+        }
+      },
+      "workbench": {
+        "type": "image",
+        "defaults": {
+          "width": 1024,
+          "height": 1024,
+          "steps": 20,
+          "cfg": 1.0,
+          "negative_prompt": "",
+          "seed": -1
+        }
+      }
+    },
+    {
+      "id": "sd3.5-medium",
+      "name": "Stable Diffusion 3.5 Medium",
+      "category": "image",
+      "vendor": "Stability AI",
+      "params_b": 2.5,
+      "quant": "fp16",
+      "size_gb": 5.2,
+      "min_vram_gb": 8,
+      "recommended_vram_gb": 12,
+      "min_ram_gb": 16,
+      "recommended_ram_gb": 24,
+      "min_disk_gb": 16,
+      "license": "Stability AI Community License",
+      "runtime": "comfyui",
+      "runtimes": [
+        "comfyui"
+      ],
+      "capabilities": [
+        "text-to-image",
+        "img2img"
+      ],
+      "tags": [
+        "排版准确",
+        "新架构",
+        "中显存"
+      ],
+      "description": "SD 3.5 Medium 采用 MMDiT 架构，文字排版与多主体提示词遵循度更好，适合 12GB 级显存。",
+      "highlights": [
+        "画面文字准确度提升",
+        "5.2 GB 单文件权重"
+      ],
+      "quality_score": 8.3,
+      "speed_score": 7.5,
+      "release": "2024-10",
+      "support_level": "experimental",
+      "source_url": "https://huggingface.co/stabilityai/stable-diffusion-3.5-medium",
+      "deploy": {
+        "comfyui": {
+          "workflow": "sd3_txt2img",
+          "default_port": 8188,
+          "files": [
+            {
+              "url": "https://huggingface.co/stabilityai/stable-diffusion-3.5-medium/resolve/main/sd3.5_medium.safetensors",
+              "target": "checkpoints/sd3.5_medium.safetensors",
+              "size_gb": 5.2
+            }
+          ]
+        }
+      },
+      "workbench": {
+        "type": "image",
+        "defaults": {
+          "width": 1024,
+          "height": 1024,
+          "steps": 28,
+          "cfg": 4.5,
+          "negative_prompt": "",
+          "seed": -1
+        }
+      }
+    },
+    {
+      "id": "qwen-image",
+      "name": "Qwen-Image",
+      "category": "image",
+      "vendor": "Alibaba Qwen",
+      "params_b": 20.0,
+      "quant": "fp8",
+      "size_gb": 20.0,
+      "min_vram_gb": 16,
+      "recommended_vram_gb": 24,
+      "min_ram_gb": 32,
+      "recommended_ram_gb": 48,
+      "min_disk_gb": 32,
+      "license": "Apache-2.0",
+      "runtime": "comfyui",
+      "runtimes": [
+        "comfyui"
+      ],
+      "capabilities": [
+        "text-to-image",
+        "image-editing"
+      ],
+      "tags": [
+        "中文提示词",
+        "复杂文本渲染",
+        "高显存"
+      ],
+      "description": "通义千问 20B 图像生成与编辑模型，中文提示词与复杂文字渲染表现优秀，推荐 24GB 显存。",
+      "highlights": [
+        "原生中文提示词理解",
+        "支持图像编辑任务"
+      ],
+      "quality_score": 9.2,
+      "speed_score": 5.5,
+      "release": "2025-08",
+      "support_level": "experimental",
+      "source_url": "https://huggingface.co/Qwen/Qwen-Image",
+      "deploy": {
+        "comfyui": {
+          "workflow": "qwen_image_txt2img",
+          "default_port": 8188,
+          "files": [
+            {
+              "url": "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/diffusion_models/qwen_image_fp8_e4m3fn.safetensors",
+              "target": "diffusion_models/qwen_image_fp8_e4m3fn.safetensors",
+              "size_gb": 20.0
+            }
+          ]
+        }
+      },
+      "workbench": {
+        "type": "image",
+        "defaults": {
+          "width": 1328,
+          "height": 1328,
+          "steps": 35,
+          "cfg": 2.5,
+          "negative_prompt": "",
+          "seed": -1
+        }
+      }
+    },
+    {
+      "id": "wan2.1-t2v-1.3b",
+      "name": "Wan 2.1 T2V 1.3B",
+      "category": "video",
+      "vendor": "Alibaba Tongyi Wanxiang",
+      "params_b": 1.3,
+      "quant": "fp16",
+      "size_gb": 9.8,
+      "min_vram_gb": 8,
+      "recommended_vram_gb": 12,
+      "min_ram_gb": 16,
+      "recommended_ram_gb": 24,
+      "min_disk_gb": 20,
+      "license": "Apache-2.0",
+      "runtime": "comfyui",
+      "runtimes": [
+        "comfyui"
+      ],
+      "capabilities": [
+        "text-to-video"
+      ],
+      "tags": [
+        "中文提示词",
+        "480P",
+        "轻量视频"
+      ],
+      "description": "通义万相 Wan 2.1 文生视频 1.3B 版本，是低成本本地视频生成的首选，支持 480P 分辨率、约 5 秒片段。",
+      "highlights": [
+        "1.3B 参数，消费级显卡可跑",
+        "原生支持中文提示词"
+      ],
+      "quality_score": 7.8,
+      "speed_score": 7.0,
+      "release": "2025-02",
+      "support_level": "experimental",
+      "source_url": "https://huggingface.co/Wan-AI/Wan2.1-T2V-1.3B",
+      "deploy": {
+        "comfyui": {
+          "workflow": "wan_t2v",
+          "default_port": 8188,
+          "files": [
+            {
+              "url": "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors",
+              "target": "diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors",
+              "size_gb": 2.8
+            },
+            {
+              "url": "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+              "target": "text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+              "size_gb": 6.7
+            },
+            {
+              "url": "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/vae/wan_2.1_vae.safetensors",
+              "target": "vae/wan_2.1_vae.safetensors",
+              "size_gb": 0.25
+            }
+          ]
+        }
+      },
+      "workbench": {
+        "type": "video",
+        "defaults": {
+          "width": 480,
+          "height": 832,
+          "frames": 81,
+          "fps": 16,
+          "steps": 30,
+          "cfg": 6.0,
+          "seed": -1
+        }
+      }
+    },
+    {
+      "id": "ltx-video-2b",
+      "name": "LTX-Video 0.9.6 (2B)",
+      "category": "video",
+      "vendor": "Lightricks",
+      "params_b": 2.0,
+      "quant": "fp8",
+      "size_gb": 4.2,
+      "min_vram_gb": 8,
+      "recommended_vram_gb": 10,
+      "min_ram_gb": 16,
+      "recommended_ram_gb": 24,
+      "min_disk_gb": 12,
+      "license": "LTXV Open Weights License",
+      "runtime": "comfyui",
+      "runtimes": [
+        "comfyui"
+      ],
+      "capabilities": [
+        "text-to-video",
+        "image-to-video"
+      ],
+      "tags": [
+        "实时级生成",
+        "体积小",
+        "768×512"
+      ],
+      "description": "Lightricks 的 LTX-Video 2B 模型，主打快速生成视频，体积较小，适合 8–10GB 显存档位。",
+      "highlights": [
+        "生成速度快于同档视频模型",
+        "约 4.2 GB 权重"
+      ],
+      "quality_score": 7.4,
+      "speed_score": 8.5,
+      "release": "2025-03",
+      "support_level": "experimental",
+      "source_url": "https://huggingface.co/Lightricks/LTX-Video",
+      "deploy": {
+        "comfyui": {
+          "workflow": "ltx_t2v",
+          "default_port": 8188,
+          "files": [
+            {
+              "url": "https://huggingface.co/Lightricks/LTX-Video/resolve/main/ltx-video-2b-v0.9.6.safetensors",
+              "target": "checkpoints/ltx-video-2b-v0.9.6.safetensors",
+              "size_gb": 4.2
+            }
+          ]
+        }
+      },
+      "workbench": {
+        "type": "video",
+        "defaults": {
+          "width": 704,
+          "height": 480,
+          "frames": 97,
+          "fps": 24,
+          "steps": 30,
+          "cfg": 3.0,
+          "seed": -1
+        }
+      }
+    },
+    {
+      "id": "wan2.2-ti2v-5b",
+      "name": "Wan 2.2 TI2V 5B",
+      "category": "video",
+      "vendor": "Alibaba Tongyi Wanxiang",
+      "params_b": 5.0,
+      "quant": "fp8",
+      "size_gb": 14.0,
+      "min_vram_gb": 12,
+      "recommended_vram_gb": 16,
+      "min_ram_gb": 24,
+      "recommended_ram_gb": 32,
+      "min_disk_gb": 26,
+      "license": "Apache-2.0",
+      "runtime": "comfyui",
+      "runtimes": [
+        "comfyui"
+      ],
+      "capabilities": [
+        "text-to-video",
+        "image-to-video"
+      ],
+      "tags": [
+        "720P",
+        "音画同步",
+        "中高显存"
+      ],
+      "description": "Wan 2.2 5B 统一文生/图生视频模型，支持 720P 24fps 输出，显存需求高于 1.3B 版本。",
+      "highlights": [
+        "720P 画质明显提升",
+        "文生与图生统一模型"
+      ],
+      "quality_score": 8.5,
+      "speed_score": 6.5,
+      "release": "2025-07",
+      "support_level": "experimental",
+      "source_url": "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B",
+      "deploy": {
+        "comfyui": {
+          "workflow": "wan_ti2v",
+          "default_port": 8188,
+          "files": [
+            {
+              "url": "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors",
+              "target": "diffusion_models/wan2.2_ti2v_5B_fp16.safetensors",
+              "size_gb": 10.0
+            },
+            {
+              "url": "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+              "target": "text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+              "size_gb": 6.7
+            },
+            {
+              "url": "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/vae/wan2.2_vae.safetensors",
+              "target": "vae/wan2.2_vae.safetensors",
+              "size_gb": 1.4
+            }
+          ]
+        }
+      },
+      "workbench": {
+        "type": "video",
+        "defaults": {
+          "width": 1280,
+          "height": 704,
+          "frames": 121,
+          "fps": 24,
+          "steps": 30,
+          "cfg": 5.0,
+          "seed": -1
+        }
+      }
+    },
+    {
+      "id": "hunyuanvideo",
+      "name": "HunyuanVideo 13B",
+      "category": "video",
+      "vendor": "Tencent Hunyuan",
+      "params_b": 13.0,
+      "quant": "fp8",
+      "size_gb": 26.0,
+      "min_vram_gb": 24,
+      "recommended_vram_gb": 32,
+      "min_ram_gb": 48,
+      "recommended_ram_gb": 64,
+      "min_disk_gb": 40,
+      "license": "Tencent Hunyuan Community License",
+      "runtime": "comfyui",
+      "runtimes": [
+        "comfyui"
+      ],
+      "capabilities": [
+        "text-to-video",
+        "image-to-video"
+      ],
+      "tags": [
+        "大参数",
+        "高画质",
+        "旗舰级显存"
+      ],
+      "description": "腾讯混元视频生成 13B 大模型，画质与运动幅度优秀，需要 24GB 以上显存。",
+      "highlights": [
+        "大参数量带来更好的画面质感",
+        "需要旗舰级显卡"
+      ],
+      "quality_score": 8.9,
+      "speed_score": 5.0,
+      "release": "2024-12",
+      "support_level": "experimental",
+      "source_url": "https://huggingface.co/tencent/HunyuanVideo",
+      "deploy": {
+        "comfyui": {
+          "workflow": "hunyuanvideo_t2v",
+          "default_port": 8188,
+          "files": [
+            {
+              "url": "https://huggingface.co/Comfy-Org/HunyuanVideo_repackaged/resolve/main/split_files/diffusion_models/hunyuan_video_t2v_720p_bf16.safetensors",
+              "target": "diffusion_models/hunyuan_video_t2v_720p_bf16.safetensors",
+              "size_gb": 26.0
+            }
+          ]
+        }
+      },
+      "workbench": {
+        "type": "video",
+        "defaults": {
+          "width": 1280,
+          "height": 720,
+          "frames": 129,
+          "fps": 24,
+          "steps": 50,
+          "cfg": 6.0,
+          "seed": -1
+        }
+      }
+    },
+    {
+      "id": "animatediff-lightning",
+      "name": "AnimateDiff-Lightning + SD 1.5",
+      "category": "video",
+      "vendor": "ByteDance / community",
+      "params_b": 1.1,
+      "quant": "fp16",
+      "size_gb": 3.9,
+      "min_vram_gb": 6,
+      "recommended_vram_gb": 8,
+      "min_ram_gb": 12,
+      "recommended_ram_gb": 16,
+      "min_disk_gb": 12,
+      "license": "Apache-2.0",
+      "runtime": "comfyui",
+      "runtimes": [
+        "comfyui"
+      ],
+      "capabilities": [
+        "text-to-video",
+        "animation"
+      ],
+      "tags": [
+        "动漫画风",
+        "8GB 友好",
+        "4–8 步"
+      ],
+      "description": "基于 SD 1.5 + AnimateDiff-Lightning 的轻量动画生成方案，显存占用低，适合二次元/动态插画风格短视频。",
+      "highlights": [
+        "6–8GB 显存即可生成短视频",
+        "支持 4/8 步闪电采样"
+      ],
+      "quality_score": 7.2,
+      "speed_score": 8.5,
+      "release": "2024-03",
+      "support_level": "experimental",
+      "source_url": "https://huggingface.co/ByteDance/AnimateDiff-Lightning",
+      "deploy": {
+        "comfyui": {
+          "workflow": "animatediff_t2v",
+          "default_port": 8188,
+          "custom_nodes": [
+            {
+              "name": "ComfyUI-AnimateDiff-Evolved",
+              "repo": "https://github.com/Kosinkadink/ComfyUI-AnimateDiff-Evolved.git"
+            }
+          ],
+          "files": [
+            {
+              "url": "https://huggingface.co/Comfy-Org/stable-diffusion-v1-5-archive/resolve/main/v1-5-pruned-emaonly-fp16.safetensors",
+              "target": "checkpoints/v1-5-pruned-emaonly-fp16.safetensors",
+              "size_gb": 2.13
+            },
+            {
+              "url": "https://huggingface.co/ByteDance/AnimateDiff-Lightning/resolve/main/animatediff_lightning_8step_diffusers.safetensors",
+              "target": "animatediff_models/animatediff_lightning_8step_comfyui.safetensors",
+              "size_gb": 1.7
+            }
+          ]
+        }
+      },
+      "workbench": {
+        "type": "video",
+        "defaults": {
+          "width": 512,
+          "height": 768,
+          "frames": 16,
+          "fps": 8,
+          "steps": 8,
+          "cfg": 1.5,
+          "seed": -1
+        }
+      }
+    },
+    {
+      "id": "triposg",
+      "name": "TripoSG",
+      "category": "3d",
+      "vendor": "VAST-AI-Research",
+      "params_b": 1.5,
+      "quant": "fp16",
+      "size_gb": 4.5,
+      "min_vram_gb": 6,
+      "recommended_vram_gb": 8,
+      "min_ram_gb": 12,
+      "recommended_ram_gb": 16,
+      "min_disk_gb": 14,
+      "license": "MIT",
+      "runtime": "python",
+      "runtimes": [
+        "python"
+      ],
+      "capabilities": [
+        "image-to-3d",
+        "mesh-generation"
+      ],
+      "tags": [
+        "单图转 3D",
+        "高保真网格",
+        "8GB 可用"
+      ],
+      "description": "TripoSG 是 2025 年开源的图生 3D 大模型，单张图片即可生成带细节的高质量三维网格，8GB 显存可运行。",
+      "highlights": [
+        "单图生成高质量 3D 网格",
+        "MIT 宽松许可"
+      ],
+      "quality_score": 8.3,
+      "speed_score": 6.5,
+      "release": "2025-04",
+      "support_level": "experimental",
+      "source_url": "https://huggingface.co/VAST-AI/TripoSG",
+      "deploy": {
+        "python": {
+          "repo": "https://github.com/VAST-AI-Research/TripoSG.git",
+          "requirements": "requirements.txt",
+          "weights_repo": "VAST-AI/TripoSG",
+          "weights_allow": [
+            "*.json",
+            "*.safetensors"
+          ],
+          "entry": "python gradio_app.py",
+          "port": 7860,
+          "health_path": "/"
+        }
+      },
+      "workbench": {
+        "type": "3d",
+        "defaults": {
+          "steps": 50,
+          "guidance_scale": 7.0,
+          "seed": -1
+        }
+      }
+    },
+    {
+      "id": "hunyuan3d-2",
+      "name": "Hunyuan3D 2.0 Mini",
+      "category": "3d",
+      "vendor": "Tencent Hunyuan",
+      "params_b": 3.0,
+      "quant": "fp16",
+      "size_gb": 9.5,
+      "min_vram_gb": 8,
+      "recommended_vram_gb": 12,
+      "min_ram_gb": 16,
+      "recommended_ram_gb": 24,
+      "min_disk_gb": 20,
+      "license": "Tencent Hunyuan3D 2.0 Community License",
+      "runtime": "python",
+      "runtimes": [
+        "python"
+      ],
+      "capabilities": [
+        "image-to-3d",
+        "textured-mesh"
+      ],
+      "tags": [
+        "带纹理",
+        "生态活跃",
+        "中显存"
+      ],
+      "description": "腾讯混元 3D 2.0 开源图生 3D 管线，支持生成带纹理贴图的三维网格，可在消费级显卡上运行。",
+      "highlights": [
+        "支持纹理贴图输出",
+        "可导出 OBJ / GLB 网格"
+      ],
+      "quality_score": 8.5,
+      "speed_score": 6.0,
+      "release": "2025-01",
+      "support_level": "experimental",
+      "source_url": "https://huggingface.co/tencent/Hunyuan3D-2",
+      "deploy": {
+        "python": {
+          "repo": "https://github.com/Tencent-Hunyuan/Hunyuan3D-2.git",
+          "requirements": "requirements.txt",
+          "weights_repo": "tencent/Hunyuan3D-2",
+          "weights_allow": [
+            "*.json",
+            "*.safetensors",
+            "*.yaml",
+            "*.txt"
+          ],
+          "entry": "python gradio_app.py --low_vram_mode",
+          "port": 7860,
+          "health_path": "/"
+        }
+      },
+      "workbench": {
+        "type": "3d",
+        "defaults": {
+          "steps": 30,
+          "guidance_scale": 5.5,
+          "seed": -1
+        }
+      }
+    },
+    {
+      "id": "shap-e",
+      "name": "Shap-E",
+      "category": "3d",
+      "vendor": "OpenAI",
+      "params_b": 0.6,
+      "quant": "fp16",
+      "size_gb": 1.2,
+      "min_vram_gb": 4,
+      "recommended_vram_gb": 6,
+      "min_ram_gb": 8,
+      "recommended_ram_gb": 12,
+      "min_disk_gb": 6,
+      "license": "MIT",
+      "runtime": "python",
+      "runtimes": [
+        "python"
+      ],
+      "capabilities": [
+        "text-to-3d",
+        "image-to-3d"
+      ],
+      "tags": [
+        "超轻量",
+        "文本生成 3D",
+        "快速原型"
+      ],
+      "description": "OpenAI Shap-E 轻量 3D 生成模型，支持文本或图片生成简单 3D 形状，适合低显存设备与教学演示。",
+      "highlights": [
+        "仅 1.2 GB 权重",
+        "支持文本直接生成 3D"
+      ],
+      "quality_score": 6.5,
+      "speed_score": 8.5,
+      "release": "2023-05",
+      "support_level": "experimental",
+      "source_url": "https://huggingface.co/openai/shap-e",
+      "deploy": {
+        "python": {
+          "repo": "https://github.com/openai/shap-e.git",
+          "requirements": "requirements.txt",
+          "weights_repo": "openai/shap-e",
+          "weights_allow": [
+            "*.pt",
+            "*.json"
+          ],
+          "entry": "python -m shap_e.examples",
+          "port": 7860,
+          "health_path": "/"
+        }
+      },
+      "workbench": {
+        "type": "3d",
+        "defaults": {
+          "steps": 64,
+          "guidance_scale": 15.0,
+          "seed": -1
+        }
+      }
+    },
+    {
+      "id": "trellis",
+      "name": "Microsoft TRELLIS",
+      "category": "3d",
+      "vendor": "Microsoft Research",
+      "params_b": 1.5,
+      "quant": "fp16",
+      "size_gb": 5.5,
+      "min_vram_gb": 8,
+      "recommended_vram_gb": 12,
+      "min_ram_gb": 16,
+      "recommended_ram_gb": 24,
+      "min_disk_gb": 16,
+      "license": "MIT",
+      "runtime": "python",
+      "runtimes": [
+        "python"
+      ],
+      "capabilities": [
+        "image-to-3d",
+        "mesh-generation"
+      ],
+      "tags": [
+        "结构清晰",
+        "可编辑",
+        "研究友好"
+      ],
+      "description": "微软 TRELLIS 统一 3D 生成模型，可从单图生成结构化的 3D 资产，支持多格式导出。",
+      "highlights": [
+        "多格式 3D 资产导出",
+        "MIT 许可证"
+      ],
+      "quality_score": 8.4,
+      "speed_score": 6.0,
+      "release": "2024-12",
+      "support_level": "experimental",
+      "source_url": "https://huggingface.co/microsoft/TRELLIS",
+      "deploy": {
+        "python": {
+          "repo": "https://github.com/microsoft/TRELLIS.git",
+          "requirements": "requirements.txt",
+          "weights_repo": "microsoft/TRELLIS",
+          "weights_allow": [
+            "*.json",
+            "*.safetensors"
+          ],
+          "entry": "python app.py",
+          "port": 7860,
+          "health_path": "/"
+        }
+      },
+      "workbench": {
+        "type": "3d",
+        "defaults": {
+          "steps": 30,
+          "guidance_scale": 7.5,
+          "seed": -1
+        }
+      }
+    }
+  ]
+}

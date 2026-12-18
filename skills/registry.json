@@ -1,0 +1,168 @@
+{
+  "$schema": "./registry.schema.json",
+  "registry_version": 1,
+  "project": "local-ai-hub",
+  "updated_at": "2026-12-17",
+  "description": "Local AI Hub 项目级技能注册表。所有被项目识别、可检索、可在应用内查看与调用的技能都在此登记；skill_id 对应 skills/<path> 目录。",
+  "skills": [
+    {
+      "id": "ui-ux-pro-max",
+      "name": "UI/UX Pro Max",
+      "display_name_zh": "UI/UX Pro Max 设计智能",
+      "version": "2.15.0",
+      "description": "AI 驱动的 UI/UX 设计智能库：80 种 UI 风格、194 套行业配色与推理规则、74 组字体搭配、141 条 UX 准则、105 个图标、20 组 GSAP 动效预设、25 种图表建议与 23 个技术栈实现指南，附带 BM25 检索与设计系统生成引擎。",
+      "kind": "design-intelligence",
+      "priority": "critical",
+      "enabled": true,
+      "path": "ui-ux-pro-max",
+      "entrypoints": {
+        "skill_doc": "ui-ux-pro-max/SKILL.md",
+        "quick_reference": "ui-ux-pro-max/references/quick-reference.md",
+        "pro_rules": "ui-ux-pro-max/references/pro-rules.md",
+        "search_script": "ui-ux-pro-max/scripts/search.py",
+        "data_dir": "ui-ux-pro-max/data",
+        "templates_dir": "ui-ux-pro-max/templates",
+        "upstream_readme": "ui-ux-pro-max/UPSTREAM_README.zh.md"
+      },
+      "docs": [
+        {
+          "id": "skill",
+          "title": "SKILL.md · 技能主文档",
+          "path": "ui-ux-pro-max/SKILL.md",
+          "category": "规范"
+        },
+        {
+          "id": "quick-reference",
+          "title": "quick-reference.md · 141 条 UX 准则速查",
+          "path": "ui-ux-pro-max/references/quick-reference.md",
+          "category": "规范"
+        },
+        {
+          "id": "pro-rules",
+          "title": "pro-rules.md · 专业交付与交互细则",
+          "path": "ui-ux-pro-max/references/pro-rules.md",
+          "category": "规范"
+        },
+        {
+          "id": "upstream-readme",
+          "title": "UPSTREAM_README.zh.md · 上游中文说明（架构与工作流）",
+          "path": "ui-ux-pro-max/UPSTREAM_README.zh.md",
+          "category": "架构"
+        },
+        {
+          "id": "install",
+          "title": "docs/INSTALL.md · 上游安装与使用文档",
+          "path": "ui-ux-pro-max/docs/INSTALL.md",
+          "category": "文档"
+        }
+      ],
+      "capabilities": [
+        "design-system-generation",
+        "style-search",
+        "color-palette",
+        "typography-pairing",
+        "ux-guidelines",
+        "icon-recommendation",
+        "chart-selection",
+        "motion-presets",
+        "stack-guidelines",
+        "design-tokens-export",
+        "preview-generation"
+      ],
+      "search": {
+        "domains": [
+          "product",
+          "style",
+          "typography",
+          "color",
+          "landing",
+          "chart",
+          "ux",
+          "icons",
+          "react",
+          "web",
+          "google-fonts",
+          "gsap"
+        ],
+        "stacks": [
+          "angular",
+          "astro",
+          "avalonia",
+          "flutter",
+          "html-tailwind",
+          "javafx",
+          "jetpack-compose",
+          "laravel",
+          "nextjs",
+          "nuxt-ui",
+          "nuxtjs",
+          "pyside6-qss",
+          "react",
+          "react-native",
+          "shadcn",
+          "svelte",
+          "swiftui",
+          "threejs",
+          "uno",
+          "uwp",
+          "vue",
+          "winui",
+          "wpf"
+        ],
+        "supports_design_dials": true,
+        "supports_tokens_export": true,
+        "supports_persist": true
+      },
+      "dataset": {
+        "row_counts": {
+          "styles": 89,
+          "colors": 194,
+          "typography": 74,
+          "ux_guidelines": 141,
+          "icons": 105,
+          "charts": 25,
+          "google_fonts": 1934,
+          "products": 194,
+          "ui_reasoning": 194,
+          "landing": 34,
+          "motion": 20,
+          "react_performance": 44,
+          "app_interface": 32
+        },
+        "stack_count": 23,
+        "data_files": 13,
+        "stack_files": 23
+      },
+      "integrity": {
+        "upstream_commit": "a998fdd65285114bf17fd79e608201307db60550",
+        "upstream_tag": "v2.15.0",
+        "license": "MIT",
+        "file_count": 129,
+        "sha256_prefix": {
+          "SKILL.md": "e395a1377174ffd6",
+          "scripts/search.py": "68757b8dcf314333",
+          "references/quick-reference.md": "96abf9945ed3f0b1",
+          "references/pro-rules.md": "a70245dd2ddd295d"
+        }
+      },
+      "source": {
+        "type": "github",
+        "repository": "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill",
+        "homepage": "https://uupm.cc",
+        "author": "NextLevelBuilder",
+        "vendored_at": "2026-12-17",
+        "vendor_path": "skills/ui-ux-pro-max",
+        "vendor_mode": "full-copy",
+        "notes": "以 .claude/skills/ui-ux-pro-max 为技能主体，并附带 src/ui-ux-pro-max/templates、上游 docs、skill.json、LICENSE 与中文 README，形成自包含离线副本。"
+      },
+      "applied_to": [
+        "design-system/local-ai-hub/MASTER.md",
+        "design-system/local-ai-hub/tokens.css",
+        "design-system/local-ai-hub/tokens.json",
+        "web/css/tokens.css",
+        "docs/DESIGN_SYSTEM.md"
+      ],
+      "tags": ["设计规范", "交互逻辑", "功能架构", "深色主题", "仪表盘", "无障碍"]
+    }
+  ]
+}

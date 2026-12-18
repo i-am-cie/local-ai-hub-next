@@ -1,0 +1,647 @@
+"""Local third-party model discovery scanners.
+
+Scans the machine for models that were deployed outside Local AI Hub:
+
+* Ollama       — running service tags + on-disk manifest store
+* ComfyUI      — checkpoints / diffusion model files under detected ComfyUI roots
+* HuggingFace  — HF hub cache dirs, diffusers/text model folders, loose GGUF/checkpoint files
+* LM Studio    — local LM Studio model folders
+
+Discovered models are upserted into the unified model store (``source="discovered"``)
+and never moved or deleted from disk by the hub.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterator
+
+from local_ai_hub.lifecycle.config import AppPaths
+from local_ai_hub.lifecycle.core.store import ModelStore
+from local_ai_hub.lifecycle.core.toolchain import find_comfyui_roots
+from local_ai_hub.lifecycle.deploy.runner import http_json, http_ok
+from local_ai_hub.lifecycle.services.settings_service import SettingsService
+
+WEIGHT_EXT = {".gguf", ".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".onnx"}
+SKIP_DIRS = {
+    ".git",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    "venv",
+    "site-packages",
+    "outputs",
+    "input",
+    "custom_nodes",
+    "temp",
+    "tmp",
+}
+VIDEO_HINTS = ("wan2", "wan_", "wan-", "ltx", "hunyuanvideo", "animatediff", "cogvideo", "mochi", "svd", "t2v", "i2v")
+IMAGE_HINTS = (
+    "flux",
+    "sdxl",
+    "sd15",
+    "sd_1",
+    "sd-v1",
+    "sd3",
+    "stable-diffusion",
+    "stable_diffusion",
+    "diffusion",
+    "dreamshaper",
+    "realistic",
+    "anything",
+    "juggernaut",
+    "pixart",
+    "kolors",
+    "qwen-image",
+    "qwen_image",
+    "controlnet",
+    "dreamshaper",
+)
+THREE_D_HINTS = ("triposg", "hunyuan3d", "hunyuan-3d", "trellis", "shap-e", "shap_e", "instantmesh", "3d")
+TEXT_ARCH_HINTS = (
+    "forcausallm",
+    "forconditionalgeneration",
+    "lmhead",
+    "causallm",
+    "seq2seq",
+    "qwen",
+    "llama",
+    "deepseek",
+    "gemma",
+    "phi",
+    "mistral",
+    "chatglm",
+    "gpt",
+    "baichuan",
+    "internlm",
+    "falcon",
+    "bloom",
+    "yi",
+    "mixtral",
+)
+DEFAULT_MODEL_ROOTS = [
+    ("D:/hf_models", "default"),
+    ("D:/hf-cache", "default"),
+    ("D:/AItools/models", "default"),
+    ("D:/AItools/HY3D2", "default"),
+    ("D:/llm/models", "default"),
+    ("D:/models", "default"),
+]
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _uid(kind: str, key: str) -> str:
+    digest = hashlib.sha1(key.lower().encode("utf-8", errors="replace")).hexdigest()[:10]
+    return f"local:{kind}:{digest}"
+
+
+def classify_name(name: str) -> str | None:
+    low = name.lower()
+    if any(k in low for k in THREE_D_HINTS):
+        return "3d"
+    if any(k in low for k in VIDEO_HINTS):
+        return "video"
+    if any(k in low for k in IMAGE_HINTS):
+        return "image"
+    return None
+
+
+def classify_hf_config(dir_path: Path) -> str | None:
+    """Classify a HuggingFace / diffusers model directory from its metadata."""
+
+    index = dir_path / "model_index.json"
+    if index.is_file():
+        try:
+            data = json.loads(index.read_text(encoding="utf-8", errors="replace"))
+            text = json.dumps(data, ensure_ascii=False).lower()
+        except (OSError, json.JSONDecodeError):
+            text = ""
+        if any(k in text for k in THREE_D_HINTS):
+            return "3d"
+        if any(k in text for k in VIDEO_HINTS):
+            return "video"
+        # Any other diffusers pipeline (StableDiffusionPipeline, FluxPipeline ...)
+        if "_class_name" in data or any("pipeline" in text for _ in [0]):
+            return "image"
+    config = dir_path / "config.json"
+    if config.is_file():
+        try:
+            data = json.loads(config.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, json.JSONDecodeError):
+            data = {}
+        text = json.dumps(data, ensure_ascii=False).lower()
+        if any(k in text for k in THREE_D_HINTS):
+            return "3d"
+        if any(k in text for k in VIDEO_HINTS):
+            return "video"
+        model_type = str(data.get("model_type") or "").lower()
+        archs = data.get("architectures") or []
+        arch_text = json.dumps(archs).lower()
+        if model_type in {"clip_vision", "vae", "unet", "controlnet", "t5", "clip", "text_encoder"} and "forcausallm" not in arch_text:
+            return "image"
+        if any(h in arch_text or h in model_type for h in TEXT_ARCH_HINTS):
+            return "text"
+        if any(k in text for k in IMAGE_HINTS):
+            return "image"
+    return None
+
+
+def _dir_size_gb(path: Path, max_files: int = 4000) -> float:
+    total = 0
+    count = 0
+    for root, dirs, files in os.walk(path, followlinks=False):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
+        for name in files:
+            if Path(name).suffix.lower() not in WEIGHT_EXT and not name.endswith(".json"):
+                continue
+            count += 1
+            if count > max_files:
+                return round(total / 1e9, 2)
+            try:
+                total += os.path.getsize(os.path.join(root, name))
+            except OSError:
+                continue
+    return round(total / 1e9, 2)
+
+
+class DiscoveryService:
+    def __init__(self, paths: AppPaths, store: ModelStore, settings: SettingsService):
+        self.paths = paths
+        self.store = store
+        self.settings = settings
+
+    # ------------------------------------------------------------------ roots
+    def _extra_roots_enabled(self) -> bool:
+        return bool(self.settings.effective_features().get("custom_scan_roots", False))
+
+    def effective_extra_roots(self) -> list[str]:
+        if not self._extra_roots_enabled():
+            return []
+        roots = (self.settings.get().get("scan") or {}).get("extra_roots") or []
+        return [r for r in roots if isinstance(r, str) and r.strip()]
+
+    def roots(self) -> list[dict[str, Any]]:
+        """Return the effective scan roots with existence and origin."""
+
+        extra_all = (self.settings.get().get("scan") or {}).get("extra_roots") or []
+        custom = set(self.effective_extra_roots())
+        home = Path.home()
+        candidates: list[tuple[Path, str, str]] = [
+            (home / ".cache" / "huggingface" / "hub", "default", "HuggingFace 模型缓存"),
+            (home / ".cache" / "lm-studio" / "models", "default", "LM Studio 模型目录"),
+            (home / ".lmstudio" / "models", "default", "LM Studio 模型目录"),
+            (home / ".ollama" / "models", "default", "Ollama 本地模型仓库"),
+        ]
+        env_ollama = os.environ.get("OLLAMA_MODELS")
+        if env_ollama:
+            candidates.append((Path(env_ollama), "default", "Ollama 本地模型仓库（OLLAMA_MODELS）"))
+        env_hf = os.environ.get("HF_HUB_CACHE") or os.environ.get("HUGGINGFACE_HUB_CACHE")
+        if env_hf:
+            candidates.append((Path(env_hf), "default", "HuggingFace 模型缓存（HF_HUB_CACHE）"))
+        for raw, _ in DEFAULT_MODEL_ROOTS:
+            candidates.append((Path(raw), "default", "常见本地模型目录"))
+        for raw in extra_all:
+            if isinstance(raw, str) and raw.strip():
+                origin = "custom" if raw in custom else "custom-disabled"
+                candidates.append((Path(raw), origin, "用户自定义扫描目录" + ("" if origin == "custom" else "（简单模式下未启用）")))
+        for root in find_comfyui_roots(self.paths, self.effective_extra_roots()):
+            candidates.append((root / "models", "comfyui", "ComfyUI 模型目录"))
+
+        result: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for path, origin, note in candidates:
+            key = str(path).lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            exists = path.is_dir()
+            if origin == "custom-disabled":
+                # Still list disabled roots only if they exist; they are not scanned.
+                pass
+            elif not exists:
+                continue
+            result.append(
+                {
+                    "path": str(path),
+                    "exists": exists,
+                    "origin": origin,
+                    "active": origin != "custom-disabled",
+                    "note": note,
+                }
+            )
+        return result
+
+    # ---------------------------------------------------------------- scanners
+    def _scan_ollama(self, probe_network: bool, endpoint: str = "http://127.0.0.1:11434") -> list[dict[str, Any]]:
+        records: list[dict[str, Any]] = []
+        seen_names: set[str] = set()
+        service_running = False
+        if probe_network:
+            try:
+                data = http_json(endpoint + "/api/tags", timeout=1.2)
+                service_running = True
+            except Exception:  # noqa: BLE001
+                data = None
+            for item in (data or {}).get("models") or []:
+                name = item.get("name") or item.get("model")
+                if not name:
+                    continue
+                seen_names.add(name)
+                details = item.get("details") or {}
+                size_gb = round(float(item.get("size") or 0) / 1e9, 2)
+                records.append(
+                    {
+                        "uid": _uid("ollama", name),
+                        "model_id": name,
+                        "name": name,
+                        "category": "text",
+                        "runtime": "ollama",
+                        "runtime_model": name,
+                        "status": "running" if service_running else "stopped",
+                        "endpoint": endpoint,
+                        "port": 11434,
+                        "install_path": None,
+                        "size_gb": size_gb,
+                        "metadata": {
+                            "scanner": "ollama",
+                            "endpoint": endpoint,
+                            "digest": item.get("digest"),
+                            "family": details.get("family"),
+                            "parameter_size": details.get("parameter_size"),
+                            "quantization_level": details.get("quantization_level"),
+                            "modified_at": item.get("modified_at"),
+                        },
+                    }
+                )
+
+        # On-disk manifests (works even when the Ollama service is not running).
+        manifest_roots: list[Path] = []
+        env_ollama = os.environ.get("OLLAMA_MODELS")
+        if env_ollama:
+            manifest_roots.append(Path(env_ollama) / "manifests")
+        manifest_roots.append(Path.home() / ".ollama" / "models" / "manifests")
+        for manifest_root in manifest_roots:
+            if not manifest_root.is_dir():
+                continue
+            for current, dirs, files in os.walk(manifest_root):
+                if len(Path(current).relative_to(manifest_root).parts) >= 4:
+                    dirs[:] = []
+                for fname in files:
+                    rel = Path(current, fname).relative_to(manifest_root)
+                    parts = rel.parts
+                    if len(parts) < 3:
+                        continue
+                    # <registry>/<namespace>/<model>/<tag>
+                    tag = parts[-1]
+                    model = parts[-2]
+                    namespace = parts[-3]
+                    name = f"{model}:{tag}" if namespace == "library" else f"{namespace}/{model}:{tag}"
+                    if name in seen_names:
+                        continue
+                    seen_names.add(name)
+                    records.append(
+                        {
+                            "uid": _uid("ollama", name),
+                            "model_id": name,
+                            "name": name,
+                            "category": "text",
+                            "runtime": "ollama",
+                            "runtime_model": name,
+                            "status": "stopped",
+                            "endpoint": endpoint,
+                            "port": 11434,
+                            "install_path": str(manifest_root.parent),
+                            "size_gb": None,
+                            "metadata": {"scanner": "ollama-disk", "endpoint": endpoint, "manifest": str(Path(current, fname))},
+                        }
+                    )
+        return records
+
+    def _scan_comfyui(self, probe_network: bool, extra_roots: list[str]) -> list[dict[str, Any]]:
+        records: list[dict[str, Any]] = []
+        endpoint = "http://127.0.0.1:8188"
+        running = False
+        if probe_network:
+            running = http_ok(endpoint + "/system_stats", timeout=1.2)
+        for root in find_comfyui_roots(self.paths, extra_roots):
+            models_dir = root / "models"
+            for sub in ("checkpoints", "diffusion_models", "unet"):
+                folder = models_dir / sub
+                if not folder.is_dir():
+                    continue
+                count = 0
+                for current, dirs, files in os.walk(folder):
+                    dirs[:] = [d for d in dirs if not d.startswith(".") and d not in {"put_here", "__pycache__"}]
+                    for fname in files:
+                        path = Path(current, fname)
+                        if path.suffix.lower() not in {".safetensors", ".ckpt", ".pt", ".pth", ".bin"}:
+                            continue
+                        try:
+                            size = path.stat().st_size
+                        except OSError:
+                            continue
+                        if size < 1_000_000:  # ignore tiny placeholder files
+                            continue
+                        count += 1
+                        if count > 400:
+                            break
+                        category = classify_name(fname) or "image"
+                        if sub == "checkpoints":
+                            rel = path.relative_to(folder).as_posix()
+                            runtime_model = rel
+                        else:
+                            runtime_model = fname
+                        records.append(
+                            {
+                                "uid": _uid("comfyui", str(path)),
+                                "model_id": runtime_model,
+                                "name": Path(fname).stem,
+                                "category": category,
+                                "runtime": "comfyui",
+                                "runtime_model": runtime_model,
+                                "status": "running" if running else "stopped",
+                                "endpoint": endpoint,
+                                "port": 8188,
+                                "install_path": str(path),
+                                "size_gb": round(size / 1e9, 2),
+                                "metadata": {
+                                    "scanner": "comfyui",
+                                    "comfyui_root": str(root),
+                                    "folder": sub,
+                                    "checkpoint_name": runtime_model if sub == "checkpoints" else None,
+                                    "needs_workflow_template": sub != "checkpoints",
+                                },
+                            }
+                        )
+        return records
+
+    def _iter_dirs(self, root: Path, max_depth: int) -> Iterator[Path]:
+        stack: list[tuple[Path, int]] = [(root, 0)]
+        while stack:
+            current, depth = stack.pop()
+            try:
+                entries = list(os.scandir(current))
+            except OSError:
+                continue
+            for entry in entries:
+                try:
+                    is_dir = entry.is_dir(follow_symlinks=False)
+                except OSError:
+                    continue
+                if not is_dir:
+                    continue
+                name = entry.name
+                if name in SKIP_DIRS or name.startswith(".") or name.startswith("models--"):
+                    continue
+                path = Path(entry.path)
+                yield path
+                if depth + 1 < max_depth:
+                    stack.append((path, depth + 1))
+
+    def _hf_record(self, model_dir: Path, scanner: str, runtime: str = "huggingface", category: str | None = None, extra: dict[str, Any] | None = None) -> dict[str, Any]:
+        name = model_dir.name
+        if name.startswith("models--"):
+            parts = name.split("--")
+            display = "/".join(parts[1:]) if len(parts) >= 3 else name
+        else:
+            display = name
+        cat = category or classify_hf_config(model_dir) or classify_name(display) or "text"
+        size_gb = _dir_size_gb(model_dir)
+        meta = {
+            "scanner": scanner,
+            "path": str(model_dir),
+            "workbench_supported": False,
+        }
+        if extra:
+            meta.update(extra)
+        return {
+            "uid": _uid("hf", str(model_dir)),
+            "model_id": name,
+            "name": display,
+            "category": cat,
+            "runtime": runtime,
+            "runtime_model": name,
+            "status": "available",
+            "endpoint": None,
+            "port": None,
+            "install_path": str(model_dir),
+            "size_gb": size_gb,
+            "metadata": meta,
+        }
+
+    def _scan_model_roots(self, extra_roots: list[str]) -> list[dict[str, Any]]:
+        records: list[dict[str, Any]] = []
+        seen_paths: set[str] = set()
+        max_depth = int((self.settings.get().get("scan") or {}).get("max_depth") or 3)
+        comfy_roots = {str(p.resolve()).lower() for p in find_comfyui_roots(self.paths, extra_roots)}
+        for root_info in self.roots():
+            if not root_info["active"]:
+                continue
+            origin = root_info["origin"]
+            if origin in {"comfyui"}:
+                continue
+            root = Path(root_info["path"])
+            if not root.is_dir():
+                continue
+            resolved_root = str(root.resolve()).lower()
+            if any(resolved_root.startswith(c + os.sep) or resolved_root == c for c in comfy_roots):
+                continue
+            if resolved_root in seen_paths:
+                continue
+            seen_paths.add(resolved_root)
+            per_root = 0
+            if root.name.lower() in {"hub", "hf-cache", "huggingface"} or any(root.glob("models--*")):
+                # HuggingFace cache style: models--org--name dirs at first level.
+                try:
+                    children = [Path(e.path) for e in os.scandir(root) if e.is_dir() and e.name.startswith("models--")]
+                except OSError:
+                    children = []
+                # HuggingFace cache style: models--org--name dirs at first level.
+                try:
+                    children = [Path(e.path) for e in os.scandir(root) if e.is_dir() and e.name.startswith("models--")]
+                except OSError:
+                    children = []
+                for child in children:
+                    per_root += 1
+                    if per_root > 200:
+                        break
+                    records.append(self._hf_record(child, "huggingface", runtime="huggingface"))
+                if root.name.lower() in {"hub", "hf-cache", "huggingface"}:
+                    # Dedicated cache roots only hold models--* entries.
+                    continue
+            is_lm_studio = any(tag in resolved_root for tag in ("lm-studio", "lmstudio", ".lmstudio"))
+            for directory in self._iter_dirs(root, max_depth):
+                if per_root > 150:
+                    break
+                try:
+                    names = {e.name for e in os.scandir(directory)}
+                except OSError:
+                    continue
+                # HF / diffusers model directory
+                if "model_index.json" in names or "config.json" in names:
+                    if any(n.endswith((".safetensors", ".bin")) for n in names) or "model_index.json" in names:
+                        per_root += 1
+                        runtime = "lmstudio" if is_lm_studio else "huggingface"
+                        records.append(self._hf_record(directory, "lmstudio" if is_lm_studio else "huggingface", runtime=runtime))
+                    continue
+                # Loose weight files (GGUF / checkpoints) inside this directory
+                weight_files = [n for n in names if Path(n).suffix.lower() in WEIGHT_EXT]
+                if not weight_files:
+                    continue
+                top_weights = [n for n in weight_files if Path(n).suffix.lower() == ".gguf"]
+                if top_weights:
+                    per_root += 1
+                    display = directory.name
+                    gguf_size = 0
+                    for wf in top_weights[:200]:
+                        try:
+                            gguf_size += (directory / wf).stat().st_size
+                        except OSError:
+                            pass
+                    records.append(
+                        {
+                            "uid": _uid("gguf", str(directory)),
+                            "model_id": display,
+                            "name": display,
+                            "category": "text",
+                            "runtime": "lmstudio" if is_lm_studio else "gguf",
+                            "runtime_model": top_weights[0],
+                            "status": "available",
+                            "endpoint": None,
+                            "port": None,
+                            "install_path": str(directory),
+                            "size_gb": round(gguf_size / 1e9, 2),
+                            "metadata": {"scanner": "lmstudio" if is_lm_studio else "gguf-scan", "path": str(directory), "files": top_weights[:50]},
+                        }
+                    )
+                    continue
+                category = classify_name(directory.name)
+                if category is None:
+                    continue
+                per_root += 1
+                size_gb = 0
+                for n in weight_files:
+                    try:
+                        size_gb += (directory / n).stat().st_size
+                    except OSError:
+                        pass
+                records.append(
+                    {
+                        "uid": _uid("local", str(directory)),
+                        "model_id": directory.name,
+                        "name": directory.name,
+                        "category": category,
+                        "runtime": "local-file",
+                        "runtime_model": directory.name,
+                        "status": "available",
+                        "endpoint": None,
+                        "port": None,
+                        "install_path": str(directory),
+                        "size_gb": round(size_gb / 1e9, 2),
+                        "metadata": {"scanner": "local-dir", "path": str(directory), "files": sorted(weight_files)[:50]},
+                    }
+                )
+        return records
+
+    # -------------------------------------------------------------------- scan
+    def scan(self) -> dict[str, Any]:
+        started = time.perf_counter()
+        scan_settings = self.settings.get().get("scan") or {}
+        probe_network = bool(scan_settings.get("probe_network", True))
+        extra = self.effective_extra_roots()
+        errors: list[str] = []
+        records: list[dict[str, Any]] = []
+
+        for name, fn in (
+            ("ollama", lambda: self._scan_ollama(probe_network)),
+            ("comfyui", lambda: self._scan_comfyui(probe_network, extra)),
+            ("model_roots", lambda: self._scan_model_roots(extra)),
+        ):
+            try:
+                records.extend(fn())
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"{name}: {exc}")
+
+        deduped: dict[str, dict[str, Any]] = {}
+        for rec in records:
+            deduped[rec["uid"]] = rec
+
+        existing = {m["uid"]: m for m in self.store.list_models(source="discovered")}
+        now = _now()
+        added = updated = 0
+        for uid, rec in deduped.items():
+            meta = dict(rec.get("metadata") or {})
+            old = existing.get(uid)
+            if old:
+                old_meta = old.get("metadata") or {}
+                meta.setdefault("first_seen", old_meta.get("first_seen") or now)
+                if meta.get("scanner") == "comfyui" and old_meta.get("workflow_template_ok") is not None:
+                    pass
+                updated += 1
+            else:
+                meta["first_seen"] = now
+            meta["last_seen"] = now
+            self.store.upsert_model(
+                {
+                    "uid": uid,
+                    "model_id": rec.get("model_id") or rec.get("name"),
+                    "name": rec.get("name") or rec.get("model_id"),
+                    "category": rec.get("category"),
+                    "source": "discovered",
+                    "runtime": rec.get("runtime"),
+                    "runtime_model": rec.get("runtime_model"),
+                    "status": rec.get("status") or "available",
+                    "endpoint": rec.get("endpoint"),
+                    "port": rec.get("port"),
+                    "pid": None,
+                    "install_path": rec.get("install_path"),
+                    "size_gb": rec.get("size_gb"),
+                    "metadata": meta,
+                }
+            )
+        removed = 0
+        for uid in existing.keys() - deduped.keys():
+            self.store.delete_model(uid)
+            removed += 1
+
+        by_category: dict[str, int] = {}
+        by_runtime: dict[str, int] = {}
+        for rec in deduped.values():
+            by_category[rec["category"]] = by_category.get(rec["category"], 0) + 1
+            by_runtime[rec["runtime"]] = by_runtime.get(rec["runtime"], 0) + 1
+        duration_ms = round((time.perf_counter() - started) * 1000, 1)
+        summary = {
+            "scanned_at": now,
+            "duration_ms": duration_ms,
+            "found": len(deduped),
+            "added": added,
+            "updated": updated,
+            "removed": removed,
+            "by_category": by_category,
+            "by_runtime": by_runtime,
+            "errors": errors,
+            "roots": self.roots(),
+            "items": sorted(deduped.values(), key=lambda r: (r["category"] or "", r["name"] or "")),
+        }
+        try:
+            self.paths.last_scan_file.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError:
+            pass
+        return summary
+
+    def last_scan(self) -> dict[str, Any] | None:
+        try:
+            if self.paths.last_scan_file.is_file():
+                return json.loads(self.paths.last_scan_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            pass
+        return None

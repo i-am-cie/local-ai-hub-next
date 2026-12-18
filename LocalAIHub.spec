@@ -16,9 +16,22 @@ PKG = ROOT / "src" / "local_ai_hub"
 datas = [
     (str(PKG / "data"), "local_ai_hub/data"),
     (str(PKG / "assets"), "local_ai_hub/assets"),
+    (str(PKG / "lifecycle" / "data"), "local_ai_hub/lifecycle/data"),
+    (str(ROOT / "skills"), "skills"),
+    (str(ROOT / "design-system"), "design-system"),
 ]
 
-hiddenimports = collect_submodules("local_ai_hub.desktop")
+hiddenimports = (
+    collect_submodules("local_ai_hub.desktop")
+    + collect_submodules("local_ai_hub.lifecycle")
+    + [
+        "uvicorn.logging",
+        "uvicorn.loops.auto",
+        "uvicorn.protocols.http.auto",
+        "uvicorn.protocols.websockets.auto",
+        "uvicorn.lifespan.off",
+    ]
+)
 
 a = Analysis(
     ["desktop_launcher.py"],
@@ -33,11 +46,6 @@ a = Analysis(
         "tkinter",
         "pytest",
         "_pytest",
-        "fastapi",
-        "starlette",
-        "uvicorn",
-        "pydantic",
-        "pydantic_core",
     ],
     noarchive=False,
     optimize=0,

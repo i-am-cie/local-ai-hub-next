@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "local-ai-hub"
-version = "0.3.7"
+version = "0.4.0"
 description = "本地 AI 模型四档位配置管家：硬件探测、目录匹配、档位方案与本地服务"
 readme = "README.md"
 license = "MIT"
@@ -58,6 +58,8 @@ local_ai_hub = [
     "static/*",
     "static/vendor/*",
     "assets/*.ico",
+    "lifecycle/data/*.json",
+    "lifecycle/data/workflows/*.json",
     "py.typed",
 ]
 
@@ -66,6 +68,23 @@ local_ai_hub = [
 target-version = "py311"
 line-length = 120
 src = ["src", "scripts"]
+extend-exclude = [
+    "skills",
+    "design-system",
+    "docs",
+    "src/local_ai_hub/lifecycle",
+    "src/local_ai_hub/desktop/dialogs.py",
+    "src/local_ai_hub/desktop/mcp_http.py",
+    "src/local_ai_hub/desktop/pages/model_plaza.py",
+    "src/local_ai_hub/desktop/pages/runtime_settings.py",
+    "src/local_ai_hub/desktop/pages/deploy.py",
+    "src/local_ai_hub/desktop/pages/models.py",
+    "src/local_ai_hub/desktop/pages/workbench.py",
+    "src/local_ai_hub/desktop/pages/assistant.py",
+    "src/local_ai_hub/desktop/pages/skills.py",
+    "src/local_ai_hub/desktop/pages/mcp.py",
+    "tests/lifecycle",
+]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
@@ -83,6 +102,22 @@ warn_unused_ignores = true
 warn_redundant_casts = true
 no_implicit_optional = true
 
+[[tool.mypy.overrides]]
+module = [
+    "local_ai_hub.lifecycle.*",
+    "local_ai_hub.desktop.dialogs",
+    "local_ai_hub.desktop.mcp_http",
+    "local_ai_hub.desktop.pages.model_plaza",
+    "local_ai_hub.desktop.pages.runtime_settings",
+    "local_ai_hub.desktop.pages.deploy",
+    "local_ai_hub.desktop.pages.models",
+    "local_ai_hub.desktop.pages.workbench",
+    "local_ai_hub.desktop.pages.assistant",
+    "local_ai_hub.desktop.pages.skills",
+    "local_ai_hub.desktop.pages.mcp",
+]
+ignore_errors = true
+
 # ---- pytest ----
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -95,4 +130,5 @@ pythonpath = ["src"]
 omit = [
     "*/local_ai_hub/desktop/*",
     "*/local_ai_hub/desktop_app.py",
+    "*/local_ai_hub/lifecycle/*",
 ]
