@@ -47,6 +47,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     },
     "workbench": {
         "save_outputs": True,
+        "comfyui_dir": "",
+        "comfyui_port": 8188,
+        "comfyui_autostart": True,
     },
 }
 
@@ -232,3 +235,13 @@ class SettingsService:
             section = patch["workbench"]
             if "save_outputs" in section and not isinstance(section["save_outputs"], bool):
                 raise SettingsError("workbench.save_outputs must be boolean")
+            if "comfyui_dir" in section and not isinstance(section["comfyui_dir"], str):
+                raise SettingsError("workbench.comfyui_dir must be a string")
+            if "comfyui_dir" in section:
+                section["comfyui_dir"] = section["comfyui_dir"].strip()
+            if "comfyui_port" in section:
+                port = section["comfyui_port"]
+                if not isinstance(port, int) or isinstance(port, bool) or not 1024 <= port <= 65000:
+                    raise SettingsError("workbench.comfyui_port must be an integer between 1024 and 65000")
+            if "comfyui_autostart" in section and not isinstance(section["comfyui_autostart"], bool):
+                raise SettingsError("workbench.comfyui_autostart must be boolean")

@@ -29,6 +29,18 @@ def workbench_run(request: Request, payload: dict[str, Any] = Body(...)) -> dict
     return c.workbench.run(model_uid, body)
 
 
+@router.get("/workbench/comfyui", tags=["workbench"])
+def workbench_comfyui(request: Request) -> dict[str, Any]:
+    c = container_of(request)
+    return c.workbench.comfyui_status()
+
+
+@router.post("/workbench/comfyui/enter", tags=["workbench"])
+def workbench_comfyui_enter(request: Request) -> dict[str, Any]:
+    c = container_of(request)
+    return c.workbench.enter_comfyui()
+
+
 @router.get("/workbench/history", tags=["workbench"])
 def workbench_history(
     request: Request,

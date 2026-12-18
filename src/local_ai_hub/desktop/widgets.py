@@ -808,8 +808,9 @@ class ScrollPage(QWidget):
 
     def empty(self, title: str, desc: str = "") -> None:
         box = Card()
-        box.box.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        box.box.addWidget(label(title, "h2", wrap=True))
+        title_label = label(title, "h2", wrap=True)
+        title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        box.box.addWidget(title_label)
         if desc:
             d = label(desc, "muted", wrap=True)
             d.setAlignment(Qt.AlignmentFlag.AlignCenter)

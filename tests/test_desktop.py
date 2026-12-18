@@ -670,3 +670,86 @@ def test_lifecycle_pages_mode_skill_mcp_and_deploy(qapp: QApplication, service) 
     finally:
         window.close()
         qapp.processEvents()
+
+
+def test_workbench_comfyui_comic_entry(qapp: QApplication, service, monkeypatch) -> None:
+    window = make_window(qapp, service)
+    try:
+        lifecycle = window.lifecycle
+        assert lifecycle is not None
+        status = {
+            "available": True,
+            "installed": True,
+            "running": False,
+            "root": r"D:\ComfyUI\ComfyUI_windows_portable\ComfyUI",
+            "port": 8188,
+            "endpoint": "http://127.0.0.1:8188",
+            "url": "http://127.0.0.1:8188",
+            "configured_dir": "",
+            "configured_missing": False,
+            "workflows_dir": r"D:\ComfyUI\ComfyUI_windows_portable\ComfyUI\user\default\workflows",
+            "workflow_count": 4,
+            "workflows": ["sun/favorite/a.json"],
+            "autostart": True,
+            "python": r"D:\ComfyUI\ComfyUI_windows_portable\python_embeded\python.exe",
+            "log_path": "comfyui-8188.log",
+        }
+        monkeypatch.setattr(lifecycle.workbench, "comfyui_status", lambda: dict(status))
+        monkeypatch.setattr(
+            lifecycle.workbench,
+            "enter_comfyui",
+            lambda wait_seconds=None: dict(status, running=True, started=True, pid=4321),
+        )
+        opened: list[str] = []
+        monkeypatch.setattr(
+            "local_ai_hub.desktop.pages.workbench.QDesktopServices.openUrl",
+            lambda url: opened.append(url.toString()) or True,
+        )
+
+        window.navigate("workbench")
+        page = window.pages["workbench"]
+        wait_until(qapp, lambda: page._loaded and page._comfy_badge is not None)
+        assert page._comfy["installed"] is True
+        assert "已安装 · 未启动" in page._comfy_badge.text()
+        assert "4 个漫剧工作流" in page._comfy_detail.text()
+        assert page._comfy_enter_btn is not None and page._comfy_enter_btn.text() == "启动并进入 ComfyUI"
+        assert page._comfy_folder_btn is not None and not page._comfy_folder_btn.isHidden()
+
+        page._enter_comfyui()
+        wait_until(qapp, lambda: bool(opened) and not page._comfy_busy)
+        assert opened[-1] == "http://127.0.0.1:8188"
+        assert page._comfy["running"] is True
+        assert "运行中" in page._comfy_badge.text()
+        assert page._comfy_enter_btn.text() == "进入 ComfyUI 漫剧创作"
+        assert "ComfyUI 已启动" in window._toast.text()
+
+        page._open_comfy_workflows()
+        assert len(opened) == 2 and opened[-1].startswith("file:")
+
+        def _boom(wait_seconds=None):
+            raise RuntimeError("start failed")
+
+        monkeypatch.setattr(lifecycle.workbench, "enter_comfyui", _boom)
+        page._enter_comfyui()
+        wait_until(qapp, lambda: not page._comfy_busy and "进入 ComfyUI 失败" in window._toast.text())
+        assert page._comfy_enter_btn.isEnabled()
+
+        # Error surface when refresh fails.
+        monkeypatch.setattr(
+            lifecycle.workbench,
+            "comfyui_status",
+            lambda: (_ for _ in ()).throw(RuntimeError("probe fail")),
+        )
+        page._refresh_comfy_status()
+        wait_until(qapp, lambda: not page._comfy_busy and "检测 ComfyUI 失败" in window._toast.text())
+
+        window.navigate("runtime_settings")
+        settings_page = window.pages["runtime_settings"]
+        wait_until(qapp, lambda: settings_page._loaded)
+        from PySide6.QtWidgets import QLineEdit
+
+        placeholders = [w.placeholderText() for w in settings_page.findChildren(QLineEdit)]
+        assert any("留空自动发现" in text for text in placeholders)
+    finally:
+        window.close()
+        qapp.processEvents()

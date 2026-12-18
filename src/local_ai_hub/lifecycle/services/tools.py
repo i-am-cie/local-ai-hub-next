@@ -333,6 +333,16 @@ class ToolRegistry:
             list_workbench_models,
         )
 
+        def get_comfyui_status(args: dict[str, Any]) -> dict[str, Any]:
+            return c.workbench.comfyui_status()
+
+        self._add(
+            "get_comfyui_status",
+            "检测本机 ComfyUI 是否已安装/正在运行，返回访问地址、工作流目录与已保存的漫剧工作流数量。",
+            {},
+            get_comfyui_status,
+        )
+
         def scan_local_models(args: dict[str, Any]) -> dict[str, Any]:
             summary = c.discovery.scan()
             return {
@@ -414,6 +424,17 @@ class ToolRegistry:
             return _model_brief(c.engine.restart_model(str(args["uid"])))
 
         self._add("restart_model", "重启已部署的模型服务。", {"uid": {"type": "string"}}, restart_model, required=["uid"], write=True)
+
+        def enter_comfyui(args: dict[str, Any]) -> dict[str, Any]:
+            return c.workbench.enter_comfyui()
+
+        self._add(
+            "enter_comfyui",
+            "进入本机 ComfyUI 进行 AI 漫剧创作：若 ComfyUI 未运行则自动启动，返回可在浏览器打开的访问地址。",
+            {},
+            enter_comfyui,
+            write=True,
+        )
 
         def uninstall_model(args: dict[str, Any]) -> dict[str, Any]:
             return c.engine.uninstall_model(str(args["uid"]))
