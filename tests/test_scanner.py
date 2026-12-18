@@ -617,6 +617,30 @@ def test_default_model_roots_respects_overrides_and_missing_dirs(tmp_path: Path,
     assert str(tmp_path / "does-not-exist") not in paths
 
 
+def test_auto_discovery_common_layouts_and_env_disable(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("LAH_DISABLE_AUTO_DISCOVERY", raising=False)
+    drive = tmp_path / "drive"
+    (drive / "llm" / "models").mkdir(parents=True)
+    (drive / "AItools" / "models").mkdir(parents=True)
+    (drive / "ComfyUI" / "ComfyUI_windows_portable" / "ComfyUI" / "models").mkdir(parents=True)
+    monkeypatch.setattr(scanner, "_filesystem_drives", lambda: [drive])
+    monkeypatch.setattr(scanner.Path, "home", classmethod(lambda cls: tmp_path / "empty-home"))
+
+    found = {str(p).lower() for p in scanner.discover_model_roots()}
+    assert str(drive / "llm" / "models").lower() in found
+    assert str(drive / "AItools" / "models").lower() in found
+    assert str(drive / "ComfyUI" / "ComfyUI_windows_portable" / "ComfyUI" / "models").lower() in found
+
+    monkeypatch.setattr(scanner, "discover_model_roots", lambda: [drive / "llm" / "models"])
+    roots = scanner.default_model_roots({})
+    origins = {r["path"]: r["origin"] for r in roots}
+    assert origins[str((drive / "llm" / "models").resolve())] == "auto"
+
+    monkeypatch.setenv("LAH_DISABLE_AUTO_DISCOVERY", "1")
+    roots = scanner.default_model_roots({})
+    assert all(str(drive / "llm" / "models") not in r["path"] for r in roots)
+
+
 def test_atomic_write_retries_permission_errors_and_scan_cache_logs(tmp_path: Path, monkeypatch, caplog) -> None:
     import logging
     import os

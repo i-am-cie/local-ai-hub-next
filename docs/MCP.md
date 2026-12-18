@@ -57,12 +57,12 @@ curl -X POST "http://127.0.0.1:8765/api/mcp" -H "Content-Type: application/json"
 ## 2. 写权限门控
 
 - 设置项 `features.mcp_write_access`（默认 `true`）控制所有写操作工具。
-- 关闭后（例如在「MCP 集成」页点击「关闭写访问（只读模式）」或 PUT `/api/settings`），`deploy_model`、`cancel_deployment`、`start_model`、`stop_model`、`restart_model`、`enter_comfyui`、`uninstall_model`、`set_mode`、`set_settings` 的调用会在 `tools/call` 中返回 `isError: true` 及原因；只读工具与 `run_workbench` / `chat_with_model` 仍可用。
+- 关闭后（例如在「MCP 集成」页点击「关闭写访问（只读模式）」或 PUT `/api/settings`），`deploy_model`、`cancel_deployment`、`start_model`、`stop_model`、`restart_model`、`enter_comfyui`、`uninstall_model`、`connect_coding_tool`、`set_mode`、`set_settings` 的调用会在 `tools/call` 中返回 `isError: true` 及原因；只读工具与 `run_workbench` / `chat_with_model` 仍可用。
 - 写访问开关是普通功能开关，在简单模式下也可独立切换。
 
-## 3. 工具清单（24 个）
+## 3. 工具清单（26 个）
 
-### 只读 / 生成类（15 个）
+### 只读 / 生成类（16 个）
 
 | 工具名 | 说明 | 参数（`*` 必填） |
 | --- | --- | --- |
@@ -81,8 +81,9 @@ curl -X POST "http://127.0.0.1:8765/api/mcp" -H "Content-Type: application/json"
 | `get_comfyui_status` | 检测本机 ComfyUI 状态、访问地址与已保存漫剧工作流 | 无 |
 | `run_workbench` | 在工作台调用模型（文本对话或图像生成） | `model_uid*: string`、`prompt*: string`、`negative_prompt: string`、`width/height/steps/seed: integer`、`cfg: number`、`temperature/max_tokens: number`、`system_prompt: string`（详见 `tools/list` schema） |
 | `chat_with_model` | 用指定本地 Ollama 文本模型完成一次对话 | `model_uid*: string`、`prompt*: string`、`system_prompt: string`、`temperature: number`、`max_tokens: integer` |
+| `get_coding_tools` | 检测本地文本模型服务与 DSH / Claude Code / Codex / OpenClaw / OpenCode 的安装、接入状态 | 无 |
 
-### 写操作类（9 个，受 `mcp_write_access` 门控）
+### 写操作类（10 个，受 `mcp_write_access` 门控）
 
 | 工具名 | 说明 | 参数（`*` 必填） |
 | --- | --- | --- |
@@ -95,6 +96,7 @@ curl -X POST "http://127.0.0.1:8765/api/mcp" -H "Content-Type: application/json"
 | `uninstall_model` | 卸载平台模型；第三方模型仅移除接入记录 | `uid*: string` |
 | `set_mode` | 切换界面 / 功能模式 | `mode*: string`（`simple` / `complex`） |
 | `set_settings` | 修改设置（features / assistant / scan / deploy 等） | `patch*: object` |
+| `connect_coding_tool` | 把本机文本模型一键接入指定编程工具（`tool_id="all"` 接入全部已装工具），自动备份并生成启动脚本 | `tool_id*: string`（`dsh` / `claude_code` / `codex` / `openclaw` / `opencode` / `all`）、`model_alias: string` |
 
 > 工具的精确 JSON Schema 以 `tools/list` 或 `GET /api/mcp/info` 返回的 `inputSchema` / 参数列表为准。`scan_local_models` 是只读标记（不改写用户文件），但会更新平台内部模型库记录。
 

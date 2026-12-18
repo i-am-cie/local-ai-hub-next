@@ -15,9 +15,9 @@ Local AI Hub 的主界面是 **PySide6 原生桌面应用**，不是 WebUI：界
 
 | 参数 | 说明 |
 | --- | --- |
-| `--version` | 打印 `Local AI Hub 0.1.0` 并退出 |
+| `--version` | 打印 `Local AI Hub 0.4.2` 并退出 |
 | `--data-dir <dir>` | 覆盖数据目录；优先级高于 `LAH_DATA_DIR` |
-| `--mcp-stdio` | 不创建任何窗口，按行读取 stdin / 写出 stdout 的 JSON-RPC 2.0 MCP 服务（24 个工具） |
+| `--mcp-stdio` | 不创建任何窗口，按行读取 stdin / 写出 stdout 的 JSON-RPC 2.0 MCP 服务（26 个工具） |
 
 ### 从源码运行
 
@@ -49,7 +49,7 @@ Local AI Hub 的主界面是 **PySide6 原生桌面应用**，不是 WebUI：界
 ```text
 desktop_app.py                   # 入口：参数解析、QApplication、崩溃日志、--mcp-stdio
 desktop/
-├─ main_window.py                # 主窗口：侧栏 10 页导航、顶栏、QStackedWidget 懒加载、toast、确认框
+├─ main_window.py                # 主窗口：侧栏 15 页导航、顶栏、QStackedWidget 懒加载、toast、确认框
 ├─ theme.py                      # Dark OLED QSS（由 UI/UX Pro Max 设计系统派生）
 ├─ widgets.py                    # Card / Badge / ToggleSwitch / label() / 状态映射
 ├─ workers.py                    # QThread 后台任务封装（硬件检测、API/服务调用）
@@ -64,22 +64,23 @@ requirements-desktop.txt         # -r requirements.txt + PySide6-Essentials + py
 ```
 
 - **服务直连**：每个页面持有 `AppContainer`，在 `QThread` 中调用 `HardwareDetector`、`ModelCatalog`、`Recommender`、`DeploymentEngine`、`DiscoveryService`、`WorkbenchService`、`AssistantService`、`SkillRegistryService`、`SettingsService` 与 `McpServer`，不经过 HTTP 层。
-- **十四个页面**：总览、四档位方案、模型目录、模型广场、部署中心、模型库、工作台、智能管家、技能管理、MCP 集成、本机扫描、在线更新、模式与开关、设置；首次进入时按需创建并缓存。
+- **十五个页面**：总览、四档位方案、模型目录、模型广场、部署中心、模型库、工作台、编程接入、智能管家、技能管理、MCP 集成、本机扫描、在线更新、模式与开关、设置；首次进入时按需创建并缓存。
+- **启动自动发现**：启动后后台扫描本机真实模型目录并刷新模型库、总览与档位方案；`编程接入`页可把本机文本模型一键接入 DSH / Claude Code / Codex / OpenClaw / OpenCode（单个或“一键接入全部已装工具”），写入前自动备份原配置并生成启动脚本。
 - **双模式**：侧栏底部「简单 / 复杂」快捷切换 + 设置页模式卡片；简单模式强制锁定 4 个高级开关并即时通知各页面。
 - **一键部署**：模型卡片/详情弹窗/推荐方案均调用 `confirm_deploy(model_id)` → 确认框 → `DeploymentEngine.submit(...)` → 跳转部署中心；部署详情弹窗每 1.2s 轮询阶段与日志。
-- **MCP / 智能管家**：与 Web 版共用同一 `McpServer` 与 `ToolRegistry`（24 个工具），写操作仍受 `mcp_write_access` 门控；`--mcp-stdio` 复用同一工具层。
+- **MCP / 智能管家**：与 Web 版共用同一 `McpServer` 与 `ToolRegistry`（26 个工具），写操作仍受 `mcp_write_access` 门控；`--mcp-stdio` 复用同一工具层。
 - **打包细节**：`desktop.pages.*` 由 `importlib` 动态加载，spec 使用 `collect_submodules("desktop")` 并显式收集 `uvicorn`、`app.api.routes_mcp`、`app.api.deps`、`app.services.mcp`、`app.services.tools` 与三个运行时适配器；窗口式 EXE 在 `--mcp-stdio` 模式下用 ctypes/msvcrt 重建 stdin/stdout 管道。
 
 ## 4. 测试
 
 `tests/test_desktop.py` 在 `QT_QPA_PLATFORM=offscreen` 下覆盖：
 
-1. 全页面导航与懒加载（10 页均成功构建）；
+1. 全页面导航与懒加载（15 页均成功构建）；
 2. 设置页简单 / 复杂模式切换、高级开关锁定与持久化；
 3. 工作台文本对话 / 图像生成 / 高级参数的 fake 服务流程；
 4. 智能管家对话的 fake 服务流程；
 5. 桌面内置 MCP HTTP loopback（`initialize` / `tools/list` / `tools/call`）；
-6. `desktop_app.py --mcp-stdio` 子进程协议往返与 24 个工具校验。
+6. `desktop_app.py --mcp-stdio` 子进程协议往返与 26 个工具校验。
 
 ## 5. 与 Web 版的关系
 

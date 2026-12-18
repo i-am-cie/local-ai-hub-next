@@ -201,6 +201,7 @@ def _isolate_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "SUPABASE_AUTO_SYNC",
         "LAH_MODEL_ROOTS",
         "LAH_TOOLS_ROOT",
+        "LAH_DISABLE_AUTO_DISCOVERY",
         "COMFYUI_DIR",
         "LLAMA_CPP_DIR",
         "LAH_DISABLE_NETWORK",
@@ -209,3 +210,5 @@ def _isolate_env(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     for var in env_vars:
         monkeypatch.delenv(var, raising=False)
+    # Tests must not pick up models from the developer workstation's drives.
+    monkeypatch.setenv("LAH_DISABLE_AUTO_DISCOVERY", "1")

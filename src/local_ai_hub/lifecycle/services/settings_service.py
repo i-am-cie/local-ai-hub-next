@@ -51,6 +51,13 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "comfyui_port": 8188,
         "comfyui_autostart": True,
     },
+    "coding_tools": {
+        "server_url": "http://127.0.0.1:8081",
+        "api_key": "sk-local",
+        "model_alias": "",
+        "context_window": 131072,
+        "max_tokens": 8192,
+    },
 }
 
 # Feature switches that only take effect in complex mode.
@@ -245,3 +252,19 @@ class SettingsService:
                     raise SettingsError("workbench.comfyui_port must be an integer between 1024 and 65000")
             if "comfyui_autostart" in section and not isinstance(section["comfyui_autostart"], bool):
                 raise SettingsError("workbench.comfyui_autostart must be boolean")
+        if "coding_tools" in patch:
+            section = patch["coding_tools"]
+            for key in ("server_url", "api_key", "model_alias"):
+                if key in section:
+                    if not isinstance(section[key], str):
+                        raise SettingsError(f"coding_tools.{key} must be a string")
+                    section[key] = section[key].strip()
+            if "server_url" in section and section["server_url"]:
+                url = section["server_url"]
+                if not url.startswith(("http://", "https://")):
+                    raise SettingsError("coding_tools.server_url must start with http:// or https://")
+            for key in ("context_window", "max_tokens"):
+                if key in section:
+                    value = section[key]
+                    if not isinstance(value, int) or isinstance(value, bool) or value < 128 or value > 10_000_000:
+                        raise SettingsError(f"coding_tools.{key} must be an integer between 128 and 10000000")

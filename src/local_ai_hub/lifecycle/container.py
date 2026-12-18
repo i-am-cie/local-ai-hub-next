@@ -16,6 +16,7 @@ from local_ai_hub.lifecycle.deploy.engine import DeploymentEngine
 from local_ai_hub.lifecycle.deploy.process_manager import ProcessManager
 from local_ai_hub.lifecycle.deploy.runner import CommandRunner
 from local_ai_hub.lifecycle.services.assistant import AssistantService
+from local_ai_hub.lifecycle.services.coding_tools import CodingToolsService
 from local_ai_hub.lifecycle.services.discovery import DiscoveryService
 from local_ai_hub.lifecycle.services.mcp import McpServer
 from local_ai_hub.lifecycle.services.settings_service import SettingsService
@@ -63,6 +64,7 @@ class AppContainer:
         self._plan: dict[str, Any] | None = None
         self.discovery = DiscoveryService(self.paths, self.store, self.settings)
         self.workbench = WorkbenchService(self.paths, self.store, self.settings, self.catalog)
+        self.coding_tools = CodingToolsService(self.paths, self.store, self.settings)
         self.tools = ToolRegistry(self)
         self.mcp = McpServer(self, registry=self.tools)
         self.assistant = AssistantService(self)

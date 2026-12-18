@@ -753,3 +753,89 @@ def test_workbench_comfyui_comic_entry(qapp: QApplication, service, monkeypatch)
     finally:
         window.close()
         qapp.processEvents()
+
+
+def test_coding_tools_page_overview_and_one_click_all(qapp: QApplication, service, monkeypatch) -> None:
+    window = make_window(qapp, service)
+    try:
+        lifecycle = window.lifecycle
+        assert lifecycle is not None
+        coding = lifecycle.coding_tools
+        tools = [
+            {
+                "id": "dsh",
+                "name": "DSH",
+                "installed": True,
+                "applied": False,
+                "config_path": r"C:\Users\demo\.dsh\cordis.patch.yml",
+                "launch_script": r"C:\data\integrations\start-dsh-local.cmd",
+                "description": "DeepSeek Harness",
+            },
+            {
+                "id": "claude_code",
+                "name": "Claude Code",
+                "installed": True,
+                "applied": False,
+                "config_path": r"C:\Users\demo\.claude\settings-local-ai-hub.json",
+                "launch_script": r"C:\data\integrations\start-claude_code-local.cmd",
+            },
+            {
+                "id": "codex",
+                "name": "Codex",
+                "installed": False,
+                "applied": False,
+                "install_hint": "npm install -g @openai/codex",
+            },
+            {"id": "openclaw", "name": "OpenClaw", "installed": False, "applied": False},
+            {"id": "opencode", "name": "OpenCode", "installed": False, "applied": False},
+        ]
+        overview = {
+            "server": {
+                "url": "http://127.0.0.1:8081",
+                "running": True,
+                "openai_base_url": "http://127.0.0.1:8081/v1",
+                "anthropic_base_url": "http://127.0.0.1:8081",
+                "model_path": r"E:\llm\models\Qwen4\model.gguf",
+                "api_key": "sk-local",
+            },
+            "model": {"alias": "qwen4-35b", "resolved": True, "path": r"E:\llm\models\Qwen4\model.gguf"},
+            "local_text_models": [
+                {
+                    "name": "Qwen4-35B-A3B",
+                    "runtime": "gguf",
+                    "size_gb": 29.8,
+                    "runnable": True,
+                    "path": r"E:\llm\models\Qwen4",
+                }
+            ],
+            "tools": tools,
+        }
+        monkeypatch.setattr(coding, "overview", lambda: overview)
+        calls: list[str] = []
+
+        def _apply_all():
+            calls.append("all")
+            return {"message": "已一键接入 2 个已安装工具，跳过 3 个未安装工具"}
+
+        monkeypatch.setattr(coding, "apply_all", _apply_all)
+        monkeypatch.setattr(
+            coding, "apply", lambda tool_id, model_alias=None: calls.append(tool_id) or {"message": "ok"}
+        )
+
+        window.navigate("coding_tools")
+        page = window.pages["coding_tools"]
+        wait_until(qapp, lambda: page._loaded and bool(page._data))
+        assert window.top_title.text() == "编程接入"
+        assert page._data["model"]["alias"] == "qwen4-35b"
+
+        page._apply_all()
+        wait_until(
+            qapp,
+            lambda: (
+                calls == ["all"] and page._busy_tool is None and "已一键接入 2 个已安装工具" in window._toast.text()
+            ),
+        )
+        assert calls == ["all"]
+    finally:
+        window.close()
+        qapp.processEvents()

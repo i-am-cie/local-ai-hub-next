@@ -42,6 +42,18 @@ SKIP_DIRS = {
     "tmp",
 }
 VIDEO_HINTS = ("wan2", "wan_", "wan-", "ltx", "hunyuanvideo", "animatediff", "cogvideo", "mochi", "svd", "t2v", "i2v")
+AUDIO_HINTS = (
+    "whisper",
+    "cosyvoice",
+    "w2v-bert",
+    "wav2vec",
+    "sensevoice",
+    "paraformer",
+    "funasr",
+    "faster-whisper",
+    "tts",
+    "audio",
+)
 IMAGE_HINTS = (
     "flux",
     "sdxl",
@@ -106,6 +118,8 @@ def _uid(kind: str, key: str) -> str:
 
 def classify_name(name: str) -> str | None:
     low = name.lower()
+    if any(k in low for k in AUDIO_HINTS):
+        return "audio"
     if any(k in low for k in THREE_D_HINTS):
         return "3d"
     if any(k in low for k in VIDEO_HINTS):
@@ -141,6 +155,8 @@ def classify_hf_config(dir_path: Path) -> str | None:
         text = json.dumps(data, ensure_ascii=False).lower()
         if any(k in text for k in THREE_D_HINTS):
             return "3d"
+        if any(k in text for k in AUDIO_HINTS):
+            return "audio"
         if any(k in text for k in VIDEO_HINTS):
             return "video"
         model_type = str(data.get("model_type") or "").lower()
@@ -215,6 +231,11 @@ class DiscoveryService:
                 candidates.append((Path(raw), origin, "用户自定义扫描目录" + ("" if origin == "custom" else "（简单模式下未启用）")))
         for root in find_comfyui_roots(self.paths, self.effective_extra_roots()):
             candidates.append((root / "models", "comfyui", "ComfyUI 模型目录"))
+        if DEFAULT_MODEL_ROOTS and not os.environ.get("LAH_DISABLE_AUTO_DISCOVERY"):
+            from local_ai_hub.scanner import discover_model_roots
+
+            for auto_root in discover_model_roots():
+                candidates.append((auto_root, "auto", "自动发现的本地模型目录"))
 
         result: list[dict[str, Any]] = []
         seen: set[str] = set()
@@ -414,7 +435,11 @@ class DiscoveryService:
             display = "/".join(parts[1:]) if len(parts) >= 3 else name
         else:
             display = name
-        cat = category or classify_hf_config(model_dir) or classify_name(display) or "text"
+        path_lower = str(model_dir).lower()
+        path_audio_hint = any(
+            hint in path_lower for hint in ("asr_models", "indextts", "cosyvoice", "faster-whisper", "whisper", "/tts", "\\tts")
+        )
+        cat = category or ("audio" if path_audio_hint else None) or classify_name(display) or classify_hf_config(model_dir) or "text"
         size_gb = _dir_size_gb(model_dir)
         meta = {
             "scanner": scanner,
@@ -645,3 +670,27 @@ class DiscoveryService:
         except (OSError, json.JSONDecodeError):
             pass
         return None
+
+    def should_refresh_on_startup(self, max_age_seconds: float = 3600.0) -> bool:
+        """Whether the desktop client should run a background discovery scan."""
+
+        if not self.store.list_models(source="discovered"):
+            return True
+        summary = self.last_scan()
+        if not summary or not summary.get("roots"):
+            return True
+        try:
+            age = time.time() - self.paths.last_scan_file.stat().st_mtime
+        except OSError:
+            return True
+        return age > max_age_seconds
+
+    def startup_scan(self, max_age_seconds: float = 3600.0) -> dict[str, Any] | None:
+        """Scan during desktop startup when the local inventory is empty or stale.
+
+        Returns the scan summary, or ``None`` when the cached inventory is fresh.
+        """
+
+        if not self.should_refresh_on_startup(max_age_seconds=max_age_seconds):
+            return None
+        return self.scan()

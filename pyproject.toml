@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "local-ai-hub"
-version = "0.4.1"
+version = "0.4.2"
 description = "本地 AI 模型四档位配置管家：硬件探测、目录匹配、档位方案与本地服务"
 readme = "README.md"
 license = "MIT"
@@ -24,6 +24,7 @@ dependencies = [
     "uvicorn[standard]>=0.30,<1.0",
     "httpx>=0.27,<1.0",
     "psutil>=6.0,<8.0",
+    "pyyaml>=6.0,<7.0",
 ]
 
 [project.optional-dependencies]

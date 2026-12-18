@@ -183,11 +183,13 @@ def _run_gui(data_dir: str | None = None, smoke: bool = False) -> int:
         app.setWindowIcon(QIcon(str(icon_path)))
     apply_theme(app)
 
-    service = HubService(paths=paths, auto_scan=False)
+    service = HubService(paths=paths, auto_scan=True)
     window = MainWindow(service)
     window.show()
     if smoke:
         QTimer.singleShot(150, lambda: window.smoke_run(420))
+    else:
+        window.start_startup_refresh()
     return int(app.exec())
 
 

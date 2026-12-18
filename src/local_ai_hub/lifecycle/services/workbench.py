@@ -253,7 +253,10 @@ class WorkbenchService:
         meta = record.get("metadata") or {}
         if meta.get("workbench_type"):
             return str(meta["workbench_type"])
-        return WORKBENCH_TYPES.get(record.get("category") or "", "chat")
+        category = record.get("category") or ""
+        if category == "audio":
+            return "audio"
+        return WORKBENCH_TYPES.get(category, "chat")
 
     def support(self, record: dict[str, Any]) -> tuple[bool, str | None]:
         """Return (supported, reason_if_unsupported)."""
@@ -279,6 +282,8 @@ class WorkbenchService:
             return False, "视频模型工作台（实验性）需要对应的 ComfyUI 视频工作流（如 Wan2 / AnimateDiff），当前版本已支持统一接入与启停管理，视频生成工作流将在后续版本开放。"
         if wtype == "3d":
             return False, "3D 模型工作台（实验性）需要模型专属推理脚本，当前版本已支持统一接入与部署管理，3D 生成界面将在后续版本开放。"
+        if wtype == "audio":
+            return False, "音频模型（ASR / TTS）请在原工具（如 CosyVoice、IndexTTS、faster-whisper）中使用。"
         return False, "未知的工作台类型。"
 
     def list_models(self) -> list[dict[str, Any]]:

@@ -68,6 +68,9 @@ def test_update_persists_across_instances(app_paths):
         ({"deploy": {"port_start": 80}}, "port_start"),
         ({"workbench": {"comfyui_port": 80}}, "comfyui_port"),
         ({"workbench": {"comfyui_autostart": "yes"}}, "comfyui_autostart"),
+        ({"coding_tools": {"server_url": "ftp://bad"}}, "server_url"),
+        ({"coding_tools": {"context_window": 10}}, "context_window"),
+        ({"coding_tools": {"model_alias": 123}}, "model_alias"),
         ({"bogus": {}}, "unknown settings section"),
     ],
 )

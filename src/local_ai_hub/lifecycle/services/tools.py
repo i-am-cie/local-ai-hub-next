@@ -375,6 +375,16 @@ class ToolRegistry:
 
         self._add("list_skills", "列出项目技能管理体系中的技能（如 UI/UX Pro Max）及其状态。", {}, list_skills)
 
+        def get_coding_tools(args: dict[str, Any]) -> dict[str, Any]:
+            return c.coding_tools.overview()
+
+        self._add(
+            "get_coding_tools",
+            "查看本地文本模型服务状态，以及 DSH / Claude Code / Codex / OpenClaw / OpenCode 的安装与接入状态。",
+            {},
+            get_coding_tools,
+        )
+
         # --------------------------------------------------------- write tools
         def deploy_model(args: dict[str, Any]) -> dict[str, Any]:
             dep = c.engine.submit(
@@ -534,4 +544,25 @@ class ToolRegistry:
             },
             chat_with_model,
             required=["model_uid", "prompt"],
+        )
+
+        def connect_coding_tool(args: dict[str, Any]) -> dict[str, Any]:
+            return c.coding_tools.apply(
+                str(args["tool_id"]),
+                model_alias=args.get("model_alias"),
+            )
+
+        self._add(
+            "connect_coding_tool",
+            "把本机文本模型一键接入编程工具（dsh / claude_code / codex / openclaw / opencode，或 tool_id=all 一键接入全部已安装工具），写入配置前自动备份并生成启动脚本。",
+            {
+                "tool_id": {
+                    "type": "string",
+                    "enum": ["all", *("dsh", "claude_code", "codex", "openclaw", "opencode")],
+                },
+                "model_alias": {"type": "string"},
+            },
+            connect_coding_tool,
+            required=["tool_id"],
+            write=True,
         )

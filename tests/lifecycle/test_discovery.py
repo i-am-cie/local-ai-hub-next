@@ -140,4 +140,45 @@ def test_classifiers():
     assert classify_name("sdxl-base-1.0.safetensors") == "image"
     assert classify_name("wan2.1-t2v-1.3b.safetensors") == "video"
     assert classify_name("TripoSG.safetensors") == "3d"
+    assert classify_name("CosyVoice3-0.5B") == "audio"
+    assert classify_name("faster-whisper-medium") == "audio"
     assert classify_name("random-blob.bin") is None
+
+
+def test_auto_discovered_roots_and_startup_scan(app_paths, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(disc_mod.Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(disc_mod, "DEFAULT_MODEL_ROOTS", [("Z:/definitely-missing-root", "default")])
+    monkeypatch.delenv("LAH_DISABLE_AUTO_DISCOVERY", raising=False)
+    monkeypatch.setattr(disc_mod, "find_comfyui_roots", lambda paths, extra_roots=None: [])
+
+    auto_root = tmp_path / "E" / "llm" / "models"
+    gguf_dir = auto_root / "Qwen4-35B-A3B-Uncensored-AD-IQ3_S"
+    gguf_dir.mkdir(parents=True)
+    _make_blob(gguf_dir / "Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf", 10_000)
+    monkeypatch.setattr("local_ai_hub.scanner.discover_model_roots", lambda: [auto_root])
+
+    container = AppContainer(app_paths, hardware=StubHardwareDetector())
+    try:
+        container.settings.update({"scan": {"probe_network": False}})
+        roots = {r["path"]: r for r in container.discovery.roots()}
+        assert str(auto_root) in roots
+        assert roots[str(auto_root)]["origin"] == "auto"
+        assert roots[str(auto_root)]["active"] is True
+
+        first = container.discovery.startup_scan()
+        assert first is not None
+        assert first["found"] == 1
+        found = container.store.list_models(source="discovered")
+        assert len(found) == 1
+        assert found[0]["category"] == "text"
+        assert found[0]["runtime"] == "gguf"
+        # Fresh inventory after the first scan is not scanned again.
+        assert container.discovery.startup_scan() is None
+
+        # Disabling auto discovery via env removes the auto root.
+        monkeypatch.setenv("LAH_DISABLE_AUTO_DISCOVERY", "1")
+        assert str(auto_root) not in {r["path"] for r in container.discovery.roots()}
+    finally:
+        container.close()
