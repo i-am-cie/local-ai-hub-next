@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import time
@@ -667,6 +668,23 @@ def match_catalog(
             base = norm.rsplit("/", 1)[-1]
             basename_index.setdefault(base, []).append((str(raw), item))
             path_candidates.append((norm, base, str(raw), item))
+        if item.get("kind") == "ollama":
+            # Ollama items point at hashed blobs, while users and catalog
+            # entries refer to the manifest tag (qwen3.5:4b) and relative
+            # manifest path. Index those aliases but keep reporting the blob
+            # path as the matched raw path so launch hints stay usable.
+            raw_path = str(item.get("path") or "")
+            if raw_path:
+                for alias in (item.get("name"), item.get("relative")):
+                    if not isinstance(alias, str) or not alias.strip():
+                        continue
+                    norm = _norm_path(alias)
+                    if norm in seen_item_files:
+                        continue
+                    seen_item_files.add(norm)
+                    base = norm.rsplit("/", 1)[-1]
+                    basename_index.setdefault(base, []).append((raw_path, item))
+                    path_candidates.append((norm, base, raw_path, item))
 
     def hits_for_pattern(pattern: str) -> list[tuple[str, dict[str, Any]]]:
         pat = _norm_path(pattern)
@@ -730,7 +748,15 @@ def match_catalog(
 
 
 def _is_number(value: Any) -> bool:
-    return isinstance(value, int | float) and not isinstance(value, bool)
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    return isinstance(value, float) and math.isfinite(value)
+
+
+def _reject_json_constant(value: str) -> Any:
+    raise ValueError(f"non-finite JSON number is not allowed: {value}")
 
 
 def _valid_scan_cache(data: Any) -> bool:
@@ -797,7 +823,7 @@ def load_scan_cache(scan_file: Path | str) -> dict[str, Any] | None:
     if not path.is_file():
         return None
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        data = json.loads(path.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
+    except (OSError, UnicodeDecodeError, ValueError):
         return None
     return data if _valid_scan_cache(data) else None

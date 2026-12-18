@@ -77,6 +77,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
     try:
         uvicorn.run(app, host=args.host, port=args.port, log_level=args.log_level)
     finally:
+        svc.wait_for_auto_scan(timeout=1.0)
         svc.wait_for_auto_sync(timeout=1.0)
     return 0
 
@@ -266,7 +267,12 @@ def build_parser() -> argparse.ArgumentParser:
             "启用后 /api/*（除 /api/health）需携带 Bearer 令牌"
         ),
     )
-    p.add_argument("--scan", action="store_true", help="启动前扫描一次本机模型")
+    p.add_argument(
+        "--scan",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="启动后在后台扫描一次本机模型（默认开启；--no-scan 关闭）",
+    )
     p.set_defaults(func=cmd_serve)
 
     p = sub.add_parser("doctor", help="检测硬件与本机工具链")

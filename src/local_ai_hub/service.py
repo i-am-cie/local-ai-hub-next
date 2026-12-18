@@ -14,7 +14,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from .catalog import ModelCatalog, model_family
+from .catalog import ModelCatalog, is_local_only, model_family
 from .config import (
     APP_NAME,
     APP_VERSION,
@@ -23,6 +23,7 @@ from .config import (
     env_list,
     get_paths,
     read_local_overrides,
+    resolve_python_exe,
 )
 from .fsutil import atomic_write_json
 from .hardware import detect_environment, detect_hardware, disk_usage_for_path
@@ -279,17 +280,19 @@ class HubService:
         self._config_revision = 0
         self._last_sync_error: str | None = None
         self._auto_sync_thread: threading.Thread | None = None
+        self._auto_scan_thread: threading.Thread | None = None
         self._apply_remote_cache()
-        if (auto_scan or (had_scan_cache and self._scan_cache is None)) and not self._scan_cache:
+        if had_scan_cache and self._scan_cache is None:
             # Corrupt or outdated caches are rebuilt instead of crashing request
-            # handlers later; a genuinely missing cache still respects auto_scan.
-            started = time.perf_counter()
-            try:
-                self.scan_local()
-            except Exception as exc:  # noqa: BLE001 - startup scan must not crash the app
-                logger.warning("startup auto-scan failed: %s", exc)
-            else:
-                logger.info("startup auto-scan finished in %.1f ms", (time.perf_counter() - started) * 1000)
+            # handlers later; a genuinely missing cache starts a background scan.
+            self._run_startup_scan()
+        elif auto_scan and not self._scan_cache:
+            self._auto_scan_thread = threading.Thread(
+                target=self._run_startup_scan,
+                name="local-ai-hub-auto-scan",
+                daemon=True,
+            )
+            self._auto_scan_thread.start()
         try:
             auto_sync_enabled = resolve_config(self.paths).auto_sync
         except Exception as exc:  # noqa: BLE001 - malformed settings must not block startup
@@ -303,6 +306,22 @@ class HubService:
                 daemon=True,
             )
             self._auto_sync_thread.start()
+
+    def _run_startup_scan(self) -> None:
+        started = time.perf_counter()
+        try:
+            self.scan_local()
+        except Exception as exc:  # noqa: BLE001 - startup scan must not crash the app
+            logger.warning("startup auto-scan failed: %s", exc)
+        else:
+            logger.info("startup auto-scan finished in %.1f ms", (time.perf_counter() - started) * 1000)
+
+    def wait_for_auto_scan(self, timeout: float = 5.0) -> None:
+        """Wait for a background startup scan (used by tests and CLI shutdown)."""
+
+        thread = self._auto_scan_thread
+        if thread is not None:
+            thread.join(timeout=max(0.0, timeout))
 
     def _run_startup_sync(self) -> None:
         started = time.perf_counter()
@@ -363,6 +382,7 @@ class HubService:
                     context.setdefault("llama_cpp_dir", path)
         except Exception as exc:  # noqa: BLE001 - environment probing is best-effort
             logger.warning("environment probe failed while resolving launch paths: %s", exc)
+        context["python"] = resolve_python_exe(self.overrides)
         return context
 
     # ------------------------------------------------------------- lifecycle
@@ -849,7 +869,7 @@ class HubService:
         view["family"] = family
         view["family_installed"] = family in installed_families
         view["installed"] = bool(installed.get("installed"))
-        view["downloadable"] = not bool(model.get("local_match"))
+        view["downloadable"] = not is_local_only(model)
         view["local"] = {
             "installed": view["installed"],
             "size_gb": installed.get("local_size_gb"),
@@ -914,7 +934,7 @@ class HubService:
                 continue
             # Entries with local_match describe a local-only weight bundle; they
             # must not appear as downloadable recommendations on other machines.
-            if model.get("local_match"):
+            if is_local_only(model):
                 continue
             family = model_family(model)
             # If a local-only (or differently named) sibling of the same family

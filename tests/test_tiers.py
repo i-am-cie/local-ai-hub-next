@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from local_ai_hub.catalog import ModelCatalog
+from local_ai_hub.catalog import ModelCatalog, is_local_only
 from local_ai_hub.tiers import (
     RAM_LOW_WATERMARK,
     TIER_ORDER,
@@ -145,7 +145,7 @@ def test_non_author_machine_never_selects_uninstalled_local_only_models(
         )
         primaries = [c["primary"] for c in plan["categories"] if c["primary"]]
         for primary in primaries:
-            assert not primary["model"].get("local_match")
+            assert not is_local_only(primary["model"])
             assert primary["downloadable"] is True
         expected_download = round(sum(p["model"]["size_gb"] for p in primaries), 2)
         assert plan["summary"]["estimated_download_gb"] == expected_download
@@ -176,27 +176,79 @@ def test_non_author_machine_never_selects_uninstalled_local_only_models(
         assert plan["summary"]["covered_categories"] == 6, tier_id
 
 
-def test_disk_stream_budget_limited_by_remaining_free_space(
+def test_disk_stream_budget_is_capped_by_model_size_after_download(
     tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict
 ) -> None:
     hw = reference_hardware
-    # qwen4 29.8GB needs 29.8*1.15+8 = 42.27GB baseline; 50GB leaves only 7.73GB
-    # of streaming headroom instead of granting the full 48GB tier allowance.
+    # Uninstalled 29.8GB model: 50GB free covers download (31.29GB) + 8GB headroom,
+    # so the streaming window is the downloaded weights themselves (29.8GB),
+    # never more than disk_cap or the file size.
     hw["data_disk"] = {"mount": "E:\\", "total_gb": 500.0, "free_gb": 50.0}
     hw["model_disk"] = hw["data_disk"]
     tiers = {t["id"]: t for t in tiers_data["tiers"]}
     model = catalog.require("qwen4-35b-a3b-local")
     fit = evaluate_model(model, hw, tiers["extreme"])
-    assert fit["disk_stream_gb"] == 7.73
-    # Total RAM 15.72 minus the OS-aware reserve caps at the 12.5GB tier allowance.
+    assert fit["disk_stream_gb"] == 29.8
+    assert fit["disk_stream_gb"] <= min(tiers["extreme"]["budgets"]["disk_stream_gb"], model["size_gb"])
     from local_ai_hub.tiers import ram_reserve_gb
 
     reserve = ram_reserve_gb(tiers["extreme"]["budgets"])
-    expected = round(7.25 + min(12.5, 15.72 - reserve) + 7.73, 2)
+    expected = round(7.25 + min(12.5, 15.72 - reserve) + 29.8, 2)
     assert fit["usable_memory_gb"] == expected
     assert fit["vram_cap_gb"] == 7.25
     assert fit["ram_reserved_gb"] == reserve
+    assert fit["fit"] == "extreme"
+    assert fit["usable"] is True
+
+
+def test_installed_model_fit_is_stable_when_free_disk_drops(
+    tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict
+) -> None:
+    tiers = {t["id"]: t for t in tiers_data["tiers"]}
+    model = catalog.require("qwen4-35b-a3b-local")
+    fits = []
+    for free_gb in (80.0, 21.0, 18.0):
+        hw = copy.deepcopy(reference_hardware)
+        disk = {"mount": "E:\\", "total_gb": 500.0, "free_gb": free_gb}
+        hw["data_disk"] = disk
+        hw["model_disk"] = disk
+        installed = {"installed": True, "paths": ["E:/models/qwen.gguf"], "disk": disk, "local_size_gb": 29.8}
+        fit = evaluate_model(model, hw, tiers["extreme"], installed=installed)
+        assert fit["fit"] == "extreme", free_gb
+        assert fit["usable"] is True, free_gb
+        assert fit["disk_stream_gb"] == 29.8
+        fits.append(fit)
+    assert [f["usable_memory_gb"] for f in fits] == [fits[0]["usable_memory_gb"]] * 3
+
+    # Below the 8GB pagefile/temp headroom the installed model is not usable,
+    # and the reason names disk headroom rather than mislabelling it as RAM.
+    hw = copy.deepcopy(reference_hardware)
+    low = {"mount": "E:\\", "total_gb": 500.0, "free_gb": 7.0}
+    hw["data_disk"] = low
+    hw["model_disk"] = low
+    installed = {"installed": True, "paths": ["E:/models/qwen.gguf"], "disk": low, "local_size_gb": 29.8}
+    fit_low = evaluate_model(model, hw, tiers["extreme"], installed=installed)
+    assert fit_low["fit"] == "insufficient" and fit_low["usable"] is False
+    assert any("页面文件/临时余量" in reason for reason in fit_low["reasons"])
+
+
+def test_uninstalled_model_with_insufficient_disk_is_never_usable(
+    tiers_data: dict, catalog: ModelCatalog, high_end_hardware: dict
+) -> None:
+    hw = copy.deepcopy(high_end_hardware)
+    disk = {"mount": "E:\\", "total_gb": 500.0, "free_gb": 5.0}
+    hw["data_disk"] = disk
+    hw["model_disk"] = disk
+    model = catalog.require("qwen4-35b-a3b")
+    tiers = {t["id"]: t for t in tiers_data["tiers"]}
+    fit = evaluate_model(model, hw, tiers["extreme"])
     assert fit["fit"] == "insufficient"
+    assert fit["usable"] is False
+    assert fit["disk_stream_gb"] == 0.0
+    assert any("下载后不足" in reason for reason in fit["reasons"])
+    assert all(
+        evaluate_model(model, hw, tier, installed={"installed": False})["usable"] is False for tier in tiers.values()
+    )
 
 
 def test_planning_uses_stable_total_ram_and_reports_basis(
@@ -242,9 +294,10 @@ def test_installed_model_only_needs_pagefile_headroom_on_disk(
     model = catalog.require("qwen4-35b-a3b-local")
     installed = {"installed": True, "paths": ["E:/models/qwen.gguf"], "disk": disk, "local_size_gb": 29.8}
     fit = evaluate_model(model, hw, tiers["extreme"], installed=installed)
-    # 8GB headroom instead of 29.8*1.15+8=42.27 -> disk_ok, 42GB streaming budget.
+    # 8GB headroom instead of 29.8*1.05+8=39.29 -> disk_ok; streaming capacity
+    # is the 29.8GB weight file itself, not a 42GB slice of free space.
     assert fit["installed"] is True
-    assert fit["disk_stream_gb"] == 42.0
+    assert fit["disk_stream_gb"] == 29.8
     assert fit["fit"] == "extreme"
     assert fit["usable"] is True
 
@@ -843,6 +896,40 @@ def test_placeholder_values_cover_python_exe_bat_and_quoted_paths() -> None:
     assert not posix["{EXE}"].endswith(".exe")
 
 
+def test_placeholder_values_keep_dotted_directory_names(tmp_path: Path) -> None:
+    from local_ai_hub.tiers import _placeholder_values
+
+    models_root = tmp_path / "models"
+    dotted_path = models_root / "Qwen3.5-9B"
+    dotted = _placeholder_values({"paths": [str(dotted_path)]})
+    assert Path(dotted["{MODEL_DIR}"]) == dotted_path
+    assert Path(dotted["{MODEL_ROOT}"]) == models_root
+
+    weight_path = models_root / "Hunyuan3D-2.1" / "model.safetensors"
+    weight = _placeholder_values({"paths": [str(weight_path)]})
+    assert Path(weight["{MODEL_DIR}"]) == weight_path.parent
+    assert Path(weight["{MODEL_ROOT}"]) == models_root
+
+    hf_cache = tmp_path / "models--Systran--faster-whisper-medium"
+    snap = hf_cache / "snapshots" / "rev1"
+    snap.mkdir(parents=True)
+    (snap / "model.bin").write_bytes(b"weight")
+    hf = _placeholder_values({"paths": [str(hf_cache)]})
+    assert Path(hf["{MODEL_DIR}"]).resolve() == snap.resolve()
+    assert Path(hf["{MODEL_ROOT}"]).resolve() == hf_cache.parent.resolve()
+
+
+def test_installed_ollama_skips_pull_and_runs_tag(catalog: ModelCatalog) -> None:
+    from local_ai_hub.tiers import launch_for_model
+
+    model = catalog.require("qwen3.5-4b")
+    commands = launch_for_model(model, {"installed": True, "paths": ["/ollama/blobs/sha256-abc"]})
+    joined = "\n".join(commands)
+    assert "ollama run qwen3.5:4b" in commands
+    assert "ollama pull" not in joined
+    assert "本机已存在该 tag" in joined
+
+
 def test_tier_disk_budget_sums_downloads_and_pagefile(
     tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict
 ) -> None:
@@ -873,4 +960,4 @@ def test_clean_machine_easy_tier_has_downloadable_candidate_for_every_category(
         primary = category["primary"]
         assert primary is not None, f"easy tier missing primary for {category['category']}"
         assert primary["downloadable"] is True
-        assert not primary["model"].get("local_match")
+        assert not is_local_only(primary["model"])

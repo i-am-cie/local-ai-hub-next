@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.5] - 2026-12-18
+
+### Fixed
+
+- Disk budget is now a post-download model (`tiers.py`): `download_size = 0` for installed models and `size * 1.05` for uninstalled ones, `disk_ok = disk_free - download_size >= 8`, and `disk_stream = min(disk_cap, size)` only when `disk_ok`. Installed models no longer degrade as free space shrinks (e.g. Qwen4-35B stays `extreme` at 18 GB free), while uninstalled models that cannot download with 8 GB headroom are rejected as `insufficient` before the `ideal/good/extreme` branches instead of being labeled `good`; disk reasons are reported separately from memory limits.
+- Ollama scans now close the loop: `match_catalog()` registers `name` (`model:tag`) and manifest `relative` as virtual candidates (returning the blob path as raw), and the 5 Ollama catalog entries declare `downloadable: true` with `local_match` patterns. Installed Ollama tags skip `ollama pull` and run directly with a hint.
+- Non-ASCII API tokens no longer crash protected routes: `create_app` rejects `LAH_API_TOKEN` / `--token` values outside visible ASCII (33–126) with a clear `ValueError`, and header comparison uses UTF-8 byte-level `secrets.compare_digest` so malformed non-ASCII headers return 401 instead of 500.
+- Dotted directory names (`Qwen3.5-9B`, `Hunyuan3D-2.1`) are no longer mistaken for files: `{MODEL_DIR}` / `{MODEL_ROOT}` use a weight-extension allowlist plus `is_file()` fallback, fixing paths that do not exist yet.
+- Downloaded `.ps1` launch scripts now include a UTF-8 BOM so Windows PowerShell 5.1 does not garble Chinese comments or CJK model paths (`.sh` scripts stay BOM-free).
+- Remote catalog trust boundary hardened: remote (`trusted_sources=True`) snapshots validate `deploy.*` command fields against strict templates and allowed placeholders (Ollama pull tags, llama.cpp repo/file/filename/args/exe/script/mmproj, ComfyUI download, Python entry/repo/download); the console shows a remote-source warning and disables script download when a remote catalog is active. `supabase_schema.sql` explicitly revokes table privileges and grants only `SELECT`; client queries add `enabled=eq.true`; `publish_catalog.py` reuses the client `validate_supabase_url()`.
+- `NaN`/`Infinity` are rejected in catalog, scan cache, remote cache, and `tiers.json` parsing/validation (`math.isfinite` plus `json.loads(parse_constant=...)`), preventing malformed JSON from causing response-serialization 500s.
+- Background auto-scan: `HubService(auto_scan=True)` scans in a background thread without blocking startup (corrupt caches rebuild synchronously), `serve --scan` defaults to on with `--no-scan` to disable, the UI retries silently on 409 conflicts, and `saveRoots` no longer reports a refresh failure as a save failure.
+- `{PYTHON}` and the environment panel share `resolve_python_exe()` (`LAH_PYTHON` > `local_overrides.python_exe` > `sys.executable`); a missing configured interpreter is reported as `missing`.
+
+### Changed
+
+- Catalog v11 (2026-12-18): Ollama entries `qwen3.5-4b`, `gemma4-e2b`, `gemma4-e4b`, `qwen3.5-9b`, `gemma4-12b` are `downloadable: true` with `local_match` tags; `is_local_only()` centralizes the downloadable/local-only rule (15 downloadable / 14 local-only remain).
+- README tier table now distinguishes reference-machine local-only entries (`*`) and lists downloadable fallbacks for clean machines (RealESRGAN x4plus, TripoSR, faster-whisper, Ollama Qwen/Gemma), and documentation is synchronized for 0.3.5 / catalog v11 (README, ARCHITECTURE, USAGE, DEVELOPMENT, SUPABASE, SECURITY, FEEDBACK, CONTRIBUTING).
+
 ## [0.3.4] - 2026-12-18
 
 ### Fixed

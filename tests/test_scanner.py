@@ -336,6 +336,17 @@ def test_scan_cache_roundtrip(tmp_path: Path) -> None:
         assert scanner.load_scan_cache(cache_file) is None
     cache_file.write_text("{broken json", encoding="utf-8")
     assert scanner.load_scan_cache(cache_file) is None
+    # NaN/Infinity are not valid catalog numbers even though Python's json
+    # module accepts them by default; reject at parse time and via _is_number.
+    non_finite = (
+        '{"schema_version": 1, "roots": [], "errors": [], "scanned_at": "2026-12-18T00:00:00+00:00", '
+        '"count": 1, "items": [{"kind": "directory", "name": "x", "path": "x", "category": "text", '
+        '"runtime": "gguf", "size_gb": NaN, "folder": null, "files": []}]}'
+    )
+    cache_file.write_text(non_finite, encoding="utf-8")
+    assert scanner.load_scan_cache(cache_file) is None
+    assert scanner._is_number(float("nan")) is False
+    assert scanner._is_number(float("inf")) is False
 
 
 def test_classify_path_categories() -> None:
@@ -422,7 +433,7 @@ def test_iter_generic_hf_lmstudio_and_gguf_roots(tmp_path: Path, monkeypatch) ->
     assert hf_model_dir.parent.name == "snapshots"
 
 
-def test_iter_ollama_maps_manifest_layers_to_blobs(tmp_path: Path, monkeypatch) -> None:
+def test_iter_ollama_maps_manifest_layers_to_blobs(tmp_path: Path, monkeypatch, catalog: ModelCatalog) -> None:
     monkeypatch.setattr(scanner, "MIN_WEIGHT_BYTES", 1)
     monkeypatch.setattr(scanner, "MIN_GENERIC_GB", 0.0)
     root = tmp_path / "ollama"
@@ -455,6 +466,13 @@ def test_iter_ollama_maps_manifest_layers_to_blobs(tmp_path: Path, monkeypatch) 
     scan = scanner.scan_local(roots=[{"path": str(root), "origin": "ollama"}])
     assert scan["count"] == 1
     assert scan["items"][0]["runtime"] == "ollama"
+
+    matched = scanner.match_catalog(catalog.models(), scan)
+    assert "qwen3.5-4b" in matched["installed"]
+    installed = matched["installed"]["qwen3.5-4b"]
+    assert installed["local_size_gb"] == item["size_gb"]
+    assert installed["paths"] == [str(blob)]
+    assert matched["unmatched"] == []
 
     # A manifest without a matching blob is ignored.
     blob.unlink()

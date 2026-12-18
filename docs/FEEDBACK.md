@@ -37,7 +37,7 @@
 
 ```text
 【环境】Windows 11 / Python 3.12 / RTX 5060 Laptop 8GB / 16GB RAM
-【版本】Local AI Hub 0.3.4，模型目录 v10（2026-12-18）
+【版本】Local AI Hub 0.3.5，模型目录 v11（2026-12-18）
 【入口】控制台 / CLI / HTTP API / Supabase 同步
 【现象】选择「吃力」档位时，图像品类首选是 ...
 【期望】...

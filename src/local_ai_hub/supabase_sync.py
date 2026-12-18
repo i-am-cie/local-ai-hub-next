@@ -237,6 +237,7 @@ class SupabaseCatalogClient:
         endpoint = f"{self.config.url}/rest/v1/{table_path}"
         params = {
             "id": f"eq.{self.config.catalog_id}",
+            "enabled": "eq.true",
             "select": "id,version,updated_at,payload",
             "limit": "1",
         }
@@ -337,8 +338,11 @@ def load_remote_cache(paths: AppPaths) -> dict[str, Any] | None:
     if not path.is_file():
         return None
     try:
-        envelope = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        envelope = json.loads(
+            path.read_text(encoding="utf-8"),
+            parse_constant=lambda value: (_ for _ in ()).throw(ValueError(f"non-finite JSON number: {value}")),
+        )
+    except (OSError, ValueError) as exc:
         logger.warning("remote_catalog.json unreadable (%s); ignoring cached snapshot", exc)
         return None
     if not isinstance(envelope, dict):

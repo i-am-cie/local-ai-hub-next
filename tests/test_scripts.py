@@ -30,7 +30,15 @@ def test_publish_rejects_non_https_and_credentials(tmp_path: Path, monkeypatch: 
     module = _load_publish_module()
     path = _write_catalog(tmp_path, module)
     monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "service-role-key-123456")
-    for bad in ("http://demo.supabase.co", "https://user:pass@demo.supabase.co", "https:///missing-host"):
+    for bad in (
+        "http://demo.supabase.co",
+        "https://user:pass@demo.supabase.co",
+        "https:///missing-host",
+        "https://demo.supabase.co/rest/v1",
+        "https://demo.supabase.co?apikey=x",
+        "https://demo.supabase.co\\evil",
+        "https://evil.example",
+    ):
         monkeypatch.setenv("SUPABASE_URL", bad)
         with pytest.raises(SystemExit):
             module.main(["--file", str(path)])
@@ -187,6 +195,13 @@ def test_docs_and_version_metadata_stay_in_sync() -> None:
     assert "dialog-download" in form and "dialogReturnFocus" in form
     assert "btn-catalog-reset" in form and "/api/v1/catalog/remote" in form
     assert "invalidateAfterCatalogChange" in form and "scanTruncationText" in form
+    assert "const bom = isWindows ? '\\ufeff' : '';" in form
+    assert "刷新数据失败，请手动刷新" in form
+    assert "dialog-remote-warning" in form
+    assert "dialog-remote-warning" in (root / "src/local_ai_hub/static/index.html").read_text(encoding="utf-8")
+    schema = (root / "scripts/supabase_schema.sql").read_text(encoding="utf-8").lower()
+    assert "revoke all privileges on table public.model_catalog from anon, authenticated" in schema
+    assert "grant select on table public.model_catalog to anon, authenticated" in schema
     assert (root / "requirements-dev.lock").is_file()
 
 

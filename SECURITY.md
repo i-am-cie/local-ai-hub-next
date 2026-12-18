@@ -23,9 +23,13 @@ Local AI Hub is a localhost tool by default:
   writes), so any LAN client can spoof those headers. Only exact hostnames/IPs
   are accepted; wildcard patterns such as `*` or `?` are rejected by the CLI
   and filtered out by the API. Prefer binding loopback, and when binding a LAN
-  address enable `--token` / `LAH_API_TOKEN`: all `/api/*` routes except
-  `/api/health` then require `Authorization: Bearer <token>` or
-  `X-API-Token` (401 otherwise). Legacy `lah_api_token` cookie transport was
+  address enable `--token` / `LAH_API_TOKEN`: the token must consist of
+  visible ASCII characters (33–126) and is rejected at startup otherwise
+  (a non-ASCII token previously made every protected request fail with
+  500). All `/api/*` routes except `/api/health` then require
+  `Authorization: Bearer <token>` or `X-API-Token` (401 otherwise);
+  comparisons use UTF-8 byte-level `secrets.compare_digest`, so malformed
+  non-ASCII headers still return 401. Legacy `lah_api_token` cookie transport was
   removed; the console keeps the token in `sessionStorage` and accepts
   `#token=` once. The frontend never reads `?token=` from the query string, and a logging filter masks token-like query parameters (`token=***`) on uvicorn access/error logs. Only bind to a non-loopback address on a trusted LAN.
 - Mutating HTTP methods require a same-origin `Origin` (or `Referer`) header
@@ -71,9 +75,24 @@ Local AI Hub is a localhost tool by default:
   to remove saved values (submitting a new value together with the
   corresponding clear flag is rejected with 422).
 - Remote catalog snapshots validate external `source_url` values as HTTPS links
-  on trusted hosts (`huggingface.co`, `github.com`, `ollama.com`) and all
-  optional field types; malformed payloads are rejected before replacement and
-  report a `changes` summary before/after updating. `local-ai-hub export`
+  on trusted hosts (`huggingface.co`, `github.com`, `ollama.com`), reject
+  `NaN`/`Infinity` numbers, and enforce strict command templates for
+  `deploy.*` fields (Ollama pull tags, llama.cpp repo/file/args/exe/script,
+  ComfyUI download paths, Python entry/download placeholders). When a remote
+  snapshot is active, the console command dialog shows a remote-source warning
+  and disables script downloads. Malformed payloads are rejected before
+  replacement and report a `changes` summary before/after updating.
+- `scripts/supabase_schema.sql` explicitly revokes all table privileges from
+  `anon` and `authenticated` before granting `SELECT`, and the client query
+  also sends `enabled=eq.true` in addition to the RLS policy; catalog, scan
+  cache, remote cache, and `tiers.json` parsing rejects `NaN`/`Infinity` so a
+  malformed JSON file cannot trigger a serialization 500.
+- Downloaded PowerShell launch scripts are saved with a UTF-8 BOM (`.sh`
+  scripts are not), so Windows PowerShell 5.1 does not misdecode Chinese
+  comments or CJK model paths. `{PYTHON}` resolves `LAH_PYTHON` >
+  `local_overrides.python_exe` > `sys.executable`, matching the environment
+  panel. `serve` performs its initial scan in a background thread by default
+  (`--no-scan` disables it). `local-ai-hub export`
   redacts the hostname and arbitrary Windows/POSIX/UNC absolute paths to
   basenames by default, including spaced, quoted and CJK paths; bare drive
   mounts are never used as replacement prefixes. `--raw` is opt-in. Malformed

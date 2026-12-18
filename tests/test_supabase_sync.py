@@ -314,6 +314,9 @@ def test_apply_snapshot_reports_catalog_diff_summary(catalog: ModelCatalog, tmp_
 def test_remote_cache_invalid_payload_returns_none(tmp_paths: AppPaths) -> None:
     save_remote_cache(tmp_paths, {"version": 1, "payload": {"models": "not-a-list"}})
     assert load_remote_cache(tmp_paths) is None
+    # NaN/Infinity in a cached snapshot must degrade to None, never propagate.
+    tmp_paths.remote_catalog_file.write_text('{"version": 1, "payload": NaN}', encoding="utf-8")
+    assert load_remote_cache(tmp_paths) is None
 
 
 def test_config_masked_and_settings_roundtrip(tmp_paths: AppPaths) -> None:
@@ -363,6 +366,7 @@ def test_table_name_is_url_quoted() -> None:
         client.fetch_latest()
     assert seen
     assert "/rest/v1/weird%2Ftable%20name?" in seen[0]
+    assert "enabled=eq.true" in seen[0]
 
 
 def test_content_length_over_limit_rejected_before_body_read(catalog: ModelCatalog) -> None:

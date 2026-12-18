@@ -1,10 +1,11 @@
 {
   "schema_version": 1,
   "name": "Local AI Hub 2026-12 精选目录",
-  "version": 10,
+  "version": 11,
   "updated_at": "2026-12-18",
-  "disclaimer": "模型时效性极强：release 与量化体积以 2026-12-18 可核实资料为准，下载/部署前请以模型卡与上游仓库最新说明为准。标有「本机专属」的条目仅在实际扫描命中对应权重时启用，未命中时不会作为可下载候选推荐。 quality_score / speed_score 为编辑主观打分（非厂商实测），仅供参考；ComfyUI 工作流需自备，本项目不再随包附带空节点模板。 客户端会将 updated_at 超过 180 天的目录标记为「已过期」；目录未过期时 badge=new 也不能让超过 6 个月新鲜度窗口的旧 release 变 NEW（仅 release 缺失/非法时兜底）。",
+  "disclaimer": "模型时效性极强：release 与量化体积以 2026-12-18 可核实资料为准，下载/部署前请以模型卡与上游仓库最新说明为准。标有「本机专属」的条目仅在实际扫描命中对应权重时启用，未命中时不会作为可下载候选推荐；Ollama 条目带 downloadable=true 与 local_match，既是可下载候选，也可由本机 Ollama 清单直接命中。 quality_score / speed_score 为编辑主观打分（非厂商实测），仅供参考；ComfyUI 工作流需自备，本项目不再随包附带空节点模板。 客户端会将 updated_at 超过 180 天的目录标记为「已过期」；目录未过期时 badge=new 也不能让超过 6 个月新鲜度窗口的旧 release 变 NEW（仅 release 缺失/非法时兜底）。",
   "changelog": [
+    "2026-12-18 v11：5 个 Ollama 条目补 downloadable=true 与 local_match（按 tag 精确匹配 qwen3.5:4b / gemma4:e2b / gemma4:e4b / qwen3.5:9b / gemma4:12b），本机扫描 Ollama 清单后可直接命中并显示已安装；目录数据与 0.3.5 的磁盘预算/远程命令校验同步。",
     "2026-12-18 v10：修正 4 个超过新鲜度窗口仍标 badge=new 的旧条目（gemma4-e2b/e4b、qwen-image-edit-2511-local、indextts-2.5-local）；SDXL 1.0 改为结构化 download（sd_xl_base_1.0.safetensors → models/checkpoints）并移除已删除的占位 json 说明；faster-whisper-medium 下载清单补齐 config.json/tokenizer.json/vocabulary.txt/preprocessor_config.json；qwen4-35b-a3b 的 source_url 与 GGUF 下载仓库 AtomicChat/Qwen4-35B-A3B-GGUF 对齐。",
     "2026-12-17 v9：为 qwen4-35b-a3b / faster-whisper-medium / realesrgan-x4plus / trellis-2 的本地版与可下载版补充 family 字段用于推荐/统计/清单去重；quality_score/speed_score 校验限制在 0–10；启动命令模板改为平台占位符（{PYTHON}、PowerShell 5.1 兼容的 ; 分隔）；部分本地条目补充平台相关/ComfyUI 部署说明。",
     "2026-12-17 v8：配合 0.3.1 的客户端目录新鲜度策略（updated_at 超过 180 天在 API/UI 标注过期，过期目录不再凭 badge=new 推荐旧模型）；档位体积上限回归「档位定位/意图护栏」不再随显存放大；模型条目本身未变。",
@@ -107,6 +108,12 @@
           "port": 11434,
           "context_length": 32768
         }
+      },
+      "downloadable": true,
+      "local_match": {
+        "patterns": [
+          "qwen3.5:4b"
+        ]
       }
     },
     {
@@ -153,6 +160,12 @@
           "port": 11434,
           "context_length": 32768
         }
+      },
+      "downloadable": true,
+      "local_match": {
+        "patterns": [
+          "gemma4:e2b"
+        ]
       }
     },
     {
@@ -201,6 +214,12 @@
           "port": 11434,
           "context_length": 32768
         }
+      },
+      "downloadable": true,
+      "local_match": {
+        "patterns": [
+          "gemma4:e4b"
+        ]
       }
     },
     {
@@ -250,6 +269,12 @@
           "port": 11434,
           "context_length": 16384
         }
+      },
+      "downloadable": true,
+      "local_match": {
+        "patterns": [
+          "qwen3.5:9b"
+        ]
       }
     },
     {
@@ -298,6 +323,12 @@
           "port": 11434,
           "context_length": 8192
         }
+      },
+      "downloadable": true,
+      "local_match": {
+        "patterns": [
+          "gemma4:12b"
+        ]
       }
     },
     {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from copy import deepcopy
 from datetime import datetime
@@ -48,7 +49,15 @@ class CatalogError(ValueError):
 
 
 def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    return isinstance(value, float) and math.isfinite(value)
+
+
+def _reject_json_constant(value: str) -> Any:
+    raise ValueError(f"non-finite JSON number is not allowed: {value}")
 
 
 def _is_non_empty_str(value: Any) -> bool:
@@ -72,6 +81,19 @@ def model_family(model: dict[str, Any]) -> str:
     return str(model.get("id") or "")
 
 
+def is_local_only(model: dict[str, Any]) -> bool:
+    """True for local-only bundles; downloadable entries may also match local files.
+
+    Historically local_match meant local-only. ``downloadable: true`` opts a
+    model back into the normal downloadable/recommendation flow while still
+    letting scanned Ollama manifests or local weights mark it installed.
+    """
+
+    if isinstance(model.get("downloadable"), bool):
+        return not model["downloadable"]
+    return bool(model.get("local_match"))
+
+
 def _valid_iso_datetime(value: Any) -> bool:
     if not isinstance(value, str) or not value.strip():
         return False
@@ -82,7 +104,124 @@ def _valid_iso_datetime(value: Any) -> bool:
     return True
 
 
-def _validate_deploy(label: str, runtime: Any, deploy: Any, issues: list[str]) -> None:
+_REMOTE_OLLAMA_RE = re.compile(r"^[A-Za-z0-9._/-]+(?::[A-Za-z0-9._-]+)?$")
+_REMOTE_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_REMOTE_FILENAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_REMOTE_INCLUDE_RE = re.compile(r"^[A-Za-z0-9._*?-]+$")
+_REMOTE_ARG_RE = re.compile(r"^[A-Za-z0-9._/:+@=,%-]+$")
+_REMOTE_PATH_RE = re.compile(r"^[A-Za-z0-9_{}./:_ -]+$")
+_REMOTE_SCRIPT_RE = re.compile(
+    r"^powershell -ExecutionPolicy Bypass -File \{(?:TOOLS_ROOT|LLAMA_CPP_DIR)\}/[A-Za-z0-9._/-]+\.ps1$"
+)
+_REMOTE_PYTHON_ENTRY_RE = re.compile(
+    r'^(?:cd "\{(?:TOOLS_ROOT|COMFYUI_DIR|LLAMA_CPP_DIR)\}/[A-Za-z0-9._ /-]+"; )?'
+    r"\{PYTHON\} (?:(?:[A-Za-z0-9_./-]+\.py)(?: [A-Za-z0-9_./:=+-]+)*"
+    r"|-m [A-Za-z0-9_.]+(?: [A-Za-z0-9_./:=+-]+)*"
+    r'|-c "from faster_whisper import WhisperModel; WhisperModel\(r\'\{(?:MODEL_DIR|MODEL_ROOT)\}\'\)")$'
+)
+_ALLOWED_COMMAND_PLACEHOLDERS = frozenset(
+    {
+        "{MODEL_ROOT}",
+        "{MODEL_DIR}",
+        "{TOOLS_ROOT}",
+        "{COMFYUI_DIR}",
+        "{LLAMA_CPP_DIR}",
+        "{EXE}",
+        "{PYTHON}",
+    }
+)
+
+
+def _remote_placeholders_ok(value: str) -> bool:
+    placeholders = re.findall(r"\{[A-Za-z0-9_]+\}", value)
+    return all(item in _ALLOWED_COMMAND_PLACEHOLDERS for item in placeholders) and ".." not in value.replace(
+        "\\", "/"
+    ).split("/")
+
+
+def _validate_remote_deploy(label: str, runtime: str, spec: dict[str, Any], issues: list[str]) -> None:
+    """Constrain command-bearing deploy fields for untrusted remote catalogs.
+
+    Local overrides may contain custom commands, but a remote snapshot can only
+    publish the command shapes the bundled catalog actually uses. This keeps a
+    compromised Supabase record from turning copy/download buttons into a
+    generic shell-injection surface.
+    """
+
+    if runtime == "ollama":
+        pull = spec.get("pull")
+        if isinstance(pull, str) and not _REMOTE_OLLAMA_RE.fullmatch(pull.strip()):
+            issues.append(f"{label}: deploy.ollama.pull contains unsupported characters for a remote catalog")
+    elif runtime == "llama.cpp":
+        for field in ("repo",):
+            value = spec.get(field)
+            if isinstance(value, str) and not _REMOTE_REPO_RE.fullmatch(value.strip()):
+                issues.append(f"{label}: deploy.llama_cpp.{field} must use org/name for a remote catalog")
+        for field in ("file", "filename"):
+            value = spec.get(field)
+            if isinstance(value, str) and not _REMOTE_FILENAME_RE.fullmatch(value.strip()):
+                issues.append(f"{label}: deploy.llama_cpp.{field} contains unsupported characters for a remote catalog")
+        for field in ("model", "mmproj", "exe", "script"):
+            value = spec.get(field)
+            if not isinstance(value, str):
+                continue
+            if field == "script":
+                if not _REMOTE_SCRIPT_RE.fullmatch(value.strip()):
+                    issues.append(
+                        f"{label}: deploy.llama_cpp.script is not an allowed script template for a remote catalog"
+                    )
+                continue
+            if not _REMOTE_PATH_RE.fullmatch(value.strip()) or not _remote_placeholders_ok(value):
+                issues.append(f"{label}: deploy.llama_cpp.{field} contains unsupported characters for a remote catalog")
+        args = spec.get("args")
+        if isinstance(args, list):
+            for arg in args:
+                if isinstance(arg, str) and not _REMOTE_ARG_RE.fullmatch(arg):
+                    issues.append(f"{label}: deploy.llama_cpp.args contains an unsafe token: {arg!r}")
+    elif runtime == "comfyui":
+        download = spec.get("download")
+        if isinstance(download, dict):
+            repo = download.get("repo")
+            if isinstance(repo, str) and not _REMOTE_REPO_RE.fullmatch(repo.strip()):
+                issues.append(f"{label}: deploy.comfyui.download.repo must use org/name for a remote catalog")
+            file_name = download.get("file")
+            if isinstance(file_name, str) and not _REMOTE_FILENAME_RE.fullmatch(file_name.strip()):
+                issues.append(f"{label}: deploy.comfyui.download.file is not a safe filename for a remote catalog")
+            dest = download.get("dest")
+            if isinstance(dest, str) and (
+                not _REMOTE_PATH_RE.fullmatch(dest.strip()) or not _remote_placeholders_ok(dest)
+            ):
+                issues.append(
+                    f"{label}: deploy.comfyui.download.dest contains unsupported characters for a remote catalog"
+                )
+    elif runtime == "python":
+        entry = spec.get("entry")
+        if isinstance(entry, str) and not _REMOTE_PYTHON_ENTRY_RE.fullmatch(entry.strip()):
+            issues.append(f"{label}: deploy.python.entry is not an allowed command template for a remote catalog")
+        repo = spec.get("repo")
+        if isinstance(repo, str) and not _REMOTE_ARG_RE.fullmatch(repo.strip()):
+            issues.append(f"{label}: deploy.python.repo contains unsupported characters for a remote catalog")
+        download = spec.get("download")
+        if isinstance(download, dict):
+            dl_repo = download.get("repo")
+            if isinstance(dl_repo, str) and not _REMOTE_REPO_RE.fullmatch(dl_repo.strip()):
+                issues.append(f"{label}: deploy.python.download.repo must use org/name for a remote catalog")
+            if (
+                "file" in download
+                and isinstance(download["file"], str)
+                and not _REMOTE_FILENAME_RE.fullmatch(download["file"].strip())
+            ):
+                issues.append(f"{label}: deploy.python.download.file is not a safe filename for a remote catalog")
+            include = download.get("include")
+            if isinstance(include, list) and not all(
+                isinstance(item, str) and _REMOTE_INCLUDE_RE.fullmatch(item.strip()) for item in include
+            ):
+                issues.append(f"{label}: deploy.python.download.include contains unsafe filenames for a remote catalog")
+
+
+def _validate_deploy(
+    label: str, runtime: Any, deploy: Any, issues: list[str], *, trusted_sources: bool = False
+) -> None:
     if not isinstance(deploy, dict) or not deploy:
         issues.append(f"{label}: deploy must be a non-empty object")
         return
@@ -157,6 +296,8 @@ def _validate_deploy(label: str, runtime: Any, deploy: Any, issues: list[str]) -
     port = spec.get("port")
     if port is not None and (isinstance(port, bool) or not isinstance(port, int) or not 0 < port < 65536):
         issues.append(f"{label}: deploy.{key}.port must be a valid port number")
+    if trusted_sources:
+        _validate_remote_deploy(label, runtime, spec, issues)
 
 
 def _trusted_source_host(host: str) -> bool:
@@ -243,6 +384,12 @@ def validate_catalog(data: Any, *, trusted_sources: bool = False) -> list[str]:
             issues.append(f"{label}: tags must be a list of non-empty strings")
         if "badge" in model and model["badge"] is not None and not _is_non_empty_str(model["badge"]):
             issues.append(f"{label}: badge must be a non-empty string when provided")
+        if (
+            "downloadable" in model
+            and model["downloadable"] is not None
+            and not isinstance(model["downloadable"], bool)
+        ):
+            issues.append(f"{label}: downloadable must be a boolean when provided")
         if "family" in model and model["family"] is not None and not _is_non_empty_str(model["family"]):
             issues.append(f"{label}: family must be a non-empty string when provided")
         for score_field in ("quality_score", "speed_score"):
@@ -309,7 +456,7 @@ def validate_catalog(data: Any, *, trusted_sources: bool = False) -> list[str]:
                 issues.append(f"{label}: unknown tier_tags {invalid_tags!r}")
             if len(set(tier_tags)) != len(tier_tags):
                 issues.append(f"{label}: tier_tags must not contain duplicates")
-        _validate_deploy(label, runtime, model.get("deploy"), issues)
+        _validate_deploy(label, runtime, model.get("deploy"), issues, trusted_sources=trusted_sources)
         match = model.get("local_match")
         if match is not None:
             if not isinstance(match, dict):
@@ -339,8 +486,11 @@ class ModelCatalog:
         if not self.catalog_file.exists():
             raise CatalogError(f"Catalog file not found: {self.catalog_file}")
         try:
-            data = json.loads(self.catalog_file.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as exc:
+            data = json.loads(
+                self.catalog_file.read_text(encoding="utf-8"),
+                parse_constant=_reject_json_constant,
+            )
+        except (json.JSONDecodeError, ValueError) as exc:
             raise CatalogError(f"Catalog JSON is invalid: {exc}") from exc
         issues = validate_catalog(data)
         if issues:
@@ -437,7 +587,7 @@ class ModelCatalog:
             by_runtime[model.get("runtime", "?")] = by_runtime.get(model.get("runtime", "?"), 0) + 1
             for tier in model.get("tier_tags") or []:
                 by_tier[tier] = by_tier.get(tier, 0) + 1
-        local_only = sum(1 for model in models if model.get("local_match"))
+        local_only = sum(1 for model in models if is_local_only(model))
         downloadable = len(models) - local_only
         families = {model_family(model) for model in models}
         return {

@@ -54,7 +54,9 @@ async function api(path, options = {}) {
   try { body = await res.json(); } catch (_) { /* ignore */ }
   if (!res.ok) {
     const detail = body && (body.detail || body.message) ? (body.detail || body.message) : `HTTP ${res.status}`;
-    throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail));
+    const err = new Error(typeof detail === 'string' ? detail : JSON.stringify(detail));
+    err.status = res.status;
+    throw err;
   }
   return body;
 }
@@ -735,23 +737,33 @@ async function saveRoots(event) {
   const btn = $('#btn-save-roots');
   btn.disabled = true;
   btn.textContent = '保存并重扫…';
+  let res;
   try {
-    const res = await api('/api/v1/settings/roots', {
+    res = await api('/api/v1/settings/roots', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    state.roots = res;
-    state.rootsLoaded = true;
-    state.rootsFormInitialized = false;
-    const scan = res.scan || {};
-    state.rootsResult = {
-      ok: true,
-      message: `目录配置已保存并重扫：${scan.count ?? 0} 个模型单元 / ${scan.total_size_gb ?? 0} GB / 命中 ${scan.installed_count ?? 0} 个目录模型${(scan.errors || []).length ? ` / ${scan.errors.length} 条警告` : ''}`,
-    };
-    state.localLoaded = false;
-    state.modelsLoaded = false;
-    state.fullRecs = null;
+  } catch (err) {
+    state.rootsResult = { ok: false, message: '保存失败：' + err.message };
+    renderRootsForm();
+    toast('保存失败：' + err.message);
+    btn.disabled = false;
+    btn.textContent = '保存并重扫';
+    return;
+  }
+  state.roots = res;
+  state.rootsLoaded = true;
+  state.rootsFormInitialized = false;
+  const scan = res.scan || {};
+  state.rootsResult = {
+    ok: true,
+    message: `目录配置已保存并重扫：${scan.count ?? 0} 个模型单元 / ${scan.total_size_gb ?? 0} GB / 命中 ${scan.installed_count ?? 0} 个目录模型${(scan.errors || []).length ? ` / ${scan.errors.length} 条警告` : ''}`,
+  };
+  state.localLoaded = false;
+  state.modelsLoaded = false;
+  state.fullRecs = null;
+  try {
     const [local, dashboard, tiers] = await Promise.all([
       api('/api/v1/local-models'),
       api('/api/v1/dashboard'),
@@ -765,9 +777,10 @@ async function saveRoots(event) {
     renderRootsForm();
     toast('目录配置已保存，已重新扫描本机模型');
   } catch (err) {
-    state.rootsResult = { ok: false, message: '保存失败：' + err.message };
+    // The PUT already succeeded; do not report a save failure for a refresh error.
+    state.rootsResult.message += '（已保存，但刷新数据失败，请手动刷新）';
     renderRootsForm();
-    toast('保存失败：' + err.message);
+    toast('目录配置已保存，但刷新数据失败，请手动刷新：' + err.message);
   } finally {
     btn.disabled = false;
     btn.textContent = '保存并重扫';
@@ -822,6 +835,11 @@ async function scanLocal(opts = {}) {
     renderAll();
     if (!opts.silent) toast(`扫描完成：${local.count} 个单元 / ${local.total_size_gb} GB / 命中 ${(local.installed_models || []).length} 个目录模型${scanTruncationText(local)}`);
   } catch (err) {
+    if (opts.silent && err.status === 409) {
+      // A background startup scan is still running; retry quietly shortly.
+      setTimeout(() => scanLocal({ silent: true }), 1000);
+      return;
+    }
     toast('扫描失败：' + err.message);
   } finally {
     state.scanning = false;
@@ -1017,6 +1035,10 @@ async function resetRemoteCatalog() {
 }
 
 /* ------------------------------------------------------------- dialog */
+function isRemoteCatalogActive() {
+  return !!(state.syncStatus && state.syncStatus.catalog_source === 'remote');
+}
+
 function openCommandDialog(modelId) {
   const entry = state.launchMap[modelId];
   if (!entry) return;
@@ -1024,10 +1046,22 @@ function openCommandDialog(modelId) {
   state.dialogReturnFocus = document.activeElement;
   $('#dialog-title').textContent = entry.title;
   $('#dialog-code').textContent = (entry.commands || []).join('\n') || '暂无启动命令';
+  const remote = isRemoteCatalogActive();
+  const warning = $('#dialog-remote-warning');
+  if (warning) warning.hidden = !remote;
+  const downloadBtn = $('#dialog-download');
+  if (downloadBtn) {
+    downloadBtn.disabled = remote;
+    downloadBtn.title = remote ? '远程目录命令不提供脚本下载，请先核对来源与参数' : '';
+  }
   if (typeof dlg.showModal === 'function') dlg.showModal();
 }
 
 function downloadDialogScript() {
+  if (isRemoteCatalogActive()) {
+    toast('当前目录来自远程快照，已禁用脚本下载；请先核对命令来源');
+    return;
+  }
   const text = $('#dialog-code').textContent;
   const platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || '';
   const isWindows = /win/i.test(platform);
@@ -1035,7 +1069,10 @@ function downloadDialogScript() {
   const header = isWindows
     ? '# Local AI Hub 启动脚本（PowerShell 5.1+）\n\n'
     : '#!/usr/bin/env bash\nset -euo pipefail\n\n';
-  const blob = new Blob([header + text + '\n'], { type: 'text/plain;charset=utf-8' });
+  // PowerShell 5.1 decodes BOM-less UTF-8 as the active ANSI code page,
+  // mangling Chinese comments and paths; prepend BOM only for .ps1.
+  const bom = isWindows ? '\ufeff' : '';
+  const blob = new Blob([bom + header + text + '\n'], { type: 'text/plain;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;

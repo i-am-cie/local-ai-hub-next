@@ -24,6 +24,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .config import resolve_python_exe
+
 try:  # optional, present in requirements.txt
     import psutil
 except Exception:  # pragma: no cover - exercised only without psutil
@@ -813,14 +815,23 @@ def detect_environment(
     overrides = overrides or {}
     started = time.perf_counter()
     tools: list[dict[str, Any]] = []
-    python_exe = sys.executable
+    python_exe = resolve_python_exe(overrides)
+    python_version: str | None = platform.python_version()
+    python_status = "ready"
+    if python_exe != sys.executable:
+        resolved_python = python_exe if Path(python_exe).is_file() else shutil.which(python_exe)
+        if not resolved_python:
+            python_status = "missing"
+            python_version = None
+        else:
+            python_exe = resolved_python
     tools.append(
         {
             "id": "python",
             "name": "Python",
-            "status": "ready",
+            "status": python_status,
             "path": python_exe,
-            "version": platform.python_version(),
+            "version": python_version,
             "hint": "本应用与 Python 推理脚本的运行时",
         }
     )

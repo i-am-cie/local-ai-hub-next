@@ -28,13 +28,14 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 SRC_DIR = Path(__file__).resolve().parent.parent / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from local_ai_hub.catalog import validate_catalog  # noqa: E402
+from local_ai_hub.supabase_sync import SupabaseError, validate_supabase_url  # noqa: E402
 
 DEFAULT_CATALOG = SRC_DIR / "local_ai_hub" / "data" / "model_catalog.json"
 DEFAULT_TABLE = "model_catalog"
@@ -118,11 +119,12 @@ def _mask(value: str) -> str:
 
 
 def _validate_publish_url(url: str) -> None:
-    parsed = urlsplit(url)
-    if parsed.scheme != "https" or not parsed.hostname:
-        raise SystemExit("错误: 使用 service_role 发布时必须使用 https:// 且包含主机名的 SUPABASE_URL")
-    if parsed.username or parsed.password:
-        raise SystemExit("错误: SUPABASE_URL 不能包含用户名或密码")
+    # Reuse the client guard so the service-role key cannot be sent to a URL
+    # with a path/query, whitespace, backslash or a non-Supabase host.
+    try:
+        validate_supabase_url(url)
+    except SupabaseError as exc:
+        raise SystemExit(f"错误: SUPABASE_URL 无效: {exc}") from exc
 
 
 def main(argv: list[str] | None = None) -> int:
