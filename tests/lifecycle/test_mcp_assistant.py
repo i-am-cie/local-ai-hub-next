@@ -43,12 +43,20 @@ def _add_chat_model(container, uid="local:ollama:test", name="qwen3:8b"):
     return uid
 
 
+def server_tools(container) -> list[dict]:
+    listed = container.mcp.handle_message({"jsonrpc": "2.0", "id": 99, "method": "tools/list"})
+    return listed["result"]["tools"]
+
+
 def test_tool_registry_read_write_gating(container):
     tools = container.tools.list_tools()
     names = {t["name"] for t in tools}
-    for expected in ("get_hardware", "get_recommendations", "deploy_model", "stop_model", "scan_local_models", "run_workbench", "set_mode", "get_comfyui_status", "enter_comfyui"):
+    for expected in ("get_hardware", "get_recommendations", "deploy_model", "stop_model", "scan_local_models", "run_workbench", "set_mode", "get_comfyui_status", "enter_comfyui", "get_coding_tools", "connect_coding_tool"):
         assert expected in names
     assert len(names) >= 20
+    schema_tools = {t["name"]: t for t in server_tools(container)}
+    enum = schema_tools["connect_coding_tool"]["inputSchema"]["properties"]["tool_id"]["enum"]
+    assert "all" in enum and {"dsh", "claude_code", "codex", "openclaw", "opencode"} <= set(enum)
     writes = {t["name"] for t in tools if t["write"]}
     assert {"deploy_model", "cancel_deployment", "start_model", "stop_model", "restart_model", "uninstall_model", "set_mode", "set_settings"} <= writes
 

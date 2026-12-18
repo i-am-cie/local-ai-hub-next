@@ -173,12 +173,81 @@ def classify_root(path: Path) -> str:
     return "generic"
 
 
-def default_model_roots(overrides: dict[str, Any] | None = None) -> list[dict[str, str]]:
-    """Return existing default roots, driven by env vars, overrides and user dirs.
+AUTO_MODEL_SUBDIRS: tuple[str, ...] = (
+    "llm/models",
+    "llm-models",
+    "models",
+    "hf_models",
+    "hf-cache/hub",
+    "hf-cache",
+    "AItools/models",
+    "AItools/HY3D2",
+    "asr_models",
+    "ComfyUI/ComfyUI_windows_portable/ComfyUI/models",
+    "ComfyUI/models",
+    "ComfyUI_windows_portable/ComfyUI/models",
+)
+
+
+def _filesystem_drives() -> list[Path]:
+    """Return existing filesystem drive roots on Windows (empty elsewhere)."""
+
+    if os.name != "nt":
+        return []
+    drivers: list[Path] = []
+    try:
+        listdrives = getattr(os, "listdrives", None)
+        raw = list(listdrives()) if callable(listdrives) else [f"{letter}:\\" for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ"]
+    except OSError:
+        raw = [f"{letter}:\\" for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ"]
+    for item in raw:
+        p = Path(item)
+        if _is_dir(p):
+            drivers.append(p)
+    return drivers
+
+
+def discover_model_roots() -> list[Path]:
+    """Auto-detect common model directories on all local fixed drives.
+
+    The list is intentionally derived from generic directory conventions
+    (``llm/models``, ``models``, ``hf_models``, ``AItools/models``, ComfyUI
+    portable layout, ...) instead of author-specific drive letters, so a new
+    workstation is picked up without editing local_overrides.json.
+    """
+
+    if os.environ.get("LAH_DISABLE_AUTO_DISCOVERY"):
+        return []
+    candidates: list[Path] = []
+    for drive in _filesystem_drives():
+        for rel in AUTO_MODEL_SUBDIRS:
+            candidates.append(drive / rel)
+    if os.name != "nt":
+        candidates.extend([Path("/models"), Path("/opt/models"), Path("/data/models")])
+    home = Path.home()
+    candidates.extend([home / "llm" / "models", home / "llm-models"])
+    found: list[Path] = []
+    seen: set[str] = set()
+    for path in candidates:
+        try:
+            key = str(path.resolve()).lower()
+        except OSError:
+            key = str(path).lower()
+        if key in seen or not _is_dir(path):
+            continue
+        seen.add(key)
+        found.append(path)
+    return found
+
+
+def default_model_roots(overrides: dict[str, Any] | None = None, *, auto_discover: bool = True) -> list[dict[str, str]]:
+    """Return existing default roots, driven by env vars, overrides, user dirs and auto discovery.
 
     Author-specific drive letters never live in source code: set
     ``LAH_MODEL_ROOTS`` / ``COMFYUI_MODELS_DIR`` or list paths under
-    ``model_roots`` in ``<data_dir>/local_overrides.json``.
+    ``model_roots`` in ``<data_dir>/local_overrides.json``. Common layouts on
+    all local drives are discovered automatically unless
+    ``LAH_DISABLE_AUTO_DISCOVERY=1`` (or ``auto_discover=False``) is set.
     """
 
     overrides = overrides or {}
@@ -209,6 +278,9 @@ def default_model_roots(overrides: dict[str, Any] | None = None) -> list[dict[st
     )
     if os.name != "nt":
         candidates.extend([(Path("/opt/models"), "models"), (Path("/models"), "models")])
+    if auto_discover and not os.environ.get("LAH_DISABLE_AUTO_DISCOVERY"):
+        for path in discover_model_roots():
+            candidates.append((path, "auto"))
 
     result: list[dict[str, str]] = []
     seen: set[str] = set()

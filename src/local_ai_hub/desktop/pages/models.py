@@ -157,6 +157,8 @@ class ModelsPage(ScrollPage):
             self._scanning = False
             found = summary.get("found", len(summary.get("models") or [])) if isinstance(summary, dict) else summary
             self.ctx.toast(f"扫描完成，发现/更新 {found} 个模型", "success", 2400)
+            if hasattr(self.ctx, "data_changed"):
+                self.ctx.data_changed("models", "workbench", "coding_tools", "dashboard")
             self.refresh(quiet=True)
 
         def _err(message: str) -> None:
@@ -243,9 +245,12 @@ class ModelsPage(ScrollPage):
         head.setSpacing(8)
         head.addWidget(label("模型库", "h2"))
         head.addWidget(badge(f"共 {len(self._models)} 个", "gray"))
-        head.addWidget(badge(f"平台部署 {self._stats.get('by_source', {}).get('managed', 0)}", "blue"))
-        head.addWidget(badge(f"扫描接入 {self._stats.get('by_source', {}).get('discovered', 0)}", "green"))
+        head.addWidget(badge(f"平台托管 {self._stats.get('by_source', {}).get('managed', 0)}", "blue"))
+        head.addWidget(badge(f"本机已接入 {self._stats.get('by_source', {}).get('discovered', 0)}", "green"))
         head.addStretch(1)
+        coding_btn = make_button("编程接入", "secondary", size="sm", icon_name="terminal")
+        coding_btn.clicked.connect(lambda: self.ctx.navigate("coding_tools"))
+        head.addWidget(coding_btn)
         scan_btn = make_button("扫描中…" if self._scanning else "立即扫描", "primary", size="sm", icon_name="refresh")
         scan_btn.setEnabled(not self._scanning)
         scan_btn.clicked.connect(self._scan)
@@ -253,7 +258,7 @@ class ModelsPage(ScrollPage):
         scan_card.layout.addLayout(head)
         scan_card.layout.addWidget(
             label(
-                "主动扫描本机已部署的第三方 AI 模型：Ollama、ComfyUI（checkpoints / diffusion_models / loras）、HuggingFace 缓存、LM Studio、GGUF 文件等。扫描只做登记，不会改动原工具。",
+                "启动应用时会自动扫描本机已有模型（含常见 llm/models、models、hf_models、AItools、ComfyUI 等目录），无需先由平台部署；也可以手动立即扫描 Ollama、ComfyUI、HuggingFace 缓存、LM Studio、GGUF 文件等。扫描只做登记，不会改动原工具。",
                 "muted",
                 wrap=True,
             )
@@ -279,8 +284,8 @@ class ModelsPage(ScrollPage):
         fr.setSpacing(8)
         fr.addWidget(label("筛选", "muted"))
         for caption, attr, options in [
-            ("来源", "_f_source", [("all", "全部来源"), ("managed", "平台部署"), ("discovered", "扫描接入")]),
-            ("类别", "_f_category", [("all", "全部类别"), ("text", "文本"), ("image", "图像"), ("video", "视频"), ("3d", "3D")]),
+            ("来源", "_f_source", [("all", "全部来源"), ("managed", "平台托管"), ("discovered", "扫描接入")]),
+            ("类别", "_f_category", [("all", "全部类别"), ("text", "文本"), ("image", "图像"), ("video", "视频"), ("3d", "3D"), ("audio", "音频")]),
             ("状态", "_f_status", [("all", "全部状态"), ("running", "运行中"), ("stopped", "已停止"), ("available", "已就绪"), ("error", "异常")]),
         ]:
             combo = QComboBox()
@@ -304,7 +309,7 @@ class ModelsPage(ScrollPage):
             return
 
         if not self._models:
-            self.empty("模型库为空", "尚未部署或扫描到本地模型。可以在「模型广场」一键部署，或点击上方「立即扫描」接入已装好的第三方模型。")
+            self.empty("模型库为空", "尚未扫描到本机模型。应用启动会自动扫描常见模型目录，也可以点击上方「立即扫描」接入已装好的第三方模型。")
         elif not filtered:
             self.empty("没有符合筛选条件的模型", "调整上方来源 / 类别 / 状态筛选条件。")
         else:

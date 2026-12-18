@@ -419,9 +419,13 @@ class HubService:
         self._auto_sync_thread: threading.Thread | None = None
         self._auto_scan_thread: threading.Thread | None = None
         self._apply_remote_cache()
-        if auto_scan and not self._scan_cache:
-            # Missing or quarantined caches are rebuilt asynchronously, never
-            # during __init__; auto_scan=False leaves the cache empty.
+        needs_startup_scan = bool(
+            auto_scan
+            and (not self._scan_cache or not (self._scan_cache.get("roots") or []) or self._scan_cache_stale())
+        )
+        if needs_startup_scan:
+            # Missing, stale or root-less caches are rebuilt asynchronously,
+            # never during __init__; auto_scan=False leaves the cache untouched.
             self._auto_scan_thread = threading.Thread(
                 target=self._run_startup_scan,
                 name="local-ai-hub-auto-scan",
@@ -441,6 +445,13 @@ class HubService:
                 daemon=True,
             )
             self._auto_sync_thread.start()
+
+    def _scan_cache_stale(self, max_age_seconds: float = 3600.0) -> bool:
+        try:
+            age = time.time() - self.paths.scan_cache_file.stat().st_mtime
+        except OSError:
+            return True
+        return age > max_age_seconds
 
     def _run_startup_scan(self) -> None:
         started = time.perf_counter()

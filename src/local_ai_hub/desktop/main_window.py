@@ -52,6 +52,7 @@ NAV_ITEMS = [
     ("deploy", "部署中心", "deploy"),
     ("models", "模型库", "database"),
     ("workbench", "工作台", "terminal"),
+    ("coding_tools", "编程接入", "terminal"),
     ("assistant", "智能管家", "bot"),
     ("skills", "技能管理", "book"),
     ("mcp", "MCP 集成", "plug"),
@@ -69,6 +70,7 @@ PAGE_MODULES = {
     "deploy": ("local_ai_hub.desktop.pages.deploy", "DeployPage"),
     "models": ("local_ai_hub.desktop.pages.models", "ModelsPage"),
     "workbench": ("local_ai_hub.desktop.pages.workbench", "WorkbenchPage"),
+    "coding_tools": ("local_ai_hub.desktop.pages.coding_tools", "CodingToolsPage"),
     "assistant": ("local_ai_hub.desktop.pages.assistant", "AssistantPage"),
     "skills": ("local_ai_hub.desktop.pages.skills", "SkillsPage"),
     "mcp": ("local_ai_hub.desktop.pages.mcp", "McpPage"),
@@ -84,6 +86,7 @@ LEGACY_PAGE_KEYS = {
     "deploy",
     "models",
     "workbench",
+    "coding_tools",
     "assistant",
     "skills",
     "mcp",
@@ -98,6 +101,7 @@ PAGE_META = {
     "deploy": ("部署中心", "一键部署七阶段流水线：预检、运行时、下载、配置、依赖、启动与验证"),
     "models": ("模型库", "统一管理平台托管模型与本机扫描接入的第三方模型"),
     "workbench": ("工作台", "简单模式默认极简操作，复杂模式解锁高级参数；支持一键进入本机 ComfyUI 进行 AI 漫剧创作"),
+    "coding_tools": ("编程接入", "把本机文本模型接入 DSH / Claude Code / Codex / OpenClaw / OpenCode 等主流编程工具"),
     "assistant": ("智能管家", "用本地文本模型以自然语言管控平台：部署、启停、扫描、工作台生成与设置"),
     "skills": ("技能管理", "注册、校验、阅读与检索项目技能（含 UI/UX Pro Max 设计规范与检索）"),
     "mcp": ("MCP 集成", "向外部 AI 代理开放本地模型全生命周期管理能力"),
@@ -377,6 +381,71 @@ class MainWindow(QMainWindow):
     def data_changed(self, *keys: str) -> None:
         self.mark_stale(*keys)
         self.refresh_chrome()
+
+    def start_startup_refresh(self, delay_ms: int = 350) -> None:
+        """Schedule a background inventory refresh right after the window opens."""
+
+        if getattr(self, "_startup_refresh_started", False):
+            return
+        self._startup_refresh_started = True
+        QTimer.singleShot(delay_ms, self._run_startup_refresh)
+
+    def _run_startup_refresh(self) -> None:
+        service = self.service
+        lifecycle = self.lifecycle
+
+        def _work() -> dict[str, Any]:
+            core_count = 0
+            core_matched = 0
+            if service is not None:
+                try:
+                    service.wait_for_auto_scan(timeout=20.0)
+                    inv = service.local_inventory(include_items=False)
+                    core_count = int(inv.get("count") or 0)
+                    core_matched = len(inv.get("installed_models") or [])
+                except Exception:  # noqa: BLE001 - startup refresh must not break the app
+                    pass
+            lifecycle_total = 0
+            lifecycle_scan: dict[str, Any] | None = None
+            if lifecycle is not None:
+                try:
+                    lifecycle_scan = lifecycle.discovery.startup_scan(max_age_seconds=3600.0)
+                    stats = lifecycle.engine.model_stats()
+                    lifecycle_total = int(stats.get("total") or 0)
+                except Exception:  # noqa: BLE001
+                    pass
+            return {
+                "core_count": core_count,
+                "core_matched": core_matched,
+                "lifecycle_total": lifecycle_total,
+                "lifecycle_found": int((lifecycle_scan or {}).get("found") or 0),
+            }
+
+        def _ok(data: dict[str, Any]) -> None:
+            self.mark_stale(
+                "dashboard",
+                "tiers",
+                "catalog",
+                "model_plaza",
+                "deploy",
+                "models",
+                "workbench",
+                "coding_tools",
+                "assistant",
+                "scan",
+            )
+            self.refresh_chrome()
+            self._refresh_current()
+            total = int(data.get("lifecycle_total") or 0)
+            core = int(data.get("core_count") or 0)
+            if total or core:
+                self.toast(
+                    f"已同步本机模型：模型库 {total} 个 · 本地匹配 {int(data.get('core_matched') or 0)} 项",
+                    "success",
+                    2600,
+                )
+
+        run_task(_work, on_ok=_ok, on_err=lambda _msg: None)
 
     # ------------------------------------------------------------------ chrome refresh
     def refresh_chrome(self) -> None:
