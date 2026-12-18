@@ -1,10 +1,11 @@
 {
   "schema_version": 1,
   "name": "Local AI Hub 2026-12 精选目录",
-  "version": 9,
-  "updated_at": "2026-12-17",
-  "disclaimer": "模型时效性极强：release 与量化体积以 2026-12-17 可核实资料为准，下载/部署前请以模型卡与上游仓库最新说明为准。标有「本机专属」的条目仅在实际扫描命中对应权重时启用，未命中时不会作为可下载候选推荐。 quality_score / speed_score 为编辑主观打分（非厂商实测），仅供参考；ComfyUI 工作流需自备，本项目不再随包附带空节点模板。客户端会将 updated_at 超过 180 天的目录标记为「已过期」，过期目录不再凭 badge=new 推荐旧模型。",
+  "version": 10,
+  "updated_at": "2026-12-18",
+  "disclaimer": "模型时效性极强：release 与量化体积以 2026-12-18 可核实资料为准，下载/部署前请以模型卡与上游仓库最新说明为准。标有「本机专属」的条目仅在实际扫描命中对应权重时启用，未命中时不会作为可下载候选推荐。 quality_score / speed_score 为编辑主观打分（非厂商实测），仅供参考；ComfyUI 工作流需自备，本项目不再随包附带空节点模板。 客户端会将 updated_at 超过 180 天的目录标记为「已过期」；目录未过期时 badge=new 也不能让超过 6 个月新鲜度窗口的旧 release 变 NEW（仅 release 缺失/非法时兜底）。",
   "changelog": [
+    "2026-12-18 v10：修正 4 个超过新鲜度窗口仍标 badge=new 的旧条目（gemma4-e2b/e4b、qwen-image-edit-2511-local、indextts-2.5-local）；SDXL 1.0 改为结构化 download（sd_xl_base_1.0.safetensors → models/checkpoints）并移除已删除的占位 json 说明；faster-whisper-medium 下载清单补齐 config.json/tokenizer.json/vocabulary.txt/preprocessor_config.json；qwen4-35b-a3b 的 source_url 与 GGUF 下载仓库 AtomicChat/Qwen4-35B-A3B-GGUF 对齐。",
     "2026-12-17 v9：为 qwen4-35b-a3b / faster-whisper-medium / realesrgan-x4plus / trellis-2 的本地版与可下载版补充 family 字段用于推荐/统计/清单去重；quality_score/speed_score 校验限制在 0–10；启动命令模板改为平台占位符（{PYTHON}、PowerShell 5.1 兼容的 ; 分隔）；部分本地条目补充平台相关/ComfyUI 部署说明。",
     "2026-12-17 v8：配合 0.3.1 的客户端目录新鲜度策略（updated_at 超过 180 天在 API/UI 标注过期，过期目录不再凭 badge=new 推荐旧模型）；档位体积上限回归「档位定位/意图护栏」不再随显存放大；模型条目本身未变。",
     "2026-12-17 v7：移除 13 个空节点 ComfyUI 工作流占位文件，ComfyUI 启动命令改为明确提示「需自备工作流」；disclaimer 标明 quality_score / speed_score 为编辑主观打分；目录可选字段类型校验更严格（见 catalog 校验）。",
@@ -146,7 +147,6 @@
       "tier_tags": [
         "easy"
       ],
-      "badge": "new",
       "deploy": {
         "ollama": {
           "pull": "gemma4:e2b",
@@ -195,7 +195,6 @@
         "easy",
         "balanced"
       ],
-      "badge": "new",
       "deploy": {
         "ollama": {
           "pull": "gemma4:e4b",
@@ -463,7 +462,7 @@
       ],
       "quality_score": 9.5,
       "speed_score": 5.8,
-      "source_url": "https://huggingface.co/Qwen/Qwen4-35B-A3B",
+      "source_url": "https://huggingface.co/AtomicChat/Qwen4-35B-A3B-GGUF",
       "tier_tags": [
         "extreme"
       ],
@@ -621,8 +620,13 @@
       "deploy": {
         "comfyui": {
           "workflow": "sdxl_base_txt2img",
-          "note": "checkpoints/sdxl_base_txt2img.json",
-          "port": 8188
+          "note": "SDXL Base 1.0 文生图基础模型（需自备工作流）",
+          "port": 8188,
+          "download": {
+            "repo": "stabilityai/stable-diffusion-xl-base-1.0",
+            "file": "sd_xl_base_1.0.safetensors",
+            "dest": "{COMFYUI_DIR}/models/checkpoints"
+          }
         }
       }
     },
@@ -724,7 +728,6 @@
         "hard",
         "extreme"
       ],
-      "badge": "new",
       "local_match": {
         "patterns": [
           "qwen-image-edit-2511-Q4_K_M.gguf",
@@ -1089,7 +1092,6 @@
         "hard",
         "extreme"
       ],
-      "badge": "new",
       "local_match": {
         "patterns": [
           "IndexTTS-2.5/gpt.pth",
@@ -1478,7 +1480,14 @@
           "entry": "{PYTHON} -c \"from faster_whisper import WhisperModel; WhisperModel(r'{MODEL_DIR}')\"",
           "download": {
             "repo": "Systran/faster-whisper-medium",
-            "file": "model.bin"
+            "file": "model.bin",
+            "include": [
+              "model.bin",
+              "config.json",
+              "tokenizer.json",
+              "vocabulary.txt",
+              "preprocessor_config.json"
+            ]
           },
           "port": null
         }

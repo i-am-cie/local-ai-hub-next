@@ -29,7 +29,7 @@ local-ai-hub serve --port 8765
 - **仪表盘**：显存总量、内存总量、可用磁盘（按模型实际所在盘 `model_disk` 展示，取不到才回退数据盘；上限随本机容量自适应）。
 - **统计卡**：本机已匹配模型数、目录模型数、最高档位覆盖、目录版本。
 - **四档位速览**：轻松 / 中等 / 吃力 / 榨干，点击任一卡片进入方案；卡片上的压力条标注为「档位固有压力」（按档位预算推导，不是本机实测负载；API 字段 `pressure_label` / `pressure_basis=tier_budget`）。
-- **目录过期提示**：目录 `updated_at` 距当前超过 180 天时，总览与推荐区显示「目录已过期」，过期目录不再凭 `badge: new` 推荐旧模型；目录时间由 `/api/v1/catalog` 与 `/api/v1/recommendations/new` 的 `age_days / stale / stale_after_days` 提供。
+- **目录过期提示**：目录 `updated_at` 距当前超过 180 天时，总览与推荐区显示「目录已过期」，目录未过期时 `badge: new` 也不能让超过 6 个月窗口的旧 release 变 NEW（仅 release 缺失/非法时兜底）；目录时间由 `/api/v1/catalog` 与 `/api/v1/recommendations/new` 的 `age_days / stale / stale_after_days` 提供。
 - **本机模型资产 / 新模型推荐 / 本机工具链**。
 
 首次打开若从未扫描过，会自动触发一次只读扫描（约 0.2–0.6 秒）。
@@ -58,7 +58,7 @@ local-ai-hub serve --port 8765
 ### 2.4 本机扫描
 
 - 顶部「模型与工具目录配置」表单：填写模型根目录（每行一个，最多 16 个，目录必须已存在）、ComfyUI / llama.cpp / 工具根目录（也必须已存在），点击「保存并重扫」写入 `local_overrides.json`、热重载配置并立即重新扫描；已由环境变量指定的字段会提示覆盖关系；API 可传 `rescan:false` 拆分为仅保存；
-- 显示扫描单元数、总体积、命中目录的模型数、未匹配组件数；结果超过单次 800 项上限时按体积保留最大的 800 项并标注「结果已截断」；扫描默认最长 20 秒，超时会返回已发现结果并标注 `timed_out`，提示缩小根目录范围；
+- 显示扫描单元数、总体积、命中目录的模型数、未匹配组件数；结果超过单次 800 项上限时按体积保留最大的 800 项并标注「结果已截断」；扫描默认最长 20 秒，超时会返回已发现结果并标注 `timed_out` 与 `truncated_reason=deadline`，根目录超过 16 个或条目超过 800 个分别标注 `root_limit` / `item_limit`（不再误报超时）；
 - 首次使用（从未扫描）时总览会提示先在本页配置模型根目录或设置 `LAH_MODEL_ROOTS`；
 - 「已命中目录的模型」：模型名、匹配文件路径、体积；
 - 「未匹配的模型文件 / 组件」：列出 LoRA、VAE、文本编码器、旧模型等未归入目录条目的资产；
@@ -127,7 +127,7 @@ local-ai-hub tiers --tier extreme --json
 
 本机专属路径推荐写到 `~/.local-ai-hub/local_overrides.json`（示例见 [`examples/local_overrides.example.json`](../examples/local_overrides.example.json)），支持 `model_roots`（数组）、`comfyui_dir`、`llama_cpp_dir`、`tools_root`，以及可选的 `local_match`（`{"<model-id>": ["my-file.gguf"]}`，整体覆盖该模型的目录匹配 patterns，适配不同文件名/量化版本）；也可在控制台「本机扫描 → 模型与工具目录配置」保存并热重载；源码与内置目录数据不包含任何作者机器盘符路径。
 
-> 内存缓存与进程内锁只对单进程有效，多 worker 部署不支持缓存共享，请保持单 worker（`--workers 1`）；终端多开时如需共享最新状态请以 API/文件缓存为准。损坏的 `settings.json`（顶层非对象或 `supabase` 节点不是对象）会按默认值降级并记录 warning，不会导致服务无法启动；`local_overrides.json` 损坏时读取按空覆盖降级但 `/api/v1/settings/roots` 返回 `config_error`，保存会被 422 拒绝且不会覆盖原文件，扫描进行中保存返回 409 且不落盘。
+> 内存缓存与进程内锁只对单进程有效，多 worker 部署不支持缓存共享，请保持单 worker（`--workers 1`）；终端多开时如需共享最新状态请以 API/文件缓存为准。损坏的 `settings.json`（含非 UTF-8 字节、顶层非对象或 `supabase` 节点不是对象）会按默认值降级并记录 warning，不会导致服务无法启动；`local_overrides.json` 损坏（含非 UTF-8 字节）时读取按空覆盖降级但 `/api/v1/settings/roots` 返回 `config_error`，保存会被 422 拒绝且不会覆盖原文件，扫描进行中保存返回 409 且不落盘；`remote_catalog.json` 损坏或非 UTF-8 时记录 warning 并按无远程缓存启动。
 
 示例（PowerShell）：
 
@@ -215,7 +215,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/local-models/sc
 | 同步返回 `error`：没有 id='latest' 的记录 | 先运行 `python scripts/publish_catalog.py` 发布目录 |
 | 同步返回 `stale` | 远程版本号没有提高；更新 `model_catalog.json` 的 `version` 后重新发布 |
 | 同步返回 `invalid` | 远程 payload 缺字段/重复 id/未知分类/可选字段类型错误或 `source_url` 不是受信任 HTTPS；先本地 `validate_catalog` 检查；具体失败原因可用 `local-ai-hub sync --json` 或 `sync_status().last_error` 查看 |
-| 服务启动配置损坏 | `settings.json` 顶层非对象或 `supabase` 节点非对象会自动归一为默认值并记录 warning；如仍异常，可用 `LAH_LOG_LEVEL=DEBUG` 查看探针/同步错误日志 |
+| 服务启动配置损坏 | `settings.json` 顶层非对象、非 UTF-8 或 `supabase` 节点非对象会自动归一为默认值并记录 warning；如仍异常，可用 `LAH_LOG_LEVEL=DEBUG` 查看探针/同步错误日志 |
 | 榨干档跑 Qwen4 很慢 | 确认模型在 NVMe SSD（低速 QLC/机械盘或 WSL 读盘会明显降速）、`ncmoe=38`、`-c 131072` 与启动脚本一致 |
 | ComfyUI 报 OOM | 关掉 llama-server/浏览器硬件加速；降低分辨率/帧数；把 `ram_offload` 类工作流分阶段执行 |
 | Qwen4 传图报 `image input is not supported` | 启动时缺少 `--mmproj`；用 `start-llama-server.ps1` 默认参数即可 |

@@ -66,11 +66,12 @@ pytest -q --cov=local_ai_hub --cov-branch --cov-report=term-missing --cov-fail-u
   `LAH_TOOLS_ROOT`、`COMFYUI_DIR`、`LLAMA_CPP_DIR`、`LAH_DISABLE_NETWORK`、
   `LAH_ALLOW_CUSTOM_SUPABASE` 等环境变量，避免宿主机配置渗入测试；
 - `pyproject.toml` 已设置 `addopts = "-ra --import-mode=importlib"`，即使 `tests/` 没有 `__init__.py`、父目录存在同名测试文件，也能从任意工作目录稳定收集；
+- 测试注入 `create_app(service=...)` 后请使用 `TestClient(app, base_url="http://127.0.0.1:8765")`（默认的 `http://testserver` 会被 Host 白名单按预期拒绝为 400）；
 - 用 `httpx.MockTransport` 模拟 Supabase 响应，不请求真实网络；需要构造客户端的测试先清掉 `LAH_DISABLE_NETWORK`，并另写用例验证该开关开启时客户端直接拒绝；
 - 扫描测试在 `tmp_path` 构造合成目录，必要时 monkeypatch `scanner.MIN_WEIGHT_BYTES`，不要依赖某个固定盘符目录是否存在；
 - 本机路径只放 `~/.local-ai-hub/local_overrides.json`（见 `examples/local_overrides.example.json`），不要把作者机器路径写进源码、目录数据或测试默认值。
 
-CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上 Python 3.11/3.12/3.13 执行 `scripts/check_version.py`（无 tag 模式校验 pyproject 与 config，PR 也跑）、`python scripts/check_vendor.py`（3.12 校验 vendor 哈希与许可证清单）、`python scripts/check_locks.py`（3.12 校验 uv.lock 官方 PyPI 与 requirements-dev.lock 一致）、`ruff check .`、`ruff format --check .`、`mypy`（检查 `src/local_ai_hub` 与 `scripts`）、`node --check src/local_ai_hub/static/app.js`（Python 3.12 矩阵）、PR 目录版本检查与带分支覆盖率门禁（`--cov-branch --cov-fail-under=85`）的 `pytest`，并设置 `LAH_DISABLE_NETWORK=1`；另有一个最低依赖版本 job（Python 3.12，固定 `fastapi 0.116.0 / starlette 0.46.2 / httpx 0.28.1 / pydantic 2.11.7 / uvicorn 0.30.0 / psutil 6.0.0`，验证声明下界）；另有 `windows-latest` 与 `macos-latest` 冒烟 job；Python 3.12 会把 `examples/custom_hardware_plan.py` 的输出作为 CI artifact 上传（仓库不再跟踪生成的 JSON）。依赖只维护 `pyproject.toml` 一处，`requirements.txt`/`requirements-dev.txt` 仅用 `-e .` / `-e .[dev]` 引用它；`uv.lock` 固定解析结果，`requirements-dev.lock` 由 `uv export --frozen --extra dev --no-hashes` 生成并供 CI 用 `pip install -r requirements-dev.lock` 安装精确版本（需要 `uv sync --extra dev` 时使用）。`release.yml` 发版前同样先跑版本一致性检查、`check_vendor.py`、`ruff check .`、`ruff format --check .`、`mypy`、带 ≥85% 分支覆盖率门禁的 `pytest` 与 `twine check`，随后在全新 venv 安装构建出的 wheel 做冒烟检查（`model_catalog.json`、`tiers.json`、`static/index.html`、`static/vendor/swagger-ui-bundle.js`、`static/vendor/VENDORED.md`、`py.typed` 是否存在），全部通过后才创建 GitHub Release 并附加构建产物。所有 GitHub Actions 均固定到 commit SHA，并配置 Dependabot 每周更新。
+CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上 Python 3.11/3.12/3.13 执行 `scripts/check_version.py`（无 tag 模式校验 pyproject 与 config，PR 也跑）、`python scripts/check_vendor.py`（3.12 校验 vendor 哈希与许可证清单）、`python scripts/check_locks.py`（3.12 校验 uv.lock 官方 PyPI 与 requirements-dev.lock 一致）、`ruff check .`、`ruff format --check .`、`mypy`（检查 `src/local_ai_hub` 与 `scripts`）、`node --check src/local_ai_hub/static/app.js`（Python 3.12 矩阵）、PR 目录版本检查与带分支覆盖率门禁（`--cov-branch --cov-fail-under=85`）的 `pytest`，并设置 `LAH_DISABLE_NETWORK=1`；另有一个最低依赖版本 job（Python 3.12，固定 `fastapi 0.116.0 / starlette 0.46.2 / httpx 0.28.1 / pydantic 2.11.7 / uvicorn 0.30.0 / psutil 6.0.0`，验证声明下界）；另有 `windows-latest` 与 `macos-latest` 冒烟 job（macOS hosted runner 排队时间长，macOS job 只在 PR 与 `workflow_dispatch` 运行，不重复阻塞 main push；CI 配置了按 ref 的 `concurrency` 与每 job `timeout-minutes: 30`）；Python 3.12 会把 `examples/custom_hardware_plan.py` 的输出作为 CI artifact 上传（仓库不再跟踪生成的 JSON）。依赖只维护 `pyproject.toml` 一处，`requirements.txt`/`requirements-dev.txt` 仅用 `-e .` / `-e .[dev]` 引用它；`uv.lock` 固定解析结果，`requirements-dev.lock` 由 `uv export --frozen --extra dev --no-hashes` 生成并供 CI 用 `pip install -r requirements-dev.lock` 安装精确版本（需要 `uv sync --extra dev` 时使用）。`release.yml` 发版前同样先跑版本一致性检查、`check_vendor.py`、`ruff check .`、`ruff format --check .`、`mypy`、带 ≥85% 分支覆盖率门禁的 `pytest` 与 `twine check`，随后在全新 venv 安装构建出的 wheel 做冒烟检查（`model_catalog.json`、`tiers.json`、`static/index.html`、`static/vendor/swagger-ui-bundle.js`、`static/vendor/VENDORED.md`、`py.typed` 是否存在），全部通过后才创建 GitHub Release 并附加构建产物。所有 GitHub Actions 均固定到 commit SHA，并配置 Dependabot 每周更新。
 
 ## 4. 代码约定
 
@@ -87,7 +88,7 @@ CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上
    - 在 `models` 追加完整条目（参考现有模型，22 个必填字段缺一不可）；
    - 选定 `category`、`runtime`、`tier_tags`；社区估算体积标注为估算，官方数据标注来源；
    - 本机已有模型加 `local_match.patterns`（要求每个 pattern 都能命中一个文件/路径；尽量使用独特文件名）；其他用户可在 `local_overrides.json` 的 `local_match` 中用自定义文件名覆盖；
-   - 写 `deploy`（ollama / llama.cpp / comfyui / python）；ComfyUI 条目只需 `workflow` 为 snake_case id，不再新增占位 JSON 文件（v7 已删除全部空节点占位文件；启动提示会明确要求用户自备工作流），`validate_catalog` 仍校验可选字段类型；
+   - 写 `deploy`（ollama / llama.cpp / comfyui / python）；ComfyUI 条目只需 `workflow` 为 snake_case id，可选结构化 `download: {repo, file, dest}`（不要用 `note` 自由文本当下载目录），不再新增占位 JSON 文件；llama.cpp 可用 `filename` 指定精确 GGUF 文件名；python 可下载条目用 `download: {repo, file, include?}` 指定完整文件清单；`validate_catalog` 仍校验可选字段类型；
    - `source_url` 必须可核验的一手官方或托管页面（HTTPS；内置目录已不使用 `local://`，远程快照还要求域名属于受信任列表），找不到可靠来源就不要编造第三方博客链接；
 2. 如需让它在某档位优先，将它加入 `tiers.json` 的 `preferred[category]`（可多个，按顺序）；否则它仍会按 fit + `quality_score` 参与竞争。干净机器可下载条目不足时优先补充可下载模型，而不是把本机专属条目排进首选。
 3. 本地验证：
@@ -119,11 +120,11 @@ CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上
 
 ## 8. 发布流程
 
-1. 更新 `pyproject.toml` 与 `src/local_ai_hub/config.py` 的版本号（当前 `0.3.3`，并同步 `uv.lock` 中本地包版本）。
+1. 更新 `pyproject.toml` 与 `src/local_ai_hub/config.py` 的版本号（当前 `0.3.4`，并同步 `uv.lock` 中本地包版本）。
 2. 本地 `scripts/build_dist.ps1` 或 `python -m build` 验证 sdist/wheel（确认 `data/*.json`、`static/vendor/*`（含 `VENDORED.md` 与 `.LICENSE.txt`）和 `py.typed` 入包；不再有 `data/workflows/`）。
-3. 打标签并推送：`git tag v0.3.3 && git push origin v0.3.3`；`python scripts/check_version.py v0.3.3` 会校验 tag、`pyproject.toml` 与 `config.APP_VERSION` 三处一致（不带参数时只比较后两处，PR CI 每次都会运行）。
+3. 打标签并推送：`git tag v0.3.4 && git push origin v0.3.4`；`python scripts/check_version.py v0.3.4` 会校验 tag、`pyproject.toml` 与 `config.APP_VERSION` 三处一致（不带参数时只比较后两处，PR CI 每次都会运行）。
 4. `.github/workflows/release.yml` 先执行版本校验、`check_vendor.py`、`ruff check .`、`ruff format --check .`、`mypy`、带覆盖率门禁的 `pytest`、`python -m build`、`twine check dist/*`、wheel 安装冒烟，全部通过后才创建 GitHub Release 并附加构建产物。
-5. 新增/修改测试注意覆盖损坏配置（如 `{"supabase": ["oops"]}`）、带空格/引号/中文路径脱敏、低配 hard 档排序、旧目录 NEW 抑制、macOS/Linux DRM 探测与 `check_vendor`；日志相关断言使用 `caplog`，不要假设 stderr 为空。
+5. 新增/修改测试注意覆盖损坏配置（如 `{"supabase": ["oops"]}`、非 UTF-8 字节的 `local_overrides.json` / `remote_catalog.json` / `settings.json`）、带空格/引号/中文路径脱敏、低配 hard 档排序、旧目录 NEW 抑制、扫描截断原因、macOS/Linux DRM 探测与 `check_vendor`；日志相关断言使用 `caplog`，不要假设 stderr 为空。
 
 ## 9. 参考实机开发注意
 

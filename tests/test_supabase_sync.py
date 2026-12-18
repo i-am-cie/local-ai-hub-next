@@ -452,3 +452,18 @@ def test_non_object_or_corrupt_settings_file_falls_back_to_defaults(tmp_paths: A
     assert read_settings(tmp_paths) == {}
     # HubService must also start cleanly when the file is not even JSON.
     assert HubService(paths=tmp_paths).sync_status()["configured"] is False
+
+
+def test_non_utf8_settings_and_remote_cache_degrade_without_crashing(tmp_paths: AppPaths, caplog) -> None:
+    from local_ai_hub.supabase_sync import load_remote_cache, read_settings
+
+    tmp_paths.settings_file.write_bytes(b"\xff\xfe")
+    assert read_settings(tmp_paths) == {}
+    svc = HubService(paths=tmp_paths)
+    assert svc.sync_status()["configured"] is False
+
+    tmp_paths.remote_catalog_file.write_bytes(b"\xff\xfe")
+    with caplog.at_level("WARNING", logger="local_ai_hub.supabase_sync"):
+        assert load_remote_cache(tmp_paths) is None
+    assert any("remote_catalog.json unreadable" in record.message for record in caplog.records)
+    assert HubService(paths=tmp_paths).sync_status()["catalog_source"] == "builtin"

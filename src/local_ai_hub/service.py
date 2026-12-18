@@ -591,9 +591,10 @@ class HubService:
             "scanned_at": inventory.get("scanned_at"),
             "count": inventory.get("count"),
             "total_size_gb": inventory.get("total_size_gb"),
-            "installed_models": len(inventory.get("installed_models") or []),
+            "installed_count": len(inventory.get("installed_models") or []),
             "never_scanned": bool(inventory.get("never_scanned")),
             "truncated": bool(inventory.get("truncated")),
+            "truncated_reason": inventory.get("truncated_reason"),
             "timed_out": bool(inventory.get("timed_out")),
             "errors": list(inventory.get("errors") or []),
         }
@@ -820,6 +821,15 @@ class HubService:
         if recent:
             return True
         if model.get("badge") == "new":
+            # badge="new" is only a fallback for malformed/missing release
+            # dates; it must never revive models older than the freshness
+            # cutoff while the catalog snapshot itself is still fresh.
+            try:
+                older_than_cutoff = date.fromisoformat(release + "-01") < date.fromisoformat(cutoff + "-01")
+            except ValueError:
+                older_than_cutoff = False
+            if older_than_cutoff:
+                return False
             return not freshness["stale"]
         return False
 
@@ -1155,12 +1165,13 @@ class HubService:
                 "scanned_at": inventory.get("scanned_at"),
                 "count": inventory.get("count"),
                 "total_size_gb": inventory.get("total_size_gb"),
-                "installed_models": len(inventory.get("installed_models") or []),
+                "installed_count": len(inventory.get("installed_models") or []),
                 "matched_model_names": [
                     str(m.get("model_name") or m.get("model_id")) for m in inventory.get("installed_models") or []
                 ],
                 "never_scanned": bool(inventory.get("never_scanned")),
                 "truncated": bool(inventory.get("truncated")),
+                "truncated_reason": inventory.get("truncated_reason"),
                 "timed_out": bool(inventory.get("timed_out")),
             },
             "planning_basis": tiers["tiers"][0]["summary"].get("planning_basis") if tiers["tiers"] else {},

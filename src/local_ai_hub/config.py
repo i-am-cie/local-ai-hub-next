@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "Local AI Hub"
-APP_VERSION = "0.3.3"
+APP_VERSION = "0.3.4"
 SCHEMA_VERSION = 1
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -150,7 +150,7 @@ def read_local_overrides(paths: AppPaths, *, strict: bool = False) -> dict[str, 
         return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
         if strict:
             raise LocalOverridesError(f"{path.name} 无法解析（{exc}）；请修复或删除该文件后重试") from exc
         return {}

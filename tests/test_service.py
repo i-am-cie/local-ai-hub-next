@@ -82,7 +82,7 @@ def test_sync_invalidates_installed_cache(tmp_path: Path, monkeypatch) -> None:
 
     snapshot = {
         "version": svc.catalog.version + 1,
-        "updated_at": "2026-12-17",
+        "updated_at": svc.catalog.updated_at,
         "payload": copy.deepcopy(svc.catalog.data),
         "source": "https://demo.supabase.co/rest/v1/model_catalog",
     }
@@ -237,6 +237,7 @@ def test_is_new_date_compare_and_dynamic_reason(
     svc = HubService(paths=AppPaths.resolve(data_dir=tmp_path))
     assert svc._is_new({"release": "2026-12", "badge": None}) is True
     assert svc._is_new({"release": "2025-01", "badge": None}) is False
+    assert svc._is_new({"release": "2026-06", "badge": "new"}) is False
     # Malformed legacy release must not raise or be treated as newer.
     assert svc._is_new({"release": "2026", "badge": None}) is False
     assert svc._is_new({"release": "2026", "badge": "new"}) is True
@@ -1037,3 +1038,26 @@ def test_reset_remote_catalog_restores_builtin_and_reports_source(tmp_path: Path
     assert after["local_catalog_version"] == builtin_version
     again = svc.reset_remote_catalog()
     assert again["cache_removed"] is False
+
+
+def test_non_utf8_local_overrides_and_remote_cache_do_not_crash_startup(tmp_path: Path, caplog) -> None:
+    from local_ai_hub.config import LocalOverridesError, read_local_overrides
+    from local_ai_hub.supabase_sync import load_remote_cache
+
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    paths.local_overrides_file.write_bytes(b"\xff\xfe")
+    paths.remote_catalog_file.write_bytes(b"\xff\xfe")
+    assert read_local_overrides(paths) == {}
+    with pytest.raises(LocalOverridesError, match="local_overrides.json"):
+        read_local_overrides(paths, strict=True)
+    with caplog.at_level("WARNING", logger="local_ai_hub.supabase_sync"):
+        assert load_remote_cache(paths) is None
+    assert any("remote_catalog.json unreadable" in record.message for record in caplog.records)
+
+    svc = HubService(paths=paths)
+    assert svc.roots_status()["config_error"]
+    assert svc.catalog.version >= 1
+    assert svc.sync_status()["catalog_source"] == "builtin"
+    with pytest.raises(LocalOverridesError):
+        svc.update_roots_config(model_roots=[str(tmp_path)], rescan=False)
+    assert paths.local_overrides_file.read_bytes() == b"\xff\xfe"

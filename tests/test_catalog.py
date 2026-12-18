@@ -351,3 +351,41 @@ def test_catalog_families_dedupe_pairs_and_scores_are_bounded(catalog: ModelCata
     assert "family must be a non-empty string" in issues
     assert "quality_score' must be between 0 and 10" in issues
     assert "speed_score' must be between 0 and 10" in issues
+
+
+def test_round11_catalog_data_and_download_metadata(catalog: ModelCatalog) -> None:
+    for old_id in ("gemma4-e2b", "gemma4-e4b", "qwen-image-edit-2511-local", "indextts-2.5-local"):
+        assert "badge" not in catalog.require(old_id), old_id
+
+    sdxl = catalog.require("sdxl-base-1.0")
+    download = sdxl["deploy"]["comfyui"]["download"]
+    assert download["file"] == "sd_xl_base_1.0.safetensors"
+    assert download["dest"].endswith("models/checkpoints")
+    assert ".json" not in str(sdxl["deploy"]["comfyui"].get("note", ""))
+
+    whisper_dl = catalog.require("faster-whisper-medium")["deploy"]["python"]["download"]
+    assert {"model.bin", "config.json", "tokenizer.json", "vocabulary.txt"} <= set(whisper_dl["include"])
+
+    qwen = catalog.require("qwen4-35b-a3b")
+    assert qwen["source_url"] == "https://huggingface.co/AtomicChat/Qwen4-35B-A3B-GGUF"
+    assert qwen["deploy"]["llama_cpp"]["repo"] == "AtomicChat/Qwen4-35B-A3B-GGUF"
+
+
+def test_round11_new_deploy_fields_are_validated(catalog: ModelCatalog) -> None:
+    payload = _base_payload(catalog)
+    python_model = next(
+        m for m in payload["models"] if m["runtime"] == "python" and m["deploy"]["python"].get("download")
+    )
+    python_model["deploy"]["python"]["download"]["include"] = "model.bin"
+    issues = "\n".join(validate_catalog(payload))
+    assert "python.download.include" in issues
+
+    payload = _base_payload(catalog)
+    llama_model = next(m for m in payload["models"] if m["runtime"] == "llama.cpp")
+    llama_model["deploy"]["llama_cpp"]["filename"] = ""
+    assert "llama_cpp.filename" in "\n".join(validate_catalog(payload))
+
+    payload = _base_payload(catalog)
+    comfy = next(m for m in payload["models"] if m["runtime"] == "comfyui")
+    comfy["deploy"]["comfyui"]["download"] = {"repo": "org/repo", "file": "x.safetensors", "dest": ""}
+    assert "comfyui.download.dest" in "\n".join(validate_catalog(payload))

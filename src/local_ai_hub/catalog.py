@@ -111,7 +111,7 @@ def _validate_deploy(label: str, runtime: Any, deploy: Any, issues: list[str]) -
             issues.append(f"{label}: deploy.llama_cpp.args must be a list of strings/numbers")
         if not any(isinstance(spec.get(k), str) and spec[k].strip() for k in ("repo", "model")):
             issues.append(f"{label}: deploy.llama_cpp requires 'repo' or 'model'")
-        for field in ("repo", "model", "file", "exe", "script", "mmproj"):
+        for field in ("repo", "model", "file", "filename", "exe", "script", "mmproj"):
             if field in spec and spec[field] is not None and not _is_non_empty_str(spec[field]):
                 issues.append(f"{label}: deploy.llama_cpp.{field} must be a non-empty string when provided")
     elif runtime == "comfyui":
@@ -126,8 +126,10 @@ def _validate_deploy(label: str, runtime: Any, deploy: Any, issues: list[str]) -
                 issues.append(f"{label}: deploy.comfyui.download must be an object with a non-empty repo")
             else:
                 for field in ("file", "dest"):
-                    if field in download and download[field] is not None and not isinstance(download[field], str):
-                        issues.append(f"{label}: deploy.comfyui.download.{field} must be a string when provided")
+                    if field in download and download[field] is not None and not _is_non_empty_str(download[field]):
+                        issues.append(
+                            f"{label}: deploy.comfyui.download.{field} must be a non-empty string when provided"
+                        )
     elif runtime == "python":
         if not _is_non_empty_str(spec.get("entry")):
             issues.append(f"{label}: deploy.python.entry must be a non-empty string")
@@ -144,6 +146,12 @@ def _validate_deploy(label: str, runtime: Any, deploy: Any, issues: list[str]) -
                     issues.append(f"{label}: deploy.python.download.repo must be a non-empty string")
                 if "file" in download and not isinstance(download["file"], str):
                     issues.append(f"{label}: deploy.python.download.file must be a string")
+                if (
+                    "include" in download
+                    and download["include"] is not None
+                    and not _is_string_list(download["include"])
+                ):
+                    issues.append(f"{label}: deploy.python.download.include must be a list of non-empty strings")
             else:
                 issues.append(f"{label}: deploy.python.download must be a repo string or object")
     port = spec.get("port")

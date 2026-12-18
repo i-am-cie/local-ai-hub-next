@@ -261,7 +261,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--token",
         default=None,
-        help="可选 API 访问令牌（也可用环境变量 LAH_API_TOKEN）；启用后 /api/*（除 /api/health）需携带 Bearer 令牌",
+        help=(
+            "可选 API 访问令牌；推荐用环境变量 LAH_API_TOKEN（命令行参数会出现在进程列表）。"
+            "启用后 /api/*（除 /api/health）需携带 Bearer 令牌"
+        ),
     )
     p.add_argument("--scan", action="store_true", help="启动前扫描一次本机模型")
     p.set_defaults(func=cmd_serve)

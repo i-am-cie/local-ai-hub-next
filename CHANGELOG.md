@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.4] - 2026-12-18
+
+### Fixed
+
+- Non-UTF-8 `local_overrides.json` / `remote_catalog.json` / `settings.json` no longer crash startup: `UnicodeDecodeError` is caught alongside JSON/OS errors; strict saves still raise `LocalOverridesError` and preserve the original bytes, while remote cache reads log a warning and degrade to no cache.
+- Download/launch guidance for uninstalled models: ComfyUI free-text `note` is never used as a destination path; SDXL 1.0 has structured `download` metadata (`sd_xl_base_1.0.safetensors` → `models/checkpoints`) and no longer points at the deleted placeholder `.json`; faster-whisper downloads include `config.json`, `tokenizer.json`, `vocabulary.txt`, and `preprocessor_config.json`; installed HF hub caches (`models--*`) resolve `{MODEL_DIR}` to the real `snapshots/<rev>` directory.
+- Scanner keeps child models when a container directory has loose weights: plain directories aggregate only direct files and continue into subdirectories, while HF/diffusers/TTS caches keep whole-tree aggregation; HF cache items record `model_dir` (snapshot path).
+- `timed_out` is no longer abused for root-limit truncation: scans expose `truncated_reason` (`deadline` / `root_limit` / `item_limit`), and deadline logging only fires for real timeouts.
+- API/documentation drift: unknown tier keeps 404 (ARCHITECTURE corrected); `anon_key` + `clear_anon_key=true` now returns 422 instead of silently clearing; README tier table footnotes the 8GB easy-tier SDXL 5/6 result.
+- Catalog v10 (2026-12-18): removed stale `badge: new` from gemma4-e2b/e4b, qwen-image-edit-2511-local and indextts-2.5-local; `_is_new` refuses `badge: new` when a valid release is older than the 6-month cutoff; aligned qwen4-35b-a3b `source_url` with its GGUF repo; rewrote extreme-tier warning as 8GB/16GB reference-machine tuning with both local and download launch parameters; llama.cpp supports explicit `filename` and no longer doubles `.gguf`.
+- Frontend cache invalidation: `invalidateAfterCatalogChange()` clears `modelsLoaded`, `fullRecs`, `localLoaded` and stale local data on sync/reset; `scanLocal()` clears `fullRecs`; truncation reason is shown in scan UI.
+- Dashboard/API field consistency: `dashboard.local_scan.installed_count` (and roots scan summary) uses `installed_count`; `/api/v1/local-models` keeps the `installed_models` list.
+- CLI `--token` help now prefers `LAH_API_TOKEN` because command-line flags appear in process listings.
+
+### Changed
+
+- CI hardening: added per-ref `concurrency` with `cancel-in-progress`, `timeout-minutes: 30` on every job, and macOS smoke now runs on pull requests / `workflow_dispatch` only (hosted macOS runners were queuing past GitHub's 15-minute limit and cancelling push-to-main runs).
+- Documentation synchronized for 0.3.4 / catalog v10 (README, ARCHITECTURE, USAGE, DEVELOPMENT, SUPABASE, SECURITY, FEEDBACK, CONTRIBUTING), including TestClient loopback `base_url` guidance.
+
 ## [0.3.3] - 2026-12-18
 
 ### Added

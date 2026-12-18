@@ -375,6 +375,14 @@ def test_model_detail_unknown_404(client: TestClient) -> None:
     assert resp.status_code == 404
 
 
+def test_dashboard_local_scan_uses_installed_count(client: TestClient) -> None:
+    body = client.get("/api/v1/dashboard").json()
+    assert "installed_count" in body["local_scan"]
+    assert "installed_models" not in body["local_scan"]
+    local = client.get("/api/v1/local-models").json()
+    assert isinstance(local["installed_models"], list)
+
+
 def test_local_models_endpoint(client: TestClient) -> None:
     resp = client.get("/api/v1/local-models")
     assert resp.status_code == 200
@@ -441,6 +449,14 @@ def test_clear_saved_url_and_conflict_with_new_url(client: TestClient) -> None:
         json={"url": "https://demo.supabase.co", "clear_url": True},
     )
     assert conflict.status_code == 422
+    key_conflict = client.put(
+        "/api/v1/settings/supabase",
+        json={"anon_key": "key-1234567890", "clear_anon_key": True},
+    )
+    assert key_conflict.status_code == 422
+    assert "clear_anon_key" in key_conflict.json()["detail"]
+    # The rejected request must not have cleared the previously saved key.
+    assert client.get("/api/v1/catalog/status").json()["configured"] is True
     cleared = client.put("/api/v1/settings/supabase", json={"clear_url": True})
     assert cleared.status_code == 200
     assert cleared.json()["url"] == ""
