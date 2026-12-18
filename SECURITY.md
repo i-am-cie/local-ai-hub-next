@@ -44,8 +44,9 @@ Local AI Hub is a localhost tool by default:
   `scan --roots` persists its result as the new local scan cache.
   `PUT /api/v1/settings/roots` only accepts existing directories, caps model
   roots at 16, can save without rescanning (`rescan: false`), and scanner runs
-  have a 20-second time budget plus item/root caps; truncated/timed-out scans
-  are marked in the response (`truncated` / `timed_out`).
+  have a 20-second time budget plus item/root caps; truncated scans expose
+  `truncated` and `truncated_reason` (`deadline` / `root_limit` / `item_limit`),
+  and `timed_out` is reserved for a real deadline.
 - The dashboard/API omit the machine hostname. `GET /api/v1/local-models`
   omits the full `items` array unless `include_items=true` is passed.
 - `/docs` and `/redoc` serve Swagger UI / ReDoc assets from `/static/vendor/`
@@ -76,8 +77,10 @@ Local AI Hub is a localhost tool by default:
   redacts the hostname and arbitrary Windows/POSIX/UNC absolute paths to
   basenames by default, including spaced, quoted and CJK paths; bare drive
   mounts are never used as replacement prefixes. `--raw` is opt-in. Malformed
-  `settings.json` (top-level non-object or non-dict `supabase` node) degrades
-  to defaults with a warning instead of crashing startup. On Windows,
+  `settings.json` (invalid UTF-8 bytes, top-level non-object or non-dict
+  `supabase` node), `local_overrides.json`, and `remote_catalog.json` (invalid
+  UTF-8 / bad JSON / invalid payload) degrade with `config_error` or a warning
+  instead of crashing startup. On Windows,
   `settings.json` keeps the per-user profile ACL (POSIX files are `0600`); OS
   keyring/DPAPI storage is not implemented, so protect the user profile and
   never use service_role keys on clients.

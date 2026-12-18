@@ -125,7 +125,7 @@ def read_settings(paths: AppPaths) -> dict[str, Any]:
         return {}
     try:
         data = json.loads(paths.settings_file.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
         logger.warning("settings.json unreadable (%s); using defaults", exc)
         return {}
     if not isinstance(data, dict):
@@ -338,14 +338,18 @@ def load_remote_cache(paths: AppPaths) -> dict[str, Any] | None:
         return None
     try:
         envelope = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        logger.warning("remote_catalog.json unreadable (%s); ignoring cached snapshot", exc)
         return None
     if not isinstance(envelope, dict):
+        logger.warning("remote_catalog.json top-level must be an object; ignoring cached snapshot")
         return None
     payload = envelope.get("payload")
     if not isinstance(payload, dict) or validate_catalog(payload, trusted_sources=True):
+        logger.warning("remote_catalog.json contains an invalid catalog payload; ignoring cached snapshot")
         return None
     if envelope.get("version") != payload.get("version"):
+        logger.warning("remote_catalog.json version mismatch; ignoring cached snapshot")
         return None
     return envelope
 

@@ -76,7 +76,7 @@ python scripts/publish_catalog.py
 - 勾选「应用启动时自动检查更新」（可选；写入 `auto_sync: true`，之后每次 `HubService` 启动自动同步一次，失败不阻塞启动）
 - 保存配置 → 立即拉取最新目录
 
-保存后以原子写方式写入 `~/.local-ai-hub/settings.json`（POSIX 权限 `0600`）；再次打开时输入框留空表示保持原 key/URL，也可勾选「清除已保存的 Anon Key」或「清除已保存的 URL」（API 字段 `clear_anon_key` / `clear_url`，同时提交新值与清除标志返回 422）；GET 接口只返回 `anon_key_masked`。URL 白名单在所有入口统一生效（`PUT /api/v1/settings/supabase`、`resolve_config` 读取环境变量/设置文件、`SupabaseCatalogClient` 构造）：远程 URL 必须使用 `https://`（localhost 例外），主机只允许合法 DNS 标签组成的 `*.supabase.co`（拒绝反斜杠、`%` 转义、空白、首尾点、连续点与非法标签；自建兼容服务需显式设置 `LAH_ALLOW_CUSTOM_SUPABASE=1`）；环境变量里的非法 URL 会让同步返回 `error`、状态返回 `config_error`，不会把 anon key 发出。同版本的远程 payload 若与本地摘要不同，`scripts/publish_catalog.py` 会拒绝发布（除非 `--force` 或先提升 `version`）。远程快照还会校验所有外部 `source_url` 为受信任域名的 `https://` 链接，并在更新时返回 `changes` 摘要（added/removed/changed 数量与 id 列表）。
+保存后以原子写方式写入 `~/.local-ai-hub/settings.json`（POSIX 权限 `0600`）；再次打开时输入框留空表示保持原 key/URL，也可勾选「清除已保存的 Anon Key」或「清除已保存的 URL」（API 字段 `clear_anon_key` / `clear_url`，同时提交新值与清除标志返回 422）；GET 接口只返回 `anon_key_masked`；`settings.json` 出现非 UTF-8 字节时按默认值降级并记录 warning。URL 白名单在所有入口统一生效（`PUT /api/v1/settings/supabase`、`resolve_config` 读取环境变量/设置文件、`SupabaseCatalogClient` 构造）：远程 URL 必须使用 `https://`（localhost 例外），主机只允许合法 DNS 标签组成的 `*.supabase.co`（拒绝反斜杠、`%` 转义、空白、首尾点、连续点与非法标签；自建兼容服务需显式设置 `LAH_ALLOW_CUSTOM_SUPABASE=1`）；环境变量里的非法 URL 会让同步返回 `error`、状态返回 `config_error`，不会把 anon key 发出。同版本的远程 payload 若与本地摘要不同，`scripts/publish_catalog.py` 会拒绝发布（除非 `--force` 或先提升 `version`）。远程快照还会校验所有外部 `source_url` 为受信任域名的 `https://` 链接，并在更新时返回 `changes` 摘要（added/removed/changed 数量与 id 列表）。
 
 ### B. 环境变量
 
@@ -114,7 +114,7 @@ Accept: application/json
     "id": "latest",
     "version": 2,
     "updated_at": "2026-12-20T08:00:00+00:00",
-    "payload": { "schema_version": 1, "version": 9, "updated_at": "2026-12-17", "models": [] }
+    "payload": { "schema_version": 1, "version": 10, "updated_at": "2026-12-18", "models": [] }
   }
 ]
 ```
@@ -137,12 +137,12 @@ CLI `local-ai-hub sync` 仅 `updated / up_to_date / stale / not_configured` 退�
 `model_catalog.json` 里新模型只要满足：
 
 - 不在本机扫描命中列表（`installed = false`），且不是带 `local_match` 的本机专属条目；
-- `badge == "new"` 或 `release` 落在目录 `updated_at` 往前 6 个月内；
+- `release` 落在目录 `updated_at` 往前 6 个月内；`badge == "new"` 仅在 release 缺失/非法时兜底，不能把超过窗口的旧 release 标成 NEW；
 - 遍历全部 `tier_tags` 计算 fit 并取最佳档位为可用（`usable = true`，与模型卡/档位规划同一套最佳 fit）；
 
 就会出现在 `/api/v1/recommendations/new` 与「在线更新」页；如果同品类已有本机旧模型且新模型 `quality_score` 更高，会附 `upgrade_from` 字段，例如「相比已安装的 Qwen3.5 9B 质量评分更高」。
 
-示例：把 Qwen4-35B-A3B 的更新量化版本加进目录，`version` 再提高一位（例如从 v9 到 v10），重新发布；客户端点一次同步，无需重启即可在推荐里看到。
+示例：把 Qwen4-35B-A3B 的更新量化版本加进目录，`version` 再提高一位（例如从 v10 到 v11），重新发布；客户端点一次同步，无需重启即可在推荐里看到。
 
 ## 7. RLS 与安全注意事项
 
@@ -152,7 +152,7 @@ CLI `local-ai-hub sync` 仅 `updated / up_to_date / stale / not_configured` 退�
 - **目录尚未做 Ed25519 签名**；当前先实施两项缓解：远程快照的外部 `source_url` 仅允许 `huggingface.co / github.com / ollama.com` 的 HTTPS 链接，且更新时输出 `changes` diff 摘要供前端提示；如果目录将托管在公共 Supabase 项目，建议后续在 payload 上增加 Ed25519 签名并由客户端离线验签（见 `docs/ARCHITECTURE.md` 扩展点）。
 - 不要将本机绝对路径写进远程 payload 的公开字段之外；`local_match.patterns` 只包含文件名，不含用户名；目录命令中使用 `{MODEL_ROOT}` / `{TOOLS_ROOT}` / `{LLAMA_CPP_DIR}` 占位符，不写死作者机器路径。
 - 客户端以流式读取响应体并限制 2MB（有 `Content-Length` 时先判再读，累计超限立即中止）；拒绝跟随重定向（3xx 直接报错，避免 `apikey`/`Authorization` 头被带到其他域）；表名路径片段做 URL quote；行 `version` 与 payload `version` 必须一致，否则判 `invalid`。发布脚本复用 `validate_catalog(..., trusted_sources=True)`（与客户端同一套校验，受信任 HTTPS 来源/可选字段类型不合法会在本地直接中止发布）、同样强制 `https://`、禁止 URL 内凭据、表名 quote、`follow_redirects=False` 并拒绝 3xx。
-- 应用远程快照后如需回退内置目录：控制台点击「恢复内置目录」、执行 `local-ai-hub catalog reset` 或调用 `DELETE /api/v1/catalog/remote`（要求同源 Origin）；`GET /api/v1/catalog/status` 的 `catalog_source` 标明当前生效来源，`remote_catalog.json` 未变化时按 mtime/size 缓存跳过重复校验。控制台保存配置时 `anon_key` / URL 留空会保留已保存值；如需删除已保存的 key 勾选「清除已保存的 Anon Key」（`"clear_anon_key": true`），如需清空 URL 勾选「清除已保存的 URL」（`"clear_url": true`）；启动恢复 `remote_catalog.json` 使用 `persist_cache=False`，不会每次启动重写缓存文件。
+- 应用远程快照后如需回退内置目录：控制台点击「恢复内置目录」、执行 `local-ai-hub catalog reset` 或调用 `DELETE /api/v1/catalog/remote`（要求同源 Origin）；`GET /api/v1/catalog/status` 的 `catalog_source` 标明当前生效来源，`remote_catalog.json` 未变化时按 mtime/size 缓存跳过重复校验；远程缓存文件若含非 UTF-8 字节或非法 payload 会记录 warning 并按无缓存处理，不会阻塞启动。控制台保存配置时 `anon_key` / URL 留空会保留已保存值；如需删除已保存的 key 勾选「清除已保存的 Anon Key」（`"clear_anon_key": true`），如需清空 URL 勾选「清除已保存的 URL」（`"clear_url": true`）；启动恢复 `remote_catalog.json` 使用 `persist_cache=False`，不会每次启动重写缓存文件。
 - CI 与离线环境可设置 `LAH_DISABLE_NETWORK=1`：客户端构造时直接抛错，不发任何外呼。
 
 ## 8. 排错速查

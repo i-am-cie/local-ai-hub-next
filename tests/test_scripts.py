@@ -186,6 +186,7 @@ def test_docs_and_version_metadata_stay_in_sync() -> None:
     form = (root / "src/local_ai_hub/static/app.js").read_text(encoding="utf-8")
     assert "dialog-download" in form and "dialogReturnFocus" in form
     assert "btn-catalog-reset" in form and "/api/v1/catalog/remote" in form
+    assert "invalidateAfterCatalogChange" in form and "scanTruncationText" in form
     assert (root / "requirements-dev.lock").is_file()
 
 

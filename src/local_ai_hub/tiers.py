@@ -507,6 +507,61 @@ def _launch_platform(context: dict[str, str] | None = None) -> str:
     return "windows" if os.name == "nt" else "posix"
 
 
+_MODEL_WEIGHT_SUFFIXES = {
+    ".safetensors",
+    ".gguf",
+    ".bin",
+    ".pth",
+    ".pt",
+    ".ckpt",
+    ".onnx",
+    ".h5",
+    ".msgpack",
+}
+
+
+def _resolve_model_dir(first: Path) -> Path:
+    """Resolve an installed path to the directory a loader should receive.
+
+    HuggingFace hub caches (``models--org--name``) store real files under
+    ``snapshots/<rev>/``; passing the outer cache directory to loaders such as
+    faster-whisper fails because it has no config.json/model.bin directly.
+    """
+
+    if not first.is_dir():
+        return first.parent if first.suffix else first
+    if first.name.startswith("models--"):
+        snap_root = first / "snapshots"
+        if snap_root.is_dir():
+            ref = first / "refs" / "main"
+            if ref.is_file():
+                try:
+                    rev = ref.read_text(encoding="utf-8").strip()
+                except (OSError, UnicodeDecodeError):
+                    rev = ""
+                if rev and (snap_root / rev).is_dir():
+                    return snap_root / rev
+            revs = [path for path in snap_root.iterdir() if path.is_dir()]
+            if revs:
+
+                def score(path: Path) -> tuple[int, float]:
+                    try:
+                        children = list(path.iterdir())
+                    except OSError:
+                        return (0, 0.0)
+                    has_weight = any(
+                        child.is_file() and child.suffix.lower() in _MODEL_WEIGHT_SUFFIXES for child in children
+                    )
+                    try:
+                        mtime = path.stat().st_mtime
+                    except OSError:
+                        mtime = 0.0
+                    return (1 if has_weight else 0, mtime)
+
+                return max(revs, key=score)
+    return first
+
+
 def _placeholder_values(
     installed: dict[str, Any] | None,
     context: dict[str, str] | None = None,
@@ -518,8 +573,12 @@ def _placeholder_values(
     model_dir: str | None = None
     if paths:
         first = Path(paths[0])
-        model_dir = str(first if (not first.suffix or first.is_dir()) else first.parent)
-        model_root = str(Path(model_dir).parent)
+        resolved = _resolve_model_dir(first)
+        model_dir = str(resolved)
+        if first.is_dir() and first.name.startswith("models--") and resolved != first:
+            model_root = str(first.parent)
+        else:
+            model_root = str(resolved.parent)
     else:
         ctx_root = str(ctx.get("model_root") or "").strip()
         target_name = (model_id or "").strip() or "<model-id>"
@@ -593,7 +652,13 @@ def _launch_for_model(
         if spec.get("model"):
             model_path = _apply_placeholders(str(spec["model"]), placeholders)
         else:
-            file_name = f"{file_hint}.gguf" if file_hint else "model.gguf"
+            filename = str(spec.get("filename") or "").strip()
+            if filename:
+                file_name = filename
+            elif file_hint:
+                file_name = file_hint if file_hint.lower().endswith(".gguf") else f"{file_hint}.gguf"
+            else:
+                file_name = "model.gguf"
             model_path = os.path.join(target_dir, file_name)
         mmproj = spec.get("mmproj")
         local_gguf_used = False
@@ -674,8 +739,8 @@ def _launch_for_model(
             else:
                 source_url = str(model.get("source_url") or "").strip()
                 if source_url.startswith(("https://huggingface.co/", "https://github.com/")):
-                    dest_hint = note or "ComfyUI/models 对应子目录"
-                    cmds.append(f"# 模型未安装：从 {source_url} 下载权重并放入 {dest_hint}")
+                    note_suffix = f"（工作流说明：{note}）" if note else ""
+                    cmds.append(f"# 模型未安装：从 {source_url} 下载权重并放入 ComfyUI/models 对应子目录{note_suffix}")
         if installed and installed.get("paths"):
             main = next((p for p in installed["paths"] if p.lower().endswith((".safetensors", ".gguf", ".ckpt"))), None)
             if main:
@@ -689,12 +754,19 @@ def _launch_for_model(
             if isinstance(download, dict):
                 repo = str(download.get("repo") or "")
                 file_hint = str(download.get("file") or "").strip()
+                include_items = download.get("include")
             else:
                 repo = str(download)
                 file_hint = ""
+                include_items = None
             if repo:
-                include = f' --include "*{file_hint}*"' if file_hint else ""
-                quant_note = f"（文件：{file_hint}）" if file_hint else ""
+                if isinstance(include_items, list) and include_items:
+                    cleaned_include = [str(item).strip() for item in include_items if str(item).strip()]
+                    include = "".join(f' --include "{item}"' for item in cleaned_include)
+                    quant_note = f"（文件：{', '.join(cleaned_include)}）" if cleaned_include else ""
+                else:
+                    include = f' --include "*{file_hint}*"' if file_hint else ""
+                    quant_note = f"（文件：{file_hint}）" if file_hint else ""
                 cmds.append(
                     f'# 模型未安装：huggingface-cli download {repo}{include} --local-dir "{target_dir}"{quant_note}'
                 )

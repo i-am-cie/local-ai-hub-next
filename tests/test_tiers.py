@@ -345,7 +345,14 @@ def test_llama_launch_includes_repo_hint_and_binds_localhost(catalog: ModelCatal
     assert not (Path(__file__).resolve().parent.parent / "src/local_ai_hub/data/workflows").exists()
 
     sdxl_cmds = launch_for_model(catalog.require("sdxl-base-1.0"))
-    assert any("https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0" in c for c in sdxl_cmds)
+    sdxl_joined = "\n".join(sdxl_cmds)
+    assert "huggingface-cli download stabilityai/stable-diffusion-xl-base-1.0" in sdxl_joined
+    assert "sd_xl_base_1.0.safetensors" in sdxl_joined
+    assert "--local-dir" in sdxl_joined and "models/checkpoints" in sdxl_joined
+    assert ".json" not in sdxl_joined
+    # Free-text workflow notes must never be treated as a download destination.
+    assert "放入 UpscaleModelLoader" not in comfy_joined
+    assert "ComfyUI/models 对应子目录" in comfy_joined
     custom = {
         **catalog.require("sdxl-base-1.0"),
         "deploy": {
@@ -364,7 +371,55 @@ def test_llama_launch_includes_repo_hint_and_binds_localhost(catalog: ModelCatal
     whisper_cmds = launch_for_model(catalog.require("faster-whisper-medium"), {"installed": False, "paths": []})
     whisper_joined = "\n".join(whisper_cmds)
     assert "huggingface-cli download Systran/faster-whisper-medium" in whisper_joined
-    assert "model.bin" in whisper_joined
+    for filename in ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt"):
+        assert f'--include "{filename}"' in whisper_joined, filename
+
+
+def test_llama_filename_extension_and_explicit_filename(catalog: ModelCatalog) -> None:
+    from local_ai_hub.tiers import launch_for_model
+
+    model = catalog.require("qwen3.8-27b")
+    base = {**model, "deploy": {"llama_cpp": {**model["deploy"]["llama_cpp"], "file": "AD-IQ2_XS"}}}
+    joined = "\n".join(launch_for_model(base, {"installed": False, "paths": []}, context={"model_root": "/models"}))
+    assert "AD-IQ2_XS.gguf" in joined and ".gguf.gguf" not in joined
+    dotted = {**model, "deploy": {"llama_cpp": {**model["deploy"]["llama_cpp"], "file": "already.gguf"}}}
+    joined_dotted = "\n".join(
+        launch_for_model(dotted, {"installed": False, "paths": []}, context={"model_root": "/models"})
+    )
+    assert "already.gguf" in joined_dotted and ".gguf.gguf" not in joined_dotted
+    named = {
+        **model,
+        "deploy": {"llama_cpp": {**model["deploy"]["llama_cpp"], "file": "AD-IQ2_XS", "filename": "exact-name.gguf"}},
+    }
+    joined_named = "\n".join(
+        launch_for_model(named, {"installed": False, "paths": []}, context={"model_root": "/models"})
+    )
+    assert "exact-name.gguf" in joined_named and "AD-IQ2_XS.gguf" not in joined_named
+
+
+def test_hf_cache_installed_whisper_uses_snapshot_directory(catalog: ModelCatalog, tmp_path: Path) -> None:
+    from local_ai_hub.tiers import launch_for_model
+
+    cache = tmp_path / "models--Systran--faster-whisper-medium"
+    snapshot = cache / "snapshots" / "rev123"
+    snapshot.mkdir(parents=True)
+    (snapshot / "model.bin").write_bytes(b"x")
+    (snapshot / "config.json").write_text("{}", encoding="utf-8")
+    commands = launch_for_model(
+        catalog.require("faster-whisper-medium"),
+        {"installed": True, "paths": [str(cache), str(snapshot / "model.bin")]},
+    )
+    joined = "\n".join(commands)
+    assert str(snapshot) in joined
+    assert f"WhisperModel(r'{cache}')" not in joined
+
+    # A cache without refs/main still resolves to the snapshot holding weights.
+    (cache / "snapshots" / "empty").mkdir()
+    commands2 = launch_for_model(
+        catalog.require("faster-whisper-medium"),
+        {"installed": True, "paths": [str(cache)]},
+    )
+    assert str(snapshot) in "\n".join(commands2)
 
 
 def test_extreme_all_local_roster_includes_every_installed_model(

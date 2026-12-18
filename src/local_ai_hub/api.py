@@ -326,6 +326,7 @@ class LocalInventoryResponse(ApiModel):
     errors: list[str] = Field(default_factory=list)
     never_scanned: bool | None = None
     truncated: bool | None = None
+    truncated_reason: str | None = None
     timed_out: bool | None = None
     installed_models: list[dict[str, Any]] = Field(default_factory=list)
     unmatched_count: int | None = None
@@ -670,6 +671,8 @@ def create_app(
         url = payload.url.strip()
         if payload.clear_url and url:
             raise HTTPException(status_code=422, detail="Cannot provide both url and clear_url=true")
+        if payload.clear_anon_key and payload.anon_key.strip():
+            raise HTTPException(status_code=422, detail="Cannot provide both anon_key and clear_anon_key=true")
         if url:
             _validate_supabase_url(url)
         try:

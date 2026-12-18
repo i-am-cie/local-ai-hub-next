@@ -141,7 +141,7 @@ async function init() {
       installed_models: [],
       unmatched_count: 0,
       unmatched: [],
-      installed_count_hint: scan.installed_models,
+      installed_count_hint: scan.installed_count,
       never_scanned: scan.never_scanned,
     };
     renderAll();
@@ -346,7 +346,7 @@ function renderDashboard() {
 
   const ext = d.tiers.find((t) => t.id === 'extreme') || d.tiers[d.tiers.length - 1];
   const hard = d.tiers.find((t) => t.id === 'hard');
-  const localCount = d.local_scan.installed_models;
+  const localCount = d.local_scan.installed_count;
   const catalogStale = !!d.catalog.stale;
   const staleText = catalogStale ? `目录已过期 ${d.catalog.age_days ?? '?'} 天未更新` : '';
   $('#stat-grid').innerHTML = `
@@ -401,7 +401,7 @@ function renderDashboard() {
     $('#dash-local-summary').innerHTML = `
       <div class="mini-stat"><b>${ls.count ?? 0}</b><span>扫描模型单元</span></div>
       <div class="mini-stat"><b>${ls.total_size_gb ?? 0} GB</b><span>本机模型体积</span></div>
-      <div class="mini-stat"><b>${ls.installed_models ?? 0}</b><span>命中目录模型</span></div>
+      <div class="mini-stat"><b>${ls.installed_count ?? 0}</b><span>命中目录模型</span></div>
       <div class="mini-stat"><b>${ls.scanned_at ? new Date(ls.scanned_at).toLocaleTimeString('zh-CN', { hour12: false }) : '—'}</b><span>最近扫描时间</span></div>
       <div class="mini-paths">${matchedText}</div>`;
   }
@@ -661,6 +661,20 @@ function renderModels() {
 }
 
 /* --------------------------------------------------------------- local */
+function invalidateAfterCatalogChange() {
+  state.modelsLoaded = false;
+  state.fullRecs = null;
+  state.localLoaded = false;
+  state.local = null;
+}
+
+function scanTruncationText(loc) {
+  if (!loc || !loc.truncated) return '';
+  const reasons = { root_limit: '根目录超过上限', item_limit: '条目超过上限', deadline: '扫描超时' };
+  const reason = loc.truncated_reason ? `（${reasons[loc.truncated_reason] || loc.truncated_reason}）` : '';
+  return ` · 结果已截断${reason}`;
+}
+
 async function ensureLocal() {
   if (state.localLoaded && state.local) renderLocal();
   await ensureRoots();
@@ -733,7 +747,7 @@ async function saveRoots(event) {
     const scan = res.scan || {};
     state.rootsResult = {
       ok: true,
-      message: `目录配置已保存并重扫：${scan.count ?? 0} 个模型单元 / ${scan.total_size_gb ?? 0} GB / 命中 ${scan.installed_models ?? 0} 个目录模型${(scan.errors || []).length ? ` / ${scan.errors.length} 条警告` : ''}`,
+      message: `目录配置已保存并重扫：${scan.count ?? 0} 个模型单元 / ${scan.total_size_gb ?? 0} GB / 命中 ${scan.installed_count ?? 0} 个目录模型${(scan.errors || []).length ? ` / ${scan.errors.length} 条警告` : ''}`,
     };
     state.localLoaded = false;
     state.modelsLoaded = false;
@@ -770,7 +784,7 @@ function renderLocal() {
     [`${installed.length}`, '命中目录的模型', installed.length ? 'good' : 'warn'],
     [`${loc.unmatched_count ?? 0}`, '未匹配组件 / 文件', ''],
   ];
-  $('#local-stats').innerHTML = stats.map(([v, l, cls]) => `<div class="card stat"><div class="stat-label">${l}</div><div class="stat-value">${esc(v)}</div><div class="stat-foot ${cls}">${loc.scanned_at ? `扫描于 ${new Date(loc.scanned_at).toLocaleString('zh-CN', { hour12: false })}${loc.truncated ? ' · 结果已截断' : ''}` : '尚未扫描'}</div></div>`).join('');
+  $('#local-stats').innerHTML = stats.map(([v, l, cls]) => `<div class="card stat"><div class="stat-label">${l}</div><div class="stat-value">${esc(v)}</div><div class="stat-foot ${cls}">${loc.scanned_at ? `扫描于 ${new Date(loc.scanned_at).toLocaleString('zh-CN', { hour12: false })}${scanTruncationText(loc)}` : '尚未扫描'}</div></div>`).join('');
 
   $('#local-installed').innerHTML = installed.length ? installed.map((m) => `
     <div class="local-row">
@@ -800,12 +814,13 @@ async function scanLocal(opts = {}) {
     state.local = local;
     state.localLoaded = true;
     state.modelsLoaded = false;
+    state.fullRecs = null;
     const [dashboard, tiers] = await Promise.all([api('/api/v1/dashboard'), api('/api/v1/tiers')]);
     state.dashboard = dashboard;
     state.tiers = tiers;
     state.syncStatus = await api('/api/v1/catalog/status');
     renderAll();
-    if (!opts.silent) toast(`扫描完成：${local.count} 个单元 / ${local.total_size_gb} GB / 命中 ${(local.installed_models || []).length} 个目录模型${local.truncated ? '（结果已截断）' : ''}`);
+    if (!opts.silent) toast(`扫描完成：${local.count} 个单元 / ${local.total_size_gb} GB / 命中 ${(local.installed_models || []).length} 个目录模型${scanTruncationText(local)}`);
   } catch (err) {
     toast('扫描失败：' + err.message);
   } finally {
@@ -947,8 +962,7 @@ async function syncCatalog() {
   }
   toast(changeBits.length ? `${res.message}（${changeBits.join(' / ')}）` : res.message);
   if (res.updated) {
-    state.modelsLoaded = false;
-    state.fullRecs = null;
+    invalidateAfterCatalogChange();
   }
   // Refresh failures must never overwrite an already-completed sync result.
   const [dashboardRes, tiersRes, statusRes] = await Promise.allSettled([
@@ -983,8 +997,7 @@ async function resetRemoteCatalog() {
     return;
   }
   state.syncResult = res;
-  state.modelsLoaded = false;
-  state.fullRecs = null;
+  invalidateAfterCatalogChange();
   toast(res.message);
   const [dashboardRes, tiersRes, statusRes] = await Promise.allSettled([
     api('/api/v1/dashboard'),

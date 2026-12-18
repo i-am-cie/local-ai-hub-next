@@ -361,6 +361,56 @@ def _dir_total(directory: Path, max_depth: int = 4, deadline: float | None = Non
     return total / 1024**3, files_out
 
 
+def _direct_total(directory: Path, filenames: list[str], deadline: float | None = None) -> tuple[float, list[str]]:
+    """Aggregate only files directly inside a container directory.
+
+    Used when scattered weights live next to sub-directories that are their
+    own models: counting the whole tree would swallow those children.
+    """
+
+    total = 0
+    files_out: list[str] = []
+    for fname in filenames:
+        if deadline is not None and time.monotonic() >= deadline:
+            break
+        p = directory / fname
+        ext = p.suffix.lower()
+        if ext not in WEIGHT_EXT and fname not in CONFIG_NAMES and fname != "cosyvoice3.yaml":
+            continue
+        try:
+            if p.is_dir():
+                continue
+            size = p.stat().st_size
+        except OSError:
+            continue
+        if ext in WEIGHT_EXT and size < MIN_WEIGHT_BYTES:
+            continue
+        total += size
+        if len(files_out) < MAX_FILES_PER_DIR:
+            files_out.append(str(p))
+    return total / 1024**3, files_out
+
+
+def _hf_snapshot_dir(cache_dir: Path, weight_files: list[str]) -> Path | None:
+    """Pick the snapshot directory backing a HuggingFace ``models--*`` cache."""
+
+    snap_root = cache_dir / "snapshots"
+    if not snap_root.is_dir():
+        return None
+    candidates: list[Path] = []
+    for weight in weight_files:
+        try:
+            relative = Path(weight).relative_to(snap_root)
+        except ValueError:
+            continue
+        if len(relative.parts) >= 2:
+            candidates.append(snap_root / relative.parts[0])
+    if candidates:
+        return max(set(candidates), key=lambda path: path.stat().st_mtime if path.exists() else 0.0)
+    revs = [path for path in snap_root.iterdir() if path.is_dir()]
+    return max(revs, key=lambda path: path.stat().st_mtime) if revs else None
+
+
 def _iter_generic(root: Path, origin: str, deadline: float | None = None) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     root_depth = len(root.parts)
@@ -385,30 +435,46 @@ def _iter_generic(root: Path, origin: str, deadline: float | None = None) -> lis
         if depth >= 4:
             dirs[:] = []
 
-        size_gb, weight_files = _dir_total(cur, deadline=deadline)
+        # Recognised model layouts (HF/diffusers/TTS caches) aggregate the
+        # whole tree. A plain directory with loose weights is different: it
+        # may be a container whose sub-directories are separate models, so
+        # only its direct files form an item and children keep being walked.
+        whole_tree = is_hf_dir or is_model_cache or is_tts_dir
+        if whole_tree:
+            size_gb, weight_files = _dir_total(cur, deadline=deadline)
+        else:
+            size_gb, weight_files = _direct_total(cur, files, deadline=deadline)
         if size_gb < MIN_GENERIC_GB:
             continue
-        # Avoid recording child directories of a directory already aggregated.
-        dirs[:] = []
+        item_path = cur
+        model_dir: str | None = None
+        if whole_tree:
+            # Avoid recording child directories of a directory already aggregated.
+            dirs[:] = []
+            if is_model_cache:
+                snapshot = _hf_snapshot_dir(cur, weight_files)
+                if snapshot is not None:
+                    model_dir = str(snapshot)
         category = classify_path(f"{cur.name}/{origin}")
         if category == "other" and is_model_cache:
             category = classify_path(cur.name)
         if category == "other":
             has_gguf = cur.suffix.lower() == ".gguf" or any(Path(f).suffix.lower() == ".gguf" for f in weight_files)
             category = "text" if has_gguf else "other"
-        items.append(
-            {
-                "kind": "directory",
-                "name": cur.name,
-                "path": str(cur),
-                "relative": str(cur.relative_to(root)).replace("\\", "/") if cur != root else cur.name,
-                "size_gb": round(size_gb, 2),
-                "category": category,
-                "runtime": "gguf" if any(Path(f).suffix.lower() == ".gguf" for f in weight_files) else "local",
-                "folder": None,
-                "files": weight_files,
-            }
-        )
+        item: dict[str, Any] = {
+            "kind": "directory",
+            "name": cur.name,
+            "path": str(item_path),
+            "relative": str(cur.relative_to(root)).replace("\\", "/") if cur != root else cur.name,
+            "size_gb": round(size_gb, 2),
+            "category": category,
+            "runtime": "gguf" if any(Path(f).suffix.lower() == ".gguf" for f in weight_files) else "local",
+            "folder": None,
+            "files": weight_files,
+        }
+        if model_dir:
+            item["model_dir"] = model_dir
+        items.append(item)
     return items
 
 
@@ -448,11 +514,12 @@ def scan_local(
     items: list[dict[str, Any]] = []
     errors: list[str] = []
     timed_out = False
+    root_limit_exceeded = False
     if len(resolved_roots) > MAX_SCAN_ROOTS:
         errors.append(f"根目录数量超过上限 {MAX_SCAN_ROOTS}，仅扫描前 {MAX_SCAN_ROOTS} 个")
         logger.warning("scan root limit exceeded: %d > %d", len(resolved_roots), MAX_SCAN_ROOTS)
         resolved_roots = resolved_roots[:MAX_SCAN_ROOTS]
-        timed_out = True
+        root_limit_exceeded = True
     for root_info in resolved_roots:
         if deadline is not None and time.monotonic() >= deadline:
             timed_out = True
@@ -487,12 +554,21 @@ def scan_local(
         deduped.values(),
         key=lambda i: (-float(i.get("size_gb") or 0.0), str(i.get("name") or "").lower()),
     )
-    truncated = len(all_items) > max_items or timed_out
+    item_limit_exceeded = len(all_items) > max_items
+    truncated = item_limit_exceeded or timed_out or root_limit_exceeded
     if deadline is not None and not timed_out and time.monotonic() >= deadline:
         timed_out = True
         truncated = True
         errors.append(f"扫描达到时间上限 {max_seconds:g}s，结果可能不完整；请缩小根目录范围")
     items = all_items[:max_items]
+
+    truncated_reason: str | None = None
+    if timed_out:
+        truncated_reason = "deadline"
+    elif root_limit_exceeded:
+        truncated_reason = "root_limit"
+    elif item_limit_exceeded:
+        truncated_reason = "item_limit"
 
     by_category: dict[str, int] = {}
     for item in items:
@@ -508,12 +584,13 @@ def scan_local(
         )
     else:
         logger.info(
-            "scan completed in %.1f ms: roots=%d items=%d errors=%d truncated=%s",
+            "scan completed in %.1f ms: roots=%d items=%d errors=%d truncated=%s reason=%s",
             duration_ms,
             len(resolved_roots),
             len(items),
             len(errors),
             truncated,
+            truncated_reason,
         )
     return {
         "scanned_at": _now(),
@@ -521,6 +598,7 @@ def scan_local(
         "roots": resolved_roots,
         "count": len(items),
         "truncated": truncated,
+        "truncated_reason": truncated_reason,
         "timed_out": timed_out,
         "total_size_gb": round(sum(i["size_gb"] for i in items), 2),
         "by_category": by_category,
@@ -662,6 +740,9 @@ def _valid_scan_cache(data: Any) -> bool:
         return False
     if data.get("timed_out") is not None and not isinstance(data.get("timed_out"), bool):
         return False
+    truncated_reason = data.get("truncated_reason")
+    if truncated_reason is not None and truncated_reason not in {"root_limit", "item_limit", "deadline"}:
+        return False
     if data.get("schema_version") != SCAN_CACHE_SCHEMA_VERSION:
         return False
     items = data.get("items")
@@ -694,6 +775,9 @@ def _valid_scan_cache(data: Any) -> bool:
             return False
         folder = item.get("folder")
         if folder is not None and not isinstance(folder, str):
+            return False
+        model_dir = item.get("model_dir")
+        if model_dir is not None and not isinstance(model_dir, str):
             return False
     return True
 

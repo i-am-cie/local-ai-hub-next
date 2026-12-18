@@ -49,8 +49,11 @@ def test_scan_local_marks_truncated_when_limit_hit(tiny_files: Path) -> None:
     truncated = scanner.scan_local(roots=[str(tiny_files)], max_items=2)
     assert truncated["count"] == 2
     assert truncated["truncated"] is True
+    assert truncated["truncated_reason"] == "item_limit"
+    assert truncated["timed_out"] is False
     full = scanner.scan_local(roots=[str(tiny_files)], max_items=100)
     assert full["truncated"] is False
+    assert full["truncated_reason"] is None
 
 
 def test_scan_local_keeps_largest_items_across_roots(tmp_path: Path, monkeypatch) -> None:
@@ -108,10 +111,47 @@ def test_generic_scanner_keeps_small_upscale_weights(tmp_path: Path, monkeypatch
     root.mkdir()
     small = root / "RealESRGAN_x4plus.pth"
     small.write_bytes(b"tiny")
-    monkeypatch.setattr(scanner, "_dir_total", lambda path, deadline=None: (0.01, [str(small)]))
+    monkeypatch.setattr(
+        scanner,
+        "_direct_total",
+        lambda directory, filenames, deadline=None: (0.01, [str(directory / name) for name in filenames]),
+    )
     items = scanner._iter_generic(root, "custom")
     assert any(str(small) in item["files"] for item in items)
     assert scanner.MIN_GENERIC_GB == 0.005
+
+
+def test_generic_container_with_loose_weights_keeps_child_models(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(scanner, "MIN_WEIGHT_BYTES", 1)
+    monkeypatch.setattr(scanner, "MIN_GENERIC_GB", 0.0)
+    root = tmp_path / "models"
+    sub = root / "submodel"
+    sub.mkdir(parents=True)
+    loose = root / "loose.gguf"
+    child = sub / "big.gguf"
+    loose.write_bytes(b"x" * 10)
+    child.write_bytes(b"x" * 20)
+    items = scanner._iter_generic(root, "custom")
+    by_name = {item["name"]: item for item in items}
+    assert set(by_name) == {"models", "submodel"}
+    assert by_name["models"]["files"] == [str(loose)]
+    assert by_name["submodel"]["files"] == [str(child)]
+    assert by_name["submodel"]["path"] == str(sub)
+
+
+def test_generic_hf_cache_records_snapshot_dir(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(scanner, "MIN_WEIGHT_BYTES", 1)
+    monkeypatch.setattr(scanner, "MIN_GENERIC_GB", 0.0)
+    cache = tmp_path / "models--Systran--faster-whisper-medium"
+    snapshot = cache / "snapshots" / "abc123"
+    snapshot.mkdir(parents=True)
+    weight = snapshot / "model.bin"
+    weight.write_bytes(b"x" * 20)
+    (snapshot / "config.json").write_text("{}", encoding="utf-8")
+    items = scanner._iter_generic(tmp_path, "huggingface")
+    by_name = {item["name"]: item for item in items}
+    assert by_name[cache.name]["path"] == str(cache)
+    assert by_name[cache.name]["model_dir"] == str(snapshot)
 
 
 def test_match_catalog_local_match_override_patterns(catalog: ModelCatalog) -> None:
@@ -357,7 +397,11 @@ def test_iter_generic_hf_lmstudio_and_gguf_roots(tmp_path: Path, monkeypatch) ->
         files = [str(p) for p in directory.rglob("*") if p.is_file()]
         return 5.0, files
 
+    def fake_direct_total(directory, filenames, deadline=None):
+        return 5.0, [str(directory / name) for name in filenames]
+
     monkeypatch.setattr(scanner, "_dir_total", fake_dir_total)
+    monkeypatch.setattr(scanner, "_direct_total", fake_direct_total)
     items = scanner._iter_generic(tmp_path, "huggingface")
     names = {item["name"] for item in items}
     assert "models--Qwen--Qwen3.5-4B" in names
@@ -373,6 +417,9 @@ def test_iter_generic_hf_lmstudio_and_gguf_roots(tmp_path: Path, monkeypatch) ->
     assert by_name["Qwen3.5-9B-GGUF"]["category"] == "text"
     assert by_name["mystery-bundle"]["category"] == "text"
     assert by_name["models--Qwen--Qwen3.5-4B"]["folder"] is None
+    hf_model_dir = Path(by_name["models--Qwen--Qwen3.5-4B"]["model_dir"])
+    assert hf_model_dir.name == "abc"
+    assert hf_model_dir.parent.name == "snapshots"
 
 
 def test_iter_ollama_maps_manifest_layers_to_blobs(tmp_path: Path, monkeypatch) -> None:
@@ -505,6 +552,7 @@ def test_scan_deadline_and_root_limit_are_reported(tmp_path: Path, monkeypatch) 
     result = scanner.scan_local(roots=[{"path": str(root), "origin": "custom"}], max_seconds=0.5)
     assert result["timed_out"] is True
     assert result["truncated"] is True
+    assert result["truncated_reason"] == "deadline"
     assert result["count"] == 0
     assert any("时间上限" in error for error in result["errors"])
 
@@ -515,7 +563,9 @@ def test_scan_deadline_and_root_limit_are_reported(tmp_path: Path, monkeypatch) 
         roots.append({"path": str(extra), "origin": "custom"})
     monkeypatch.setattr(scanner.time, "monotonic", lambda: 0.0)
     capped = scanner.scan_local(roots=roots, max_seconds=0)
-    assert capped["timed_out"] is True
+    assert capped["timed_out"] is False
+    assert capped["truncated"] is True
+    assert capped["truncated_reason"] == "root_limit"
     assert len(capped["roots"]) == scanner.MAX_SCAN_ROOTS
     assert any("根目录数量超过上限" in error for error in capped["errors"])
 
