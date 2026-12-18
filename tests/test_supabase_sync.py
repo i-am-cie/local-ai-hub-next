@@ -471,3 +471,18 @@ def test_non_utf8_settings_and_remote_cache_degrade_without_crashing(tmp_paths: 
         assert load_remote_cache(tmp_paths) is None
     assert any("remote_catalog.json unreadable" in record.message for record in caplog.records)
     assert HubService(paths=tmp_paths).sync_status()["catalog_source"] == "builtin"
+
+
+def test_round14_supabase_url_validates_ports() -> None:
+    from local_ai_hub.supabase_sync import SupabaseError, validate_supabase_url
+
+    assert validate_supabase_url("https://demo.supabase.co:443") is None
+    assert validate_supabase_url("http://127.0.0.1:54321") is None
+    for bad in (
+        "https://demo.supabase.co:8443",
+        "https://demo.supabase.co:bad",
+        "https://demo.supabase.co:70000",
+        "https://demo.supabase.co:",
+    ):
+        with pytest.raises(SupabaseError, match="port|443"):
+            validate_supabase_url(bad)

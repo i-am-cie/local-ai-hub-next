@@ -57,7 +57,7 @@ local-ai-hub serve --port 8765
 
 ### 2.4 本机扫描
 
-- 顶部「模型与工具目录配置」表单：填写模型根目录（每行一个，最多 16 个，目录必须已存在）、ComfyUI / llama.cpp / 工具根目录（也必须已存在），点击「保存并重扫」写入 `local_overrides.json`、热重载配置并立即重新扫描；已由环境变量指定的字段会提示覆盖关系；API 可传 `rescan:false` 拆分为仅保存；
+- 顶部「模型与工具目录配置」表单：填写模型根目录（每行一个，最多 16 个，目录必须已存在，支持 `~` 路径）、ComfyUI / llama.cpp / 工具根目录（也必须已存在），点击「保存并重扫」写入 `local_overrides.json`、热重载配置并立即重新扫描；已由环境变量指定的字段会提示覆盖关系；API 可传 `rescan:false` 拆分为仅保存；
 - 显示扫描单元数、总体积、命中目录的模型数、未匹配组件数；结果超过单次 800 项上限时按体积保留最大的 800 项并标注「结果已截断」；扫描默认最长 20 秒，超时会返回已发现结果并标注 `timed_out` 与 `truncated_reason=deadline`，根目录超过 16 个或条目超过 800 个分别标注 `root_limit` / `item_limit`（不再误报超时）；
 - 首次使用（从未扫描）时总览会提示先在本页配置模型根目录或设置 `LAH_MODEL_ROOTS`；
 - 「已命中目录的模型」：模型名、匹配文件路径、体积；
@@ -68,7 +68,7 @@ local-ai-hub serve --port 8765
 
 - 填写 Supabase Project URL 与 **anon key**（只读）；anon key 保存后不回显；
 - 只修改「应用启动时自动检查更新」开关时可以留空 URL/Key（沿用已保存配置）；勾选「清除已保存的 Anon Key」可显式删除本地保存的 key；勾选「清除已保存的 URL」可显式清空 URL（若同时填写新 URL 会被拒绝并返回 422）；
-- 「保存配置」写入 `~/.local-ai-hub/settings.json`；
+- 「保存配置」写入 `~/.local-ai-hub/settings.json`；Supabase URL 会校验端口：格式非法或尾随冒号直接拒绝，远程主机只接受默认 HTTPS 端口 443（或缺省），localhost 可带任意合法端口；
 - 「立即拉取最新目录」调用 `POST /api/v1/catalog/sync`，在下方显示 `updated / up_to_date / stale / invalid / error / not_configured` 结果；同步成功后即使界面刷新失败，同步结果也不会被覆盖为失败；状态行显示当前生效目录来源（内置/远程）与本地版本；
 - 「恢复内置目录」调用 `DELETE /api/v1/catalog/remote`，删除 `remote_catalog.json` 并把内存目录恢复为内置快照，适合在应用远程快照后手动回退；等价 CLI 为 `local-ai-hub catalog reset`；
 - 下方「值得升级的新模型」列出未安装、硬件可跑的新模型以及可替换的旧模型。
@@ -112,8 +112,8 @@ local-ai-hub tiers --tier extreme --json
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `LAH_DATA_DIR` | `~/.local-ai-hub` | 运行时数据目录 |
-| `LAH_MODEL_ROOTS` | 空 | 追加扫描根目录，仅按 `os.pathsep` 分隔（Windows `;`，POSIX `:`） |
-| `COMFYUI_DIR` / `COMFYUI_MODELS_DIR` | 自动探测/用户目录 | ComfyUI 根目录 / models 目录 |
+| `LAH_MODEL_ROOTS` | 空 | 追加扫描根目录，仅按 `os.pathsep` 分隔（Windows `;`，POSIX `:`）；支持 `~` 路径，扫描前会展开 |
+| `COMFYUI_DIR` / `COMFYUI_MODELS_DIR` | 自动探测/用户目录 | ComfyUI 根目录 / models 目录（支持 `~` 展开） |
 | `LLAMA_CPP_DIR` | 自动探测 | llama.cpp 可执行文件目录，同时用于解析目录里的 `{LLAMA_CPP_DIR}` 占位符 |
 | `LAH_TOOLS_ROOT` | 空 | 解析目录里的 `{TOOLS_ROOT}` 占位符（如启动脚本、TTS/3D 工具目录）；未设置时使用 `local_overrides.json` 的 `tools_root` |
 | `LAH_API_TOKEN` | 空 | 等价于 `serve --token`；设置后除 `/api/health` 外的 `/api/*` 需携带 `Authorization: Bearer <token>` 或 `X-API-Token` 请求头（不接受 cookie） |
@@ -233,5 +233,5 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/local-models/sc
 - 不上传本机扫描结果；`/api/v1/hardware` 与 `/api/v1/dashboard` 不返回主机名；
 - 不启用通配 CORS；写接口强制校验同源 Origin/Referer，带 `Sec-Fetch-Site: cross-site` 的 `/api/*` 请求直接 403，防任意网页操控本地服务或触发昂贵探针；`--allow-host` 只接受明确主机名/IP（仅 Host 头校验，不是访问控制），非回环绑定推荐配合 `--token` / `LAH_API_TOKEN`；非 `/static/` 响应带 `Cache-Control: no-store`；
 - 非回环（`--host` + `--allow-host`）模式下 GET 仍会返回本机绝对路径（可能含系统用户名），请只在可信局域网使用；
-- `export` 默认脱敏（主机名置空；任意盘符、任意挂载点 POSIX 路径、UNC 路径统一替换为 basename，包含空格/引号/括号/逗号/中文路径，紧贴中文的 `位于D:/...` 也会替换；`llama_cpp_dir / comfyui_roots / tools_root / disk_mount / mount` 等字段仅留 basename 或盘符/共享名；URL 不误伤；体积与档位信息保留）；不要随意加 `--raw` 分享含本机路径的完整 JSON；
+- `export` 默认脱敏（主机名置空；任意盘符、任意挂载点 POSIX 路径、UNC 路径统一替换为 basename；用户主目录 `C:\Users\<name>`、`/Users/<name>`、`/home/<name>` 替换为 `<用户目录>`，不会残留 Windows 用户名；按 token 分类的路径扫描器保留中文斜杠描述如「轻松 / 中等 / 吃力 / 榨干」「图像 / 视频 / 3D」，同时处理包含空格/引号/括号/逗号/中文的路径及紧贴中文的 `位于D:/...`；`llama_cpp_dir / comfyui_roots / tools_root / disk_mount / mount` 等字段仅留 basename、`<用户目录>` 或盘符/共享名；URL 与比例不误伤；体积与档位信息保留）；不要随意加 `--raw` 分享含本机路径的完整 JSON；
 - 模型许可证以各自模型卡为准，特别是 MiniMax H3（地区限制）与 Gemma 4（以模型卡为准）。

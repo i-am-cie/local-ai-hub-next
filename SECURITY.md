@@ -69,18 +69,28 @@ Local AI Hub is a localhost tool by default:
   default; self-hosted hosts require `LAH_ALLOW_CUSTOM_SUPABASE=1`. The same
   validation runs in the HTTP settings route, `resolve_config()` (environment
   and settings file) and `SupabaseCatalogClient.__init__`, so environment
-  variables cannot bypass the host allowlist. Invalid configuration is reported
-  as `config_error` without sending the anon key. Saved anon keys are never
-  returned by the API; use the explicit `clear_anon_key` or `clear_url` options
-  to remove saved values (submitting a new value together with the
-  corresponding clear flag is rejected with 422).
+  variables cannot bypass the host allowlist. Hostnames reject malformed ports
+  and trailing colons; remote hosts allow only the default HTTPS port 443 (or
+  no explicit port), while localhost accepts any valid port. Invalid
+  configuration is reported as `config_error` without sending the anon key.
+  Saved anon keys are never returned by the API; use the explicit
+  `clear_anon_key` or `clear_url` options to remove saved values (submitting a
+  new value together with the corresponding clear flag is rejected with 422).
 - Remote catalog snapshots validate external `source_url` values as HTTPS links
   on trusted hosts (`huggingface.co`, `github.com`, `ollama.com`), reject
   `NaN`/`Infinity` numbers, and enforce strict command templates for
   `deploy.*` fields (Ollama pull tags, llama.cpp repo/file/args/exe/script,
-  ComfyUI download paths, Python entry/download placeholders). Remote `comfyui.note` is limited to a single line (no control characters, max 160 chars) and `ollama.pull` is matched against the raw unstripped value; launch-command comments collapse note text to one line so a crafted note cannot inject shell commands. When a remote
-  snapshot is active, the console command dialog shows a remote-source warning
-  and disables script downloads. Malformed payloads are rejected before
+  ComfyUI download paths, Python entry/download placeholders). Remote
+  `comfyui.note` is limited to a single line (no control characters, max 160
+  chars) and `ollama.pull` is matched against the raw unstripped value;
+  launch-command comments collapse note text to one line so a crafted note
+  cannot inject shell commands. Remote `llama.cpp.args` must pass an explicit
+  whitelist (bounded integer flags, enum values, loopback-only `--host`,
+  `--port` 1–65535, list-of-strings shape); unknown flags or bare tokens are
+  rejected while local catalogs remain permissive. Release/workflow and remote
+  field regexes use `\Z` so trailing newlines cannot slip through. When a
+  remote snapshot is active, the console command dialog shows a remote-source
+  warning and disables script downloads. Malformed payloads are rejected before
   replacement and report a `changes` summary before/after updating.
 - `scripts/supabase_schema.sql` explicitly revokes all table privileges from
   `anon` and `authenticated` before granting `SELECT`, and the client query
@@ -98,10 +108,12 @@ Local AI Hub is a localhost tool by default:
   `scripts/publish_catalog.py` rejects records above the client 2 MB limit and
   upserts `enabled: true` so disabled snapshots are re-enabled. `local-ai-hub export`
   redacts the hostname and arbitrary Windows/POSIX/UNC absolute paths to
-  basenames by default, including spaced, quoted, parenthesized, comma-containing
-  and CJK paths (slashes are normalized before matching so paths touching CJK
-  text are still caught); bare drive mounts are never used as replacement
-  prefixes. `--raw` is opt-in. Malformed
+  basenames by default, maps user-home roots (`C:\Users\<name>`, `/Users/<name>`,
+  `/home/<name>`) to `<用户目录>` so Windows usernames do not leak through
+  `model_disk_root` or diagnostic notes, and uses a token-classifying path
+  scanner that handles spaced, quoted, parenthesized, comma-containing and CJK
+  paths while preserving Chinese slash prose such as `图像 / 视频 / 3D` and URLs;
+  bare drive mounts are never used as replacement prefixes. `--raw` is opt-in. Malformed
   `settings.json` (invalid UTF-8 bytes, top-level non-object or non-dict
   `supabase` node), `local_overrides.json`, and `remote_catalog.json` (invalid
   UTF-8 / bad JSON / invalid payload) degrade with `config_error` or a warning

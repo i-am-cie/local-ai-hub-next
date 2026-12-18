@@ -28,7 +28,7 @@ DEFAULT_TABLE = "model_catalog"
 DEFAULT_CATALOG_ID = "latest"
 MAX_REMOTE_BYTES = 2 * 1024 * 1024
 LOCAL_HOSTNAMES = ("127.0.0.1", "localhost", "::1")
-_HOSTNAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
+_HOSTNAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+\Z")
 _CONFIG_LOCK = threading.RLock()
 logger = logging.getLogger("local_ai_hub.supabase_sync")
 
@@ -59,10 +59,19 @@ def validate_supabase_url(url: str) -> None:
         raise SupabaseError(
             "Supabase URL must be the project base URL without path, query or fragment (e.g. https://xxxx.supabase.co)"
         )
+    authority = parsed.netloc.rsplit("@", 1)[-1]
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise SupabaseError("Supabase URL port is invalid") from exc
+    if authority.endswith(":"):
+        raise SupabaseError("Supabase URL port is invalid")
     if host in LOCAL_HOSTNAMES or host == "localhost":
         pass
     elif not _HOSTNAME_RE.fullmatch(host):
         raise SupabaseError("Supabase URL host contains invalid characters or labels")
+    elif port not in (None, 443):
+        raise SupabaseError("Supabase URL must use the default HTTPS port (443)")
     if parsed.scheme == "http" and host not in LOCAL_HOSTNAMES:
         raise SupabaseError("Supabase URL must use https:// (http:// is only allowed for localhost)")
     is_supabase_host = host == "supabase.co" or host.endswith(".supabase.co")

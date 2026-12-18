@@ -10,7 +10,6 @@ import re
 import threading
 import time
 from datetime import UTC, date, datetime
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -77,35 +76,24 @@ _PATH_LIST_KEYS = {
     "model_roots",
     "comfyui_roots",
 }
-# Input text is slash-normalized before matching. Path components may contain
-# single spaces when the next piece is ASCII (e.g. "D:/My Models (v2)/qwen"),
-# commas followed by path characters, and ASCII/full-width punctuation is
-# treated as a boundary rather than path content. Path boundaries use ASCII
-# word classes so paths immediately after CJK prose ("位于D:/...") still match.
-_PATH_CHAR = r"""(?:[^\s/"'<>|,;，。；：、（）【】《》「」“”‘’]|,(?=[A-Za-z0-9_.()\-]))"""
-_PATH_SEG = rf"{_PATH_CHAR}+"
-_PATH_SEG_SPACED = rf"{_PATH_SEG}(?: (?=[A-Za-z0-9_.$@~+(\[-]){_PATH_SEG})*"
-# Absolute POSIX paths on arbitrary mount points (/ssd2/..., /usr/local/...)
-# plus Windows drive paths (including spaced/parenthesized/quoted paths) and
-# UNC shares. The ASCII lookbehind keeps URLs (https://host/org/repo) and
-# ratios (3/4) untouched while allowing CJK prose directly before a drive path.
-_WIN_OR_POSIX_PATH_RE = re.compile(
-    r"(?<![A-Za-z0-9_:/])("
-    rf"[A-Za-z]:/(?:{_PATH_SEG_SPACED}/)*{_PATH_SEG_SPACED}"
-    r"|[A-Za-z]:/(?=$|[\s，。；：、（）【】《》「」“”‘’\"'<>|,;])"
-    rf"|//{_PATH_SEG_SPACED}(?:/{_PATH_SEG_SPACED})+"
-    rf"|/(?:{_PATH_SEG_SPACED}/)+{_PATH_SEG_SPACED}"
-    r")"
-    r"|(?<![\w:/])("
-    rf"/{_PATH_SEG_SPACED}"
-    r")"
-)
+# Free-text paths are scanned token-by-token instead of with one giant regex:
+# slash-delimited prose such as "图像/视频/3D" and "轻松/中等/吃力/榨干"
+# must never be mistaken for POSIX mount paths, while absolute drive, UNC and
+# POSIX paths (including spaces, commas, ASCII parentheses and CJK adjacency)
+# are reduced to their basename. Slashes are normalized before matching.
 _QUOTE_PAIRS = {'"': '"', "'": "'", "`": "`", "“": "”", "‘": "’"}
-_QUOTED_PATH_RE = re.compile(r"""(?P<open>["'`“‘])(?P<inner>(?:[A-Za-z]:/|//|/)[^"'`”’\r\n]*)(?P<close>["'`”’])""")
+_HARD_PATH_STOPS = set("<>|;&\t\r\n，。；：、（）【】《》「」“”‘’\"'")
+_USER_HOME_RE = re.compile(r"^(?:[A-Za-z]:/Users/[^/]+|/(?:Users|home)/[^/]+)$", re.IGNORECASE)
+_BOUNDARY_BEFORE = r"(?<![A-Za-z0-9_:/])"
+_BOUNDARY_AFTER = r"(?![A-Za-z0-9_.\-/])"
 
 
 def _basename(value: str) -> str:
     cleaned = value.replace("\\", "/").rstrip("/")
+    if _USER_HOME_RE.fullmatch(cleaned):
+        # The last component of a user profile directory is the account name;
+        # never leak it as a "basename" in redacted exports.
+        return "<用户目录>"
     return cleaned.rsplit("/", 1)[-1] if cleaned else value
 
 
@@ -118,44 +106,172 @@ def _is_redactable_prefix(path: str) -> bool:
     return bool(_basename(path))
 
 
-_BOUNDARY_BEFORE = r"(?<![A-Za-z0-9_:/])"
-_BOUNDARY_AFTER = r"(?![A-Za-z0-9_.\-/])"
-
-
-def _path_basename_replacement(match: re.Match[str], *, value: str) -> str:
-    return value
-
-
 def _replace_known_prefixes(text: str, known_paths: tuple[str, ...]) -> str:
     result = text
     for raw_path in known_paths:
-        path = raw_path.strip().replace("\\", "/")
+        path = raw_path.strip().replace("\\", "/").rstrip("/")
         if not _is_redactable_prefix(path) or path not in result:
             continue
+        replacement = _basename(path)
         pattern = re.compile(rf"{_BOUNDARY_BEFORE}{re.escape(path)}{_BOUNDARY_AFTER}")
-        result = pattern.sub(partial(_path_basename_replacement, value=_basename(path)), result)
+
+        def _replace(_match: re.Match[str], value: str = replacement) -> str:
+            return value
+
+        result = pattern.sub(_replace, result)
     return result
 
 
+def _path_start_kind(text: str, index: int) -> str:
+    """Return drive/unc/posix when a path token starts at ``index``."""
+
+    n = len(text)
+    ch = text[index]
+    prev = text[index - 1] if index else ""
+    if ch.isascii() and ch.isalpha() and index + 2 < n and text[index + 1] == ":" and text[index + 2] == "/":
+        if prev and prev.isascii() and (prev.isalnum() or prev in "_:/\\."):
+            return ""
+        return "drive"
+    if ch != "/":
+        return ""
+    if index + 1 >= n:
+        return ""
+    nxt = text[index + 1]
+    if (nxt.isspace() or nxt in _HARD_PATH_STOPS or nxt == "/") and not text.startswith("//", index):
+        return ""
+    if text.startswith("//", index):
+        if prev and prev.isascii() and (prev.isalnum() or prev in "_:\\."):
+            return ""
+        return "unc"
+    # POSIX absolute paths must start at a token boundary; in particular a
+    # slash after any word character (including CJK) is prose punctuation.
+    if prev and (prev.isalnum() or prev in "_./:\\"):
+        return ""
+    return "posix"
+
+
+def _space_continues_path(text: str, space_index: int) -> bool:
+    n = len(text)
+    j = space_index + 1
+    if j >= n or text[j].isspace() or text[j] in _HARD_PATH_STOPS:
+        return False
+    k = j
+    while k < n and not text[k].isspace() and text[k] not in _HARD_PATH_STOPS:
+        k += 1
+    token = text[j:k]
+    if token.startswith("-"):
+        return False
+    if "/" in token or re.search(r"\.[A-Za-z0-9]{1,8}$", token):
+        return True
+    # A space inside a folder name is accepted only when a nearby path
+    # segment contains a slash or file extension. Stop at command flags such
+    # as ``--model`` so a path token never swallows the next CLI argument.
+    m = k
+    while m < n:
+        while m < n and text[m] == " ":
+            m += 1
+        if m >= n or text[m] in "\r\n" or text[m] in _HARD_PATH_STOPS:
+            return False
+        seg_end = m
+        while seg_end < n and not text[seg_end].isspace() and text[seg_end] not in _HARD_PATH_STOPS:
+            seg_end += 1
+        segment = text[m:seg_end]
+        if segment.startswith("-"):
+            return False
+        if "/" in segment or re.search(r"\.[A-Za-z0-9]{1,8}$", segment):
+            return True
+        m = seg_end
+    return False
+
+
+def _consume_path(text: str, start: int, kind: str) -> int:
+    n = len(text)
+    i = start + (3 if kind == "drive" else 2 if kind == "unc" else 1)
+    paren_depth = 0
+    while i < n:
+        ch = text[i]
+        if ch in _HARD_PATH_STOPS:
+            break
+        if ch == " ":
+            if _space_continues_path(text, i):
+                i += 1
+                continue
+            break
+        if ch == ",":
+            nxt = text[i + 1] if i + 1 < n else ""
+            if nxt and nxt.isascii() and (nxt.isalnum() or nxt in "._()-"):
+                i += 1
+                continue
+            break
+        if ch == "(":
+            paren_depth += 1
+        elif ch == ")":
+            if paren_depth == 0:
+                break
+            paren_depth -= 1
+        i += 1
+    return i
+
+
+def _redact_path_token(token: str, kind: str) -> str:
+    core = token.rstrip("/")
+    if kind == "drive" and re.fullmatch(r"[A-Za-z]:", core):
+        return core
+    if kind == "unc" and len([part for part in core.split("/") if part]) < 2:
+        return token
+    if kind == "posix" and (not core or core == "/"):
+        return token
+    return _basename(token)
+
+
+def _redact_quoted_span(text: str, index: int) -> tuple[str, int] | None:
+    open_q = text[index]
+    close_q = _QUOTE_PAIRS.get(open_q)
+    if not close_q:
+        return None
+    end = text.find(close_q, index + 1)
+    if end == -1 or "\n" in text[index + 1 : end]:
+        return None
+    inner = text[index + 1 : end]
+    stripped = inner.strip()
+    if not stripped:
+        return None
+    kind = _path_start_kind(stripped, 0)
+    if not kind:
+        return None
+    redacted = _redact_path_token(stripped, kind)
+    if redacted == stripped and kind not in {"drive", "unc", "posix"}:
+        return None
+    leading = inner[: len(inner) - len(inner.lstrip())]
+    trailing = inner[len(inner.rstrip()) :]
+    return f"{open_q}{leading}{redacted}{trailing}{close_q}", end + 1
+
+
 def _redact_quoted_paths(text: str, known_paths: tuple[str, ...] = ()) -> str:
-    def replace_quoted(match: re.Match[str]) -> str:
-        open_q = match.group("open")
-        close_q = match.group("close")
-        if _QUOTE_PAIRS.get(open_q) != close_q:
-            return match.group(0)
-        inner = match.group("inner").strip()
-        return f"{open_q}{_basename(inner)}{close_q}"
-
-    def replace_unquoted(match: re.Match[str]) -> str:
-        return _basename(match.group(0))
-
     # Normalize slash direction before matching so known prefixes recorded
     # with Windows backslashes also match forward-slash prose (and vice versa).
     normalized_text = text.replace("\\", "/")
     normalized_known = tuple(path.strip().replace("\\", "/") for path in known_paths)
     result = _replace_known_prefixes(normalized_text, normalized_known)
-    result = _QUOTED_PATH_RE.sub(replace_quoted, result)
-    return _WIN_OR_POSIX_PATH_RE.sub(replace_unquoted, result)
+    out: list[str] = []
+    i = 0
+    n = len(result)
+    while i < n:
+        quoted = _redact_quoted_span(result, i)
+        if quoted is not None:
+            rendered, next_index = quoted
+            out.append(rendered)
+            i = next_index
+            continue
+        kind = _path_start_kind(result, i)
+        if kind:
+            end = _consume_path(result, i, kind)
+            out.append(_redact_path_token(result[i:end], kind))
+            i = end
+            continue
+        out.append(result[i])
+        i += 1
+    return "".join(out)
 
 
 def _redact_paths_in_text(text: str, known_paths: tuple[str, ...] = ()) -> str:

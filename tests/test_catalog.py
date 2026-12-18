@@ -477,3 +477,42 @@ def test_round13_remote_note_and_ollama_pull_are_strictly_single_line(catalog: M
     ollama = next(m for m in payload["models"] if m["runtime"] == "ollama")
     ollama["deploy"]["ollama"]["pull"] = " qwen3.5:4b"
     assert "deploy.ollama.pull" in "\n".join(validate_catalog(payload, trusted_sources=True))
+
+
+def test_round14_release_and_workflow_regex_reject_trailing_newline(catalog: ModelCatalog) -> None:
+    payload = _base_payload(catalog)
+    payload["models"][0]["release"] = "2026-12\n"
+    issues = "\n".join(validate_catalog(payload))
+    assert "YYYY-MM" in issues
+
+    payload = _base_payload(catalog)
+    comfy = next(m for m in payload["models"] if m["runtime"] == "comfyui")
+    comfy["deploy"]["comfyui"]["workflow"] = "txt2img\n"
+    assert "snake_case workflow" in "\n".join(validate_catalog(payload))
+
+
+def test_round14_remote_llama_args_use_an_explicit_whitelist(catalog: ModelCatalog) -> None:
+    def llama_payload(args: object) -> dict:
+        payload = _base_payload(catalog)
+        model = next(m for m in payload["models"] if m["runtime"] == "llama.cpp")
+        model["deploy"]["llama_cpp"]["args"] = args
+        return payload
+
+    good = ["--n-gpu-layers", "99", "-c", "8192", "--host", "127.0.0.1", "--port", "8080", "--flash-attn", "on"]
+    assert validate_catalog(llama_payload(good), trusted_sources=True) == []
+
+    cases = [
+        (["--host", "0.0.0.0"], "loopback"),
+        (["--host", "0.0.0.0", "--port", "8080"], "loopback"),
+        (["--api-key", "secret"], "unsupported flag"),
+        (["--port"], "requires a value"),
+        (["--port", "70000"], "invalid"),
+        (["-ngl", "1000"], "out of range"),
+        (["--flash-attn", "maybe"], "not allowed"),
+        (["--n-gpu-layers", 99], "list of strings"),
+    ]
+    for args, expected in cases:
+        issues = "\n".join(validate_catalog(llama_payload(args), trusted_sources=True))
+        assert expected in issues, (args, issues)
+    # Local catalogs keep permissive custom args; only remote snapshots restrict them.
+    assert validate_catalog(llama_payload(["--host", "0.0.0.0"])) == []

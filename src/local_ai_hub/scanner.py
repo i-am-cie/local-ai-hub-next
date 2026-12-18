@@ -158,6 +158,21 @@ def _is_ollama_dir(d: Path) -> bool:
     return _is_dir(d / "manifests") and _is_dir(d / "blobs")
 
 
+def classify_root(path: Path) -> str:
+    """Classify a scan root by directory shape (pure read-only helper).
+
+    A ComfyUI-shaped folder is not exclusive: callers still run the generic
+    walker as a fallback over non-ComfyUI subdirectories so an incidental
+    ``checkpoints/`` child never hides unrelated models in the same root.
+    """
+
+    if _is_ollama_dir(path):
+        return "ollama"
+    if _comfy_models_dir(path):
+        return "comfyui"
+    return "generic"
+
+
 def default_model_roots(overrides: dict[str, Any] | None = None) -> list[dict[str, str]]:
     """Return existing default roots, driven by env vars, overrides and user dirs.
 
@@ -171,11 +186,13 @@ def default_model_roots(overrides: dict[str, Any] | None = None) -> list[dict[st
     explicit = env_list("LAH_MODEL_ROOTS")
     if not explicit and isinstance(overrides.get("model_roots"), list):
         explicit = [str(p) for p in overrides["model_roots"] if isinstance(p, str) and p.strip()]
-    candidates.extend((Path(p), "env" if env_list("LAH_MODEL_ROOTS") else "override") for p in explicit)
+    candidates.extend(
+        (Path(p).expanduser(), "env" if env_list("LAH_MODEL_ROOTS") else "override") for p in explicit if p.strip()
+    )
 
     env_comfy = os.environ.get("COMFYUI_MODELS_DIR")
     if env_comfy:
-        candidates.append((Path(env_comfy), "comfyui"))
+        candidates.append((Path(env_comfy).expanduser(), "comfyui"))
     elif isinstance(overrides.get("comfyui_dir"), str) and overrides["comfyui_dir"].strip():
         comfy = Path(overrides["comfyui_dir"]).expanduser()
         candidates.append((comfy / "models" if (comfy / "models").is_dir() else comfy, "comfyui"))
@@ -204,10 +221,9 @@ def default_model_roots(overrides: dict[str, Any] | None = None) -> list[dict[st
             continue
         # Directory shape determines the scanner; origin is display metadata.
         # Upgrade the semantic origin even when an explicit root appeared first.
-        if _is_ollama_dir(path):
-            origin = "ollama"
-        elif _comfy_models_dir(path):
-            origin = "comfyui"
+        kind = classify_root(path)
+        if kind != "generic":
+            origin = kind
         seen.add(key)
         result.append({"path": str(path.resolve()), "origin": origin})
     return result
@@ -264,7 +280,6 @@ def _iter_ollama(root: Path, deadline: float | None = None) -> list[dict[str, An
     if not _is_dir(manifests_dir) or not _is_dir(blobs_dir):
         return []
     items: list[dict[str, Any]] = []
-    seen: set[str] = set()
     manifest_files: list[Path] = []
     try:
         for current, _dirs, files in os.walk(manifests_dir, followlinks=False):
@@ -322,10 +337,8 @@ def _iter_ollama(root: Path, deadline: float | None = None) -> list[dict[str, An
         else:
             display = manifest_path.name
         item_path = primary or weight_files[0]
-        key = item_path.lower()
-        if key in seen:
-            continue
-        seen.add(key)
+        # Multiple tags may legally share one weight blob in Ollama's store;
+        # keep every tag item so local_match can resolve all installed tags.
         category = classify_path(f"{display}/{manifest_path.parent.name}")
         items.append(
             {
@@ -422,7 +435,12 @@ def _hf_snapshot_dir(cache_dir: Path, weight_files: list[str]) -> Path | None:
     return max(revs, key=lambda path: path.stat().st_mtime) if revs else None
 
 
-def _iter_generic(root: Path, origin: str, deadline: float | None = None) -> list[dict[str, Any]]:
+def _iter_generic(
+    root: Path,
+    origin: str,
+    deadline: float | None = None,
+    excluded_top_dirs: frozenset[str] | set[str] | None = None,
+) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     root_depth = len(root.parts)
     for current, dirs, files in os.walk(root, followlinks=False):
@@ -430,7 +448,8 @@ def _iter_generic(root: Path, origin: str, deadline: float | None = None) -> lis
             return items
         cur = Path(current)
         depth = len(cur.parts) - root_depth
-        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
+        excluded = excluded_top_dirs if (excluded_top_dirs and depth == 0) else ()
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and d not in excluded and not d.startswith(".")]
         if depth > 4:
             dirs[:] = []
             continue
@@ -552,17 +571,36 @@ def scan_local(
         if disk:
             root_info["disk"] = disk
         try:
-            is_comfy = _comfy_models_dir(root)
-            if is_comfy:
-                found = _iter_comfy(root, deadline=deadline)
-            elif _is_ollama_dir(root):
+            kind = classify_root(root)
+            found: list[dict[str, Any]] = []
+            if kind == "ollama":
                 # Dispatch by directory shape: explicit model_roots entries
                 # pointing at ~/.ollama/models must still use the manifest
                 # scanner even when their origin is "env"/"override"/"custom".
                 root_info["origin"] = "ollama"
-                found = _iter_ollama(root, deadline=deadline)
+                found.extend(_iter_ollama(root, deadline=deadline))
+                found.extend(
+                    _iter_generic(
+                        root,
+                        root_info["origin"],
+                        deadline=deadline,
+                        excluded_top_dirs=frozenset({"manifests", "blobs"}),
+                    )
+                )
+            elif kind == "comfyui":
+                found.extend(_iter_comfy(root, deadline=deadline))
+                # Generic fallback always runs; skip only top-level folders
+                # already scanned by _iter_comfy so other models are not lost.
+                found.extend(
+                    _iter_generic(
+                        root,
+                        root_info["origin"],
+                        deadline=deadline,
+                        excluded_top_dirs=frozenset(COMFY_SUBDIRS),
+                    )
+                )
             else:
-                found = _iter_generic(root, root_info["origin"], deadline=deadline)
+                found.extend(_iter_generic(root, root_info["origin"], deadline=deadline))
             for item in found:
                 item["root"] = str(root)
                 if disk:
@@ -572,10 +610,15 @@ def scan_local(
             errors.append(f"{root}: {exc}")
             logger.warning("scan root failed: %s: %s", root, exc)
 
-    # Deduplicate by resolved path, keeping the first hit.
-    deduped: dict[str, dict[str, Any]] = {}
+    # Deduplicate by resolved path, keeping the first hit. Ollama items use
+    # their manifest relative path because distinct tags can share one blob.
+    deduped: dict[Any, dict[str, Any]] = {}
     for item in items:
-        deduped.setdefault(item["path"].lower(), item)
+        if item.get("kind") == "ollama":
+            dedup_key: Any = ("ollama", str(item.get("relative") or item.get("name") or item["path"]).lower())
+        else:
+            dedup_key = item["path"].lower()
+        deduped.setdefault(dedup_key, item)
     all_items = sorted(
         deduped.values(),
         key=lambda i: (-float(i.get("size_gb") or 0.0), str(i.get("name") or "").lower()),

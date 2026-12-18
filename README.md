@@ -179,7 +179,7 @@ local-ai-hub serve --host 0.0.0.0 --port 8765 --allow-host 192.168.1.50 --token 
 # --data-dir 放在子命令前或后都可以
 local-ai-hub scan --data-dir ~/.local-ai-hub
 
-# 导出 JSON 方案（默认脱敏：主机名置空、任意盘符/POSIX/UNC 绝对路径只留 basename；--raw 才导出完整内容）
+# 导出 JSON 方案（默认脱敏：主机名置空、任意盘符/POSIX/UNC 绝对路径只留 basename、用户主目录记为 <用户目录>，中文斜杠描述保持原样；--raw 才导出完整内容）
 local-ai-hub export --scan --output local-ai-hub-plan.json
 ```
 

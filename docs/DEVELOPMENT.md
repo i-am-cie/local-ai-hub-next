@@ -120,11 +120,11 @@ CI（`.github/workflows/ci.yml`）：支持 `workflow_dispatch`，在 Ubuntu 上
 
 ## 8. 发布流程
 
-1. 更新 `pyproject.toml` 与 `src/local_ai_hub/config.py` 的版本号（当前 `0.3.6`，并同步 `uv.lock` 中本地包版本）。
+1. 更新 `pyproject.toml` 与 `src/local_ai_hub/config.py` 的版本号（当前 `0.3.7`，并同步 `uv.lock` 中本地包版本）。
 2. 本地 `scripts/build_dist.ps1` 或 `python -m build` 验证 sdist/wheel（确认 `data/*.json`、`static/vendor/*`（含 `VENDORED.md` 与 `.LICENSE.txt`）和 `py.typed` 入包；不再有 `data/workflows/`）。
-3. 打标签并推送：`git tag v0.3.6 && git push origin v0.3.6`；`python scripts/check_version.py v0.3.6` 会校验 tag、`pyproject.toml` 与 `config.APP_VERSION` 三处一致（不带参数时只比较后两处，PR CI 每次都会运行）。
+3. 打标签并推送：`git tag v0.3.7 && git push origin v0.3.7`；`python scripts/check_version.py v0.3.7` 会校验 tag、`pyproject.toml` 与 `config.APP_VERSION` 三处一致（不带参数时只比较后两处，PR CI 每次都会运行）。
 4. `.github/workflows/release.yml` 先执行版本校验、`check_vendor.py`、`ruff check .`、`ruff format --check .`、`mypy`、带覆盖率门禁的 `pytest`、`python -m build`、`twine check dist/*`、wheel 安装冒烟，全部通过后才创建 GitHub Release 并附加构建产物。
-5. 新增/修改测试注意覆盖损坏配置（如 `{"supabase": ["oops"]}`、非 UTF-8 字节的 `local_overrides.json` / `remote_catalog.json` / `settings.json`）、带空格/引号/括号/逗号/中文紧贴路径脱敏、Ollama 目录显式加入 `model_roots`、远程 `deploy.comfyui.note` 换行注入拒绝、未知磁盘容量、低配 hard 档排序、旧目录 NEW 抑制、扫描截断原因、macOS/Linux DRM 探测与 `check_vendor`；日志相关断言使用 `caplog`，不要假设 stderr 为空。
+5. 新增/修改测试注意覆盖损坏配置（如 `{"supabase": ["oops"]}`、非 UTF-8 字节的 `local_overrides.json` / `remote_catalog.json` / `settings.json`）、带空格/引号/括号/逗号/中文紧贴路径脱敏、中文斜杠 prose 不被脱敏误伤、用户主目录脱敏为 `<用户目录>`、Ollama 目录显式加入 `model_roots` 与共享 blob 多 tag、ComfyUI 形态根目录下通用模型保底扫描、`~` 路径展开、远程 `deploy.comfyui.note` 换行注入拒绝、远程 `llama_cpp.args` 白名单、`release`/`workflow` 尾随换行拒绝、Supabase URL 端口校验、未知磁盘容量、低配 hard 档排序、旧目录 NEW 抑制、扫描截断原因、macOS/Linux DRM 探测与 `check_vendor`；日志相关断言使用 `caplog`，不要假设 stderr 为空。
 
 ## 9. 参考实机开发注意
 

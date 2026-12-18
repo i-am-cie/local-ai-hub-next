@@ -1154,3 +1154,43 @@ def test_round13_tiers_cache_stays_hot_after_first_environment_probe(tmp_path: P
     svc.tiers()
     assert len(calls) == 1
     assert svc._tiers_cache_key == token
+
+
+def test_round14_redaction_preserves_slash_prose_and_masks_user_home(tiers_data: dict) -> None:
+    redact = service_module._redact_paths_in_text
+    assert redact("四档位（轻松 / 中等 / 吃力 / 榨干）") == "四档位（轻松 / 中等 / 吃力 / 榨干）"
+    assert redact("四档位（轻松/中等/吃力/榨干）") == "四档位（轻松/中等/吃力/榨干）"
+    assert redact("图像 / 视频 / 3D") == "图像 / 视频 / 3D"
+    assert redact("图像/视频/3D") == "图像/视频/3D"
+
+    tiers = tiers_data
+    prose: list[str] = []
+
+    def collect(value: object) -> None:
+        if isinstance(value, dict):
+            for nested in value.values():
+                collect(nested)
+        elif isinstance(value, list):
+            for nested in value:
+                collect(nested)
+        elif isinstance(value, str) and "/" in value:
+            prose.append(value)
+
+    collect(tiers)
+    assert prose
+    for text in prose:
+        assert redact(text) == text, text
+
+    redacted = service_module._redact_value(
+        {
+            "model_disk_root": r"C:\Users\18744",
+            "model_disk_note": r"判定基于 C:\（模型根目录 C:\Users\18744）",
+            "note": r"模型 C:/Users/18744/Models/qwen.gguf",
+            "home_note": "home is /home/alice",
+        }
+    )
+    assert redacted["model_disk_root"] == "<用户目录>"
+    assert "18744" not in json.dumps(redacted, ensure_ascii=False)
+    assert "alice" not in json.dumps(redacted, ensure_ascii=False)
+    assert redacted["note"] == "模型 qwen.gguf"
+    assert redacted["home_note"] == "home is <用户目录>"
