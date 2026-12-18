@@ -46,7 +46,7 @@ def _add_chat_model(container, uid="local:ollama:test", name="qwen3:8b"):
 def test_tool_registry_read_write_gating(container):
     tools = container.tools.list_tools()
     names = {t["name"] for t in tools}
-    for expected in ("get_hardware", "get_recommendations", "deploy_model", "stop_model", "scan_local_models", "run_workbench", "set_mode"):
+    for expected in ("get_hardware", "get_recommendations", "deploy_model", "stop_model", "scan_local_models", "run_workbench", "set_mode", "get_comfyui_status", "enter_comfyui"):
         assert expected in names
     assert len(names) >= 20
     writes = {t["name"] for t in tools if t["write"]}

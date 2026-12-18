@@ -215,6 +215,113 @@ def test_workbench_image_errors_and_unsupported_video(wb_container, monkeypatch)
     assert models[unet]["supported"] is False and "工作流模板" in models[unet]["reason"]
 
 
+def _make_fake_comfyui(tmp_path):
+    root = tmp_path / "ComfyUI"
+    (root / "models").mkdir(parents=True)
+    (root / "main.py").write_text("print('fake comfy')\n", encoding="utf-8")
+    embedded = tmp_path / "python_embeded"
+    embedded.mkdir()
+    (embedded / "python.exe").write_bytes(b"fake")
+    workflows = root / "user" / "default" / "workflows" / "sun" / "favorite"
+    workflows.mkdir(parents=True)
+    (workflows / "a.json").write_text("{}", encoding="utf-8")
+    (workflows / "b.jsonc").write_text("{}", encoding="utf-8")
+    return root
+
+
+def test_workbench_comfyui_status_and_enter_existing(wb_container, tmp_path, monkeypatch):
+    root = _make_fake_comfyui(tmp_path)
+    wb_container.settings.update({"workbench": {"comfyui_dir": str(root), "comfyui_port": 8199}})
+    monkeypatch.setattr(wb_mod, "http_ok", lambda url, timeout=2.0: True)
+    status = wb_container.workbench.comfyui_status()
+    assert status["installed"] is True and status["running"] is True
+    assert status["available"] is True
+    assert status["root"] == str(root.resolve())
+    assert status["port"] == 8199 and status["url"] == "http://127.0.0.1:8199"
+    assert status["workflow_count"] == 2
+    assert status["workflows"] == ["sun/favorite/a.json", "sun/favorite/b.jsonc"]
+    assert status["workflows_dir"].endswith("user\\default\\workflows") or status["workflows_dir"].endswith("user/default/workflows")
+    assert status["python"].endswith("python.exe")
+
+    called: list[dict] = []
+    monkeypatch.setattr(wb_container.workbench._proc, "start_background", lambda *a, **k: called.append({"a": a, "k": k}) or 111)
+    entered = wb_container.workbench.enter_comfyui()
+    assert entered["started"] is False and entered["pid"] is None
+    assert entered["url"] == "http://127.0.0.1:8199"
+    assert called == []
+
+
+def test_workbench_comfyui_starts_portable_service(wb_container, tmp_path, monkeypatch):
+    root = _make_fake_comfyui(tmp_path)
+    wb_container.settings.update({"workbench": {"comfyui_dir": str(root), "comfyui_port": 8199}})
+    state = {"started": False}
+    calls: list[dict] = []
+
+    def fake_http_ok(url, timeout=2.0):
+        return bool(state["started"]) if url.endswith("/system_stats") else False
+
+    def fake_start(key, args, *, cwd=None, log_path=None, env=None):
+        calls.append({"key": key, "args": args, "cwd": cwd, "log_path": log_path})
+        state["started"] = True
+        return 4321
+
+    monkeypatch.setattr(wb_mod, "http_ok", fake_http_ok)
+    monkeypatch.setattr(wb_mod, "port_in_use", lambda port: False)
+    monkeypatch.setattr(wb_container.workbench._proc, "start_background", fake_start)
+    monkeypatch.setattr(wb_container.workbench._proc, "is_running", lambda key: True)
+
+    entered = wb_container.workbench.enter_comfyui(wait_seconds=2.0)
+    assert entered["started"] is True and entered["pid"] == 4321
+    assert entered["running"] is True and entered["url"] == "http://127.0.0.1:8199"
+    assert calls and calls[0]["key"] == "comfyui-8199"
+    assert calls[0]["cwd"] == str(root.resolve())
+    args = calls[0]["args"]
+    assert args[0].endswith("python.exe") and args[1] == "-s"
+    assert args[2] == str(root.resolve() / "main.py")
+    assert "--port" in args and "8199" in args and "--listen" in args and "127.0.0.1" in args
+    assert "--cache-none" in args and "--windows-standalone-build" in args and "--disable-auto-launch" in args
+    assert str(calls[0]["log_path"]).endswith("comfyui-8199.log")
+
+
+def test_workbench_comfyui_enter_errors_and_exit(wb_container, tmp_path, monkeypatch):
+    root = _make_fake_comfyui(tmp_path)
+    monkeypatch.setattr(wb_mod, "http_ok", lambda url, timeout=2.0: False)
+
+    # Invalid configured directory is reported explicitly.
+    wb_container.settings.update({"workbench": {"comfyui_dir": str(tmp_path / "missing")}})
+    with pytest.raises(WorkbenchError, match="目录无效"):
+        wb_container.workbench.enter_comfyui(wait_seconds=0.3)
+    assert wb_container.workbench.comfyui_status()["configured_missing"] is True
+
+    # No local install and no running service.
+    wb_container.settings.update({"workbench": {"comfyui_dir": ""}})
+    monkeypatch.setattr(wb_mod, "find_comfyui_roots", lambda paths, extra: [])
+    with pytest.raises(WorkbenchError, match="未检测到本机 ComfyUI"):
+        wb_container.workbench.enter_comfyui(wait_seconds=0.3)
+
+    # Installed but autostart disabled.
+    wb_container.settings.update({"workbench": {"comfyui_dir": str(root), "comfyui_autostart": False}})
+    with pytest.raises(WorkbenchError, match="自动启动 ComfyUI"):
+        wb_container.workbench.enter_comfyui(wait_seconds=0.3)
+
+    # Occupied port should not launch a duplicate heavy instance.
+    wb_container.settings.update({"workbench": {"comfyui_dir": str(root), "comfyui_autostart": True}})
+    monkeypatch.setattr(wb_mod, "port_in_use", lambda port: True)
+    with pytest.raises(WorkbenchError, match="已被占用"):
+        wb_container.workbench.enter_comfyui(wait_seconds=0.3)
+
+    # Process exits before becoming healthy.
+    monkeypatch.setattr(wb_mod, "port_in_use", lambda port: False)
+    monkeypatch.setattr(wb_container.workbench._proc, "start_background", lambda *a, **k: 99)
+    monkeypatch.setattr(wb_container.workbench._proc, "is_running", lambda key: False)
+    log_path = wb_container.paths.logs_dir / "comfyui-8188.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log_path.write_text("boom at startup", encoding="utf-8")
+    with pytest.raises(WorkbenchError, match="提前退出") as excinfo:
+        wb_container.workbench.enter_comfyui(wait_seconds=1.0)
+    assert "boom at startup" in str(excinfo.value)
+
+
 def test_workbench_lists_managed_ollama_model(wb_container):
     uid = "managed:qwen3-0.6b"
     wb_container.store.upsert_model(

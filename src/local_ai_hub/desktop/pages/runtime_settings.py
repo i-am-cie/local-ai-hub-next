@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLineEdit,
@@ -451,10 +452,64 @@ class SettingsPage(ScrollPage):
         save_outputs = QCheckBox("保存生成结果到输出目录（图片文件与历史记录）")
         save_outputs.setChecked(bool(cfg.get("save_outputs", True)))
         card.layout.addWidget(save_outputs)
+
+        card.layout.addWidget(hline())
+        card.layout.addWidget(label("ComfyUI 漫剧创作", "h3"))
+        card.layout.addWidget(
+            label(
+                "工作台「AI 漫剧创作」入口优先使用这里的目录与端口；留空则自动发现本机 ComfyUI。"
+                "目录需包含 main.py 与 models 文件夹（便携版可填 ComfyUI 或 ComfyUI_windows_portable）。",
+                "muted",
+                wrap=True,
+            )
+        )
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addWidget(label("ComfyUI 目录", "muted"))
+        comfy_dir = QLineEdit(str(cfg.get("comfyui_dir") or ""))
+        comfy_dir.setPlaceholderText("留空自动发现，如 D:\\ComfyUI\\ComfyUI_windows_portable\\ComfyUI")
+        row.addWidget(comfy_dir, 1)
+        browse = make_button("浏览", "secondary", size="sm", icon_name="folder")
+
+        def _pick_comfyui_dir() -> None:
+            start = comfy_dir.text().strip() or str(self._paths.get("root") or "")
+            picked = QFileDialog.getExistingDirectory(self, "选择 ComfyUI 目录（包含 main.py）", start)
+            if picked:
+                comfy_dir.setText(picked)
+
+        browse.clicked.connect(_pick_comfyui_dir)
+        row.addWidget(browse)
+        row.addWidget(label("端口", "muted"))
+        try:
+            port_value = int(cfg.get("comfyui_port") or 8188)
+        except (TypeError, ValueError):
+            port_value = 8188
+        port = QSpinBox()
+        port.setRange(1024, 65000)
+        port.setValue(max(1024, min(65000, port_value)))
+        port.setFixedWidth(90)
+        row.addWidget(port)
+        card.layout.addLayout(row)
+        autostart = QCheckBox("未运行时自动启动 ComfyUI（关闭后仅进入已运行的服务）")
+        autostart.setChecked(bool(cfg.get("comfyui_autostart", True)))
+        card.layout.addWidget(autostart)
+
         actions = QHBoxLayout()
         actions.addStretch(1)
         save_btn = make_button("保存工作台配置", "primary", size="sm")
-        save_btn.clicked.connect(lambda: self._save_section({"workbench": {"save_outputs": bool(save_outputs.isChecked())}}, "工作台配置已保存"))
+        save_btn.clicked.connect(
+            lambda: self._save_section(
+                {
+                    "workbench": {
+                        "save_outputs": bool(save_outputs.isChecked()),
+                        "comfyui_dir": comfy_dir.text().strip(),
+                        "comfyui_port": int(port.value()),
+                        "comfyui_autostart": bool(autostart.isChecked()),
+                    }
+                },
+                "工作台配置已保存",
+            )
+        )
         actions.addWidget(save_btn)
         card.layout.addLayout(actions)
         return card

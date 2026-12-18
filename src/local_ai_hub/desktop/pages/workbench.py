@@ -50,6 +50,14 @@ class WorkbenchPage(ScrollPage):
         self._selected_uid = ""
         self._selected: dict[str, Any] | None = None
         self._busy = False
+        self._comfy: dict[str, Any] = {}
+        self._comfy_busy = False
+        self._comfy_badge: Any = None
+        self._comfy_note: Any = None
+        self._comfy_detail: Any = None
+        self._comfy_enter_btn: Any = None
+        self._comfy_folder_btn: Any = None
+        self._comfy_config_btn: Any = None
 
         # chat state
         self._chat_messages: list[dict[str, Any]] = []
@@ -108,6 +116,7 @@ class WorkbenchPage(ScrollPage):
                 "models": self.container.workbench.list_models(),
                 "features": self.container.settings.effective_features(),
                 "mode": self.container.settings.get().get("mode") or "simple",
+                "comfyui": self.container.workbench.comfyui_status(),
             }
 
         def _ok(data: Any) -> None:
@@ -117,6 +126,7 @@ class WorkbenchPage(ScrollPage):
             self._models = data.get("models") or []
             self._features = data.get("features") or {}
             self._mode = str(data.get("mode") or "simple")
+            self._comfy = data.get("comfyui") or {}
             uids = [str(m.get("uid")) for m in self._models]
             if self._selected_uid not in uids:
                 supported = [m for m in self._models if m.get("supported")]
@@ -175,10 +185,21 @@ class WorkbenchPage(ScrollPage):
         self._image_result_card = None
         self._image_result_slot = None
         self._history_slot = None
+        self._comfy_badge = None
+        self._comfy_note = None
+        self._comfy_detail = None
+        self._comfy_enter_btn = None
+        self._comfy_folder_btn = None
+        self._comfy_config_btn = None
 
         self.body.addWidget(self._selector_card())
+        self.body.addWidget(self._comfyui_card())
         if not self._models or self._selected is None:
-            self.empty("还没有可用的本地模型", "先在「模型广场」一键部署模型，或在「模型库」扫描接入已安装的第三方模型。")
+            self.empty(
+                "还没有可用的本地模型",
+                "先在「模型广场」一键部署模型，或在「模型库」扫描接入已安装的第三方模型；"
+                "如需直接用 ComfyUI 工作流做 AI 漫剧，点击上方「AI 漫剧创作」卡片即可进入。",
+            )
             self.add_stretch()
             return
 
@@ -257,6 +278,183 @@ class WorkbenchPage(ScrollPage):
             card.layout.addWidget(label(str(model.get("reason") or "该模型暂不支持在工作台中使用。"), "warn", wrap=True))
         return card
 
+    # ------------------------------------------------------------------ comfyui / comic creation
+    def _comfy_state_parts(self) -> tuple[str, str, str, str, str]:
+        st = self._comfy or {}
+        running = bool(st.get("running"))
+        installed = bool(st.get("installed"))
+        missing = bool(st.get("configured_missing"))
+        count = int(st.get("workflow_count") or 0)
+        if running:
+            state, tone = "运行中", "green"
+            note = "ComfyUI 正在运行，点击右侧按钮即可直接进入漫剧创作界面。"
+        elif installed:
+            state, tone = "已安装 · 未启动", "amber"
+            note = "已检测到本机 ComfyUI（未启动）。点击右侧按钮会自动启动并打开创作界面，首次加载约需 1–3 分钟。"
+        elif missing:
+            state, tone = "目录无效", "red"
+            note = (
+                f"设置的 ComfyUI 目录无效：{st.get('configured_dir') or '—'}。"
+                "请到「模式与开关 → 工作台配置」修正，目录需包含 main.py 与 models 文件夹。"
+            )
+        else:
+            state, tone = "未检测到", "amber"
+            note = (
+                "未检测到本机 ComfyUI。可在「模式与开关 → 工作台配置」填写 ComfyUI 目录（包含 main.py 的文件夹），"
+                "或到「模型广场」一键部署图像/视频模型。"
+            )
+        parts: list[str] = []
+        if st.get("root"):
+            parts.append(f"目录：{st['root']}")
+        if st.get("endpoint"):
+            parts.append(f"地址：{st['endpoint']}")
+        if st.get("workflows_dir"):
+            parts.append(f"已发现 {count} 个漫剧工作流" if count else "工作流目录为空")
+        elif running:
+            parts.append("已连接外部 ComfyUI 服务")
+        detail = " · ".join(parts) or "等待检测本机 ComfyUI…"
+        btn_text = "启动并进入 ComfyUI" if (installed and not running) else "进入 ComfyUI 漫剧创作"
+        return state, tone, note, detail, btn_text
+
+    def _comfyui_card(self) -> Card:
+        state, tone, note, detail, btn_text = self._comfy_state_parts()
+        st = self._comfy or {}
+        card = Card(object_name="modeCard", margins=(16, 12, 16, 12), spacing=6)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        top.addWidget(label("AI 漫剧创作", "h2"))
+        top.addWidget(badge("ComfyUI 工作流", "blue"))
+        top.addStretch(1)
+        reload_btn = make_button("重新检测", "ghost", size="xs", icon_name="refresh")
+        reload_btn.clicked.connect(self._refresh_comfy_status)
+        top.addWidget(reload_btn)
+        status_badge = badge(state, tone)
+        self._comfy_badge = status_badge
+        top.addWidget(status_badge)
+        card.layout.addLayout(top)
+
+        card.layout.addWidget(
+            label(
+                "用本机 ComfyUI 工作流完成角色资产、首帧出图与漫剧镜头生成：自动启动服务并打开创作界面，"
+                "进入后在左侧「工作流」加载已保存的漫剧工作流。",
+                "muted",
+                wrap=True,
+            )
+        )
+        note_label = label(note, "small", wrap=True)
+        self._comfy_note = note_label
+        card.layout.addWidget(note_label)
+        detail_label = label(detail, "small", wrap=True, selectable=True)
+        self._comfy_detail = detail_label
+        card.layout.addWidget(detail_label)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(6)
+        actions.addStretch(1)
+        folder_btn = make_button("打开工作流目录", "secondary", size="sm", icon_name="folder")
+        folder_btn.clicked.connect(self._open_comfy_workflows)
+        folder_btn.setVisible(bool(st.get("workflows_dir")))
+        folder_btn.setEnabled(bool(st.get("workflows_dir")))
+        self._comfy_folder_btn = folder_btn
+        actions.addWidget(folder_btn)
+        config_btn = make_button("配置目录", "ghost", size="sm")
+        config_btn.clicked.connect(lambda: self.ctx.navigate("runtime_settings"))
+        config_btn.setVisible(not bool(st.get("installed")) or bool(st.get("configured_missing")))
+        self._comfy_config_btn = config_btn
+        actions.addWidget(config_btn)
+        enter_btn = make_button(btn_text, "primary", size="sm", icon_name="play" if "启动" in btn_text else "external")
+        enter_btn.setEnabled(not self._comfy_busy)
+        enter_btn.clicked.connect(self._enter_comfyui)
+        self._comfy_enter_btn = enter_btn
+        actions.addWidget(enter_btn)
+        card.layout.addLayout(actions)
+        return card
+
+    def _update_comfy_card(self) -> None:
+        state, tone, note, detail, btn_text = self._comfy_state_parts()
+        st = self._comfy or {}
+        if self._comfy_badge is not None:
+            self._comfy_badge.set_state(state, tone)
+        if self._comfy_note is not None:
+            self._comfy_note.setText(note)
+        if self._comfy_detail is not None:
+            self._comfy_detail.setText(detail)
+        if self._comfy_folder_btn is not None:
+            has_dir = bool(st.get("workflows_dir"))
+            self._comfy_folder_btn.setVisible(has_dir)
+            self._comfy_folder_btn.setEnabled(has_dir)
+        if self._comfy_config_btn is not None:
+            self._comfy_config_btn.setVisible(not bool(st.get("installed")) or bool(st.get("configured_missing")))
+        if self._comfy_enter_btn is not None:
+            self._comfy_enter_btn.setEnabled(not self._comfy_busy)
+            self._comfy_enter_btn.setText("正在启动 ComfyUI…" if self._comfy_busy else btn_text)
+
+    def _set_comfy_busy(self, busy: bool) -> None:
+        if self._comfy_enter_btn is None:
+            return
+        btn_text = self._comfy_state_parts()[4]
+        self._comfy_enter_btn.setEnabled(not busy)
+        self._comfy_enter_btn.setText("正在启动 ComfyUI…" if busy else btn_text)
+
+    def _refresh_comfy_status(self) -> None:
+        if self._comfy_busy:
+            return
+        self._comfy_busy = True
+        self._set_comfy_busy(True)
+
+        def _ok(data: Any) -> None:
+            self._comfy_busy = False
+            self._comfy = data if isinstance(data, dict) else {}
+            self._set_comfy_busy(False)
+            self._update_comfy_card()
+            self.ctx.toast("已重新检测 ComfyUI", "info", 1400)
+
+        def _err(message: str) -> None:
+            self._comfy_busy = False
+            self._set_comfy_busy(False)
+            self.ctx.toast(f"检测 ComfyUI 失败：{message}", "error", 3600)
+
+        run_task(self.container.workbench.comfyui_status, on_ok=_ok, on_err=_err)
+
+    def _enter_comfyui(self) -> None:
+        if self._comfy_busy:
+            return
+        self._comfy_busy = True
+        self._set_comfy_busy(True)
+        if not (self._comfy or {}).get("running"):
+            self.ctx.toast("正在启动 ComfyUI，首次加载可能需要 1–3 分钟…", "info", 5200)
+
+        def _ok(result: Any) -> None:
+            self._comfy_busy = False
+            data = result if isinstance(result, dict) else {}
+            self._comfy = {**self._comfy, **data}
+            self._set_comfy_busy(False)
+            self._update_comfy_card()
+            url = str(data.get("url") or data.get("endpoint") or "")
+            if not url:
+                self.ctx.toast("ComfyUI 未返回访问地址", "error", 3600)
+                return
+            opened = QDesktopServices.openUrl(QUrl(url))
+            if opened:
+                msg = "ComfyUI 已启动，正在打开漫剧创作界面" if data.get("started") else "正在打开 ComfyUI 漫剧创作界面"
+                self.ctx.toast(msg, "success", 3200)
+            else:
+                self.ctx.toast(f"请手动在浏览器打开：{url}", "warn", 5000)
+
+        def _err(message: str) -> None:
+            self._comfy_busy = False
+            self._set_comfy_busy(False)
+            self.ctx.toast(f"进入 ComfyUI 失败：{message}", "error", 5200)
+
+        run_task(lambda: self.container.workbench.enter_comfyui(), on_ok=_ok, on_err=_err)
+
+    def _open_comfy_workflows(self) -> None:
+        directory = str((self._comfy or {}).get("workflows_dir") or "")
+        if not directory:
+            self.ctx.toast("尚未发现 ComfyUI 工作流目录", "warn", 2600)
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(directory))
+
     def _model_changed(self, idx: int) -> None:
         if self._model_combo is None:
             return
@@ -312,6 +510,12 @@ class WorkbenchPage(ScrollPage):
         row = QHBoxLayout()
         row.setSpacing(6)
         row.addStretch(1)
+        if wtype in {"image", "video", "3d"}:
+            st = self._comfy or {}
+            comfy_text = "启动并进入 ComfyUI 创作" if (st.get("installed") and not st.get("running")) else "进入 ComfyUI 创作"
+            comfy_btn = make_button(comfy_text, "primary", size="sm", icon_name="external")
+            comfy_btn.clicked.connect(self._enter_comfyui)
+            row.addWidget(comfy_btn)
         lib_btn = make_button("前往模型库", "secondary", size="sm")
         lib_btn.clicked.connect(lambda: self.ctx.navigate("models"))
         row.addWidget(lib_btn)

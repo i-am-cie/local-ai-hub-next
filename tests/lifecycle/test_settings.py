@@ -42,6 +42,7 @@ def test_update_persists_across_instances(app_paths):
             "assistant": {"model_uid": "managed:qwen3-8b", "temperature": 0.3, "max_steps": 6},
             "scan": {"extra_roots": ["D:/models", "  "]},
             "deploy": {"port_start": 19000},
+            "workbench": {"comfyui_dir": "  D:/ComfyUI/ComfyUI_windows_portable/ComfyUI  ", "comfyui_port": 8190},
         }
     )
     reloaded = SettingsService(app_paths.settings_file).get()
@@ -50,6 +51,9 @@ def test_update_persists_across_instances(app_paths):
     assert reloaded["assistant"]["temperature"] == 0.3
     assert reloaded["scan"]["extra_roots"] == ["D:/models"]
     assert reloaded["deploy"]["port_start"] == 19000
+    assert reloaded["workbench"]["comfyui_dir"] == "D:/ComfyUI/ComfyUI_windows_portable/ComfyUI"
+    assert reloaded["workbench"]["comfyui_port"] == 8190
+    assert reloaded["workbench"]["comfyui_autostart"] is True
 
 
 @pytest.mark.parametrize(
@@ -62,6 +66,8 @@ def test_update_persists_across_instances(app_paths):
         ({"assistant": {"max_steps": 99}}, "max_steps"),
         ({"scan": {"extra_roots": "D:/x"}}, "list of strings"),
         ({"deploy": {"port_start": 80}}, "port_start"),
+        ({"workbench": {"comfyui_port": 80}}, "comfyui_port"),
+        ({"workbench": {"comfyui_autostart": "yes"}}, "comfyui_autostart"),
         ({"bogus": {}}, "unknown settings section"),
     ],
 )

@@ -57,12 +57,12 @@ curl -X POST "http://127.0.0.1:8765/api/mcp" -H "Content-Type: application/json"
 ## 2. 写权限门控
 
 - 设置项 `features.mcp_write_access`（默认 `true`）控制所有写操作工具。
-- 关闭后（例如在「MCP 集成」页点击「关闭写访问（只读模式）」或 PUT `/api/settings`），`deploy_model`、`cancel_deployment`、`start_model`、`stop_model`、`restart_model`、`uninstall_model`、`set_mode`、`set_settings` 的调用会在 `tools/call` 中返回 `isError: true` 及原因；只读工具与 `run_workbench` / `chat_with_model` 仍可用。
+- 关闭后（例如在「MCP 集成」页点击「关闭写访问（只读模式）」或 PUT `/api/settings`），`deploy_model`、`cancel_deployment`、`start_model`、`stop_model`、`restart_model`、`enter_comfyui`、`uninstall_model`、`set_mode`、`set_settings` 的调用会在 `tools/call` 中返回 `isError: true` 及原因；只读工具与 `run_workbench` / `chat_with_model` 仍可用。
 - 写访问开关是普通功能开关，在简单模式下也可独立切换。
 
-## 3. 工具清单（22 个）
+## 3. 工具清单（24 个）
 
-### 只读 / 生成类（14 个）
+### 只读 / 生成类（15 个）
 
 | 工具名 | 说明 | 参数（`*` 必填） |
 | --- | --- | --- |
@@ -78,10 +78,11 @@ curl -X POST "http://127.0.0.1:8765/api/mcp" -H "Content-Type: application/json"
 | `scan_local_models` | 扫描 Ollama / ComfyUI / HuggingFace / GGUF / LM Studio 并接入模型库 | 无 |
 | `get_settings` | 读取当前设置（模式、开关、助手配置等） | 无 |
 | `list_skills` | 列出项目技能及状态 | 无 |
+| `get_comfyui_status` | 检测本机 ComfyUI 状态、访问地址与已保存漫剧工作流 | 无 |
 | `run_workbench` | 在工作台调用模型（文本对话或图像生成） | `model_uid*: string`、`prompt*: string`、`negative_prompt: string`、`width/height/steps/seed: integer`、`cfg: number`、`temperature/max_tokens: number`、`system_prompt: string`（详见 `tools/list` schema） |
 | `chat_with_model` | 用指定本地 Ollama 文本模型完成一次对话 | `model_uid*: string`、`prompt*: string`、`system_prompt: string`、`temperature: number`、`max_tokens: integer` |
 
-### 写操作类（8 个，受 `mcp_write_access` 门控）
+### 写操作类（9 个，受 `mcp_write_access` 门控）
 
 | 工具名 | 说明 | 参数（`*` 必填） |
 | --- | --- | --- |
@@ -90,6 +91,7 @@ curl -X POST "http://127.0.0.1:8765/api/mcp" -H "Content-Type: application/json"
 | `start_model` | 启动已接入模型服务（第三方模型检查端点在线） | `uid*: string` |
 | `stop_model` | 停止平台部署的服务 / 更新第三方记录状态 | `uid*: string` |
 | `restart_model` | 重启模型服务 | `uid*: string` |
+| `enter_comfyui` | 启动（如需要）并进入本机 ComfyUI 进行 AI 漫剧创作，返回访问地址 | 无 |
 | `uninstall_model` | 卸载平台模型；第三方模型仅移除接入记录 | `uid*: string` |
 | `set_mode` | 切换界面 / 功能模式 | `mode*: string`（`simple` / `complex`） |
 | `set_settings` | 修改设置（features / assistant / scan / deploy 等） | `patch*: object` |
