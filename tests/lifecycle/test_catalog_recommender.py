@@ -12,9 +12,10 @@ from .conftest import make_hardware
 
 def test_real_catalog_is_valid_and_covers_all_categories(catalog):
     stats = catalog.stats()
-    assert stats["total"] == 25
+    assert stats["total"] == 31
     assert stats["categories"] == 4
-    assert stats["by_category"] == {"text": 10, "image": 6, "video": 5, "3d": 4}
+    assert stats["by_category"] == {"text": 16, "image": 6, "video": 5, "3d": 4}
+    assert stats["by_source"] == {"official": 25, "community": 6}
     assert set(stats["by_runtime"]) == {"ollama", "comfyui", "python"}
     for category in ("text", "image", "video", "3d"):
         assert len(catalog.models(category=category)) >= 4
@@ -27,6 +28,28 @@ def test_catalog_query_and_get(catalog):
         catalog.require("nope")
     assert [m["id"] for m in catalog.models(category="text", query="中文") if m["id"] == "qwen3-8b"]
     assert all("3d" == m["category"] for m in catalog.models(category="3d"))
+    assert len(catalog.models(source_type="official")) == 25
+    community = catalog.models(source_type="community")
+    assert len(community) == 6
+    assert all(m["source_type"] == "community" and m["uncensored"] is True for m in community)
+    assert all(m["category"] == "text" and m["runtime"] == "ollama" for m in community)
+    assert len(catalog.models(category="text", source_type="community")) == 6
+    assert catalog.models(source_type="unknown") == []
+    assert len(catalog.models(query="社区无审查")) == 6
+    assert all("社区无审查" in m["name"] for m in catalog.models(query="社区无审查"))
+    assert [s["id"] for s in catalog.source_types()] == ["official", "community"]
+
+
+def test_community_catalog_entries_are_pullable(catalog):
+    community = catalog.models(source_type="community")
+    pulls = {m["deploy"]["ollama"]["pull"] for m in community}
+    assert "huihui_ai/qwen3-abliterated:8b" in pulls
+    assert "huihui_ai/deepseek-r1-abliterated:7b" in pulls
+    assert "huihui_ai/Qwen4-abliterated:35b-a3b-UD-IQ3_S" in pulls
+    for model in community:
+        assert model["deploy"]["ollama"]["pull"].startswith("huihui_ai/")
+        assert model["workbench"]["type"] == "chat"
+        assert "社区无审查" in model["tags"]
 
 
 def test_catalog_validation_reports_issues(tmp_path):
@@ -35,6 +58,13 @@ def test_catalog_validation_reports_issues(tmp_path):
         "models": [
             {"id": "a", "category": "unknown", "runtime": "ollama", "deploy": {}},
             {"id": "a", "category": "text", "runtime": "comfyui", "deploy": {"comfyui": {"files": []}}},
+            {
+                "id": "c",
+                "category": "text",
+                "runtime": "ollama",
+                "source_type": "unknown",
+                "deploy": {"ollama": {"pull": "qwen3:8b"}},
+            },
         ],
     }
     issues = ModelCatalog.validate(bad)
@@ -42,6 +72,7 @@ def test_catalog_validation_reports_issues(tmp_path):
     assert any("duplicate id" in i for i in issues)
     assert any("deploy spec missing runtime" in i for i in issues)
     assert any("comfyui deploy requires files" in i for i in issues)
+    assert any("unknown source_type" in i for i in issues)
 
     bad_file = tmp_path / "bad.json"
     bad_file.write_text(json.dumps(bad), encoding="utf-8")
@@ -127,7 +158,7 @@ def test_build_plan_on_cpu_only_machine(catalog, app_paths):
 def test_fit_map_covers_every_model(catalog, app_paths):
     hw = make_hardware()
     fit_map = Recommender(catalog, app_paths).fit_map(hw, disk_free_gb=200.0)
-    assert len(fit_map) == 25
+    assert len(fit_map) == 31
     assert fit_map["qwen3-8b"]["fit"] == "ideal"
     assert fit_map["qwen-image"]["fit"] == "insufficient"
 

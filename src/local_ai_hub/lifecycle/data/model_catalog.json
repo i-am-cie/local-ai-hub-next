@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-17",
-  "disclaimer": "模型清单为社区维护的部署参考，下载地址指向各模型官方或官方认可的 HuggingFace / Ollama 仓库；若上游地址变更，只需更新本文件即可，无需改动代码。",
+  "updated_at": "2026-12-19",
+  "disclaimer": "模型清单为社区维护的部署参考，分为官方模型与社区无审查（abliterated）模型两类：官方模型指向各模型官方或官方认可的仓库；社区无审查模型通过社区维护的 Ollama 仓库拉取，内容限制低于官方模型，请遵守适用法律法规并自行评估输出风险。若上游地址变更，只需更新本文件即可，无需改动代码。",
   "categories": [
     {
       "id": "text",
@@ -88,7 +88,8 @@
           "max_tokens": 1024,
           "system_prompt": "你是一个运行在本地的中文 AI 助手。"
         }
-      }
+      },
+      "source_type": "official"
     },
     {
       "id": "qwen3-4b",
@@ -144,7 +145,8 @@
           "max_tokens": 1024,
           "system_prompt": "你是一个运行在本地的中文 AI 助手。"
         }
-      }
+      },
+      "source_type": "official"
     },
     {
       "id": "qwen3-14b",
@@ -200,7 +202,8 @@
           "max_tokens": 1536,
           "system_prompt": "你是一个运行在本地的中文 AI 助手。"
         }
-      }
+      },
+      "source_type": "official"
     },
     {
       "id": "qwen3-0.6b",
@@ -255,7 +258,8 @@
           "max_tokens": 512,
           "system_prompt": "你是一个运行在本地的中文 AI 助手。"
         }
-      }
+      },
+      "source_type": "official"
     },
     {
       "id": "deepseek-r1-7b",
@@ -311,7 +315,8 @@
           "max_tokens": 1536,
           "system_prompt": "你是一个严谨的推理助手，先思考再作答。"
         }
-      }
+      },
+      "source_type": "official"
     },
     {
       "id": "deepseek-r1-14b",
@@ -367,7 +372,8 @@
           "max_tokens": 1536,
           "system_prompt": "你是一个严谨的推理助手，先思考再作答。"
         }
-      }
+      },
+      "source_type": "official"
     },
     {
       "id": "llama3.1-8b",
@@ -422,7 +428,8 @@
           "max_tokens": 1024,
           "system_prompt": "You are a helpful local AI assistant."
         }
-      }
+      },
+      "source_type": "official"
     },
     {
       "id": "gemma3-4b",
@@ -477,7 +484,8 @@
           "max_tokens": 1024,
           "system_prompt": "You are a helpful local AI assistant."
         }
-      }
+      },
+      "source_type": "official"
     },
     {
       "id": "qwen2.5-coder-7b",
@@ -532,7 +540,8 @@
           "max_tokens": 1536,
           "system_prompt": "你是一个资深编程助手，回答简洁并给出可运行代码。"
         }
-      }
+      },
+      "source_type": "official"
     },
     {
       "id": "phi4-mini",
@@ -587,7 +596,8 @@
           "max_tokens": 1024,
           "system_prompt": "You are a helpful local AI assistant."
         }
-      }
+      },
+      "source_type": "official"
     },
     {
       "id": "sdxl-base-1.0",
@@ -650,7 +660,8 @@
           "negative_prompt": "blurry, low quality, watermark, deformed",
           "seed": -1
         }
-      }
+      },
+      "source_type": "official"
     },
     {
       "id": "sd15",
@@ -713,7 +724,8 @@
           "negative_prompt": "blurry, low quality, watermark, deformed",
           "seed": -1
         }
-      }
+      },
+      "source_type": "official"
     },
     {
       "id": "flux1-schnell",
@@ -795,7 +807,8 @@
           "negative_prompt": "",
           "seed": -1
         }
-      }
+      },
+      "source_type": "official"
     },
     {
       "id": "flux1-dev",
@@ -857,7 +870,8 @@
           "negative_prompt": "",
           "seed": -1
         }
-      }
+      },
+      "source_type": "official"
     },
     {
       "id": "sd3.5-medium",
@@ -919,7 +933,8 @@
           "negative_prompt": "",
           "seed": -1
         }
-      }
+      },
+      "source_type": "official"
     },
     {
       "id": "qwen-image",
@@ -981,7 +996,8 @@
           "negative_prompt": "",
           "seed": -1
         }
-      }
+      },
+      "source_type": "official"
     },
     {
       "id": "wan2.1-t2v-1.3b",
@@ -1053,7 +1069,8 @@
           "cfg": 6.0,
           "seed": -1
         }
-      }
+      },
+      "source_type": "official"
     },
     {
       "id": "ltx-video-2b",
@@ -1116,7 +1133,8 @@
           "cfg": 3.0,
           "seed": -1
         }
-      }
+      },
+      "source_type": "official"
     },
     {
       "id": "wan2.2-ti2v-5b",
@@ -1189,7 +1207,8 @@
           "cfg": 5.0,
           "seed": -1
         }
-      }
+      },
+      "source_type": "official"
     },
     {
       "id": "hunyuanvideo",
@@ -1252,7 +1271,8 @@
           "cfg": 6.0,
           "seed": -1
         }
-      }
+      },
+      "source_type": "official"
     },
     {
       "id": "animatediff-lightning",
@@ -1326,7 +1346,8 @@
           "cfg": 1.5,
           "seed": -1
         }
-      }
+      },
+      "source_type": "official"
     },
     {
       "id": "triposg",
@@ -1386,7 +1407,8 @@
           "guidance_scale": 7.0,
           "seed": -1
         }
-      }
+      },
+      "source_type": "official"
     },
     {
       "id": "hunyuan3d-2",
@@ -1448,7 +1470,8 @@
           "guidance_scale": 5.5,
           "seed": -1
         }
-      }
+      },
+      "source_type": "official"
     },
     {
       "id": "shap-e",
@@ -1508,7 +1531,8 @@
           "guidance_scale": 15.0,
           "seed": -1
         }
-      }
+      },
+      "source_type": "official"
     },
     {
       "id": "trellis",
@@ -1568,7 +1592,377 @@
           "guidance_scale": 7.5,
           "seed": -1
         }
+      },
+      "source_type": "official"
+    },
+    {
+      "id": "qwen3-4b-abliterated",
+      "name": "Qwen3 4B Abliterated（社区无审查）",
+      "category": "text",
+      "vendor": "Alibaba Qwen / huihui-ai 社区",
+      "params_b": 4.0,
+      "quant": "Q4_K_M",
+      "size_gb": 2.5,
+      "min_vram_gb": 3,
+      "recommended_vram_gb": 6,
+      "min_ram_gb": 8,
+      "recommended_ram_gb": 16,
+      "min_disk_gb": 10,
+      "license": "Apache-2.0（上游 Qwen3）/ 社区 abliterated 变体",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "source_type": "community",
+      "uncensored": true,
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "multilingual",
+        "tool-calling"
+      ],
+      "tags": [
+        "社区无审查",
+        "轻量",
+        "中文友好"
+      ],
+      "description": "Qwen3 4B 的社区 abliterated（弱化拒答倾向）版本，约 2.5GB，适合低配或显存紧张环境；内容限制低于官方模型，请合规使用。",
+      "highlights": [
+        "Qwen3 4B 社区 abliterated 变体，移除/弱化拒答倾向",
+        "4 万 token 上下文，支持中文对话与基础工具调用",
+        "约 2.5GB，Ollama 一键拉取，8GB 显存档可全量驻留"
+      ],
+      "quality_score": 8.1,
+      "speed_score": 8.8,
+      "release": "2025-06",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/huihui_ai/qwen3-abliterated/tags",
+      "deploy": {
+        "ollama": {
+          "model": "huihui_ai/qwen3-abliterated:4b",
+          "pull": "huihui_ai/qwen3-abliterated:4b",
+          "default_port": 11434,
+          "context_length": 40960
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.7,
+          "max_tokens": 1024,
+          "system_prompt": "你是一个运行在本地的中文 AI 助手。"
+        }
       }
+    },
+    {
+      "id": "qwen3-8b-abliterated",
+      "name": "Qwen3 8B Abliterated（社区无审查）",
+      "category": "text",
+      "vendor": "Alibaba Qwen / huihui-ai 社区",
+      "params_b": 8.2,
+      "quant": "Q4_K_M",
+      "size_gb": 5.0,
+      "min_vram_gb": 6,
+      "recommended_vram_gb": 8,
+      "min_ram_gb": 12,
+      "recommended_ram_gb": 16,
+      "min_disk_gb": 15,
+      "license": "Apache-2.0（上游 Qwen3）/ 社区 abliterated 变体",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "source_type": "community",
+      "uncensored": true,
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "multilingual",
+        "tool-calling"
+      ],
+      "tags": [
+        "社区无审查",
+        "8GB 友好",
+        "中文优先"
+      ],
+      "description": "Qwen3 8B 的社区 abliterated 版本，约 5GB，是 8GB 显存档的社区无审查主力文本模型；中文理解与推理均衡，内容限制低于官方模型，请合规使用。",
+      "highlights": [
+        "Qwen3 8B 社区 abliterated 变体，移除/弱化拒答倾向",
+        "4 万 token 上下文，支持中文问答、写作与工具调用",
+        "约 5GB，8GB 显存可全量加载，与官方 Qwen3 8B 同档位"
+      ],
+      "quality_score": 8.5,
+      "speed_score": 8.0,
+      "release": "2025-06",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/huihui_ai/qwen3-abliterated/tags",
+      "deploy": {
+        "ollama": {
+          "model": "huihui_ai/qwen3-abliterated:8b",
+          "pull": "huihui_ai/qwen3-abliterated:8b",
+          "default_port": 11434,
+          "context_length": 40960
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.7,
+          "max_tokens": 1024,
+          "system_prompt": "你是一个运行在本地的中文 AI 助手。"
+        }
+      }
+    },
+    {
+      "id": "qwen3-14b-abliterated",
+      "name": "Qwen3 14B Abliterated（社区无审查）",
+      "category": "text",
+      "vendor": "Alibaba Qwen / huihui-ai 社区",
+      "params_b": 14.8,
+      "quant": "Q4_K_M",
+      "size_gb": 9.0,
+      "min_vram_gb": 8,
+      "recommended_vram_gb": 12,
+      "min_ram_gb": 16,
+      "recommended_ram_gb": 24,
+      "min_disk_gb": 20,
+      "license": "Apache-2.0（上游 Qwen3）/ 社区 abliterated 变体",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "source_type": "community",
+      "uncensored": true,
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "multilingual",
+        "tool-calling"
+      ],
+      "tags": [
+        "社区无审查",
+        "高质量",
+        "长文写作"
+      ],
+      "description": "Qwen3 14B 的社区 abliterated 版本，约 9GB，质量高于 8B 档，适合 12GB 以上显存或愿意卸载部分层的机器；内容限制低于官方模型，请合规使用。",
+      "highlights": [
+        "Qwen3 14B 社区 abliterated 变体，移除/弱化拒答倾向",
+        "4 万 token 上下文，适合长文写作与复杂中文任务",
+        "约 9GB，8GB 显存可运行但需内存/SSD 卸载"
+      ],
+      "quality_score": 8.9,
+      "speed_score": 6.8,
+      "release": "2025-06",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/huihui_ai/qwen3-abliterated/tags",
+      "deploy": {
+        "ollama": {
+          "model": "huihui_ai/qwen3-abliterated:14b",
+          "pull": "huihui_ai/qwen3-abliterated:14b",
+          "default_port": 11434,
+          "context_length": 40960
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.7,
+          "max_tokens": 1024,
+          "system_prompt": "你是一个运行在本地的中文 AI 助手。"
+        }
+      }
+    },
+    {
+      "id": "deepseek-r1-7b-abliterated",
+      "name": "DeepSeek-R1 7B Abliterated（社区无审查）",
+      "category": "text",
+      "vendor": "DeepSeek / huihui-ai 社区",
+      "params_b": 7.6,
+      "quant": "Q4_K_M",
+      "size_gb": 4.7,
+      "min_vram_gb": 5,
+      "recommended_vram_gb": 8,
+      "min_ram_gb": 12,
+      "recommended_ram_gb": 16,
+      "min_disk_gb": 14,
+      "license": "MIT（上游 DeepSeek-R1）/ 社区 abliterated 变体",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "source_type": "community",
+      "uncensored": true,
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "multilingual",
+        "long-context"
+      ],
+      "tags": [
+        "社区无审查",
+        "深度推理",
+        "中文友好"
+      ],
+      "description": "DeepSeek-R1 7B 的社区 abliterated 版本，约 4.7GB，12.8 万 token 上下文，侧重逐步推理与中文问答；内容限制低于官方模型，请合规使用。",
+      "highlights": [
+        "DeepSeek-R1 7B 社区 abliterated 变体，移除/弱化拒答倾向",
+        "128K 上下文，保留推理链式思考特征",
+        "约 4.7GB，8GB 显存可全量加载，适合推理型任务"
+      ],
+      "quality_score": 8.4,
+      "speed_score": 8.4,
+      "release": "2025-01",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/huihui_ai/deepseek-r1-abliterated",
+      "deploy": {
+        "ollama": {
+          "model": "huihui_ai/deepseek-r1-abliterated:7b",
+          "pull": "huihui_ai/deepseek-r1-abliterated:7b",
+          "default_port": 11434,
+          "context_length": 131072
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.7,
+          "max_tokens": 1024,
+          "system_prompt": "你是一个运行在本地的中文 AI 助手。"
+        }
+      }
+    },
+    {
+      "id": "deepseek-r1-14b-abliterated",
+      "name": "DeepSeek-R1 14B Abliterated（社区无审查）",
+      "category": "text",
+      "vendor": "DeepSeek / huihui-ai 社区",
+      "params_b": 14.8,
+      "quant": "Q4_K_M",
+      "size_gb": 9.0,
+      "min_vram_gb": 8,
+      "recommended_vram_gb": 12,
+      "min_ram_gb": 16,
+      "recommended_ram_gb": 24,
+      "min_disk_gb": 20,
+      "license": "MIT（上游 DeepSeek-R1）/ 社区 abliterated 变体",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "source_type": "community",
+      "uncensored": true,
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "multilingual",
+        "long-context"
+      ],
+      "tags": [
+        "社区无审查",
+        "复杂推理",
+        "长上下文"
+      ],
+      "description": "DeepSeek-R1 14B 的社区 abliterated 版本，约 9GB，12.8 万 token 上下文，推理质量更高但需要更多显存/内存；内容限制低于官方模型，请合规使用。",
+      "highlights": [
+        "DeepSeek-R1 14B 社区 abliterated 变体，移除/弱化拒答倾向",
+        "128K 上下文，适合复杂推理与长文档分析",
+        "约 9GB，12GB 显存可全量驻留，8GB 显存需卸载部分层"
+      ],
+      "quality_score": 8.8,
+      "speed_score": 7.0,
+      "release": "2025-01",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/huihui_ai/deepseek-r1-abliterated",
+      "deploy": {
+        "ollama": {
+          "model": "huihui_ai/deepseek-r1-abliterated:14b",
+          "pull": "huihui_ai/deepseek-r1-abliterated:14b",
+          "default_port": 11434,
+          "context_length": 131072
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.7,
+          "max_tokens": 1024,
+          "system_prompt": "你是一个运行在本地的中文 AI 助手。"
+        }
+      }
+    },
+    {
+      "id": "qwen4-35b-abliterated",
+      "name": "Qwen4 35B-A3B Abliterated（社区无审查）",
+      "category": "text",
+      "vendor": "Alibaba Qwen / huihui-ai 社区",
+      "params_b": 35.0,
+      "quant": "UD-IQ3_S",
+      "size_gb": 31.0,
+      "min_vram_gb": 8,
+      "recommended_vram_gb": 32,
+      "min_ram_gb": 15.5,
+      "recommended_ram_gb": 24,
+      "min_disk_gb": 45,
+      "license": "Apache-2.0（上游 Qwen4）/ 社区 abliterated 变体",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "source_type": "community",
+      "uncensored": true,
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "coding",
+        "vision",
+        "tool-calling",
+        "long-context"
+      ],
+      "tags": [
+        "社区无审查",
+        "榨干档",
+        "多模态",
+        "1M 上下文"
+      ],
+      "description": "Qwen4 35B-A3B 的社区 abliterated 版本（UD-IQ3_S，约 31GB，原生 1M 上下文，支持文本/图像输入），属于 8GB 显存 + 16GB 内存的榨干档路线；权重超出显存与内存时需要 NVMe SSD 流式与大页面文件，内容限制低于官方模型，请合规使用。",
+      "highlights": [
+        "Qwen4 35B-A3B 社区 abliterated 变体，移除/弱化拒答倾向",
+        "35B/3B 激活 MoE，原生 1M 上下文，文本与图像输入",
+        "UD-IQ3_S 约 31GB，Ollama 拉取；8GB 显存 + 16GB 内存需 SSD 流式与页面文件"
+      ],
+      "quality_score": 9.5,
+      "speed_score": 5.0,
+      "release": "2026-12",
+      "support_level": "experimental",
+      "source_url": "https://ollama.com/huihui_ai/Qwen4-abliterated",
+      "deploy": {
+        "ollama": {
+          "model": "huihui_ai/Qwen4-abliterated:35b-a3b-UD-IQ3_S",
+          "pull": "huihui_ai/Qwen4-abliterated:35b-a3b-UD-IQ3_S",
+          "default_port": 11434,
+          "context_length": 131072
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.7,
+          "max_tokens": 1024,
+          "system_prompt": "你是一个运行在本地的中文 AI 助手。"
+        }
+      }
+    }
+  ],
+  "source_types": [
+    {
+      "id": "official",
+      "name": "官方模型",
+      "description": "来自模型官方或官方认可分发渠道，内容策略与许可证以官方为准。"
+    },
+    {
+      "id": "community",
+      "name": "社区无审查模型",
+      "description": "社区 abliterated 等弱化/移除拒答倾向的变体，内容限制较少，输出风险高于官方模型，请合规使用。"
     }
   ]
 }

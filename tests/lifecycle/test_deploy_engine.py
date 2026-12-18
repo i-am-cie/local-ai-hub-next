@@ -182,6 +182,17 @@ def test_conflicts_concurrency_and_redeploy_with_force(engine_factory):
     assert record["metadata"]["deployment_id"] in {dep1["id"], forced["id"]}
 
 
+def test_community_model_deploys_through_ollama(engine_factory):
+    engine, container = engine_factory()
+    dep = engine.submit("qwen3-8b-abliterated")
+    final = wait_for(lambda: (d := engine.get_deployment(dep["id"]))["status"] == "succeeded" and d)
+    assert final["result"]["model_uid"] == "managed:qwen3-8b-abliterated"
+    record = container.store.get_model("managed:qwen3-8b-abliterated")
+    assert record is not None and record["runtime"] == "ollama"
+    assert record["metadata"]["source_type"] == "community"
+    assert record["metadata"]["uncensored"] is True
+
+
 def test_unknown_model_and_deployment_raise_keyerror(engine_factory):
     engine, _ = engine_factory()
     with pytest.raises(KeyError):
@@ -270,11 +281,18 @@ def test_fit_map_and_catalog_payload(engine_factory):
     overview = container.overview(refresh=True)
     assert overview["hardware"]["tier"] == "mainstream"
     assert len(overview["plan_summary"]["primaries"]) == 4
-    assert overview["catalog_stats"]["total"] == 25
+    assert overview["catalog_stats"]["total"] == 31
     payload = container.catalog_payload(category="text")
-    assert payload["total"] == 10
+    assert payload["total"] == 16
     assert all("fit" in m for m in payload["models"])
+    assert [s["id"] for s in payload["source_types"]] == ["official", "community"]
+    community = container.catalog_payload(source_type="community")
+    assert community["total"] == 6
+    assert all(m["source_type"] == "community" and m["uncensored"] is True for m in community["models"])
+    official = container.catalog_payload(source_type="official")
+    assert official["total"] == 25
+    assert container.catalog_payload(category="text", source_type="community")["total"] == 6
     container.settings.update({"features": {"show_infeasible_models": False}})
     payload = container.catalog_payload()
     assert all(m["fit"]["usable"] for m in payload["models"])
-    assert payload["total"] < 25
+    assert payload["total"] < 31

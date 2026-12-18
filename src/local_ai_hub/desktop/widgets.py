@@ -62,6 +62,14 @@ RUNTIME_LABEL = {
     "lmstudio": "LM Studio",
     "local-file": "本地文件",
 }
+MODEL_SOURCE_LABEL = {
+    "official": "官方模型",
+    "community": "社区无审查",
+}
+MODEL_SOURCE_TONE = {
+    "official": "blue",
+    "community": "amber",
+}
 FIT_META = {
     "ideal": ("全量驻留", "green"),
     "good": ("可运行 · 需卸载", "cyan"),
@@ -138,6 +146,19 @@ def fit_meta(fit: dict[str, Any] | None, fallback_tone: str = "gray") -> tuple[s
     if fit.get("usable") is False:
         tone = "red"
     return label, tone
+
+
+def model_source_key(model: dict[str, Any] | None) -> str:
+    data = model or {}
+    raw = str(data.get("source_type") or "").strip().lower()
+    if raw in MODEL_SOURCE_LABEL:
+        return raw
+    return "community" if data.get("uncensored") else "official"
+
+
+def model_source_meta(model: dict[str, Any] | None) -> tuple[str, str]:
+    key = model_source_key(model)
+    return MODEL_SOURCE_LABEL[key], MODEL_SOURCE_TONE[key]
 
 
 def category_label(category: str | None, short: bool = False) -> str:

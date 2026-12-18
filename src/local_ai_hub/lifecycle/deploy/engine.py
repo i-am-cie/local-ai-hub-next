@@ -253,6 +253,8 @@ class DeploymentEngine:
             "venv_py": result.get("venv_py"),
             "workbench_type": (model.get("workbench") or {}).get("type"),
             "capabilities": model.get("capabilities"),
+            "source_type": self.catalog.model_source(model),
+            "uncensored": bool(model.get("uncensored")),
         }
         runtime_model = (
             result.get("runtime_model")

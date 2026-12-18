@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+SOURCE_TYPES = ("official", "community")
+
 REQUIRED_MODEL_FIELDS = (
     "id",
     "name",
@@ -83,6 +85,9 @@ class ModelCatalog:
             seen.add(mid)
             if model.get("category") not in category_ids:
                 issues.append(f"{label}: unknown category '{model.get('category')}'")
+            source_type = model.get("source_type")
+            if source_type is not None and source_type not in SOURCE_TYPES:
+                issues.append(f"{label}: unknown source_type '{source_type}'")
             runtime = model.get("runtime")
             deploy = model.get("deploy") or {}
             if runtime and runtime not in deploy:
@@ -112,17 +117,41 @@ class ModelCatalog:
     def categories(self) -> list[dict[str, Any]]:
         return [dict(c) for c in self._data.get("categories", [])]
 
+    def source_types(self) -> list[dict[str, Any]]:
+        """Model source options (official models vs community uncensored variants)."""
+
+        configured = self._data.get("source_types")
+        if isinstance(configured, list) and configured:
+            return [dict(item) for item in configured if isinstance(item, dict)]
+        return [
+            {"id": "official", "name": "官方模型"},
+            {"id": "community", "name": "社区无审查模型"},
+        ]
+
+    @staticmethod
+    def model_source(model: dict[str, Any]) -> str:
+        """Return ``official`` or ``community``; legacy entries default to official."""
+
+        raw = str(model.get("source_type") or "").strip().lower()
+        if raw in SOURCE_TYPES:
+            return raw
+        return "community" if model.get("uncensored") else "official"
+
     def models(
         self,
         category: str | None = None,
         query: str | None = None,
         runtime: str | None = None,
+        source_type: str | None = None,
     ) -> list[dict[str, Any]]:
         items = self._data.get("models", [])
         if category:
             items = [m for m in items if m.get("category") == category]
         if runtime:
             items = [m for m in items if m.get("runtime") == runtime]
+        if source_type:
+            source = str(source_type).strip().lower()
+            items = [m for m in items if self.model_source(m) == source]
         if query:
             q = query.strip().lower()
             if q:
@@ -137,6 +166,8 @@ class ModelCatalog:
                             " ".join(m.get("tags") or []),
                             " ".join(m.get("capabilities") or []),
                             m.get("category"),
+                            m.get("source_type"),
+                            "社区无审查" if self.model_source(m) == "community" else "官方模型",
                         ]
                     ).lower()
                     return all(token in haystack for token in q.split())
@@ -160,14 +191,18 @@ class ModelCatalog:
         models = self._data.get("models", [])
         by_category: dict[str, int] = {}
         by_runtime: dict[str, int] = {}
+        by_source: dict[str, int] = {}
         for m in models:
             by_category[m.get("category", "?")] = by_category.get(m.get("category", "?"), 0) + 1
             by_runtime[m.get("runtime", "?")] = by_runtime.get(m.get("runtime", "?"), 0) + 1
+            source = self.model_source(m)
+            by_source[source] = by_source.get(source, 0) + 1
         return {
             "total": len(models),
             "categories": len(self._data.get("categories", [])),
             "by_category": by_category,
             "by_runtime": by_runtime,
+            "by_source": by_source,
             "updated_at": self._data.get("updated_at"),
         }
 

@@ -33,6 +33,8 @@ from .widgets import (
     info_grid,
     label,
     make_button,
+    model_source_key,
+    model_source_meta,
     status_meta,
 )
 from .theme import COLORS
@@ -78,6 +80,8 @@ class ModelDetailDialog(QDialog):
         cat = model.get("category") or ""
         meta_row.addWidget(badge({"text": "文本生成", "image": "图像生成", "video": "视频生成", "3d": "3D 生成"}.get(cat, cat), {"text": "blue", "image": "green", "video": "amber", "3d": "gray"}.get(cat, "gray")))
         meta_row.addWidget(badge(RUNTIME_LABEL.get(str(model.get("runtime") or ""), str(model.get("runtime") or "—")), "gray"))
+        src_label, src_tone = model_source_meta(model)
+        meta_row.addWidget(badge(src_label, src_tone))
         if deployed:
             st, tone = status_meta(deployed.get("status"))
             meta_row.addWidget(badge(f"已部署 · {st}", tone))
@@ -91,6 +95,14 @@ class ModelDetailDialog(QDialog):
         desc = str(model.get("description") or "")
         if desc:
             body.addWidget(label(desc, "muted", wrap=True))
+        if model_source_key(model) == "community":
+            body.addWidget(
+                label(
+                    "⚠ 社区无审查（abliterated）模型：内容限制低于官方模型，请遵守适用法律法规并自行评估输出风险。",
+                    "warn",
+                    wrap=True,
+                )
+            )
 
         if fit:
             fc = Card(flat=True)
@@ -117,6 +129,7 @@ class ModelDetailDialog(QDialog):
             ("最低显存 / 推荐显存", f"{model.get('min_vram_gb', '—')} GB / {model.get('recommended_vram_gb', '—')} GB"),
             ("最低内存 / 推荐内存", f"{model.get('min_ram_gb', '—')} GB / {model.get('recommended_ram_gb', '—')} GB"),
             ("最低磁盘", f"{model.get('min_disk_gb', '—')} GB"),
+            ("模型来源", "社区无审查模型（abliterated）" if model_source_key(model) == "community" else "官方模型"),
             ("许可证", str(model.get("license") or "—")),
             ("支持级别", "稳定可用" if model.get("support_level") == "ready" else "实验性"),
             ("发布", str(model.get("release") or "—")),

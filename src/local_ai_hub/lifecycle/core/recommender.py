@@ -61,6 +61,8 @@ def _model_brief(model: dict[str, Any]) -> dict[str, Any]:
         "release",
         "support_level",
         "source_url",
+        "source_type",
+        "uncensored",
         "workbench",
     )
     return {k: model.get(k) for k in keys if k in model}
@@ -193,8 +195,12 @@ class Recommender:
             cid = category["id"]
             items = by_category.get(cid, [])
             feasible = [i for i in items if i["usable"]]
+            # Default recommendations always prefer official models; community
+            # uncensored variants remain selectable in the catalog and only become
+            # a fallback primary when no official model fits the hardware.
             feasible.sort(
                 key=lambda i: (
+                    i["model"].get("source_type") != "community",
                     FIT_ORDER[i["fit"]],
                     not i.get("needs_custom_nodes", False),
                     i["score"],
