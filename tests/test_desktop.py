@@ -612,3 +612,61 @@ def test_desktop_entry_version_and_smoke_subprocess(tmp_path: Path) -> None:
     )
     assert result.returncode == 0, result.stderr
     assert "Traceback" not in result.stderr
+
+
+def test_lifecycle_pages_mode_skill_mcp_and_deploy(qapp: QApplication, service) -> None:
+    window = make_window(qapp, service)
+    try:
+        assert window.lifecycle is not None
+        assert window.lifecycle.paths.data_dir == service.paths.data_dir / "lifecycle"
+
+        # Restored skill subsystem is wired to the UI/UX Pro Max skill and passes integrity checks.
+        skills = window.lifecycle.skills.list_skills()
+        assert any(s["id"] == "ui-ux-pro-max" and s["available"] for s in skills)
+        assert window.lifecycle.skills.verify("ui-ux-pro-max")["ok"] is True
+
+        # Restored pages can be opened and expose MCP stdio configuration.
+        window.navigate("mcp")
+        mcp_page = window.pages["mcp"]
+        wait_until(qapp, lambda: mcp_page._loaded)
+        cfg = mcp_page._stdio_config()
+        assert "--mcp-stdio" in cfg["args"]
+        assert str(service.paths.data_dir) in cfg["args"]
+
+        # Dual-mode quick switch persists through lifecycle settings without restarting.
+        window._quick_mode("complex")
+        wait_until(
+            qapp,
+            lambda: (
+                window._mode == "complex"
+                and not window._mode_busy
+                and window.lifecycle.settings.get()["mode"] == "complex"
+            ),
+        )
+        assert window.mode_label.text() == "复杂模式"
+        window._quick_mode("simple")
+        wait_until(
+            qapp,
+            lambda: (
+                window._mode == "simple"
+                and not window._mode_busy
+                and window.lifecycle.settings.get()["mode"] == "simple"
+            ),
+        )
+
+        # One-click confirmation submits a deployment through the lifecycle engine and navigates to deploy center.
+        submitted: list[tuple[str, str | None]] = []
+
+        def fake_submit(model_id: str, runtime: str | None = None, options=None):
+            submitted.append((model_id, runtime))
+            return {"id": "dep-test"}
+
+        window.lifecycle.engine.submit = fake_submit
+        window.confirm = lambda *a, **k: True
+        window.confirm_deploy("qwen3-0.6b")
+        wait_until(qapp, lambda: submitted and window.current_key == "deploy")
+        assert submitted == [("qwen3-0.6b", None)]
+        assert "dep-test" in window._toast.text()
+    finally:
+        window.close()
+        qapp.processEvents()

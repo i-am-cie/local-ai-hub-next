@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import importlib
+import inspect
 from typing import Any
 
 from PySide6.QtCore import Qt, QTimer
@@ -17,23 +18,46 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from ..config import APP_VERSION
+from ..config import APP_VERSION, package_root
+from ..lifecycle_bridge import build_lifecycle_container
 from . import DESKTOP_APP_NAME, DESKTOP_APP_SUBTITLE
+from .mcp_http import McpHttpServer
 from .theme import COLORS
-from .widgets import BrandMark, Card, badge, label, make_button, make_icon, repolish
+from .widgets import (
+    CATEGORY_LABEL,
+    RUNTIME_LABEL,
+    BrandMark,
+    Card,
+    badge,
+    fmt_gb,
+    label,
+    make_button,
+    make_icon,
+    pill_button,
+    repolish,
+)
 from .workers import run_task
 
 NAV_ITEMS = [
     ("dashboard", "总览", "overview"),
     ("tiers", "四档位方案", "layers"),
     ("catalog", "模型目录", "catalog"),
+    ("model_plaza", "模型广场", "box"),
+    ("deploy", "部署中心", "deploy"),
+    ("models", "模型库", "database"),
+    ("workbench", "工作台", "terminal"),
+    ("assistant", "智能管家", "bot"),
+    ("skills", "技能管理", "book"),
+    ("mcp", "MCP 集成", "plug"),
     ("scan", "本机扫描", "scan"),
     ("sync", "在线更新", "sync"),
+    ("runtime_settings", "模式与开关", "sliders"),
     ("settings", "设置", "settings"),
 ]
 
@@ -41,34 +65,71 @@ PAGE_MODULES = {
     "dashboard": ("local_ai_hub.desktop.pages.dashboard", "DashboardPage"),
     "tiers": ("local_ai_hub.desktop.pages.tiers", "TiersPage"),
     "catalog": ("local_ai_hub.desktop.pages.catalog", "CatalogPage"),
+    "model_plaza": ("local_ai_hub.desktop.pages.model_plaza", "CatalogPage"),
+    "deploy": ("local_ai_hub.desktop.pages.deploy", "DeployPage"),
+    "models": ("local_ai_hub.desktop.pages.models", "ModelsPage"),
+    "workbench": ("local_ai_hub.desktop.pages.workbench", "WorkbenchPage"),
+    "assistant": ("local_ai_hub.desktop.pages.assistant", "AssistantPage"),
+    "skills": ("local_ai_hub.desktop.pages.skills", "SkillsPage"),
+    "mcp": ("local_ai_hub.desktop.pages.mcp", "McpPage"),
     "scan": ("local_ai_hub.desktop.pages.scan", "ScanPage"),
     "sync": ("local_ai_hub.desktop.pages.sync", "SyncPage"),
+    "runtime_settings": ("local_ai_hub.desktop.pages.runtime_settings", "SettingsPage"),
     "settings": ("local_ai_hub.desktop.pages.settings", "SettingsPage"),
+}
+
+# Restored lifecycle pages use the legacy ``(container, main_window)`` signature.
+LEGACY_PAGE_KEYS = {
+    "model_plaza",
+    "deploy",
+    "models",
+    "workbench",
+    "assistant",
+    "skills",
+    "mcp",
+    "runtime_settings",
 }
 
 PAGE_META = {
     "dashboard": ("总览", "本机硬件画像、四档位适配、模型资产与目录状态一览"),
     "tiers": ("四档位方案", "从轻松到榨干，逐品类给出模型清单、规划依据与可复制启动命令"),
     "catalog": ("模型目录", "搜索与筛选目录模型，查看硬件适配、本机状态与下载/启动说明"),
+    "model_plaza": ("模型广场", "可一键部署的文本 / 图像 / 视频 / 3D 模型，按当前硬件评估适配度"),
+    "deploy": ("部署中心", "一键部署七阶段流水线：预检、运行时、下载、配置、依赖、启动与验证"),
+    "models": ("模型库", "统一管理平台托管模型与本机扫描接入的第三方模型"),
+    "workbench": ("工作台", "简单模式默认极简操作，复杂模式解锁高级参数；统一使用全部本地模型"),
+    "assistant": ("智能管家", "用本地文本模型以自然语言管控平台：部署、启停、扫描、工作台生成与设置"),
+    "skills": ("技能管理", "注册、校验、阅读与检索项目技能（含 UI/UX Pro Max 设计规范与检索）"),
+    "mcp": ("MCP 集成", "向外部 AI 代理开放本地模型全生命周期管理能力"),
     "scan": ("本机扫描", "只读扫描本机模型资产，配置模型根目录并查看目录匹配结果"),
     "sync": ("在线更新", "通过 Supabase 拉取最新模型目录快照，或恢复内置目录"),
+    "runtime_settings": ("模式与开关", "简单/复杂双模式、独立功能开关、智能管家/扫描/部署/工作台配置"),
     "settings": ("设置", "数据目录、诊断方案导出、工具链探测与版本信息"),
 }
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, service: Any):
+    def __init__(self, service: Any, lifecycle: Any | None = None):
         super().__init__()
         self.service = service
+        self.lifecycle = lifecycle
+        if self.lifecycle is None:
+            with contextlib.suppress(Exception):
+                self.lifecycle = build_lifecycle_container(service.paths)
+        self.mcp_http = McpHttpServer(self.lifecycle, port=8765) if self.lifecycle is not None else None
         self.pages: dict[str, QWidget] = {}
         self.nav_buttons: dict[str, QPushButton] = {}
         self.nav_icons: dict[str, str] = {}
+        self.nav_labels: dict[str, str] = {}
         self.current_key = ""
         self._toast_timer = QTimer(self)
         self._toast_timer.setSingleShot(True)
         self._toast_timer.timeout.connect(self._hide_toast)
         self._chrome_token = 0
         self._smoke_timer = QTimer(self)
+        self._mode = "simple"
+        self._mode_busy = False
+        self._active_deploys = 0
 
         self.setWindowTitle(f"{DESKTOP_APP_NAME} v{APP_VERSION}")
         self.resize(1420, 920)
@@ -102,8 +163,6 @@ class MainWindow(QMainWindow):
         self.refresh_chrome()
 
     def _apply_window_icon(self) -> None:
-        from ..config import package_root
-
         icon_path = package_root() / "assets" / "app.ico"
         if icon_path.is_file():
             self.setWindowIcon(QIcon(str(icon_path)))
@@ -133,47 +192,83 @@ class MainWindow(QMainWindow):
 
         nav_wrap = QWidget()
         nl = QVBoxLayout(nav_wrap)
-        nl.setContentsMargins(12, 6, 12, 8)
-        nl.setSpacing(3)
+        nl.setContentsMargins(12, 2, 12, 6)
+        nl.setSpacing(2)
         self._nav_group = QButtonGroup(self)
         self._nav_group.setExclusive(True)
         for key, text, icon_name in NAV_ITEMS:
             btn = make_button(f"  {text}", "ghost", icon_name=icon_name)
             btn.setProperty("nav", "true")
             btn.setCheckable(True)
-            btn.setFixedHeight(40)
+            btn.setFixedHeight(36)
             btn.clicked.connect(lambda _=False, k=key: self.navigate(k))
             self._nav_group.addButton(btn)
             self.nav_buttons[key] = btn
             self.nav_icons[key] = icon_name
+            self.nav_labels[key] = text
             nl.addWidget(btn)
-        lay.addWidget(nav_wrap)
-        lay.addStretch(1)
+        nl.addStretch(1)
 
-        catalog_card = Card(object_name="modeCard", margins=(12, 10, 12, 10), spacing=4)
+        nav_scroll = QScrollArea()
+        nav_scroll.setWidgetResizable(True)
+        nav_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        nav_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        nav_scroll.setStyleSheet(
+            "QScrollArea { background: transparent; } QScrollArea > QWidget > QWidget { background: transparent; }"
+        )
+        nav_scroll.setWidget(nav_wrap)
+        nav_scroll.setMinimumHeight(180)
+        lay.addWidget(nav_scroll, 1)
+
+        # Dual-mode quick switch card
+        mode_card = Card(object_name="modeCard", margins=(12, 10, 12, 10), spacing=5)
+        head = QHBoxLayout()
+        head.addWidget(label("当前模式", "small"))
+        head.addStretch(1)
+        self.mode_label = label("简单模式", "h3")
+        head.addWidget(self.mode_label)
+        mode_card.box.addLayout(head)
+        self.mode_note = label("已锁定高级开关，打开即用", "small", wrap=True)
+        mode_card.box.addWidget(self.mode_note)
+        brow = QHBoxLayout()
+        brow.setSpacing(6)
+        self.mode_btn_simple = pill_button("简单")
+        self.mode_btn_complex = pill_button("复杂")
+        self.mode_btn_simple.clicked.connect(lambda: self._quick_mode("simple"))
+        self.mode_btn_complex.clicked.connect(lambda: self._quick_mode("complex"))
+        brow.addWidget(self.mode_btn_simple, 1)
+        brow.addWidget(self.mode_btn_complex, 1)
+        mode_card.box.addLayout(brow)
+        mode_wrap = QWidget()
+        mwl = QVBoxLayout(mode_wrap)
+        mwl.setContentsMargins(12, 0, 12, 6)
+        mwl.addWidget(mode_card)
+        lay.addWidget(mode_wrap)
+
+        catalog_card = Card(object_name="modeCard", margins=(12, 8, 12, 8), spacing=3)
         catalog_card.box.addWidget(label("模型目录", "small"))
-        self.catalog_version_label = label("—", "h2")
-        catalog_card.box.addWidget(self.catalog_version_label)
+        catalog_row = QHBoxLayout()
+        self.catalog_version_label = label("—", "h3")
+        catalog_row.addWidget(self.catalog_version_label)
+        catalog_row.addStretch(1)
+        self.catalog_source_badge = badge("内置目录", "gray")
+        catalog_row.addWidget(self.catalog_source_badge)
+        catalog_card.box.addLayout(catalog_row)
         self.catalog_updated_label = label("更新于 —", "small")
         catalog_card.box.addWidget(self.catalog_updated_label)
-        src_row = QHBoxLayout()
-        self.catalog_source_badge = badge("内置目录", "gray")
-        src_row.addWidget(self.catalog_source_badge)
-        src_row.addStretch(1)
         open_sync = make_button("管理 →", "ghost", size="xs")
         open_sync.clicked.connect(lambda: self.navigate("sync"))
-        src_row.addWidget(open_sync)
-        catalog_card.box.addLayout(src_row)
+        catalog_card.box.addWidget(open_sync, 0, Qt.AlignmentFlag.AlignRight)
         card_wrap = QWidget()
         cwl = QVBoxLayout(card_wrap)
-        cwl.setContentsMargins(12, 0, 12, 8)
+        cwl.setContentsMargins(12, 0, 12, 6)
         cwl.addWidget(catalog_card)
         lay.addWidget(card_wrap)
 
         version = label(f"v{APP_VERSION} · PySide6 原生桌面 · 无 WebUI", "small")
         version.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        version.setContentsMargins(8, 0, 8, 12)
         version.setWordWrap(True)
+        version.setContentsMargins(8, 0, 8, 8)
         lay.addWidget(version)
         return side
 
@@ -192,6 +287,8 @@ class MainWindow(QMainWindow):
         col.addWidget(self.top_title)
         col.addWidget(self.top_sub)
         lay.addLayout(col, 1)
+        self.mode_badge = badge("简单模式", "lime")
+        lay.addWidget(self.mode_badge)
         self.top_hint_badge = badge("只读探测 · 本机数据", "gray")
         lay.addWidget(self.top_hint_badge)
         self.top_scan_btn = make_button("扫描本机", "secondary", size="sm", icon_name="scan")
@@ -207,6 +304,10 @@ class MainWindow(QMainWindow):
         module_name, class_name = PAGE_MODULES[key]
         module = importlib.import_module(module_name)
         page_cls = getattr(module, class_name)
+        if key in LEGACY_PAGE_KEYS:
+            if self.lifecycle is None:
+                raise RuntimeError("生命周期子系统尚未初始化")
+            return page_cls(self.lifecycle, self)
         return page_cls(self.service, self)
 
     def navigate(self, key: str, params: dict[str, Any] | None = None) -> None:
@@ -238,9 +339,24 @@ class MainWindow(QMainWindow):
         page = self.pages.get(self.current_key)
         if page is None:
             return
+        if self.current_key in {"dashboard", "model_plaza", "runtime_settings"} and self.lifecycle is not None:
+            with contextlib.suppress(Exception):
+                self.lifecycle.invalidate_plan()
         self.refresh_chrome()
         if hasattr(page, "refresh"):
-            page.refresh(force=True)
+            try:
+                params = inspect.signature(page.refresh).parameters
+                if "force" in params:
+                    page.refresh(force=True)
+                else:
+                    page.refresh()
+            except (TypeError, ValueError):
+                page.refresh()
+        elif hasattr(page, "reload"):
+            try:
+                page.reload(quiet=True)
+            except TypeError:
+                page.reload()
         elif hasattr(page, "on_show"):
             page.on_show({})
 
@@ -268,11 +384,21 @@ class MainWindow(QMainWindow):
         token = self._chrome_token
 
         def _work() -> dict[str, Any]:
-            return self.service.sync_status()
+            status = self.service.sync_status() if self.service is not None else {}
+            mode = self._mode
+            active = 0
+            if self.lifecycle is not None:
+                with contextlib.suppress(Exception):
+                    mode = str(self.lifecycle.settings.get().get("mode") or "simple")
+                with contextlib.suppress(Exception):
+                    deps = self.lifecycle.engine.list_deployments(limit=30)
+                    active = sum(1 for d in deps if d.get("status") in {"queued", "running"})
+            return {"status": status, "mode": mode, "active": active}
 
-        def _ok(status: dict[str, Any]) -> None:
+        def _ok(data: dict[str, Any]) -> None:
             if token != self._chrome_token:
                 return
+            status = data.get("status") or {}
             version = status.get("local_catalog_version", "—")
             updated = status.get("local_catalog_updated_at") or "—"
             source = str(status.get("catalog_source") or "builtin")
@@ -282,8 +408,63 @@ class MainWindow(QMainWindow):
                 self.catalog_source_badge.set_state("远程快照", "cyan")
             else:
                 self.catalog_source_badge.set_state("内置目录", "gray")
+            self._apply_mode_ui(str(data.get("mode") or "simple"))
+            self._active_deploys = int(data.get("active") or 0)
+            self._update_deploy_nav()
 
         run_task(_work, on_ok=_ok)
+
+    def _apply_mode_ui(self, mode: str) -> None:
+        self._mode = mode if mode in {"simple", "complex"} else "simple"
+        simple = self._mode == "simple"
+        self.mode_label.setText("简单模式" if simple else "复杂模式")
+        self.mode_note.setText("已锁定高级开关，打开即用" if simple else "全部高级开关已解锁，可独立配置")
+        self.mode_btn_simple.setChecked(simple)
+        self.mode_btn_complex.setChecked(not simple)
+        self.mode_badge.setText("简单模式" if simple else "复杂模式")
+        self.mode_badge.set_state("简单模式" if simple else "复杂模式", "lime" if simple else "cyan")
+
+    def _update_deploy_nav(self) -> None:
+        btn = self.nav_buttons.get("deploy")
+        if btn is None:
+            return
+        base = self.nav_labels.get("deploy", "部署中心")
+        btn.setText(f"  {base}（{self._active_deploys}）" if self._active_deploys else f"  {base}")
+
+    def _quick_mode(self, mode: str) -> None:
+        if self.lifecycle is None or self._mode_busy or mode == self._mode:
+            self._apply_mode_ui(self._mode)
+            return
+        self._mode_busy = True
+        self.mode_btn_simple.setEnabled(False)
+        self.mode_btn_complex.setEnabled(False)
+
+        def _ok(_res: Any) -> None:
+            self._mode_busy = False
+            self.mode_btn_simple.setEnabled(True)
+            self.mode_btn_complex.setEnabled(True)
+            self.toast(f"已切换到{'简单模式' if mode == 'simple' else '复杂模式'}", "success", 2000)
+            self._apply_mode_ui(mode)
+            self.settings_changed()
+
+        def _err(message: str) -> None:
+            self._mode_busy = False
+            self.mode_btn_simple.setEnabled(True)
+            self.mode_btn_complex.setEnabled(True)
+            self._apply_mode_ui(self._mode)
+            self.toast(f"切换模式失败：{message}", "error", 3200)
+
+        lifecycle = self.lifecycle
+        run_task(lambda: lifecycle.settings.set_mode(mode), on_ok=_ok, on_err=_err)
+
+    def settings_changed(self) -> None:
+        """Called by pages after a settings mutation: refresh chrome + notify pages."""
+
+        self.refresh_chrome()
+        for page in self.pages.values():
+            if hasattr(page, "on_settings_changed"):
+                with contextlib.suppress(Exception):
+                    page.on_settings_changed()
 
     # ------------------------------------------------------------------ toast / confirm
     def toast(self, message: str, tone: str = "info", ms: int | None = None) -> None:
@@ -327,6 +508,52 @@ class MainWindow(QMainWindow):
         box.exec()
         return box.clickedButton() is ok_btn
 
+    def confirm_deploy(self, model_id: str | None) -> None:
+        if not model_id or self.lifecycle is None:
+            return
+        try:
+            model = self.lifecycle.catalog.require(str(model_id))
+        except Exception as exc:  # noqa: BLE001
+            self.toast(f"无法读取模型信息：{exc}", "error", 3200)
+            return
+        model_id = str(model.get("id"))
+        try:
+            existing = self.lifecycle.store.get_model(f"managed:{model_id}")
+        except Exception:  # noqa: BLE001
+            existing = None
+        runtime = str(model.get("runtime") or "")
+        category = CATEGORY_LABEL.get(str(model.get("category") or ""), model.get("category") or "—")
+        runtime_label = RUNTIME_LABEL.get(runtime, runtime or "—")
+        lines = [
+            f"模型：{model.get('name')}（{model_id}）",
+            f"品类：{category} · 运行时：{runtime_label}",
+            f"下载体积：{fmt_gb(model.get('size_gb'), 2)} · 推荐显存：{model.get('recommended_vram_gb', '—')} GB",
+            "",
+            "确认后将自动执行七阶段部署：环境预检 → 准备运行时 → 下载模型 → 配置与扩展 → "
+            "安装依赖 → 启动服务 → 服务验证。",
+        ]
+        if existing:
+            lines.append("")
+            lines.append(
+                f"注意：该模型已存在（状态：{existing.get('status') or '未知'}），继续将强制重新部署并覆盖现有安装。"
+            )
+        text = "\n".join(lines)
+        if not self.confirm("一键确认部署", text, "确认部署"):
+            return
+        options = {"force": True} if existing else None
+
+        def _ok(dep: Any) -> None:
+            dep_id = dep.get("id") if isinstance(dep, dict) else ""
+            self.toast(f"部署任务已创建{('：' + str(dep_id)) if dep_id else ''}", "success", 2600)
+            self.refresh_chrome()
+            self.navigate("deploy")
+
+        def _err(message: str) -> None:
+            self.toast(f"无法创建部署：{message}", "error", 4200)
+
+        lifecycle = self.lifecycle
+        run_task(lambda: lifecycle.engine.submit(model_id, runtime=None, options=options), on_ok=_ok, on_err=_err)
+
     # ------------------------------------------------------------------ smoke helper
     def smoke_run(self, interval_ms: int = 450) -> None:
         """Visit every page once, then quit (used by packaging smoke tests)."""
@@ -343,10 +570,7 @@ class MainWindow(QMainWindow):
                 if app is not None:
                     app.quit()
                 return
-            try:
-                self.navigate(keys[idx])
-            except Exception:  # noqa: BLE001 - smoke test still exits non-zero via crash log
-                raise
+            self.navigate(keys[idx])
             state["index"] = idx + 1
             self._smoke_timer.setSingleShot(True)
             self._smoke_timer.start(interval_ms)
@@ -359,6 +583,19 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:  # noqa: N802
         self._toast_timer.stop()
         self._smoke_timer.stop()
+        try:
+            current = self.pages.get(self.current_key)
+            on_hide = getattr(current, "on_hide", None)
+            if callable(on_hide):
+                on_hide()
+        except Exception:  # noqa: BLE001
+            pass
+        if self.mcp_http is not None:
+            with contextlib.suppress(Exception):
+                self.mcp_http.stop()
+        if self.lifecycle is not None:
+            with contextlib.suppress(Exception):
+                self.lifecycle.close()
         try:
             from PySide6.QtCore import QThreadPool
 

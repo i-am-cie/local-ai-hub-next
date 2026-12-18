@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local-ai-hub.local/schemas/skill-registry-v1.json",
+  "title": "Local AI Hub Skill Registry",
+  "type": "object",
+  "required": ["registry_version", "skills"],
+  "properties": {
+    "registry_version": { "type": "integer", "const": 1 },
+    "project": { "type": "string" },
+    "updated_at": { "type": "string" },
+    "description": { "type": "string" },
+    "skills": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "version", "path", "enabled"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+          "name": { "type": "string" },
+          "display_name_zh": { "type": "string" },
+          "version": { "type": "string" },
+          "description": { "type": "string" },
+          "kind": { "type": "string" },
+          "priority": { "enum": ["critical", "high", "normal", "low"] },
+          "enabled": { "type": "boolean" },
+          "path": { "type": "string" },
+          "entrypoints": { "type": "object" },
+          "docs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "title", "path"],
+              "properties": {
+                "id": { "type": "string" },
+                "title": { "type": "string" },
+                "path": { "type": "string" },
+                "category": { "type": "string" }
+              }
+            }
+          },
+          "capabilities": { "type": "array", "items": { "type": "string" } },
+          "search": { "type": "object" },
+          "dataset": { "type": "object" },
+          "integrity": { "type": "object" },
+          "source": { "type": "object" },
+          "applied_to": { "type": "array", "items": { "type": "string" } },
+          "tags": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  }
+}

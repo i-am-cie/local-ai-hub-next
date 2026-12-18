@@ -82,7 +82,52 @@ STATUS_META = {
     "warning": ("警告", "amber"),
     "missing": ("未安装", "gray"),
     "error": ("异常", "red"),
+    "queued": ("排队中", "gray"),
+    "running": ("运行中", "blue"),
+    "succeeded": ("已完成", "green"),
+    "failed": ("失败", "red"),
+    "cancelled": ("已取消", "gray"),
+    "stopped": ("已停止", "gray"),
+    "available": ("已就绪", "blue"),
+    "pending": ("待执行", "gray"),
+    "skipped": ("已跳过", "gray"),
+    "installing": ("安装中", "blue"),
 }
+WORKBENCH_LABEL = {"chat": "文本对话", "image": "图像生成", "video": "视频生成", "3d": "3D 生成"}
+TOOLCHAIN_TONE = {
+    "ready": "green",
+    "ok": "green",
+    "warn": "amber",
+    "warning": "amber",
+    "missing": "red",
+    "error": "red",
+}
+
+
+def status_meta(status: str | None) -> tuple[str, str]:
+    return STATUS_META.get(status or "", (status or "未知", "gray"))
+
+
+def fmt_size(value: Any) -> str:
+    try:
+        size = float(value)
+    except (TypeError, ValueError):
+        return "—"
+    if size <= 0:
+        return "—"
+    if size >= 1:
+        return f"{size:.1f} GB"
+    return f"{size * 1024:.0f} MB"
+
+
+def fmt_elapsed(ms: Any) -> str:
+    try:
+        value = float(ms)
+    except (TypeError, ValueError):
+        return "—"
+    if value < 1000:
+        return f"{value:.0f} ms"
+    return f"{value / 1000:.1f} s"
 
 
 def fit_meta(fit: dict[str, Any] | None, fallback_tone: str = "gray") -> tuple[str, str]:
@@ -278,6 +323,51 @@ def make_icon(name: str, color: str = "#8b9bb0", size: int = 18) -> QIcon:
         p.drawEllipse(px(3), px(3), px(12), px(12))
         p.drawLine(px(9), px(8), px(9), px(12.5))
         dot(9, 5.8, 1.0)
+    elif name in {"deploy", "rocket"}:
+        p.drawLine(px(9), px(14.5), px(9), px(4))
+        p.drawLine(px(5.5), px(7.5), px(9), px(4))
+        p.drawLine(px(12.5), px(7.5), px(9), px(4))
+        p.drawLine(px(4), px(15), px(14), px(15))
+    elif name == "database":
+        p.drawEllipse(px(3), px(3), px(12), px(4))
+        p.drawLine(px(3), px(5), px(3), px(13))
+        p.drawLine(px(15), px(5), px(15), px(13))
+        p.drawArc(px(3), px(11), px(12), px(4), 0, 180 * 16)
+        p.drawArc(px(3), px(7.5), px(12), px(4), 0, 180 * 16)
+    elif name == "terminal":
+        p.drawRoundedRect(px(2.5), px(4), px(13), px(10), 2, 2)
+        p.drawPolyline([QPoint(px(5.5), px(7.5)), QPoint(px(8), px(9.5)), QPoint(px(5.5), px(11.5))])
+        p.drawLine(px(10), px(11.5), px(12.5), px(11.5))
+    elif name == "bot":
+        p.drawRoundedRect(px(4), px(5), px(10), px(8), 2.5, 2.5)
+        p.drawLine(px(9), px(2.5), px(9), px(5))
+        dot(7, 9, 1.1)
+        dot(11, 9, 1.1)
+        p.drawLine(px(7), px(12), px(11), px(12))
+    elif name == "book":
+        p.drawPolyline(
+            [
+                QPoint(px(3), px(4.5)),
+                QPoint(px(8.5), px(5.5)),
+                QPoint(px(8.5), px(14.5)),
+                QPoint(px(3), px(13.5)),
+                QPoint(px(3), px(4.5)),
+            ]
+        )
+        p.drawPolyline(
+            [
+                QPoint(px(15), px(4.5)),
+                QPoint(px(9.5), px(5.5)),
+                QPoint(px(9.5), px(14.5)),
+                QPoint(px(15), px(13.5)),
+                QPoint(px(15), px(4.5)),
+            ]
+        )
+    elif name == "plug":
+        p.drawLine(px(6.5), px(2.5), px(6.5), px(6.5))
+        p.drawLine(px(11.5), px(2.5), px(11.5), px(6.5))
+        p.drawRoundedRect(px(4.5), px(6.5), px(9), px(4.5), 2, 2)
+        p.drawLine(px(9), px(11), px(9), px(15.5))
     else:
         p.drawRoundedRect(px(3), px(3), px(12), px(12), 3, 3)
         dot(9, 9, 1.6)
@@ -514,15 +604,18 @@ class Card(QFrame):
         self,
         parent: QWidget | None = None,
         *,
-        object_name: str = "card",
+        flat: bool = False,
+        object_name: str | None = None,
         margins: tuple[int, int, int, int] = (16, 14, 16, 14),
         spacing: int = 10,
     ):
         super().__init__(parent)
-        self.setObjectName(object_name)
+        self.setObjectName(object_name or ("cardFlat" if flat else "card"))
         self.box = QVBoxLayout(self)
         self.box.setContentsMargins(*margins)
         self.box.setSpacing(spacing)
+        # Legacy pages use ``card.layout`` while newer pages use ``card.box``.
+        self.layout = self.box  # type: ignore[assignment, method-assign]
 
 
 class Badge(QLabel):
@@ -681,6 +774,8 @@ class ScrollPage(QWidget):
         self.body.setSpacing(14)
         self.scroll_area.setWidget(self.content)
         outer.addWidget(self.scroll_area)
+        # Backwards-compatible alias used by restored lifecycle pages.
+        self.scroll = self.scroll_area  # type: ignore[assignment, method-assign]
 
     def clear(self) -> None:
         clear_layout(self.body)

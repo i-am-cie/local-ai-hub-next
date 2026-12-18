@@ -7,7 +7,7 @@
 [![Python](https://img.shields.io/badge/Python-3.11%2B-5eeaff.svg)](pyproject.toml)
 [![FastAPI](https://img.shields.io/badge/API-FastAPI-009688.svg)](https://fastapi.tiangolo.com/)
 
-面向 **8GB 显存 + 16GB 内存** 笔记本的本地 AI 配置管家。不收集你的文件、不替你下载大模型，只做三件事：**看清本机资产、给出四档位可执行配置、把模型目录做成可联网更新的活数据**。
+面向 **8GB 显存 + 16GB 内存** 笔记本的本地 AI 配置与全生命周期管家。CLI/Web 核心负责三件事：**看清本机资产、给出四档位可执行配置、把模型目录做成可联网更新的活数据**；原生 Windows 桌面端进一步提供一键确认部署、应用内工作台（简单/复杂双模式）、第三方模型统一接入、智能管家、MCP 与技能管理（含 UI/UX Pro Max）。
 
 ![Local AI Hub 总览（深色主题）](docs/screenshots/dashboard.png)
 
@@ -137,26 +137,36 @@ bash scripts/dev.sh --serve
 
 > 默认把缓存、设置写到 `~/.local-ai-hub/`，不会污染仓库；用 `--data-dir` 或 `LAH_DATA_DIR` 可以改。
 
-### 原生桌面应用（PySide6，无 WebUI、不监听端口）
+### 原生桌面应用（PySide6，无 WebUI、不监听 HTTP WebUI 端口）
 
-v0.3.7 内置原生 Windows 桌面客户端，覆盖与 Web 控制台相同的服务能力：**总览、四档位方案、模型目录、本机扫描、在线更新、设置**。与 CLI/Web 共用 `~/.local-ai-hub/` 数据目录。
+v0.4.0 的原生 Windows 桌面客户端同时保留 v0.3.x 的规划/目录/扫描/在线更新能力，并补齐完整的模型全生命周期管理：
+
+- **规划与目录**：总览、四档位方案、模型目录、本机扫描、在线更新、设置（数据目录 / 诊断导出 / 工具链探测）
+- **部署与管理**：模型广场、部署中心（预检 → 运行时 → 下载 → 配置与扩展 → 依赖安装 → 启动 → 服务验证）、模型库（平台托管 + 本机第三方模型统一入口）
+- **应用内使用**：模型工作台（文本 / 图像 / 视频 / 3D），简单模式与复杂模式双模式切换及独立功能开关
+- **智能管控**：智能管家（用本地文本模型以自然语言管控平台）、MCP 集成（stdio + 可选本机 HTTP JSON-RPC，默认关闭）、技能管理（含 UI/UX Pro Max 设计规范、文档阅读与 BM25 检索）
+
+桌面端与 CLI/Web 共用 `~/.local-ai-hub/` 数据目录；生命周期子系统（部署数据库、设置、日志、环境、生成输出）隔离在 `~/.local-ai-hub/lifecycle/`。`PySide6` 是可选桌面依赖，CI 未安装时 `tests/test_desktop.py` 自动跳过。
 
 ```powershell
 # 安装桌面依赖（PySide6-Essentials + PyInstaller + editable 核心包）
 .\.venv\Scripts\python.exe -m pip install -r requirements-desktop.txt
 
-# 直接从源码启动
+# 直接从源码启动原生桌面端
 .\.venv\Scripts\python.exe -m local_ai_hub.desktop_app
 
-# 打包单文件 Windows EXE → dist\LocalAIHub.exe（内嵌 0.3.7 版本信息与品牌图标）
+# 打包单文件 Windows EXE → dist\LocalAIHub.exe（内嵌 0.4.0 版本信息、品牌图标、技能与设计文档）
 powershell -ExecutionPolicy Bypass -File scripts\build_desktop.ps1
 
 # 打包后离屏冒烟测试（依次打开全部页面并退出）
 $env:QT_QPA_PLATFORM = 'offscreen'
 .\dist\LocalAIHub.exe --smoke-test --data-dir "$env:TEMP\lah-smoke"
+
+# MCP stdio（供 Claude Desktop / Cursor / Cherry Studio 等外部代理直接调用）
+.\dist\LocalAIHub.exe --mcp-stdio --data-dir "$env:USERPROFILE\.local-ai-hub"
 ```
 
-源码运行与打包后的 EXE 使用同一套 `HubService`；`--data-dir` 可临时覆盖数据目录。`PySide6` 是可选桌面依赖，CI 未安装时 `tests/test_desktop.py` 自动跳过。
+源码运行与打包后的 EXE 使用同一套服务层；`--data-dir` 可临时覆盖数据目录。UI/UX Pro Max 设计规范与项目技能清单见 [`docs/SKILLS.md`](docs/SKILLS.md)、[`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md) 与 [`skills/registry.json`](skills/registry.json)。
 
 ---
 

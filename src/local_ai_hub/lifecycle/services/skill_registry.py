@@ -1,0 +1,330 @@
+"""Project-level skill registry loader.
+
+The single source of truth is ``skills/registry.json``. Runtime enable/disable
+state is stored in ``data/skill_state.json`` (git-ignored). All document reads
+are path-traversal safe and all search invocations run with a timeout and an
+argument allow-list derived from the manifest.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from local_ai_hub.lifecycle.config import AppPaths
+
+_ALLOWED_QUERY_RE = re.compile(r"^[\w\s\u4e00-\u9fff\-.,/&()+:'\"#]{1,200}$", re.UNICODE)
+SKILL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+
+
+class SkillError(Exception):
+    """Base error for skill operations."""
+
+
+class SkillNotFound(SkillError):
+    pass
+
+
+class SkillDisabled(SkillError):
+    pass
+
+
+class SkillValidationError(SkillError):
+    pass
+
+
+class SkillRegistryService:
+    def __init__(self, paths: AppPaths, timeout_seconds: float = 30.0):
+        self.paths = paths
+        self.skills_dir = paths.skills_dir
+        self.registry_file = self.skills_dir / "registry.json"
+        self.state_file = paths.skill_state_file
+        self.timeout_seconds = timeout_seconds
+        self._lock = threading.RLock()
+        self._registry: dict[str, Any] | None = None
+
+    # ------------------------------------------------------------------ load
+    def _read_registry(self) -> dict[str, Any]:
+        if not self.registry_file.exists():
+            raise SkillValidationError(f"Skill registry not found: {self.registry_file}")
+        try:
+            data = json.loads(self.registry_file.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise SkillValidationError(f"Skill registry JSON invalid: {exc}") from exc
+        if not isinstance(data, dict) or not isinstance(data.get("skills"), list):
+            raise SkillValidationError("Skill registry must contain a 'skills' array")
+        ids: set[str] = set()
+        for entry in data["skills"]:
+            for field in ("id", "name", "version", "path", "enabled"):
+                if field not in entry:
+                    raise SkillValidationError(f"Skill entry missing field '{field}': {entry.get('id', '?')}")
+            if not SKILL_ID_RE.match(str(entry["id"])):
+                raise SkillValidationError(f"Invalid skill id: {entry['id']}")
+            if entry["id"] in ids:
+                raise SkillValidationError(f"Duplicate skill id: {entry['id']}")
+            ids.add(entry["id"])
+        return data
+
+    def _registry_data(self, refresh: bool = False) -> dict[str, Any]:
+        with self._lock:
+            if self._registry is None or refresh:
+                self._registry = self._read_registry()
+            return self._registry
+
+    def _read_state(self) -> dict[str, bool]:
+        if not self.state_file.exists():
+            return {}
+        try:
+            data = json.loads(self.state_file.read_text(encoding="utf-8"))
+            return {str(k): bool(v) for k, v in data.get("enabled", {}).items()}
+        except (OSError, json.JSONDecodeError, AttributeError):
+            return {}
+
+    def _write_state(self, state: dict[str, bool]) -> None:
+        self.state_file.parent.mkdir(parents=True, exist_ok=True)
+        self.state_file.write_text(
+            json.dumps({"enabled": state, "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, indent=2),
+            encoding="utf-8",
+        )
+
+    def _resolve_skill_dir(self, entry: dict[str, Any]) -> Path:
+        skill_dir = (self.skills_dir / str(entry["path"])).resolve()
+        root = self.skills_dir.resolve()
+        if skill_dir != root and root not in skill_dir.parents:
+            raise SkillValidationError(f"Skill path escapes skills directory: {entry['path']}")
+        return skill_dir
+
+    def _decorate(self, entry: dict[str, Any], state: dict[str, bool]) -> dict[str, Any]:
+        data = dict(entry)
+        skill_dir = self._resolve_skill_dir(entry)
+        data["enabled"] = bool(state.get(entry["id"], entry.get("enabled", False)))
+        data["manifest_enabled"] = bool(entry.get("enabled", False))
+        data["available"] = skill_dir.is_dir()
+        data["dir"] = str(skill_dir)
+        doc_status = []
+        for doc in entry.get("docs", []) or []:
+            doc_path = (self.skills_dir / str(doc.get("path", ""))).resolve()
+            doc_status.append({**doc, "exists": doc_path.is_file() and (self.skills_dir.resolve() in doc_path.parents)})
+        data["docs"] = doc_status
+        search_script = (entry.get("entrypoints") or {}).get("search_script")
+        data["search_available"] = bool(search_script and (self.skills_dir / search_script).is_file())
+        doc_path = (entry.get("entrypoints") or {}).get("skill_doc")
+        data["skill_doc_available"] = bool(doc_path and (self.skills_dir / doc_path).is_file())
+        return data
+
+    # --------------------------------------------------------------- queries
+    def list_skills(self, refresh: bool = False) -> list[dict[str, Any]]:
+        registry = self._registry_data(refresh=refresh)
+        state = self._read_state()
+        skills = [self._decorate(entry, state) for entry in registry["skills"]]
+        priority = {"critical": 0, "high": 1, "normal": 2, "low": 3}
+        skills.sort(key=lambda s: (priority.get(s.get("priority", "normal"), 2), s.get("id", "")))
+        return skills
+
+    def get_skill(self, skill_id: str, refresh: bool = False) -> dict[str, Any]:
+        for skill in self.list_skills(refresh=refresh):
+            if skill["id"] == skill_id:
+                return skill
+        raise SkillNotFound(f"Skill not found: {skill_id}")
+
+    def overview(self) -> dict[str, Any]:
+        skills = self.list_skills(refresh=True)
+        return {
+            "registry_file": str(self.registry_file),
+            "total": len(skills),
+            "enabled": sum(1 for s in skills if s["enabled"]),
+            "skills": skills,
+        }
+
+    def _require_enabled(self, skill: dict[str, Any]) -> None:
+        if not skill["available"]:
+            raise SkillValidationError(f"Skill directory missing: {skill['dir']}")
+        if not skill["enabled"]:
+            raise SkillDisabled(f"Skill is disabled: {skill['id']}")
+
+    # ------------------------------------------------------------------ docs
+    def read_doc(self, skill_id: str, doc_id: str) -> dict[str, Any]:
+        skill = self.get_skill(skill_id)
+        if not skill["available"]:
+            raise SkillValidationError(f"Skill directory missing: {skill['dir']}")
+        docs = skill.get("docs") or []
+        if doc_id in {"skill", "readme"}:
+            entrypoints = skill.get("entrypoints") or {}
+            path_rel = entrypoints.get("skill_doc") if doc_id == "skill" else entrypoints.get("upstream_readme")
+            if not path_rel:
+                raise SkillNotFound(f"Document not registered: {doc_id}")
+            title = "SKILL.md" if doc_id == "skill" else "README"
+            doc_path = (self.skills_dir / str(path_rel)).resolve()
+        else:
+            doc = next((d for d in docs if d.get("id") == doc_id), None)
+            if not doc:
+                raise SkillNotFound(f"Document not registered: {doc_id}")
+            path_rel = doc.get("path")
+            title = doc.get("title", doc_id)
+            doc_path = (self.skills_dir / str(path_rel)).resolve()
+        # Traversal guard: must live under skills/ or design-system/ or docs/.
+        allowed_roots = [
+            self.skills_dir.resolve(),
+            (self.paths.root / "design-system").resolve(),
+            (self.paths.root / "docs").resolve(),
+        ]
+        if not any(root == doc_path or root in doc_path.parents for root in allowed_roots):
+            raise SkillValidationError("Document path escapes allowed directories")
+        if not doc_path.is_file():
+            raise SkillNotFound(f"Document file missing: {path_rel}")
+        content = doc_path.read_text(encoding="utf-8", errors="replace")
+        return {
+            "skill_id": skill_id,
+            "doc_id": doc_id,
+            "title": title,
+            "path": str(path_rel),
+            "size": doc_path.stat().st_size,
+            "lines": content.count("\n") + 1,
+            "content": content,
+        }
+
+    # ------------------------------------------------------------- toggle
+    def set_enabled(self, skill_id: str, enabled: bool) -> dict[str, Any]:
+        skill = self.get_skill(skill_id)
+        with self._lock:
+            state = self._read_state()
+            state[skill_id] = bool(enabled)
+            self._write_state(state)
+        return self.get_skill(skill_id, refresh=True)
+
+    # --------------------------------------------------------------- search
+    def _validate_query(self, query: str) -> str:
+        query = (query or "").strip()
+        if not query:
+            raise SkillValidationError("query must not be empty")
+        if len(query) > 200:
+            raise SkillValidationError("query is too long (<= 200 chars)")
+        if not _ALLOWED_QUERY_RE.match(query):
+            raise SkillValidationError("query contains unsupported characters")
+        return query
+
+    def search(
+        self,
+        skill_id: str,
+        query: str,
+        domain: str | None = None,
+        stack: str | None = None,
+        max_results: int = 5,
+        design_system: bool = False,
+    ) -> dict[str, Any]:
+        skill = self.get_skill(skill_id)
+        self._require_enabled(skill)
+        search_meta = skill.get("search") or {}
+        script_rel = (skill.get("entrypoints") or {}).get("search_script")
+        if not script_rel:
+            raise SkillValidationError(f"Skill has no search entrypoint: {skill_id}")
+        script = (self.skills_dir / script_rel).resolve()
+        if self.skills_dir.resolve() not in script.parents or not script.is_file():
+            raise SkillValidationError("Search script is missing or invalid")
+
+        query = self._validate_query(query)
+        domain = (domain or "").strip() or None
+        stack = (stack or "").strip() or None
+        if domain and domain not in (search_meta.get("domains") or []):
+            raise SkillValidationError(f"Unsupported domain: {domain}")
+        if stack and stack not in (search_meta.get("stacks") or []):
+            raise SkillValidationError(f"Unsupported stack: {stack}")
+        if not design_system and not domain and not stack:
+            raise SkillValidationError("Specify domain, stack or design_system=true")
+        try:
+            n = max(1, min(int(max_results), 10))
+        except (TypeError, ValueError):
+            n = 5
+
+        if getattr(sys, "frozen", False):
+            cmd = [sys.executable, "--skill-search-run", str(script), query]
+        else:
+            cmd = [sys.executable, str(script), query]
+        if design_system:
+            cmd.append("--design-system")
+        if domain:
+            cmd.extend(["--domain", domain])
+        if stack:
+            cmd.extend(["--stack", stack])
+        cmd.extend(["-n", str(n)])
+
+        started = time.perf_counter()
+        env = dict(os.environ)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
+        try:
+            proc = subprocess.run(
+                cmd,
+                cwd=str(script.parent),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=self.timeout_seconds,
+                env=env,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise SkillError(f"Skill search timed out after {self.timeout_seconds}s") from exc
+        elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
+        output = (proc.stdout or "").strip()
+        error = (proc.stderr or "").strip()
+        if proc.returncode != 0 and not output:
+            raise SkillError(f"Skill search failed (exit {proc.returncode}): {error[:400]}")
+        max_chars = 20000
+        truncated = len(output) > max_chars
+        return {
+            "ok": proc.returncode == 0,
+            "skill_id": skill_id,
+            "query": query,
+            "domain": "design-system" if design_system else domain,
+            "stack": stack,
+            "design_system": design_system,
+            "max_results": n,
+            "output": output[:max_chars],
+            "truncated": truncated,
+            "elapsed_ms": elapsed_ms,
+        }
+
+    # --------------------------------------------------------------- verify
+    def verify(self, skill_id: str) -> dict[str, Any]:
+        skill = self.get_skill(skill_id, refresh=True)
+        issues: list[str] = []
+        skill_dir = Path(skill["dir"])
+        if not skill_dir.is_dir():
+            issues.append("skill directory missing")
+        entries = skill.get("entrypoints") or {}
+        for name, rel in entries.items():
+            if name in {"data_dir", "templates_dir"}:
+                if not (self.paths.root / "skills" / rel).exists():
+                    issues.append(f"entrypoint missing: {name} -> {rel}")
+                continue
+            if isinstance(rel, str) and not (self.skills_dir / rel).is_file():
+                issues.append(f"entrypoint missing: {name} -> {rel}")
+        for doc in skill.get("docs") or []:
+            if not doc.get("exists"):
+                issues.append(f"doc missing: {doc.get('path')}")
+        integrity = skill.get("integrity") or {}
+        for rel, prefix in (integrity.get("sha256_prefix") or {}).items():
+            file_path = skill_dir / rel
+            if not file_path.is_file():
+                issues.append(f"integrity file missing: {rel}")
+                continue
+            actual = hashlib.sha256(file_path.read_bytes()).hexdigest()[: len(prefix)]
+            if actual != prefix:
+                issues.append(f"checksum mismatch for {rel}: expected {prefix}, got {actual}")
+        file_count = sum(1 for p in skill_dir.rglob("*") if p.is_file()) if skill_dir.is_dir() else 0
+        return {
+            "skill_id": skill_id,
+            "ok": not issues,
+            "issues": issues,
+            "file_count": file_count,
+            "expected_file_count": integrity.get("file_count"),
+        }

@@ -1,0 +1,217 @@
+"""Application container: wires services together and provides facade helpers."""
+
+from __future__ import annotations
+
+import threading
+from typing import Any
+
+from local_ai_hub.lifecycle.config import AppPaths, get_paths
+from local_ai_hub.lifecycle.core.catalog import ModelCatalog
+from local_ai_hub.lifecycle.core.hardware import HardwareDetector, HardwareSnapshot, pick_data_disk
+from local_ai_hub.lifecycle.core.recommender import Recommender
+from local_ai_hub.lifecycle.core.store import ModelStore
+from local_ai_hub.lifecycle.core.toolchain import detect_toolchain, toolchain_advice
+from local_ai_hub.lifecycle.deploy.adapters import RuntimeAdapter
+from local_ai_hub.lifecycle.deploy.engine import DeploymentEngine
+from local_ai_hub.lifecycle.deploy.process_manager import ProcessManager
+from local_ai_hub.lifecycle.deploy.runner import CommandRunner
+from local_ai_hub.lifecycle.services.assistant import AssistantService
+from local_ai_hub.lifecycle.services.discovery import DiscoveryService
+from local_ai_hub.lifecycle.services.mcp import McpServer
+from local_ai_hub.lifecycle.services.settings_service import SettingsService
+from local_ai_hub.lifecycle.services.skill_registry import SkillRegistryService
+from local_ai_hub.lifecycle.services.tools import ToolRegistry
+from local_ai_hub.lifecycle.services.workbench import WorkbenchService
+
+
+class AppContainer:
+    """Holds singletons for one application instance (thread-safe lazy helpers)."""
+
+    def __init__(
+        self,
+        paths: AppPaths | None = None,
+        *,
+        settings: SettingsService | None = None,
+        catalog: ModelCatalog | None = None,
+        store: ModelStore | None = None,
+        hardware: HardwareDetector | None = None,
+        recommender: Recommender | None = None,
+        skills: SkillRegistryService | None = None,
+        engine: DeploymentEngine | None = None,
+        adapters: dict[str, RuntimeAdapter] | None = None,
+        runner: CommandRunner | None = None,
+        pm: ProcessManager | None = None,
+    ):
+        self.paths = paths or get_paths()
+        self.paths.ensure_runtime_dirs()
+        self.settings = settings or SettingsService(self.paths.settings_file)
+        self.catalog = catalog or ModelCatalog(self.paths.catalog_file)
+        self.store = store or ModelStore(self.paths.db_path)
+        self.hardware = hardware or HardwareDetector()
+        self.recommender = recommender or Recommender(self.catalog, self.paths)
+        self.skills = skills or SkillRegistryService(self.paths)
+        self.engine = engine or DeploymentEngine(
+            self.store,
+            self.paths,
+            self.catalog,
+            self.settings,
+            adapters=adapters,
+            runner=runner,
+            pm=pm,
+        )
+        self._lock = threading.RLock()
+        self._plan: dict[str, Any] | None = None
+        self.discovery = DiscoveryService(self.paths, self.store, self.settings)
+        self.workbench = WorkbenchService(self.paths, self.store, self.settings, self.catalog)
+        self.tools = ToolRegistry(self)
+        self.mcp = McpServer(self, registry=self.tools)
+        self.assistant = AssistantService(self)
+
+    # ----------------------------------------------------------- hardware
+    def snapshot(self, refresh: bool = False) -> HardwareSnapshot:
+        return self.hardware.detect(refresh=refresh)
+
+    def toolchain(self, refresh: bool = False) -> list[dict[str, Any]]:
+        hw = self.snapshot(refresh=refresh)
+        extra = (self.settings.get().get("scan") or {}).get("extra_roots") or []
+        return detect_toolchain(hw, self.paths, extra)
+
+    def hardware_bundle(self, refresh: bool = False) -> dict[str, Any]:
+        hw = self.snapshot(refresh=refresh)
+        extra = (self.settings.get().get("scan") or {}).get("extra_roots") or []
+        toolchain = detect_toolchain(hw, self.paths, extra)
+        data_disk = pick_data_disk(hw.disks, self.paths.data_dir)
+        return {
+            "hardware": hw.to_dict(),
+            "toolchain": toolchain,
+            "toolchain_advice": toolchain_advice(toolchain),
+            "data_disk": data_disk,
+            "data_dir": str(self.paths.data_dir),
+        }
+
+    # --------------------------------------------------------------- plan
+    def plan(self, refresh: bool = False) -> dict[str, Any]:
+        with self._lock:
+            if not refresh and self._plan is not None:
+                return self._plan
+            hw = self.snapshot(refresh=refresh)
+            extra = (self.settings.get().get("scan") or {}).get("extra_roots") or []
+            toolchain = detect_toolchain(hw, self.paths, extra)
+            plan = self.recommender.build_plan(hw, toolchain, persist=True)
+            self._plan = plan
+            return plan
+
+    def invalidate_plan(self) -> None:
+        with self._lock:
+            self._plan = None
+
+    # ------------------------------------------------------------- catalog
+    def catalog_payload(
+        self,
+        category: str | None = None,
+        query: str | None = None,
+        runtime: str | None = None,
+        refresh_hw: bool = False,
+    ) -> dict[str, Any]:
+        hw = self.snapshot(refresh=refresh_hw)
+        data_disk = pick_data_disk(hw.disks, self.paths.data_dir)
+        disk_free = float((data_disk or {}).get("free_gb") or 0.0)
+        fits = self.recommender.fit_map(hw, disk_free)
+        models = self.catalog.models(category=category, query=query, runtime=runtime)
+        show_infeasible = bool(self.settings.get().get("features", {}).get("show_infeasible_models", True))
+        if not show_infeasible:
+            models = [m for m in models if fits.get(m["id"], {}).get("usable", True)]
+        enriched = []
+        for m in models:
+            item = dict(m)
+            item["fit"] = fits.get(m["id"], {})
+            enriched.append(item)
+        return {
+            "categories": self.catalog.categories(),
+            "models": enriched,
+            "total": len(enriched),
+            "stats": self.catalog.stats(),
+            "fits": fits,
+            "hardware_tier": hw.tier,
+            "hardware_tier_label": hw.tier_label,
+        }
+
+    # ------------------------------------------------------------ overview
+    def overview(self, refresh: bool = False) -> dict[str, Any]:
+        bundle = self.hardware_bundle(refresh=refresh)
+        hw: HardwareSnapshot = self.snapshot(refresh=refresh)
+        plan = self.plan(refresh=refresh)
+        model_stats = self.engine.model_stats()
+        deployments = self.engine.list_deployments(limit=8)
+        active = [d for d in deployments if d.get("status") in {"queued", "running"}]
+        primaries = []
+        for cat in plan.get("categories", []):
+            if cat.get("primary"):
+                primaries.append(
+                    {
+                        "category": cat["category"],
+                        "name": cat["name"],
+                        "model": cat["primary"]["model"],
+                        "fit": cat["primary"]["fit"],
+                        "fit_label": cat["primary"]["fit_label"],
+                        "score": cat["primary"]["score"],
+                        "reasons": cat["primary"]["reasons"],
+                    }
+                )
+        return {
+            "hardware": bundle["hardware"],
+            "toolchain": bundle["toolchain"],
+            "data_disk": bundle["data_disk"],
+            "plan_summary": {
+                "plan_id": plan["plan_id"],
+                "summary": plan["summary"],
+                "estimated_total_download_gb": plan["estimated_total_download_gb"],
+                "estimated_minutes": plan["estimated_minutes"],
+                "warnings": plan["warnings"],
+                "primaries": primaries,
+            },
+            "models": model_stats,
+            "active_deployments": active,
+            "recent_deployments": deployments[:5],
+            "settings": self.settings.describe(),
+            "catalog_stats": self.catalog.stats(),
+            "skills_count": len(self.skills.list_skills()),
+            "mode": self.settings.get().get("mode"),
+            "tier": hw.tier,
+            "tier_label": hw.tier_label,
+        }
+
+    def close(self) -> None:
+        try:
+            self.engine.shutdown()
+        finally:
+            try:
+                self.store.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+_container: AppContainer | None = None
+_container_lock = threading.Lock()
+
+
+def get_container() -> AppContainer:
+    global _container
+    with _container_lock:
+        if _container is None:
+            _container = AppContainer()
+        return _container
+
+
+def set_container(container: AppContainer | None) -> None:
+    global _container
+    with _container_lock:
+        _container = container
+
+
+def reset_container() -> None:
+    global _container
+    with _container_lock:
+        if _container is not None:
+            _container.close()
+        _container = None

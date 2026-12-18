@@ -1,0 +1,1 @@
+"""Core domain logic: hardware detection, catalog, recommendation, persistence."""

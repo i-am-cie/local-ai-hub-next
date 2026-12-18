@@ -1,0 +1,239 @@
+from __future__ import annotations
+
+import pytest
+
+from local_ai_hub.lifecycle.container import AppContainer
+from local_ai_hub.lifecycle.deploy.context import DeployError
+from local_ai_hub.lifecycle.services import workbench as wb_mod
+from local_ai_hub.lifecycle.services.workbench import WorkbenchError
+from .conftest import make_hardware
+from .test_deploy_engine import StubHardwareDetector
+
+
+@pytest.fixture
+def wb_container(app_paths):
+    container = AppContainer(app_paths, hardware=StubHardwareDetector())
+    yield container
+    container.close()
+
+
+def _add_ollama(container, uid="local:ollama:test", name="qwen3:8b"):
+    container.store.upsert_model(
+        {
+            "uid": uid,
+            "model_id": name,
+            "name": name,
+            "category": "text",
+            "source": "discovered",
+            "runtime": "ollama",
+            "runtime_model": name,
+            "status": "running",
+            "endpoint": "http://127.0.0.1:11434",
+            "port": 11434,
+            "metadata": {"scanner": "ollama"},
+        }
+    )
+    return uid
+
+
+def test_workbench_chat_calls_ollama_and_records_history(wb_container, monkeypatch):
+    uid = _add_ollama(wb_container)
+    captured: dict = {}
+
+    def fake_http_json(url, method="GET", json_body=None, timeout=10.0):
+        captured["url"] = url
+        captured["method"] = method
+        captured["body"] = json_body
+        return {
+            "message": {"role": "assistant", "content": "你好，我是本地模型。"},
+            "eval_count": 12,
+            "prompt_eval_count": 8,
+            "total_duration": 1_500_000_000,
+            "eval_duration": 1_200_000_000,
+        }
+
+    monkeypatch.setattr(wb_mod, "http_json", fake_http_json)
+    result = wb_container.workbench.run(uid, {"prompt": "你好", "temperature": 0.5, "max_tokens": 128})
+    assert result["text"] == "你好，我是本地模型。"
+    assert result["kind"] == "chat" and result["status"] == "succeeded"
+    assert captured["url"] == "http://127.0.0.1:11434/api/chat"
+    body = captured["body"]
+    assert body["model"] == "qwen3:8b" and body["stream"] is False
+    assert body["options"]["temperature"] == 0.5 and body["options"]["num_predict"] == 128
+    roles = [m["role"] for m in body["messages"]]
+    assert roles[0] == "system" and roles[-1] == "user"
+    assert result["metrics"]["eval_count"] == 12
+    history = wb_container.workbench.history(limit=5)
+    assert len(history) == 1
+    assert history[0]["kind"] == "chat" and history[0]["status"] == "succeeded"
+    assert history[0]["output"]["text"] == "你好，我是本地模型。"
+
+    # Multi-turn messages pass through without adding a default system prompt
+    wb_container.workbench.run(uid, {"messages": [{"role": "user", "content": "第一句"}, {"role": "assistant", "content": "回复"}, {"role": "user", "content": "继续"}]})
+    assert [m["role"] for m in captured["body"]["messages"]] == ["user", "assistant", "user"]
+
+
+def test_workbench_chat_failure_is_recorded(wb_container, monkeypatch):
+    uid = _add_ollama(wb_container)
+
+    def boom(*args, **kwargs):
+        raise DeployError("connection refused")
+
+    monkeypatch.setattr(wb_mod, "http_json", boom)
+    with pytest.raises(WorkbenchError, match="调用本地文本模型失败"):
+        wb_container.workbench.run(uid, {"prompt": "hi"})
+    history = wb_container.workbench.history(limit=5)
+    assert len(history) == 1 and history[0]["status"] == "failed"
+    assert "connection refused" in history[0]["error"]
+
+    with pytest.raises(WorkbenchError, match="请输入对话内容"):
+        wb_container.workbench.run(uid, {"prompt": "  "})
+
+
+def test_workbench_image_builds_graph_and_saves_output(wb_container, monkeypatch):
+    uid = "local:comfyui:test"
+    wb_container.store.upsert_model(
+        {
+            "uid": uid,
+            "model_id": "sdxl-base-1.0.safetensors",
+            "name": "sdxl-base-1.0",
+            "category": "image",
+            "source": "discovered",
+            "runtime": "comfyui",
+            "runtime_model": "sdxl-base-1.0.safetensors",
+            "status": "running",
+            "endpoint": "http://127.0.0.1:8188",
+            "port": 8188,
+            "metadata": {"scanner": "comfyui", "checkpoint_name": "sdxl-base-1.0.safetensors"},
+        }
+    )
+    calls: list[tuple[str, str, dict | None]] = []
+
+    def fake_http_json(url, method="GET", json_body=None, timeout=10.0):
+        calls.append((method, url, json_body))
+        if url.endswith("/prompt"):
+            return {"prompt_id": "p-123", "number": 1, "node_errors": {}}
+        if url.endswith("/history/p-123"):
+            return {
+                "p-123": {
+                    "status": {"status_str": "success", "completed": True},
+                    "outputs": {"9": {"images": [{"filename": "LocalAIHub_00001_.png", "subfolder": "", "type": "output"}]}},
+                }
+            }
+        raise AssertionError(f"unexpected url {url}")
+
+    def fake_http_request(url, method="GET", json_body=None, timeout=10.0, headers=None):
+        assert "/view?" in url and "filename=LocalAIHub_00001_.png" in url
+        return 200, b"\x89PNG\r\n\x1a\nfake-image-bytes"
+
+    monkeypatch.setattr(wb_mod, "http_json", fake_http_json)
+    monkeypatch.setattr(wb_mod, "http_request", fake_http_request)
+    monkeypatch.setattr(wb_mod, "http_ok", lambda url, timeout=2.0: url.endswith("/system_stats"))
+
+    result = wb_container.workbench.run(
+        uid,
+        {"prompt": "a cat astronaut, cinematic", "negative_prompt": "blurry", "width": 768, "height": 512, "steps": 30, "cfg": 6.5, "seed": 42},
+    )
+    assert result["kind"] == "image" and result["status"] == "succeeded"
+    assert result["params"]["seed"] == 42 and result["params"]["width"] == 768
+    image = result["images"][0]
+    assert image["url"].startswith("/api/workbench/outputs/")
+    saved = wb_container.paths.outputs_dir / "workbench" / image["filename"]
+    assert saved.is_file() and saved.read_bytes().startswith(b"\x89PNG")
+
+    post = [c for c in calls if c[0] == "POST"][0]
+    graph = post[2]["prompt"]
+    assert graph["4"]["inputs"]["ckpt_name"] == "sdxl-base-1.0.safetensors"
+    assert graph["6"]["inputs"]["text"] == "a cat astronaut, cinematic"
+    assert graph["7"]["inputs"]["text"] == "blurry"
+    assert graph["3"]["inputs"]["seed"] == 42 and graph["3"]["inputs"]["steps"] == 30 and graph["3"]["inputs"]["cfg"] == 6.5
+    assert graph["5"]["inputs"]["width"] == 768 and graph["5"]["inputs"]["height"] == 512
+    assert isinstance(graph["3"]["inputs"]["seed"], int)
+
+    history = wb_container.workbench.history(limit=5, model_uid=uid)
+    assert len(history) == 1 and history[0]["kind"] == "image"
+    assert history[0]["output"]["images"][0]["filename"] == image["filename"]
+
+
+def test_workbench_image_errors_and_unsupported_video(wb_container, monkeypatch):
+    uid = "local:comfyui:test"
+    wb_container.store.upsert_model(
+        {
+            "uid": uid,
+            "model_id": "sdxl.safetensors",
+            "name": "sdxl",
+            "category": "image",
+            "source": "discovered",
+            "runtime": "comfyui",
+            "runtime_model": "sdxl.safetensors",
+            "status": "stopped",
+            "endpoint": "http://127.0.0.1:8188",
+            "metadata": {"checkpoint_name": "sdxl.safetensors"},
+        }
+    )
+    monkeypatch.setattr(wb_mod, "http_ok", lambda url, timeout=2.0: False)
+    with pytest.raises(WorkbenchError, match="ComfyUI 服务未运行"):
+        wb_container.workbench.run(uid, {"prompt": "cat"})
+    history = wb_container.workbench.history(limit=5)
+    assert history[0]["status"] == "failed"
+
+    vid = "local:comfyui:video"
+    wb_container.store.upsert_model(
+        {
+            "uid": vid,
+            "model_id": "wan2.1.safetensors",
+            "name": "wan2.1",
+            "category": "video",
+            "source": "discovered",
+            "runtime": "comfyui",
+            "runtime_model": "wan2.1.safetensors",
+            "status": "stopped",
+            "metadata": {"checkpoint_name": "wan2.1.safetensors", "workbench_type": "video"},
+        }
+    )
+    models = {m["uid"]: m for m in wb_container.workbench.list_models()}
+    assert models[vid]["workbench_type"] == "video"
+    assert models[vid]["supported"] is False and models[vid]["reason"]
+    with pytest.raises(WorkbenchError, match="视频模型工作台"):
+        wb_container.workbench.run(vid, {"prompt": "ocean waves"})
+
+    unet = "local:comfyui:unet"
+    wb_container.store.upsert_model(
+        {
+            "uid": unet,
+            "model_id": "flux1-dev.safetensors",
+            "name": "flux1-dev",
+            "category": "image",
+            "source": "discovered",
+            "runtime": "comfyui",
+            "runtime_model": "flux1-dev.safetensors",
+            "status": "stopped",
+            "metadata": {"needs_workflow_template": True},
+        }
+    )
+    models = {m["uid"]: m for m in wb_container.workbench.list_models()}
+    assert models[unet]["supported"] is False and "工作流模板" in models[unet]["reason"]
+
+
+def test_workbench_lists_managed_ollama_model(wb_container):
+    uid = "managed:qwen3-0.6b"
+    wb_container.store.upsert_model(
+        {
+            "uid": uid,
+            "model_id": "qwen3-0.6b",
+            "name": "Qwen3 0.6B",
+            "category": "text",
+            "source": "managed",
+            "runtime": "ollama",
+            "runtime_model": "qwen3:0.6b",
+            "status": "running",
+            "endpoint": "http://127.0.0.1:11434",
+            "metadata": {"workbench_type": "chat"},
+        }
+    )
+    models = wb_container.workbench.list_models()
+    assert len(models) == 1
+    entry = models[0]
+    assert entry["supported"] is True and entry["workbench_type"] == "chat"
+    assert entry["defaults"]["temperature"] == 0.7
+    assert "max_tokens" in entry["defaults"]
