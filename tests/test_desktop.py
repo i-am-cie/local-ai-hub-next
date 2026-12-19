@@ -679,9 +679,15 @@ def test_model_plaza_source_filter_and_community_deploy(qapp: QApplication, serv
         page = window.pages["model_plaza"]
         wait_until(qapp, lambda: page._loaded)
         assert page.source_combo.findData("community") >= 0
+        assert page.pick_combo.findData(True) >= 0
         page.source_combo.setCurrentIndex(page.source_combo.findData("community"))
-        wait_until(qapp, lambda: page.count_label.text().startswith("共 6 个模型"))
+        wait_until(qapp, lambda: page.count_label.text().startswith("共 12 个模型"))
         assert page._source == "community"
+        page.pick_combo.setCurrentIndex(page.pick_combo.findData(True))
+        wait_until(qapp, lambda: page.count_label.text().startswith("共 6 个口碑精选"))
+        assert page._pick_only is True
+        page.pick_combo.setCurrentIndex(page.pick_combo.findData(False))
+        wait_until(qapp, lambda: page.count_label.text().startswith("共 12 个模型"))
 
         submitted: list[tuple[str, str | None]] = []
         dialogs: list[str] = []

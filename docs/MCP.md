@@ -68,7 +68,7 @@ curl -X POST "http://127.0.0.1:8765/api/mcp" -H "Content-Type: application/json"
 | --- | --- | --- |
 | `get_hardware` | 检测 CPU / GPU / 显存 / 内存 / 磁盘与工具链状态 | `refresh: boolean`（`true` 重新实时检测） |
 | `get_recommendations` | 按文本 / 图像 / 视频 / 3D 生成或读取适配方案 | `refresh: boolean` |
-| `list_catalog_models` | 列出 31 个目录模型（官方 + 社区无审查）及适配评级 | `category: string`、`query: string`、`runtime: string`、`source_type: official/community`、`only_usable: boolean` |
+| `list_catalog_models` | 列出 45 个目录模型（官方 33 + 社区无审查 12）及适配评级，返回 `community_pick` / `community_note` 社区口碑字段 | `category: string`、`query: string`、`runtime: string`、`source_type: official/community`、`only_usable: boolean` |
 | `list_installed_models` | 列出统一模型库（managed + discovered） | `category: string`、`source: string`、`status: string`、`refresh: boolean` |
 | `get_model_status` | 查询某个已接入模型的详细状态与元数据 | `uid*: string` |
 | `list_deployments` | 列出最近部署任务 | `limit: integer` |

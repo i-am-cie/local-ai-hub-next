@@ -1,11 +1,11 @@
-"""Model catalog page: 31 curated models across text / image / video / 3D and official / community sources."""
+"""Model catalog page: 45 curated models across text / image / video / 3D and official / community sources."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
 
 from ..dialogs import ModelDetailDialog
 from ..widgets import (
@@ -42,6 +42,7 @@ class CatalogPage(QWidget):
         self._search = ""
         self._runtime = ""
         self._source = ""
+        self._pick_only = False
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -93,6 +94,14 @@ class CatalogPage(QWidget):
         self.source_combo.setToolTip("官方模型来自模型官方仓库；社区无审查模型为 abliterated 等社区变体，内容限制较少")
         self.source_combo.currentIndexChanged.connect(self._source_changed)
         row2.addWidget(self.source_combo)
+
+        self.pick_combo = QComboBox()
+        self.pick_combo.addItem("全部模型", False)
+        self.pick_combo.addItem("只看社区口碑精选", True)
+        self.pick_combo.setFixedWidth(170)
+        self.pick_combo.setToolTip("按 2026-12 社区实测（Apidog、Locul、InsiderLLM、Pinggy 等）筛选出的口碑精选模型")
+        self.pick_combo.currentIndexChanged.connect(self._pick_changed)
+        row2.addWidget(self.pick_combo)
         row2.addStretch(1)
         self.count_label = label("共 0 个模型", "muted")
         row2.addWidget(self.count_label)
@@ -119,6 +128,10 @@ class CatalogPage(QWidget):
 
     def _source_changed(self) -> None:
         self._source = str(self.source_combo.currentData() or "")
+        self.reload(quiet=True)
+
+    def _pick_changed(self) -> None:
+        self._pick_only = bool(self.pick_combo.currentData())
         self.reload(quiet=True)
 
     def on_show(self, params: dict[str, Any] | None = None) -> None:
@@ -155,10 +168,31 @@ class CatalogPage(QWidget):
 
     # ------------------------------------------------------------------ render
     def _render(self, payload: dict[str, Any]) -> None:
-        models = payload.get("models") or []
-        total = payload.get("total", len(models))
-        self.count_label.setText(f"共 {total} 个模型 · {payload.get('hardware_tier_label', '')}")
+        all_models = payload.get("models") or []
+        models = all_models
+        if self._pick_only:
+            models = [m for m in all_models if m.get("community_pick")]
+        total = len(models)
+        tier = payload.get("hardware_tier_label", "")
+        if self._pick_only:
+            self.count_label.setText(f"共 {total} 个口碑精选 · {tier}")
+        else:
+            picks = sum(1 for m in all_models if m.get("community_pick"))
+            self.count_label.setText(f"共 {total} 个模型 · 口碑精选 {picks} · {tier}")
         self.scroll.clear()
+        summary = str(payload.get("selection_summary") or "")
+        if summary and not self._pick_only:
+            sc = Card(flat=True, margins=(14, 10, 14, 10), spacing=5)
+            srow = QHBoxLayout()
+            srow.setSpacing(8)
+            srow.addWidget(badge("社区口碑 · 2026-12", "blue"))
+            checked = str(payload.get("research_checked_at") or "")
+            if checked:
+                srow.addWidget(label(f"调研日期 {checked}", "small"))
+            srow.addStretch(1)
+            sc.layout.addLayout(srow)
+            sc.layout.addWidget(label(summary, "muted", wrap=True))
+            self.scroll.body.addWidget(sc)
         if not models:
             self.scroll.empty("没有匹配的模型", "调整搜索关键词或筛选条件后再试。")
             self.scroll.add_stretch()

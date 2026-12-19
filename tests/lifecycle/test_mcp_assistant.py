@@ -80,22 +80,29 @@ def test_tool_registry_read_write_gating(container):
 
 def test_catalog_tools_and_api_support_model_source_filter(container):
     tool = container.tools.execute("list_catalog_models", {"source_type": "community"})
-    assert tool["total"] == 6
+    assert tool["total"] == 12
     assert all(m["source_type"] == "community" and m["uncensored"] is True for m in tool["models"])
+    picks = [m for m in tool["models"] if m["community_pick"]]
+    assert len(picks) == 6
+    assert all(m["community_note"] for m in picks)
     official = container.tools.execute("list_catalog_models", {"source_type": "official"})
-    assert official["total"] == 25
+    assert official["total"] == 33
     assert all(m["source_type"] == "official" for m in official["models"])
+    official_picks = container.tools.execute("list_catalog_models", {"source_type": "official", "query": "2026 社区首选"})
+    assert official_picks["total"] == 7
+    assert all(m["community_pick"] is True for m in official_picks["models"])
 
     app = create_app(container)
     with TestClient(app) as client:
         response = client.get("/api/catalog/models", params={"source_type": "community"})
         assert response.status_code == 200
         payload = response.json()
-        assert payload["total"] == 6
+        assert payload["total"] == 12
+        assert payload["selection_summary"]
         assert [item["id"] for item in payload["source_types"]] == ["official", "community"]
         assert all(m["source_type"] == "community" for m in payload["models"])
         combined = client.get("/api/catalog/models", params={"category": "text", "source_type": "community"}).json()
-        assert combined["total"] == 6
+        assert combined["total"] == 12
 
 
 def test_mcp_jsonrpc_protocol(container):

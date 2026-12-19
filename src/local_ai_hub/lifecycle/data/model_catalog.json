@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "updated_at": "2026-12-19",
-  "disclaimer": "模型清单为社区维护的部署参考，分为官方模型与社区无审查（abliterated）模型两类：官方模型指向各模型官方或官方认可的仓库；社区无审查模型通过社区维护的 Ollama 仓库拉取，内容限制低于官方模型，请遵守适用法律法规并自行评估输出风险。若上游地址变更，只需更新本文件即可，无需改动代码。",
+  "disclaimer": "模型清单为社区维护的部署参考，分为官方模型与社区无审查（abliterated）模型两类：官方模型指向各模型官方或官方认可的仓库；社区无审查模型通过社区维护的 Ollama 仓库拉取，内容限制低于官方模型，请遵守适用法律法规并自行评估输出风险。本版（2026-12-19）依据 Apidog、Locul、InsiderLLM、Pinggy、PromptQuorum、TechieHub、TechVerdict、WebCraft 等社区实测与 Ollama 标签页核对后校准选型顺序与评分。若上游地址变更，只需更新本文件即可，无需改动代码。",
   "categories": [
     {
       "id": "text",
@@ -34,6 +34,519 @@
   ],
   "models": [
     {
+      "id": "qwen3.5-9b",
+      "name": "Qwen3.5 9B",
+      "category": "text",
+      "vendor": "Alibaba Qwen",
+      "params_b": 9.0,
+      "quant": "Q4_K_M",
+      "size_gb": 6.6,
+      "min_vram_gb": 6,
+      "recommended_vram_gb": 8,
+      "min_ram_gb": 10,
+      "recommended_ram_gb": 14,
+      "min_disk_gb": 14,
+      "license": "Apache-2.0",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "coding",
+        "vision",
+        "tool-calling",
+        "multilingual",
+        "long-context"
+      ],
+      "tags": [
+        "2026 社区首选",
+        "8GB 显存主力",
+        "编程/多模态",
+        "256K 上下文"
+      ],
+      "description": "2026-12 社区实测的 8GB 显存档均衡首选：Qwen3.5 9B 约 6.6GB，原生支持文本+图像、思考模式与工具调用，256K 上下文，LiveCodeBench v6 65.6%（官方口径）。",
+      "highlights": [
+        "Apidog 2026-12-16 列为 8GB 显存编程首选（5.68GB Q4_K_M，建议从 8K 上下文起步）",
+        "Locul 2026-12-15 列为 16GB 内存笔记本首选（Ollama 下载约 7.6GB）",
+        "Apache-2.0 可商用，可驱动本地 Agent 与本平台自然语言管控"
+      ],
+      "quality_score": 9.1,
+      "speed_score": 8.0,
+      "release": "2026-02",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/library/qwen3.5",
+      "deploy": {
+        "ollama": {
+          "model": "qwen3.5:9b",
+          "pull": "qwen3.5:9b",
+          "default_port": 11434,
+          "context_length": 32768
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.6,
+          "max_tokens": 1024,
+          "system_prompt": "你是一个运行在本地的中文 AI 助手。"
+        }
+      },
+      "source_type": "official",
+      "community_pick": true,
+      "community_note": "Apidog 2026-12-16 8GB 显存编程首选（Q4_K_M 5.68GB，LiveCodeBench v6 65.6%）；Locul 2026-12-15 列为 16GB 内存笔记本首选（Ollama 7.6GB，文本+图像，256K 上下文）。"
+    },
+    {
+      "id": "qwen3.5-4b",
+      "name": "Qwen3.5 4B",
+      "category": "text",
+      "vendor": "Alibaba Qwen",
+      "params_b": 4.0,
+      "quant": "Q4_K_M",
+      "size_gb": 3.3,
+      "min_vram_gb": 3,
+      "recommended_vram_gb": 5,
+      "min_ram_gb": 6,
+      "recommended_ram_gb": 8,
+      "min_disk_gb": 8,
+      "license": "Apache-2.0",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "coding",
+        "vision",
+        "tool-calling",
+        "multilingual",
+        "long-context"
+      ],
+      "tags": [
+        "2026 社区首选",
+        "8GB 轻量首选",
+        "响应快",
+        "多模态"
+      ],
+      "description": "Qwen3.5 4B 是 8GB 显存档的轻量社区首选：约 3.3GB，给上下文和桌面应用留足显存，支持文本+图像、256K 上下文与工具调用。",
+      "highlights": [
+        "Locul 2026-12-15 8GB 显存档首选（Ollama 4.0GB）",
+        "WebCraft 2026-10 8GB 实测列入「舒适」档（约 3.4GB）",
+        "Apache-2.0，适合常驻助手、代码补全与低配设备"
+      ],
+      "quality_score": 8.7,
+      "speed_score": 9.2,
+      "release": "2026-02",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/library/qwen3.5",
+      "deploy": {
+        "ollama": {
+          "model": "qwen3.5:4b",
+          "pull": "qwen3.5:4b",
+          "default_port": 11434,
+          "context_length": 65536
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.7,
+          "max_tokens": 1024,
+          "system_prompt": "你是一个运行在本地的中文 AI 助手。"
+        }
+      },
+      "source_type": "official",
+      "community_pick": true,
+      "community_note": "Locul 2026-12-15 8GB 显存档首选（Ollama 4.0GB，文本+图像，256K 上下文）；WebCraft 2026-10 8GB 内存实测列入「舒适」档（Ollama 约 3.4GB）。"
+    },
+    {
+      "id": "gemma4-12b",
+      "name": "Gemma 4 12B",
+      "category": "text",
+      "vendor": "Google Gemma",
+      "params_b": 12.0,
+      "quant": "Q4_K_M（Ollama 默认）",
+      "size_gb": 7.7,
+      "min_vram_gb": 8,
+      "recommended_vram_gb": 12,
+      "min_ram_gb": 12,
+      "recommended_ram_gb": 16,
+      "min_disk_gb": 16,
+      "license": "Apache-2.0",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "coding",
+        "vision",
+        "tool-calling",
+        "multilingual",
+        "agent"
+      ],
+      "tags": [
+        "2026 社区首选",
+        "12GB 显存甜点",
+        "编程",
+        "多模态"
+      ],
+      "description": "Gemma 4 12B 是 12–16GB 显存档的甜点模型：Ollama 默认 Q4 约 7.7GB，256K 上下文，支持文本+图像，LiveCodeBench v6 72.0%（官方口径）。",
+      "highlights": [
+        "Apidog 2026-12-16 12GB 显存编程首选（官方 QAT Q4_0 6.98GB，Codeforces ELO 1659）",
+        "Locul 2026-12-15 16GB 内存笔记本备选（Ollama 8.0GB）",
+        "Apache-2.0；Gemma 4 家族支持多模态与 thinking 模式"
+      ],
+      "quality_score": 9.3,
+      "speed_score": 7.4,
+      "release": "2026-07",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/library/gemma4",
+      "deploy": {
+        "ollama": {
+          "model": "gemma4:12b",
+          "pull": "gemma4:12b",
+          "default_port": 11434,
+          "context_length": 65536
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.7,
+          "max_tokens": 1024,
+          "system_prompt": "你是一个运行在本地的中文 AI 助手。"
+        }
+      },
+      "source_type": "official",
+      "community_pick": true,
+      "community_note": "Apidog 2026-12-16 12GB 显存编程首选（官方 QAT Q4_0 6.98GB，LiveCodeBench v6 72.0%）；Locul 2026-12-15 16GB 内存笔记本备选（Ollama 8.0GB）；Apache-2.0。"
+    },
+    {
+      "id": "gemma4-e4b",
+      "name": "Gemma 4 E4B",
+      "category": "text",
+      "vendor": "Google Gemma",
+      "params_b": 8.0,
+      "quant": "Q4_K_M",
+      "size_gb": 6.6,
+      "min_vram_gb": 6,
+      "recommended_vram_gb": 8,
+      "min_ram_gb": 10,
+      "recommended_ram_gb": 14,
+      "min_disk_gb": 14,
+      "license": "Apache-2.0",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "coding",
+        "vision",
+        "tool-calling",
+        "multilingual"
+      ],
+      "tags": [
+        "2026 社区首选",
+        "8GB 备选",
+        "多模态",
+        "轻量"
+      ],
+      "description": "Gemma 4 E4B 是面向 8GB 级设备的多模态模型：8B 总参 / 4.5B 激活，Ollama Q4_K_M 约 6.6GB，128K 上下文，支持文本+图像输入。",
+      "highlights": [
+        "Apidog 2026-12-16 8GB 显存编程备选（LiveCodeBench v6 52.0%）",
+        "InsiderLLM Gemma 4 指南称其为「8GB 显卡玩法」（约 6GB Q4，支持图像/视频/音频）",
+        "Apache-2.0；与 Qwen3.5 9B 体积接近，可按中文/英文偏好切换"
+      ],
+      "quality_score": 8.9,
+      "speed_score": 8.5,
+      "release": "2026-06",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/library/gemma4",
+      "deploy": {
+        "ollama": {
+          "model": "gemma4:e4b",
+          "pull": "gemma4:e4b",
+          "default_port": 11434,
+          "context_length": 32768
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.7,
+          "max_tokens": 1024,
+          "system_prompt": "你是一个运行在本地的中文 AI 助手。"
+        }
+      },
+      "source_type": "official",
+      "community_pick": true,
+      "community_note": "Apidog 2026-12-16 8GB 显存编程备选（Ollama Q4_K_M 6.6GB，LiveCodeBench v6 52.0%）；InsiderLLM Gemma 4 指南：E4B 是 8GB 显卡玩法（约 6GB Q4，128K 上下文，图像/视频/音频输入）。"
+    },
+    {
+      "id": "gpt-oss-20b",
+      "name": "gpt-oss 20B",
+      "category": "text",
+      "vendor": "OpenAI",
+      "params_b": 20.0,
+      "quant": "MXFP4",
+      "size_gb": 14.0,
+      "min_vram_gb": 12,
+      "recommended_vram_gb": 16,
+      "min_ram_gb": 16,
+      "recommended_ram_gb": 24,
+      "min_disk_gb": 22,
+      "license": "Apache-2.0",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "coding",
+        "tool-calling",
+        "agent",
+        "long-context"
+      ],
+      "tags": [
+        "2026 社区推荐",
+        "16GB 显存利器",
+        "推理/工具调用",
+        "MoE"
+      ],
+      "description": "gpt-oss 20B 是 OpenAI 开放权重的 MXFP4 推理模型，约 14GB、128K 上下文，支持工具调用与 Agent 任务，适合 16GB 显存档。",
+      "highlights": [
+        "TechieHub / TechVerdict 2026-12 将其列为 16GB 显存档首选",
+        "OpenAI 模型卡：SWE-bench Verified 60.7%、Codeforces ELO 2516（带工具）",
+        "Apache-2.0；Ollama 官方 gpt-oss:20b 约 14GB"
+      ],
+      "quality_score": 9.2,
+      "speed_score": 8.2,
+      "release": "2025-08",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/library/gpt-oss",
+      "deploy": {
+        "ollama": {
+          "model": "gpt-oss:20b",
+          "pull": "gpt-oss:20b",
+          "default_port": 11434,
+          "context_length": 32768
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.6,
+          "max_tokens": 1024,
+          "system_prompt": "你是一个运行在本地的中文 AI 助手。"
+        }
+      },
+      "source_type": "official",
+      "community_pick": true,
+      "community_note": "TechieHub 2026-12-14 / TechVerdict 2026-11-23 将 gpt-oss 20B 列为 16GB 显存档推理与工具调用首选（MXFP4 约 14GB，128K 上下文，Apache-2.0；OpenAI 卡称 SWE-bench Verified 60.7%）。"
+    },
+    {
+      "id": "qwen3.8-27b",
+      "name": "Qwen3.8 27B",
+      "category": "text",
+      "vendor": "Alibaba Qwen",
+      "params_b": 27.0,
+      "quant": "Q4_K_M（Ollama 默认）",
+      "size_gb": 18.0,
+      "min_vram_gb": 16,
+      "recommended_vram_gb": 24,
+      "min_ram_gb": 24,
+      "recommended_ram_gb": 32,
+      "min_disk_gb": 30,
+      "license": "Apache-2.0",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "coding",
+        "vision",
+        "tool-calling",
+        "agent",
+        "multilingual",
+        "long-context"
+      ],
+      "tags": [
+        "2026 社区首选",
+        "24GB 全能",
+        "编程/多模态",
+        "256K 上下文"
+      ],
+      "description": "Qwen3.8 27B 是 2026 年综合口碑最强的本地稠密模型：Ollama 默认 Q4 约 18GB，256K 上下文，支持文本+图像，SWE-bench Pro 61.7%、GPQA Diamond 89.2%（官方口径）。",
+      "highlights": [
+        "PromptQuorum / Pinggy 2026-12 评为综合最佳本地模型（AA Intelligence Index 20.1）",
+        "Apidog 2026-12-16 16GB 显存（UD-IQ3_S 12.04GB）/ 24GB 显存（UD-Q4_K_M 16.56GB）编程首选",
+        "Apache-2.0；Ollama 官方 qwen3.8:27b 约 18GB"
+      ],
+      "quality_score": 9.6,
+      "speed_score": 6.4,
+      "release": "2026-08",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/library/qwen3.8",
+      "deploy": {
+        "ollama": {
+          "model": "qwen3.8:27b",
+          "pull": "qwen3.8:27b",
+          "default_port": 11434,
+          "context_length": 65536
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.6,
+          "max_tokens": 1024,
+          "system_prompt": "你是一个运行在本地的中文 AI 助手。"
+        }
+      },
+      "source_type": "official",
+      "community_pick": true,
+      "community_note": "PromptQuorum 2026-12-12 / Pinggy 2026-12-12 综合最佳本地模型（GPQA Diamond 89.2%，SWE-bench Pro 61.7%，262K 上下文）；Apidog 2026-12-16 16GB 显存（UD-IQ3_S）/ 24GB 显存（Q4_K_M）编程首选；Ollama 官方 27b 约 18GB。"
+    },
+    {
+      "id": "qwen3.6-35b-a3b",
+      "name": "Qwen3.6 35B-A3B",
+      "category": "text",
+      "vendor": "Alibaba Qwen",
+      "params_b": 35.0,
+      "quant": "Q4_K_M（Ollama 默认）",
+      "size_gb": 23.0,
+      "min_vram_gb": 16,
+      "recommended_vram_gb": 24,
+      "min_ram_gb": 24,
+      "recommended_ram_gb": 32,
+      "min_disk_gb": 35,
+      "license": "Apache-2.0",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "coding",
+        "vision",
+        "tool-calling",
+        "agent",
+        "multilingual",
+        "long-context"
+      ],
+      "tags": [
+        "2026 社区首选",
+        "24GB Agent 编程",
+        "MoE 高速",
+        "256K 上下文"
+      ],
+      "description": "Qwen3.6 35B-A3B 是面向 Agent 编程的 MoE 模型：35B 总参 / 3B 激活，Ollama Q4 约 23GB，256K 上下文，解码速度显著高于同级稠密模型。",
+      "highlights": [
+        "Apidog 2026-12-16 24GB 显存编程备选（SWE-bench Verified 73.4%、LiveCodeBench v6 80.4%）",
+        "InsiderLLM PI Agent 指南：24GB 显卡 Agent 编程首选，RTX 3090 约 101 tok/s",
+        "Apache-2.0；Ollama 官方 qwen3.6:35b-a3b 一键拉取"
+      ],
+      "quality_score": 9.5,
+      "speed_score": 8.0,
+      "release": "2026-09",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/library/qwen3.6",
+      "deploy": {
+        "ollama": {
+          "model": "qwen3.6:35b-a3b",
+          "pull": "qwen3.6:35b-a3b",
+          "default_port": 11434,
+          "context_length": 65536
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.6,
+          "max_tokens": 1024,
+          "system_prompt": "你是一个运行在本地的中文 AI 助手。"
+        }
+      },
+      "source_type": "official",
+      "community_pick": true,
+      "community_note": "Apidog 2026-12-16 24GB 显存编程备选（UD-Q4_K_M 17.73GB，SWE-bench Verified 73.4%）；InsiderLLM PI Agent 指南称 35B-A3B 是 24GB 显卡 Agent 编程首选（RTX 3090 约 101 tok/s）；Ollama 官方 23GB。"
+    },
+    {
+      "id": "qwen4-35b-a3b",
+      "name": "Qwen4 35B-A3B",
+      "category": "text",
+      "vendor": "Alibaba Qwen",
+      "params_b": 35.0,
+      "quant": "Q4_K_M（Ollama 默认）",
+      "size_gb": 37.0,
+      "min_vram_gb": 24,
+      "recommended_vram_gb": 32,
+      "min_ram_gb": 32,
+      "recommended_ram_gb": 48,
+      "min_disk_gb": 50,
+      "license": "Apache-2.0",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "coding",
+        "vision",
+        "tool-calling",
+        "agent",
+        "multilingual",
+        "long-context"
+      ],
+      "tags": [
+        "2026 社区首选",
+        "32GB+ 全能",
+        "Agent 编程",
+        "1M 上下文"
+      ],
+      "description": "Qwen4 35B-A3B 是 Alibaba 2026-12 最新开放权重 MoE：35B 总参 / 3B 激活，Ollama Q4 约 37GB、1M 上下文，Artificial Analysis 智能指数 24.7，为当前最强小激活开源模型之一。",
+      "highlights": [
+        "Pinggy 2026-12-13 评为「最适合多数人的本地模型」",
+        "Ollama 官方 qwen4:35b-a3b 约 37GB Q4 / 1M 上下文；24GB 级显卡需配合 CPU 卸载或更低比特量化",
+        "Apache-2.0；社区已有 UD-IQ3_S / IQ2 等更小量化供 8GB 显存 + 大内存尝试"
+      ],
+      "quality_score": 9.8,
+      "speed_score": 7.6,
+      "release": "2026-12",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/library/qwen4",
+      "deploy": {
+        "ollama": {
+          "model": "qwen4:35b-a3b",
+          "pull": "qwen4:35b-a3b",
+          "default_port": 11434,
+          "context_length": 131072
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.6,
+          "max_tokens": 1024,
+          "system_prompt": "你是一个运行在本地的中文 AI 助手。"
+        }
+      },
+      "source_type": "official",
+      "community_pick": true,
+      "community_note": "Pinggy 2026-12-13 评为「最适合多数人的本地模型」（AA Intelligence Index 24.7，4-bit 约 21–25GB 内存）；Ollama 官方 35b-a3b 为 37GB Q4、1M 上下文；24GB 级显卡建议配合 CPU 卸载或更低比特量化。"
+    },
+    {
       "id": "qwen3-8b",
       "name": "Qwen3 8B",
       "category": "text",
@@ -58,13 +571,13 @@
         "tool-calling"
       ],
       "tags": [
-        "中文优先",
-        "综合首选",
-        "工具调用"
+        "成熟稳定",
+        "工具调用",
+        "中文优先"
       ],
-      "description": "通义千问 Qwen3 系列 8B 稠密模型，中文理解与逻辑推理均衡，原生支持思考模式与工具调用，是 8GB 显存档的默认主力文本模型。",
+      "description": "通义千问 Qwen3 系列 8B 稠密模型，中文理解与逻辑推理均衡，原生支持思考模式与工具调用；2026-12 社区榜单已由 Qwen3.5 9B 接棒 8GB 档首选，本条目保留为成熟稳定的备选。",
       "highlights": [
-        "中文问答与写作表现优秀",
+        "中文问答与写作表现稳定",
         "支持函数调用，可驱动本平台自然语言管控",
         "4-bit 量化后约 5.2 GB，8GB 显存可全量加载"
       ],
@@ -1596,6 +2109,397 @@
       "source_type": "official"
     },
     {
+      "id": "qwen3.5-9b-abliterated",
+      "name": "Qwen3.5 9B Abliterated（社区无审查）",
+      "category": "text",
+      "vendor": "Alibaba Qwen / huihui-ai 社区",
+      "params_b": 9.0,
+      "quant": "Q4_K_M",
+      "size_gb": 6.6,
+      "min_vram_gb": 6,
+      "recommended_vram_gb": 8,
+      "min_ram_gb": 10,
+      "recommended_ram_gb": 16,
+      "min_disk_gb": 14,
+      "license": "Apache-2.0（上游模型）/ 社区 abliterated 变体",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "coding",
+        "vision",
+        "tool-calling",
+        "multilingual",
+        "long-context"
+      ],
+      "tags": [
+        "社区无审查",
+        "2026 社区更新",
+        "8GB 档",
+        "256K 上下文"
+      ],
+      "description": "Qwen3.5 9B 的社区 abliterated（弱化拒答倾向）版本，Ollama huihui_ai 9b 标签约 6.6GB，256K 上下文，支持文本+图像；内容限制低于官方模型，请合规使用。",
+      "highlights": [
+        "huihui_ai/qwen3.5-abliterated:9b，Ollama 一键拉取",
+        "InsiderLLM 2026-12-17 8GB 档无审查备选（Q4_K_M 5.63GB）",
+        "该来源指出 abliterated 版本在 NatInt 榜单有明显下滑，建议与原版对比后使用"
+      ],
+      "quality_score": 8.8,
+      "speed_score": 7.8,
+      "release": "2026-03",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/huihui_ai/qwen3.5-abliterated/tags",
+      "deploy": {
+        "ollama": {
+          "model": "huihui_ai/qwen3.5-abliterated:9b",
+          "pull": "huihui_ai/qwen3.5-abliterated:9b",
+          "default_port": 11434,
+          "context_length": 32768
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.7,
+          "max_tokens": 1024,
+          "system_prompt": "你是一个运行在本地的中文 AI 助手。"
+        }
+      },
+      "source_type": "community",
+      "community_pick": true,
+      "community_note": "InsiderLLM 2026-12-17 8GB 档无审查备选（Q4_K_M 5.63GB，Ollama huihui_ai 9b 6.6GB）；该来源实测指出 abliterated 版本在 NatInt 榜单有明显下滑，建议对比原版。",
+      "uncensored": true
+    },
+    {
+      "id": "gemma4-e4b-abliterated",
+      "name": "Gemma 4 E4B Abliterated（社区无审查）",
+      "category": "text",
+      "vendor": "Google Gemma / huihui-ai 社区",
+      "params_b": 8.0,
+      "quant": "QAT Q4",
+      "size_gb": 6.3,
+      "min_vram_gb": 6,
+      "recommended_vram_gb": 8,
+      "min_ram_gb": 10,
+      "recommended_ram_gb": 16,
+      "min_disk_gb": 12,
+      "license": "Apache-2.0（上游 Gemma 4）/ 社区 abliterated 变体",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "coding",
+        "vision",
+        "tool-calling",
+        "multilingual"
+      ],
+      "tags": [
+        "社区无审查",
+        "2026 社区更新",
+        "8GB 档首选",
+        "QAT"
+      ],
+      "description": "Gemma 4 E4B 的社区 abliterated 版本，Ollama huihui_ai E4b-qat 标签约 6.3GB，128K 上下文，支持文本+图像；内容限制低于官方模型，请合规使用。",
+      "highlights": [
+        "huihui_ai/gemma-4-abliterated:E4b-qat，Ollama 一键拉取",
+        "InsiderLLM 2026-12-17 8GB 档无审查首选为 Gemma 4 E4B Heretic GGUF（5.34GB，3/100 拒答）",
+        "InsiderLLM 指出 Gemma 4 家族 abliterated 版本 NatInt 损失很小；QAT 4-bit 仅 6.3GB"
+      ],
+      "quality_score": 8.8,
+      "speed_score": 8.4,
+      "release": "2026-03",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/huihui_ai/gemma-4-abliterated/tags",
+      "deploy": {
+        "ollama": {
+          "model": "huihui_ai/gemma-4-abliterated:E4b-qat",
+          "pull": "huihui_ai/gemma-4-abliterated:E4b-qat",
+          "default_port": 11434,
+          "context_length": 32768
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.7,
+          "max_tokens": 1024,
+          "system_prompt": "你是一个运行在本地的中文 AI 助手。"
+        }
+      },
+      "source_type": "community",
+      "community_pick": true,
+      "community_note": "InsiderLLM 2026-12-17 8GB 档无审查首选为 Gemma 4 E4B Heretic GGUF（5.34GB，3/100 拒答，KL 0.0076），并指出 Gemma 4 abliterated 版本 NatInt 损失很小；Ollama huihui_ai 提供 E4b-qat 6.3GB 一键拉取。",
+      "uncensored": true
+    },
+    {
+      "id": "qwen3.5-4b-abliterated",
+      "name": "Qwen3.5 4B Abliterated（社区无审查）",
+      "category": "text",
+      "vendor": "Alibaba Qwen / huihui-ai 社区",
+      "params_b": 4.0,
+      "quant": "Q4_K_M",
+      "size_gb": 3.3,
+      "min_vram_gb": 3,
+      "recommended_vram_gb": 6,
+      "min_ram_gb": 6,
+      "recommended_ram_gb": 12,
+      "min_disk_gb": 10,
+      "license": "Apache-2.0（上游模型）/ 社区 abliterated 变体",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "coding",
+        "vision",
+        "tool-calling",
+        "multilingual",
+        "long-context"
+      ],
+      "tags": [
+        "社区无审查",
+        "2026 社区更新",
+        "轻量",
+        "多模态"
+      ],
+      "description": "Qwen3.5 4B 的社区 abliterated 版本，Ollama huihui_ai 4B 标签约 3.3GB，256K 上下文，支持文本+图像；适合低显存环境，内容限制低于官方模型，请合规使用。",
+      "highlights": [
+        "huihui_ai/qwen3.5-abliterated:4B，Ollama 一键拉取",
+        "InsiderLLM 2026-12-17：Qwen3.5 4B abliterated 约 2.71GB GGUF，适合 4–6GB 显存",
+        "256K 上下文、文本+图像输入，是当前最小的一批 2026 系社区无审查模型"
+      ],
+      "quality_score": 8.6,
+      "speed_score": 8.9,
+      "release": "2026-03",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/huihui_ai/qwen3.5-abliterated/tags",
+      "deploy": {
+        "ollama": {
+          "model": "huihui_ai/qwen3.5-abliterated:4B",
+          "pull": "huihui_ai/qwen3.5-abliterated:4B",
+          "default_port": 11434,
+          "context_length": 65536
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.7,
+          "max_tokens": 1024,
+          "system_prompt": "你是一个运行在本地的中文 AI 助手。"
+        }
+      },
+      "source_type": "community",
+      "community_pick": true,
+      "community_note": "InsiderLLM 2026-12-17 无审查榜单：Qwen3.5 4B abliterated 约 2.71GB GGUF，适合 4–6GB 显存；Ollama huihui_ai 4B 标签 3.3GB、256K 上下文、文本+图像。",
+      "uncensored": true
+    },
+    {
+      "id": "gemma4-12b-abliterated",
+      "name": "Gemma 4 12B Abliterated（社区无审查）",
+      "category": "text",
+      "vendor": "Google Gemma / huihui-ai 社区",
+      "params_b": 12.0,
+      "quant": "QAT Q4",
+      "size_gb": 7.6,
+      "min_vram_gb": 8,
+      "recommended_vram_gb": 12,
+      "min_ram_gb": 12,
+      "recommended_ram_gb": 16,
+      "min_disk_gb": 16,
+      "license": "Apache-2.0（上游 Gemma 4）/ 社区 abliterated 变体",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "coding",
+        "vision",
+        "tool-calling",
+        "multilingual",
+        "agent"
+      ],
+      "tags": [
+        "社区无审查",
+        "2026 社区更新",
+        "12GB 档",
+        "多模态"
+      ],
+      "description": "Gemma 4 12B 的社区 abliterated 版本，Ollama huihui_ai 12b-qat 标签约 7.6GB，256K 上下文，支持文本+图像；内容限制低于官方模型，请合规使用。",
+      "highlights": [
+        "huihui_ai/gemma-4-abliterated:12b-qat，Ollama 一键拉取",
+        "InsiderLLM 2026-12 指出 Gemma 4 家族 abliterated 版本几乎不损失 NatInt",
+        "QAT 4-bit 7.6GB，适合 12GB 级显存"
+      ],
+      "quality_score": 9.1,
+      "speed_score": 7.2,
+      "release": "2026-06",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/huihui_ai/gemma-4-abliterated/tags",
+      "deploy": {
+        "ollama": {
+          "model": "huihui_ai/gemma-4-abliterated:12b-qat",
+          "pull": "huihui_ai/gemma-4-abliterated:12b-qat",
+          "default_port": 11434,
+          "context_length": 65536
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.7,
+          "max_tokens": 1024,
+          "system_prompt": "你是一个运行在本地的中文 AI 助手。"
+        }
+      },
+      "source_type": "community",
+      "community_pick": true,
+      "community_note": "InsiderLLM 2026-12 指出 Gemma 4 abliterated 版本 NatInt 损失很小；Ollama huihui_ai 12b-qat 标签 7.6GB、256K 上下文，适合 12GB 级显存。",
+      "uncensored": true
+    },
+    {
+      "id": "qwen3.8-27b-abliterated",
+      "name": "Qwen3.8 27B Abliterated（社区无审查）",
+      "category": "text",
+      "vendor": "Alibaba Qwen / huihui-ai 社区",
+      "params_b": 27.0,
+      "quant": "Q4_K_M",
+      "size_gb": 18.0,
+      "min_vram_gb": 16,
+      "recommended_vram_gb": 24,
+      "min_ram_gb": 24,
+      "recommended_ram_gb": 32,
+      "min_disk_gb": 30,
+      "license": "Apache-2.0（上游模型）/ 社区 abliterated 变体",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "coding",
+        "vision",
+        "tool-calling",
+        "agent",
+        "multilingual",
+        "long-context"
+      ],
+      "tags": [
+        "社区无审查",
+        "2026 社区更新",
+        "24GB 档",
+        "编程/多模态"
+      ],
+      "description": "Qwen3.8 27B 的社区 abliterated 版本，Ollama huihui_ai 27b 标签约 18GB，256K 上下文，支持文本+图像；24GB 档无审查主力，内容限制低于官方模型，请合规使用。",
+      "highlights": [
+        "huihui_ai/Qwen3.8-abliterated:27b，Ollama 一键拉取",
+        "InsiderLLM 2026-12-17 24GB 档无审查推荐（Q4_K_M 16.55GB，HF 30 天 5.36M 下载）",
+        "同一来源提醒避免实验性 Ternary 文件，普通用户选标准量化"
+      ],
+      "quality_score": 9.4,
+      "speed_score": 6.2,
+      "release": "2026-09",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/huihui_ai/Qwen3.8-abliterated/tags",
+      "deploy": {
+        "ollama": {
+          "model": "huihui_ai/Qwen3.8-abliterated:27b",
+          "pull": "huihui_ai/Qwen3.8-abliterated:27b",
+          "default_port": 11434,
+          "context_length": 65536
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.7,
+          "max_tokens": 1024,
+          "system_prompt": "你是一个运行在本地的中文 AI 助手。"
+        }
+      },
+      "source_type": "community",
+      "community_pick": true,
+      "community_note": "InsiderLLM 2026-12-17 24GB 档无审查推荐（Q4_K_M 16.55GB，HF 30 天 5.36M 下载；Ollama huihui_ai 27b 18GB）；该来源提醒避免实验性 Ternary 文件，选标准量化。",
+      "uncensored": true
+    },
+    {
+      "id": "qwen3.6-35b-a3b-abliterated",
+      "name": "Qwen3.6 35B-A3B Abliterated（社区无审查）",
+      "category": "text",
+      "vendor": "Alibaba Qwen / huihui-ai 社区",
+      "params_b": 35.0,
+      "quant": "Q4_K_M",
+      "size_gb": 24.0,
+      "min_vram_gb": 16,
+      "recommended_vram_gb": 24,
+      "min_ram_gb": 24,
+      "recommended_ram_gb": 32,
+      "min_disk_gb": 36,
+      "license": "Apache-2.0（上游模型）/ 社区 abliterated 变体",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "coding",
+        "vision",
+        "tool-calling",
+        "agent",
+        "multilingual",
+        "long-context"
+      ],
+      "tags": [
+        "社区无审查",
+        "2026 社区更新",
+        "24GB Agent 编程",
+        "MoE"
+      ],
+      "description": "Qwen3.6 35B-A3B 的社区 abliterated 版本，Ollama huihui_ai 35b-a3b 标签约 24GB，256K 上下文，支持文本+图像；内容限制低于官方模型，请合规使用。",
+      "highlights": [
+        "huihui_ai/Qwen3.6-abliterated:35b-a3b，Ollama 一键拉取",
+        "InsiderLLM 2026-12-17 给出 Qwen3.6 35B-A3B Heretic GGUF 约 21.23GB（UGI 50.9）",
+        "MoE 35B 总参 / 3B 激活，需 24GB 级显存或配合内存卸载"
+      ],
+      "quality_score": 9.3,
+      "speed_score": 7.8,
+      "release": "2026-04",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/huihui_ai/qwen3.6-abliterated/tags",
+      "deploy": {
+        "ollama": {
+          "model": "huihui_ai/Qwen3.6-abliterated:35b-a3b",
+          "pull": "huihui_ai/Qwen3.6-abliterated:35b-a3b",
+          "default_port": 11434,
+          "context_length": 65536
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.7,
+          "max_tokens": 1024,
+          "system_prompt": "你是一个运行在本地的中文 AI 助手。"
+        }
+      },
+      "source_type": "community",
+      "community_pick": true,
+      "community_note": "InsiderLLM 2026-12-17 给出 Qwen3.6 35B-A3B Heretic GGUF 约 21.23GB（UGI 50.9）；Ollama huihui_ai 35b-a3b 标签 24GB、256K 上下文，需 24GB 级显存或配合内存卸载。",
+      "uncensored": true
+    },
+    {
       "id": "qwen3-4b-abliterated",
       "name": "Qwen3 4B Abliterated（社区无审查）",
       "category": "text",
@@ -1963,6 +2867,58 @@
       "id": "community",
       "name": "社区无审查模型",
       "description": "社区 abliterated 等弱化/移除拒答倾向的变体，内容限制较少，输出风险高于官方模型，请合规使用。"
+    }
+  ],
+  "research_checked_at": "2026-12-19",
+  "selection_summary": "2026-12 社区实测校准：8GB 显存 + 16GB 内存优先 Qwen3.5 9B（均衡）或 Qwen3.5 4B（轻量），备选 Gemma 4 E4B；12GB 显存选 Gemma 4 12B；16GB 显存选 gpt-oss 20B；24GB+ 选 Qwen3.6 35B-A3B / Qwen3.8 27B，32GB+ 可上 Qwen4 35B-A3B。社区无审查模型同步更新至 Qwen3.5、Gemma 4、Qwen3.8、Qwen3.6 的 abliterated 版本。",
+  "research_sources": [
+    {
+      "name": "Apidog · Best Local LLM for Coding: 8GB to 32GB VRAM（2026-12-16）",
+      "url": "https://apidog.com/blog/best-local-llm-for-coding-vram/"
+    },
+    {
+      "name": "Locul · Best Local LLM for Everyday Use, by RAM and VRAM（2026-12-15）",
+      "url": "https://locul.ai/blog/best-local-llm"
+    },
+    {
+      "name": "InsiderLLM · Best Uncensored Local LLMs by VRAM Tier（2026-12-17）",
+      "url": "https://insiderllm.com/guides/best-uncensored-local-llms/"
+    },
+    {
+      "name": "InsiderLLM · Gemma 4 Local AI Guide",
+      "url": "https://insiderllm.com/pdfs/gemma-4-local-ai-guide.pdf"
+    },
+    {
+      "name": "InsiderLLM · Best Local Models for PI Agent",
+      "url": "https://insiderllm.com/pdfs/pi-agent-local-models-ollama.pdf"
+    },
+    {
+      "name": "Pinggy · Best Local LLM Tools and Models（2026-12-12）",
+      "url": "https://pinggy.io/blog/top_5_local_llm_tools_and_models/"
+    },
+    {
+      "name": "PromptQuorum · Meilleur LLM local 2026（2026-12-12）",
+      "url": "https://www.promptquorum.com/fr/local-llms/best-local-llms-2026"
+    },
+    {
+      "name": "TechieHub · Best Local LLM（2026-12-14）",
+      "url": "https://techiehub.blog/best-local-llm/"
+    },
+    {
+      "name": "TechVerdict · Best Free Local LLM（2026-11-23）",
+      "url": "https://www.techverdict.io/articles/best-free-local-llm-2026"
+    },
+    {
+      "name": "WebCraft · Ollama on 8GB RAM（2026-10-15）",
+      "url": "https://webscraft.org/blog/ollama-na-8-gb-ram-yaki-modeli-pratsyuyut-u-2026?lang=en"
+    },
+    {
+      "name": "Ollama Library · qwen3.5 / gemma4 / qwen3.6 / qwen3.8 / qwen4 / gpt-oss tags",
+      "url": "https://ollama.com/library"
+    },
+    {
+      "name": "Ollama huihui_ai · qwen3.5 / gemma-4 / qwen3.6 / Qwen3.8 abliterated tags",
+      "url": "https://ollama.com/huihui_ai"
     }
   ]
 }

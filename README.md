@@ -139,14 +139,15 @@ bash scripts/dev.sh --serve
 
 ### 原生桌面应用（PySide6，无 WebUI、不监听 HTTP WebUI 端口）
 
-v0.4.2 的原生 Windows 桌面客户端同时保留 v0.3.x 的规划/目录/扫描/在线更新能力，并补齐完整的模型全生命周期管理与 AI 漫剧创作入口：
+v0.4.4 的原生 Windows 桌面客户端同时保留 v0.3.x 的规划/目录/扫描/在线更新能力，并补齐完整的模型全生命周期管理与 AI 漫剧创作入口：
 
 - **规划与目录**：总览、四档位方案、模型目录、本机扫描、在线更新、设置（数据目录 / 诊断导出 / 工具链探测）
 - **部署与管理**：模型广场、部署中心（预检 → 运行时 → 下载 → 配置与扩展 → 依赖安装 → 启动 → 服务验证）、模型库（平台托管 + 本机第三方模型统一入口）
 - **应用内使用**：模型工作台（文本 / 图像 / 视频 / 3D），简单模式与复杂模式双模式切换及独立功能开关；内置「AI 漫剧创作」卡片，自动发现并按需启动本机 ComfyUI（默认 `127.0.0.1:8188`），一键在浏览器进入已保存的漫剧工作流，支持目录/端口/自动启动配置
 - **本机模型自动同步**：启动桌面端时后台自动扫描各固定磁盘的常见模型目录（`llm/models`、`models`、`hf_models`、`AItools`、`asr_models`、ComfyUI 便携目录等），自动匹配本机已装模型并刷新四档位方案（8G 显存 / 16G 内存等档位直接基于真实模型排布）
 - **编程工具一键接入（v0.4.2）**：「编程接入」页把本机文本模型（GGUF / Ollama）一键写入 DSH、Claude Code、Codex、OpenClaw、OpenCode 配置并生成启动脚本，支持单个或一键接入全部已装工具；写入前自动备份原配置，不改动已有 provider / MCP 配置
-- **模型来源选择（v0.4.3）**：模型广场新增「模型来源」筛选（全部来源 / 官方模型 / 社区无审查），内置 6 个社区 abliterated 无审查文本模型（Qwen3 4B/8B/14B、DeepSeek-R1 7B/14B、Qwen4 35B-A3B），通过 Ollama 一键拉取；默认推荐仍优先官方模型，详情弹窗与部署确认框展示来源和风险提示
+- **模型来源选择（v0.4.3）**：模型广场支持「模型来源」筛选（全部来源 / 官方模型 / 社区无审查）与社区 abliterated 模型通过 Ollama 一键拉取；默认推荐仍优先官方模型，详情弹窗与部署确认框展示来源和风险提示
+- **社区口碑选型刷新（v0.4.4）**：模型广场扩至 45 个可部署模型（官方 33 + 社区无审查 12），依据 2026-12 Apidog / Locul / InsiderLLM / Pinggy 等社区实测补入 Qwen3.5 9B/4B、Gemma 4 E4B/12B、gpt-oss 20B、Qwen3.8 27B、Qwen3.6 35B-A3B、Qwen4 35B-A3B 及 6 个 2026 系 abliterated 变体；8GB 显存 + 16GB 内存默认推荐 Qwen3.5 9B，新增「只看社区口碑精选」筛选、调研摘要条与详情弹窗社区口碑卡片
 - **智能管控**：智能管家（用本地文本模型以自然语言管控平台）、MCP 集成（stdio + 可选本机 HTTP JSON-RPC，默认关闭）、技能管理（含 UI/UX Pro Max 设计规范、文档阅读与 BM25 检索）
 
 桌面端与 CLI/Web 共用 `~/.local-ai-hub/` 数据目录；生命周期子系统（部署数据库、设置、日志、环境、生成输出）隔离在 `~/.local-ai-hub/lifecycle/`。`PySide6` 是可选桌面依赖，CI 未安装时 `tests/test_desktop.py` 自动跳过。
@@ -158,7 +159,7 @@ v0.4.2 的原生 Windows 桌面客户端同时保留 v0.3.x 的规划/目录/扫
 # 直接从源码启动原生桌面端
 .\.venv\Scripts\python.exe -m local_ai_hub.desktop_app
 
-# 打包单文件 Windows EXE → dist\LocalAIHub.exe（内嵌 0.4.2 版本信息、品牌图标、技能与设计文档）
+# 打包单文件 Windows EXE → dist\LocalAIHub.exe（内嵌 0.4.4 版本信息、品牌图标、技能与设计文档）
 powershell -ExecutionPolicy Bypass -File scripts\build_desktop.ps1
 
 # 打包后离屏冒烟测试（依次打开全部页面并退出）

@@ -138,6 +138,9 @@ class AppContainer:
             "fits": fits,
             "hardware_tier": hw.tier,
             "hardware_tier_label": hw.tier_label,
+            "selection_summary": self.catalog.data.get("selection_summary") or "",
+            "research_checked_at": self.catalog.data.get("research_checked_at") or "",
+            "research_sources": self.catalog.data.get("research_sources") or [],
         }
 
     # ------------------------------------------------------------ overview
