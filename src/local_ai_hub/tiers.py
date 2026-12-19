@@ -10,6 +10,13 @@ from pathlib import Path
 from typing import Any
 
 from .catalog import ModelCatalog, is_local_only
+from .recommendation_strategy import (
+    DEFAULT_STRATEGY,
+    candidate_sort_key,
+    normalize_strategy,
+    score_candidate,
+    strategy_info,
+)
 
 TIER_ORDER = ("easy", "balanced", "hard", "extreme")
 # Higher is better. "tight" must outrank "extreme" so a hard-tier plan never
@@ -267,6 +274,181 @@ def planning_basis(hardware: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _assess_current(
+    model: dict[str, Any],
+    hardware: dict[str, Any],
+    tier: dict[str, Any],
+    metrics: dict[str, float],
+    required: float,
+    *,
+    cpu_only: bool,
+    base_blocked: bool,
+    theoretical_fit: str,
+    theoretical_fit_label: str,
+    theoretical_usable: bool,
+    disk_stream: float,
+) -> dict[str, Any]:
+    """Evaluate whether the model can run *right now* with live free memory.
+
+    Planning intentionally uses total VRAM/RAM as a stable basis.  Users still
+    need to know whether a model fits at this moment, so we evaluate the same
+    workload against live free VRAM and available RAM and report the gap.
+    """
+
+    budgets = tier.get("budgets") or {}
+    reserve = ram_reserve_gb(budgets)
+    acc = hardware.get("accelerator") or {}
+    vram_total = float(metrics["vram_gb"] or 0.0)
+    ram_total = float(metrics["ram_gb"] or 0.0)
+
+    raw_free = acc.get("vram_free_gb")
+    try:
+        vram_free = float(raw_free) if raw_free is not None else vram_total
+    except (TypeError, ValueError):
+        vram_free = vram_total
+    vram_free = max(0.0, min(vram_free, vram_total)) if vram_total > 0 else 0.0
+    ram_available = float(metrics["ram_available_gb"] or 0.0)
+    if ram_total > 0 and ram_available <= 0 and raw_free is None:
+        # Snapshot simply omitted live RAM; fall back to total rather than 0.
+        ram_available = ram_total
+    current_vram_cap = max(0.0, vram_free - min(vram_free, VRAM_PLANNING_RESERVE_GB)) if not cpu_only else 0.0
+    current_ram_cap = max(0.0, ram_available - min(ram_available, reserve))
+    ram_offload_budget = float(budgets.get("ram_offload_gb") or 0.0)
+    current_ram_offload = min(ram_offload_budget, current_ram_cap)
+    current_disk_stream = min(disk_stream, max(0.0, float(budgets.get("disk_stream_gb") or 0.0)))
+
+    result: dict[str, Any] = {
+        "theoretical_fit": theoretical_fit,
+        "theoretical_fit_label": theoretical_fit_label,
+        "theoretical_runnable": bool(theoretical_usable),
+        "current_fit": theoretical_fit,
+        "current_fit_label": theoretical_fit_label,
+        "current_runnable": False,
+        "current_status": "blocked",
+        "current_status_label": "当前不可运行",
+        "current_vram_total_gb": round(vram_total, 2),
+        "current_vram_available_gb": round(vram_free, 2),
+        "current_vram_cap_gb": round(current_vram_cap, 2),
+        "current_ram_total_gb": round(ram_total, 2),
+        "current_ram_available_gb": round(ram_available, 2),
+        "current_ram_usable_gb": round(current_ram_cap, 2),
+        "current_vram_gap_gb": 0.0,
+        "current_ram_gap_gb": 0.0,
+        "current_gap_gb": 0.0,
+        "current_mode": "blocked",
+        "current_hint": "",
+    }
+
+    if base_blocked:
+        reasons = []
+        if cpu_only and model.get("category") in CUDA_ONLY_CATEGORIES:
+            reasons.append("该品类需要 NVIDIA GPU 加速")
+        result["current_gap_gb"] = 0.0
+        result["current_hint"] = reasons[0] if reasons else "当前硬件/档位定位不满足该模型，需调整档位或硬件后再运行"
+        return result
+
+    if cpu_only:
+        usable = current_ram_cap
+        if required <= usable * RESIDENT_RATIO:
+            current_fit = "ideal"
+            runnable = True
+            mode = "resident_ram"
+        elif required <= usable:
+            current_fit = "tight"
+            runnable = True
+            mode = "resident_ram"
+        else:
+            current_fit = "insufficient"
+            runnable = False
+            mode = "blocked"
+        gap = max(0.0, round(required - usable, 2)) if not runnable else 0.0
+        label = "可运行 · 内存驻留" if runnable else "当前内存不足"
+        hint = (
+            ""
+            if runnable
+            else f"当前可用内存 {ram_available:g} GB，运行约需再释放 {gap:g} GB（关闭浏览器/游戏/其他推理进程）"
+        )
+        result.update(
+            {
+                "current_fit": current_fit,
+                "current_fit_label": (
+                    _fit_label(current_fit, False, cpu_only=True) if current_fit != "insufficient" else "当前内存不足"
+                ),
+                "current_runnable": runnable,
+                "current_status": "runnable" if runnable else ("needs_release" if theoretical_usable else "blocked"),
+                "current_status_label": label,
+                "current_gap_gb": gap,
+                "current_ram_gap_gb": gap,
+                "current_mode": mode,
+                "current_hint": hint,
+            }
+        )
+        return result
+
+    vram_ideal = current_vram_cap * VRAM_IDEAL_RATIO
+    combined = current_vram_cap + current_ram_offload + current_disk_stream
+    if required <= vram_ideal:
+        current_fit, runnable, mode = "ideal", True, "resident"
+    elif required <= current_vram_cap:
+        current_fit, runnable, mode = "good", True, "resident"
+    elif required <= current_vram_cap + current_ram_offload:
+        current_fit, runnable, mode = "good", True, "offload"
+    elif required <= combined and current_disk_stream > 0:
+        current_fit, runnable, mode = "extreme", True, "disk_stream"
+    else:
+        current_fit, runnable, mode = "insufficient", False, "blocked"
+
+    vram_gap = max(0.0, round(required - current_vram_cap, 2)) if not runnable else 0.0
+    total_gap = max(0.0, round(required - combined, 2)) if not runnable else 0.0
+    if not runnable:
+        if current_disk_stream > 0:
+            hint = (
+                f"预计占用 {required:g} GB，当前可用显存 {vram_free:g} GB（可用卸载后合计 {combined:g} GB），"
+                f"还差约 {total_gap:g} GB；请关闭占用显存/内存的程序后再试"
+            )
+            gap_for_display = total_gap
+        else:
+            hint = (
+                f"预计占用 {required:g} GB，当前可用显存 {vram_free:g} GB（扣除系统预留后 {current_vram_cap:g} GB），"
+                f"显存缺口约 {vram_gap:g} GB；请关闭浏览器硬件加速/游戏/ComfyUI 等占用显存的程序"
+            )
+            gap_for_display = vram_gap
+        status = "needs_release" if theoretical_usable else "blocked"
+        label = "当前需释放资源" if status == "needs_release" else "当前不可运行"
+    else:
+        gap_for_display = 0.0
+        vram_gap = 0.0
+        total_gap = 0.0
+        hint = ""
+        status = "runnable"
+        if mode == "resident":
+            label = "当前可运行 · 显存驻留"
+        elif mode == "offload":
+            label = "当前可运行 · 需内存卸载"
+        else:
+            label = "当前可运行 · 磁盘流式"
+    fit_label = (
+        _fit_label(current_fit, current_fit not in {"ideal", "insufficient"}, cpu_only=False)
+        if current_fit != "insufficient"
+        else "当前资源不足"
+    )
+    result.update(
+        {
+            "current_fit": current_fit,
+            "current_fit_label": fit_label,
+            "current_runnable": runnable,
+            "current_status": status,
+            "current_status_label": label,
+            "current_vram_gap_gb": round(vram_gap, 2),
+            "current_ram_gap_gb": round(max(0.0, total_gap - vram_gap), 2),
+            "current_gap_gb": round(gap_for_display, 2),
+            "current_mode": mode,
+            "current_hint": hint,
+        }
+    )
+    return result
+
+
 def evaluate_model(
     model: dict[str, Any],
     hardware: dict[str, Any],
@@ -354,6 +536,19 @@ def evaluate_model(
             warnings.append("低于目录推荐配置（仅供参考）：" + "；".join(below_recommended))
         allowed = tier.get("allowed_fits")
         usable_for_tier = fit != "insufficient" and (allowed is None or fit in allowed)
+        current = _assess_current(
+            model,
+            hardware,
+            tier,
+            metrics,
+            required,
+            cpu_only=True,
+            base_blocked=fit == "insufficient",
+            theoretical_fit=fit,
+            theoretical_fit_label=fit_label,
+            theoretical_usable=usable_for_tier,
+            disk_stream=0.0,
+        )
         return {
             "fit": fit,
             "fit_label": fit_label,
@@ -377,6 +572,7 @@ def evaluate_model(
             "tier_size_cap_gb": max_size,
             "reasons": reasons,
             "warnings": warnings,
+            **current,
         }
 
     ram_offload = min(float(budgets.get("ram_offload_gb") or 0.0), max(0.0, ram_planning - reserve))
@@ -447,6 +643,29 @@ def evaluate_model(
 
     allowed = tier.get("allowed_fits")
     usable_for_tier = fit != "insufficient" and (allowed is None or fit in allowed)
+    current = _assess_current(
+        model,
+        hardware,
+        tier,
+        metrics,
+        required,
+        cpu_only=False,
+        base_blocked=fit == "insufficient",
+        theoretical_fit=fit,
+        theoretical_fit_label=_fit_label(fit, needs_offload, cpu_only=False),
+        theoretical_usable=usable_for_tier,
+        disk_stream=disk_stream,
+    )
+    if fit != "insufficient" and current.get("current_status") == "needs_release":
+        # A full-resident model can still be blocked by a busy GPU right now.
+        # The old warning only fired when ``needs_offload`` was true, which
+        # hid this case whenever free VRAM dropped below the model footprint.
+        gap = float(current.get("current_gap_gb") or 0.0)
+        gap_label = f"约 {gap:g} GB" if gap > 0 else "部分"
+        current["current_hint"] = str(current.get("current_hint") or "").replace("{gap}", gap_label)
+        warning = f"当前资源不足：{current['current_hint']}"
+        if warning not in warnings:
+            warnings.append(warning)
     return {
         "fit": fit,
         "fit_label": _fit_label(fit, needs_offload, cpu_only=False),
@@ -470,6 +689,7 @@ def evaluate_model(
         "tier_size_cap_gb": max_size,
         "reasons": reasons,
         "warnings": warnings,
+        **current,
     }
 
 
@@ -507,22 +727,36 @@ def _candidate_sort_key(
     preferred_rank: dict[str, int],
     *,
     allow_extreme_first: bool = False,
+    installed: bool = False,
+    strategy: str | None = None,
 ) -> tuple[Any, ...]:
-    mid = model.get("id", "")
+    mid = str(model.get("id") or "")
     rank = preferred_rank.get(mid, 10_000)
-    # Outside the extreme tier, SSD-streaming ("extreme") candidates never
-    # outrank a model that fits in RAM/VRAM. Within the same residency class
-    # the curated preferred order wins, followed by fit quality, editorial
-    # scores and id for determinism. The extreme tier itself intentionally
-    # promotes its curated streaming bundles.
-    is_extreme = 0 if allow_extreme_first else (1 if fit["fit"] == "extreme" else 0)
-    return (
-        is_extreme,
+    chosen = strategy or DEFAULT_STRATEGY
+    if chosen == "balanced" and allow_extreme_first:
+        # The default "榨干" tier is a curated streaming bundle: its preferred
+        # list intentionally puts the author's local assets / streaming picks
+        # first.  Explicit strategies other than ``balanced`` still re-rank it
+        # by weighted score.
+        return (
+            0,
+            rank,
+            -FIT_RANK.get(fit["fit"], 0),
+            -float(model.get("quality_score") or 0.0),
+            -float(model.get("speed_score") or 0.0),
+            mid,
+        )
+    # Weighted strategy score comes BEFORE the curated preferred list; the
+    # curated list is only a small editorial tie-breaker inside the score.
+    # Outside the extreme tier, SSD-streaming ("extreme") candidates still
+    # never outrank a model that fits in RAM/VRAM.
+    return candidate_sort_key(
+        model,
+        fit,
+        installed,
         rank,
-        -FIT_RANK.get(fit["fit"], 0),
-        -float(model.get("quality_score") or 0.0),
-        -float(model.get("speed_score") or 0.0),
-        mid,
+        chosen,
+        allow_extreme_first=allow_extreme_first,
     )
 
 
@@ -832,10 +1066,12 @@ def build_tier_plan(
     installed: dict[str, dict[str, Any]] | None = None,
     categories: list[dict[str, Any]] | None = None,
     launch_context: dict[str, str] | None = None,
+    strategy: str | None = None,
 ) -> dict[str, Any]:
     """Build the full category-by-category plan for a single tier."""
 
     installed = installed or {}
+    strategy_id = normalize_strategy(strategy)
     cats = categories if categories is not None else catalog.categories()
     preferred_cfg: dict[str, list[str]] = tier.get("preferred") or {}
     category_plans: list[dict[str, Any]] = []
@@ -891,6 +1127,8 @@ def build_tier_plan(
             "local_paths": local.get("paths") or [],
             "matches": local.get("matched_files") or [],
             "launch": _launch_for_model(model, local, launch_context),
+            "recommendation_score": item.get("score"),
+            "strategy": strategy_id,
         }
 
     for cat in cats:
@@ -919,8 +1157,19 @@ def build_tier_plan(
                 c["fit"],
                 preferred_rank,
                 allow_extreme_first=tier["id"] == "extreme",
+                installed=bool((installed.get(c["model"]["id"]) or {}).get("installed")),
+                strategy=strategy_id,
             )
         )
+        for item in usable:
+            model = item["model"]
+            item["score"] = score_candidate(
+                model,
+                item["fit"],
+                bool((installed.get(model["id"]) or {}).get("installed")),
+                strategy_id,
+                preferred_rank.get(str(model["id"]), 10_000),
+            )
         unusable = [c for c in candidates if not c["fit"]["usable"]]
 
         primary = decorate(usable[0]) if usable else None
@@ -1056,9 +1305,18 @@ def build_tier_plan(
         },
         "categories": category_plans,
         "chosen_model_ids": chosen_ids,
+        "recommendation_strategy": strategy_info(strategy_id),
         "summary": {
             "category_count": len(category_plans),
             "covered_categories": sum(1 for p in category_plans if p["primary"]),
+            "current_runnable_categories": sum(
+                1 for p in category_plans if p["primary"] and (p["primary"].get("fit") or {}).get("current_runnable")
+            ),
+            "current_needs_release_categories": sum(
+                1
+                for p in category_plans
+                if p["primary"] and (p["primary"].get("fit") or {}).get("current_status") == "needs_release"
+            ),
             "total_model_size_gb": round(total_size, 2),
             "estimated_download_gb": round(total_download, 2),
             "local_ready_count": local_ready,
@@ -1092,8 +1350,10 @@ def build_all_tiers(
     catalog: ModelCatalog,
     installed: dict[str, dict[str, Any]] | None = None,
     launch_context: dict[str, str] | None = None,
+    strategy: str | None = None,
 ) -> dict[str, Any]:
     categories = catalog.categories()
+    strategy_id = normalize_strategy(strategy)
     plans = [
         build_tier_plan(
             tier,
@@ -1102,6 +1362,7 @@ def build_all_tiers(
             installed=installed,
             categories=categories,
             launch_context=launch_context,
+            strategy=strategy_id,
         )
         for tier in tiers_data["tiers"]
     ]
@@ -1110,5 +1371,6 @@ def build_all_tiers(
         "hardware_profile": hardware.get("profile") or {},
         "catalog_version": catalog.version,
         "catalog_updated_at": catalog.updated_at,
+        "strategy": strategy_info(strategy_id),
         "tiers": plans,
     }

@@ -47,6 +47,7 @@ from .workers import run_task
 NAV_ITEMS = [
     ("dashboard", "总览", "overview"),
     ("tiers", "四档位方案", "layers"),
+    ("performance", "性能中心", "bolt"),
     ("catalog", "模型目录", "catalog"),
     ("model_plaza", "模型广场", "box"),
     ("deploy", "部署中心", "deploy"),
@@ -65,6 +66,7 @@ NAV_ITEMS = [
 PAGE_MODULES = {
     "dashboard": ("local_ai_hub.desktop.pages.dashboard", "DashboardPage"),
     "tiers": ("local_ai_hub.desktop.pages.tiers", "TiersPage"),
+    "performance": ("local_ai_hub.desktop.pages.performance", "PerformancePage"),
     "catalog": ("local_ai_hub.desktop.pages.catalog", "CatalogPage"),
     "model_plaza": ("local_ai_hub.desktop.pages.model_plaza", "CatalogPage"),
     "deploy": ("local_ai_hub.desktop.pages.deploy", "DeployPage"),
@@ -96,6 +98,7 @@ LEGACY_PAGE_KEYS = {
 PAGE_META = {
     "dashboard": ("总览", "本机硬件画像、四档位适配、模型资产与目录状态一览"),
     "tiers": ("四档位方案", "从轻松到榨干，逐品类给出模型清单、规划依据与可复制启动命令"),
+    "performance": ("性能中心", "本机 AI 跑分、显存计算器、运行时间预测、硬件升级模拟器与推荐策略解释"),
     "catalog": ("模型目录", "搜索与筛选目录模型，查看硬件适配、本机状态与下载/启动说明"),
     "model_plaza": ("模型广场", "可一键部署的文本 / 图像 / 视频 / 3D 模型，按当前硬件评估适配度"),
     "deploy": ("部署中心", "一键部署七阶段流水线：预检、运行时、下载、配置、依赖、启动与验证"),

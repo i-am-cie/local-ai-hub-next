@@ -18,6 +18,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..benchmark import model_specs
+
 from .widgets import (
     Badge,
     Card,
@@ -122,10 +124,17 @@ class ModelDetailDialog(QDialog):
             body.addWidget(fc)
 
         # Specs
+        spec_info = model_specs(model)
+        params_b = model.get("params_b") or spec_info.get("parameters_b")
+        context_len = spec_info.get("context_length")
         specs = [
             ("厂商", str(model.get("vendor") or "—")),
-            ("参数规模", f"{model.get('params_b')} B" if model.get("params_b") else "—"),
-            ("量化 / 精度", str(model.get("quant") or "—")),
+            ("参数规模", f"{params_b} B" if params_b else "—"),
+            ("量化 / 精度", str(spec_info.get("quantization") or "—")),
+            ("模型格式", str(spec_info.get("format") or "—")),
+            ("上下文长度", f"{int(context_len):,} tokens" if context_len else "—"),
+            ("支持后端", " / ".join(spec_info.get("supported_backends") or []) or "—"),
+            ("评测状态", str(spec_info.get("benchmark_status_label") or "理论估算")),
             ("下载体积", fmt_gb(model.get("size_gb"), 2)),
             ("最低显存 / 推荐显存", f"{model.get('min_vram_gb', '—')} GB / {model.get('recommended_vram_gb', '—')} GB"),
             ("最低内存 / 推荐内存", f"{model.get('min_ram_gb', '—')} GB / {model.get('recommended_ram_gb', '—')} GB"),

@@ -65,6 +65,8 @@ def test_dashboard(client: TestClient) -> None:
         "category_count",
         "estimated_download_gb",
         "local_ready_count",
+        "current_runnable_categories",
+        "current_needs_release_categories",
         "roster_count",
         "pressure_percent",
         "pressure_label",
