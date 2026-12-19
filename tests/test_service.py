@@ -736,6 +736,91 @@ def test_dashboard_uses_compact_inventory(tmp_path: Path, monkeypatch) -> None:
     assert "items" not in body["local_scan"]
 
 
+def test_live_hardware_caches_and_overlays_cached_snapshot(tmp_path: Path, monkeypatch) -> None:
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    monkeypatch.setattr(service_module, "detect_hardware", _sample_hardware)
+    svc = HubService(paths=paths)
+    svc.hardware()
+    svc._hardware_cache["gpus"][0]["index"] = 0  # type: ignore[index]
+    revision = svc._hardware_revision
+    probe_calls: list[int] = []
+    live_payload = {
+        "captured_at": "2026-12-19T08:00:00+00:00",
+        "memory": {"total_gb": 16.0, "available_gb": 3.25, "used_percent": 79.7},
+        "cpu_usage_percent": 33.3,
+        "gpu": {
+            "index": 0,
+            "name": "NVIDIA GeForce RTX 5060 Laptop GPU",
+            "vendor": "nvidia",
+            "vram_total_gb": 8.0,
+            "vram_free_gb": 2.5,
+            "vram_used_gb": 5.5,
+            "vram_utilization_percent": 68.8,
+            "utilization_percent": 47.0,
+            "temperature_c": 66.0,
+        },
+        "gpus": [
+            {
+                "index": 0,
+                "name": "NVIDIA GeForce RTX 5060 Laptop GPU",
+                "vendor": "nvidia",
+                "vram_total_gb": 8.0,
+                "vram_free_gb": 2.5,
+                "vram_used_gb": 5.5,
+                "vram_utilization_percent": 68.8,
+                "utilization_percent": 47.0,
+                "temperature_c": 66.0,
+            }
+        ],
+    }
+
+    def fake_live() -> dict:
+        probe_calls.append(1)
+        return copy.deepcopy(live_payload)
+
+    monkeypatch.setattr(service_module, "sample_live_metrics", fake_live)
+    first = svc.live_hardware()
+    second = svc.live_hardware()
+    assert len(probe_calls) == 1
+    assert second == first
+    refreshed = svc.live_hardware(refresh=True)
+    assert len(probe_calls) == 2
+    assert refreshed["captured_at"] == "2026-12-19T08:00:00+00:00"
+
+    cached = svc.hardware()
+    assert cached["memory"]["available_gb"] == 3.25
+    assert cached["memory"]["used_percent"] == 79.7
+    assert cached["accelerator"]["vram_free_gb"] == 2.5
+    assert cached["accelerator"]["vram_utilization_percent"] == 68.8
+    assert cached["gpus"][0]["vram_free_gb"] == 2.5
+    assert cached["gpus"][0]["temperature_c"] == 66.0
+    assert cached["cpu"]["usage_percent"] == 33.3
+    assert cached["live_captured_at"] == "2026-12-19T08:00:00+00:00"
+    assert svc._hardware_revision == revision
+
+
+def test_dashboard_refresh_forces_a_new_hardware_probe(tmp_path: Path, monkeypatch) -> None:
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    calls: list[int] = []
+
+    def fake_detect_hardware() -> dict:
+        calls.append(1)
+        return _sample_hardware()
+
+    monkeypatch.setattr(service_module, "detect_hardware", fake_detect_hardware)
+    monkeypatch.setattr(
+        service_module,
+        "detect_environment",
+        lambda gpu=None, overrides=None: {"accelerator": gpu or {}, "tools": [], "ready_count": 0},
+    )
+    svc = HubService(paths=paths)
+    svc.dashboard()
+    svc.dashboard()
+    assert len(calls) == 1
+    svc.dashboard(refresh=True)
+    assert len(calls) == 2
+
+
 def test_update_roots_config_hot_reloads_and_rescans(tmp_path: Path, monkeypatch) -> None:
     paths = AppPaths.resolve(data_dir=tmp_path)
     monkeypatch.setattr(service_module, "detect_hardware", _sample_hardware)

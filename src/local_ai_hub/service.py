@@ -25,7 +25,7 @@ from .config import (
     resolve_python_exe,
 )
 from .fsutil import atomic_write_json
-from .hardware import detect_environment, detect_hardware, disk_usage_for_path
+from .hardware import detect_environment, detect_hardware, disk_usage_for_path, sample_live_metrics
 from .scanner import default_model_roots, load_scan_cache, match_catalog, save_scan_cache, scan_local
 from .supabase_sync import (
     SupabaseCatalogClient,
@@ -47,6 +47,7 @@ from .tiers import (
 )
 
 HARDWARE_TTL = 45.0
+LIVE_TTL = 1.0
 ENV_TTL = 60.0
 MAX_MODEL_ROOTS = 16
 CATALOG_STALE_AFTER_DAYS = 180
@@ -387,8 +388,11 @@ class HubService:
         self._active_ops: set[str] = set()
         self._hardware_probe_lock = threading.Lock()
         self._env_probe_lock = threading.Lock()
+        self._live_lock = threading.Lock()
         self._hardware_cache: dict[str, Any] | None = None
         self._hardware_at = 0.0
+        self._live_cache: dict[str, Any] | None = None
+        self._live_at = 0.0
         self._env_cache: dict[str, Any] | None = None
         self._env_at = 0.0
         self._catalog_source = "builtin"
@@ -643,6 +647,63 @@ class HubService:
                 self._hardware_at = time.monotonic()
                 self._hardware_revision += 1
                 return copy.deepcopy(snap)
+
+    def live_hardware(self, refresh: bool = False) -> dict[str, Any]:
+        """Fast live telemetry (free VRAM / free RAM) with a ~1s cache.
+
+        The full :meth:`hardware` snapshot is cached for 45 seconds because it
+        probes disks, CPU model and the toolchain. This lighter overlay polls
+        only one ``nvidia-smi`` CSV query plus RAM usage and writes the fresh
+        numbers back into the cached snapshot so any page reload within the
+        long TTL still sees current pressure. The hardware revision is left
+        untouched so expensive derived caches (tiers) are not invalidated on
+        every poll.
+        """
+
+        now = time.monotonic()
+        with self._live_lock:
+            if not refresh and self._live_cache is not None and now - self._live_at < LIVE_TTL:
+                return copy.deepcopy(self._live_cache)
+            metrics = sample_live_metrics()
+            with self._lock:
+                snap = self._hardware_cache
+                if snap is not None:
+                    mem = metrics.get("memory") or {}
+                    if float(mem.get("total_gb") or 0.0) > 0:
+                        snap["memory"] = copy.deepcopy(mem)
+                    live_gpus = metrics.get("gpus") or []
+                    primary = metrics.get("gpu")
+                    if live_gpus:
+                        by_index = {g.get("index"): g for g in live_gpus if isinstance(g, dict)}
+                        for gpu in snap.get("gpus") or []:
+                            live = by_index.get(gpu.get("index"))
+                            if live is None:
+                                continue
+                            for key in (
+                                "vram_total_gb",
+                                "vram_free_gb",
+                                "vram_used_gb",
+                                "vram_utilization_percent",
+                                "utilization_percent",
+                                "temperature_c",
+                            ):
+                                if live.get(key) is not None:
+                                    gpu[key] = live[key]
+                        acc = snap.setdefault("accelerator", {})
+                        if isinstance(primary, dict):
+                            if primary.get("vram_free_gb") is not None:
+                                acc["vram_free_gb"] = primary["vram_free_gb"]
+                            if primary.get("vram_total_gb"):
+                                acc["vram_total_gb"] = primary["vram_total_gb"]
+                            if primary.get("vram_utilization_percent") is not None:
+                                acc["vram_utilization_percent"] = primary["vram_utilization_percent"]
+                    cpu_usage = metrics.get("cpu_usage_percent")
+                    if cpu_usage is not None:
+                        snap.setdefault("cpu", {})["usage_percent"] = cpu_usage
+                    snap["live_captured_at"] = metrics.get("captured_at")
+            self._live_cache = copy.deepcopy(metrics)
+            self._live_at = time.monotonic()
+            return copy.deepcopy(metrics)
 
     def environment(self, refresh: bool = False) -> dict[str, Any]:
         now = time.monotonic()
@@ -1303,8 +1364,8 @@ class HubService:
             return {**base, "status": "error", "updated": False, "message": f"同步失败：{exc}"}
 
     # -------------------------------------------------------------- dashboard
-    def dashboard(self) -> dict[str, Any]:
-        hw = self.hardware()
+    def dashboard(self, refresh: bool = False) -> dict[str, Any]:
+        hw = self.hardware(refresh=refresh)
         env = self.environment()
         tiers = self.tiers()
         inventory = self.local_inventory(include_items=False)

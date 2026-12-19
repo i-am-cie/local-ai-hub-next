@@ -135,9 +135,12 @@ class CatalogPage(QWidget):
         self.reload(quiet=True)
 
     def on_show(self, params: dict[str, Any] | None = None) -> None:
-        self.reload(quiet=self._loaded)
+        self.reload(quiet=self._loaded, refresh_hw=True)
 
-    def reload(self, quiet: bool = False) -> None:
+    def refresh(self, force: bool = False) -> None:
+        self.reload(quiet=True, refresh_hw=True)
+
+    def reload(self, quiet: bool = False, refresh_hw: bool = False) -> None:
         self._token += 1
         token = self._token
         if not quiet or not self._loaded:
@@ -160,7 +163,11 @@ class CatalogPage(QWidget):
 
         run_task(
             lambda: self.container.catalog_payload(
-                category=category, query=query, runtime=runtime, source_type=source_type
+                category=category,
+                query=query,
+                runtime=runtime,
+                source_type=source_type,
+                refresh_hw=refresh_hw,
             ),
             on_ok=_ok,
             on_err=_err,

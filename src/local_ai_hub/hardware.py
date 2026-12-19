@@ -178,15 +178,20 @@ def _fill_nvidia_metrics(smi: str, gpus: list[dict[str, Any]]) -> None:
                 gpu["utilization_percent"] = _to_float(row[1])
 
 
-def _detect_nvidia() -> tuple[list[dict[str, Any]], str | None]:
-    """``nvidia-smi -q`` snapshot with a CSV fallback for missing metrics."""
-
+def _nvidia_smi_path() -> str | None:
     smi = shutil.which("nvidia-smi")
     if not smi and os.name == "nt":
         system_root = os.environ.get("SYSTEMROOT") or r"C:\Windows"
         candidate = Path(system_root) / "System32" / "nvidia-smi.exe"
         if candidate.exists():
             smi = str(candidate)
+    return smi
+
+
+def _detect_nvidia() -> tuple[list[dict[str, Any]], str | None]:
+    """``nvidia-smi -q`` snapshot with a CSV fallback for missing metrics."""
+
+    smi = _nvidia_smi_path()
     if not smi:
         return [], None
     rc, out, _ = _run([smi, "-q"], timeout=PROBE_TIMEOUT)
@@ -534,6 +539,93 @@ def _detect_memory() -> dict[str, Any]:
         "total_gb": round(total, 2),
         "available_gb": round(available, 2),
         "used_percent": round((total - available) / total * 100, 1) if total else None,
+    }
+
+
+def _parse_live_gpu_csv(output: str) -> list[dict[str, Any]]:
+    """Parse the light ``nvidia-smi --query-gpu`` live telemetry CSV rows."""
+
+    gpus: list[dict[str, Any]] = []
+    for line in (output or "").splitlines():
+        if not line.strip():
+            continue
+        parts = [part.strip() for part in line.split(",")]
+        if len(parts) < 7:
+            continue
+        index_text, rest = parts[0], parts[1:]
+        # The GPU name may itself contain commas; the five numeric fields trail it.
+        name = ",".join(rest[:-5]).strip()
+        mem_total, mem_free, mem_used, util, temp = rest[-5:]
+        total_mb = _to_float(mem_total)
+        if total_mb is None or total_mb <= 0:
+            continue
+        free_mb = _to_float(mem_free)
+        used_mb = _to_float(mem_used)
+        vram_total = _snap_vram_gb(total_mb) or round(total_mb / 1024.0, 2)
+        vram_free = round(free_mb / 1024.0, 2) if free_mb is not None else None
+        vram_used = round(used_mb / 1024.0, 2) if used_mb is not None else None
+        if free_mb is None and used_mb is not None:
+            vram_free = round(max(total_mb - used_mb, 0.0) / 1024.0, 2)
+        if used_mb is None and free_mb is not None:
+            vram_used = round(max(total_mb - free_mb, 0.0) / 1024.0, 2)
+        used_percent = (
+            round(max(0.0, min(100.0, (total_mb - free_mb) / total_mb * 100.0)), 1) if free_mb is not None else None
+        )
+        gpus.append(
+            {
+                "index": int(index_text) if index_text.isdigit() else len(gpus),
+                "name": name or "NVIDIA GPU",
+                "vendor": "nvidia",
+                "vram_total_gb": vram_total,
+                "vram_free_gb": vram_free,
+                "vram_used_gb": vram_used,
+                "vram_utilization_percent": used_percent,
+                "utilization_percent": _to_float(util),
+                "temperature_c": _to_float(temp),
+            }
+        )
+    return gpus
+
+
+def sample_live_metrics() -> dict[str, Any]:
+    """Fast live telemetry (VRAM / RAM / GPU load) for dashboard polling.
+
+    Unlike :func:`detect_hardware` this runs one lightweight ``nvidia-smi`` CSV
+    query plus a RAM read, so it is safe to poll every couple of seconds.
+    Probe failures degrade to ``None`` fields instead of raising.
+    """
+
+    memory = _safe_call(
+        _detect_memory,
+        {"total_gb": 0.0, "available_gb": 0.0, "used_percent": 0.0},
+        "memory",
+    )
+    cpu_usage: float | None = None
+    if psutil is not None:
+        try:
+            cpu_usage = round(float(psutil.cpu_percent(interval=None)), 1)
+        except Exception:  # noqa: BLE001 - telemetry must never crash
+            cpu_usage = None
+    gpus: list[dict[str, Any]] = []
+    smi = _nvidia_smi_path()
+    if smi:
+        rc, out, _ = _run(
+            [
+                smi,
+                "--query-gpu=index,name,memory.total,memory.free,memory.used,utilization.gpu,temperature.gpu",
+                "--format=csv,noheader,nounits",
+            ],
+            timeout=2.5,
+        )
+        if rc == 0 and out:
+            gpus = _parse_live_gpu_csv(out)
+    primary = max(gpus, key=lambda g: float(g.get("vram_total_gb") or 0.0)) if gpus else None
+    return {
+        "captured_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "memory": memory,
+        "cpu_usage_percent": cpu_usage,
+        "gpu": primary,
+        "gpus": gpus,
     }
 
 

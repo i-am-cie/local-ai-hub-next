@@ -623,3 +623,64 @@ def test_detect_environment_uses_configured_python_executable(tmp_path: Path, mo
     python_tool = next(tool for tool in env["tools"] if tool["id"] == "python")
     assert python_tool["status"] == "missing"
     assert python_tool["path"] == str(missing)
+
+
+def test_parse_live_gpu_csv_handles_missing_fields_and_names_with_commas() -> None:
+    output = (
+        "0, NVIDIA GeForce RTX 5060 Laptop GPU, 8188, 6000, 2188, 35, 52\n"
+        "malformed row\n"
+        "1, NVIDIA A, B, 16384, 10000, 6384, N/A, [N/A]\n"
+    )
+    gpus = hw._parse_live_gpu_csv(output)
+    assert len(gpus) == 2
+    first = gpus[0]
+    assert first["index"] == 0
+    assert first["name"] == "NVIDIA GeForce RTX 5060 Laptop GPU"
+    assert first["vram_total_gb"] == 8.0
+    assert first["vram_free_gb"] == 5.86
+    assert first["vram_used_gb"] == 2.14
+    assert first["vram_utilization_percent"] == 26.7
+    assert first["utilization_percent"] == 35.0
+    assert first["temperature_c"] == 52.0
+    second = gpus[1]
+    assert second["name"] == "NVIDIA A,B"
+    assert second["utilization_percent"] is None
+    assert second["temperature_c"] is None
+
+
+def test_sample_live_metrics_uses_one_lightweight_gpu_query(monkeypatch) -> None:
+    commands: list[list[str]] = []
+
+    def fake_run(cmd: list[str], timeout: float = 0.0) -> tuple[int, str, str]:
+        commands.append(cmd)
+        return 0, "0, NVIDIA GeForce RTX 5060 Laptop GPU, 8188, 5120, 3068, 41, 55\n", ""
+
+    monkeypatch.setattr(hw, "_nvidia_smi_path", lambda: "nvidia-smi")
+    monkeypatch.setattr(hw, "_run", fake_run)
+    monkeypatch.setattr(
+        hw,
+        "_detect_memory",
+        lambda: {"total_gb": 16.0, "available_gb": 9.5, "used_percent": 40.6},
+    )
+    metrics = hw.sample_live_metrics()
+    assert len(commands) == 1
+    assert "--query-gpu=index,name,memory.total,memory.free,memory.used,utilization.gpu,temperature.gpu" in commands[0]
+    assert metrics["memory"]["available_gb"] == 9.5
+    assert metrics["gpu"]["name"] == "NVIDIA GeForce RTX 5060 Laptop GPU"
+    assert metrics["gpu"]["vram_free_gb"] == 5.0
+    assert metrics["gpu"]["utilization_percent"] == 41.0
+    assert metrics["gpus"][0]["temperature_c"] == 55.0
+    assert metrics["captured_at"].endswith("+00:00")
+
+
+def test_sample_live_metrics_degrades_when_probes_fail(monkeypatch) -> None:
+    monkeypatch.setattr(hw, "_nvidia_smi_path", lambda: "nvidia-smi")
+    monkeypatch.setattr(hw, "_run", lambda cmd, timeout=0.0: (-1, "", "timeout"))
+    monkeypatch.setattr(hw, "_detect_memory", lambda: {"total_gb": 0.0, "available_gb": 0.0, "used_percent": 0.0})
+    metrics = hw.sample_live_metrics()
+    assert metrics["gpu"] is None
+    assert metrics["gpus"] == []
+
+    monkeypatch.setattr(hw, "_nvidia_smi_path", lambda: None)
+    metrics = hw.sample_live_metrics()
+    assert metrics["gpu"] is None
