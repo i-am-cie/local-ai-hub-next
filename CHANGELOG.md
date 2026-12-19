@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.6] - 2026-12-19
+
+### Changed
+
+- 桌面端移除各档位模式的「风险」展示：总览四档位卡片不再显示「风险 低/中/高」徽标，档位方案页顶部不再显示 `RISK` 字样，并移除「风险提示」卡片（磁盘预算与规划依据保留）。
+- 版本号升至 0.4.6，桌面 EXE 与快捷方式同步更新。
+
 ## [0.4.5] - 2026-12-19
 
 ### Added

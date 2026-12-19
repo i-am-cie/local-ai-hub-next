@@ -144,7 +144,7 @@ class TiersPage(BasePage):
         left = QVBoxLayout()
         left.setSpacing(4)
         english = str(tier.get("english") or tier.get("id") or "").upper()
-        eyebrow = f"{english} · RISK {tier.get('risk') or '—'} · {tier.get('latency') or '—'}"
+        eyebrow = f"{english} · {tier.get('latency') or '—'}"
         left.addWidget(label(eyebrow, "eyebrow"))
         title_row = QHBoxLayout()
         title_row.setSpacing(10)
@@ -219,7 +219,6 @@ class TiersPage(BasePage):
 
     def _build_budget_basis(self, plan: dict[str, Any]) -> None:
         summary = plan.get("summary") or {}
-        notes = summary.get("warnings") or []
         disk = summary.get("disk_budget") or {}
         basis = summary.get("planning_basis") or {}
         ref = plan.get("reference_machine") or {}
@@ -284,16 +283,6 @@ class TiersPage(BasePage):
         if note:
             basis_card.box.addWidget(label(note, "small", wrap=True))
         row.addWidget(basis_card, 1)
-
-        warn_card = Card(margins=(16, 12, 16, 12), spacing=6)
-        warn_card.box.addWidget(label("风险提示", "h2"))
-        if notes:
-            for text in notes:
-                warn_card.box.addWidget(label(f"• {text}", "warn", wrap=True))
-        else:
-            warn_card.box.addWidget(label("当前档位没有额外风险提示。", "muted", wrap=True))
-        warn_card.box.addStretch(1)
-        row.addWidget(warn_card, 1)
         self.body.addLayout(row)
 
     def _build_categories(self, plan: dict[str, Any]) -> None:

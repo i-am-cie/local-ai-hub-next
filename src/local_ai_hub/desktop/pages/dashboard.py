@@ -50,7 +50,6 @@ class TierSummaryCard(QFrame):
         name.setStyleSheet("font-size: 19px;")
         head.addWidget(name)
         head.addStretch(1)
-        head.addWidget(badge(f"风险 {tier.get('risk') or '—'}", TIER_TONE.get(str(tier.get("id")), "gray")))
         lay.addLayout(head)
 
         tagline = label(str(tier.get("tagline") or ""), "muted", wrap=True)
