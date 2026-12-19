@@ -20,7 +20,8 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "Local AI Hub"
-APP_VERSION = "0.5.2"
+APP_VERSION = "0.5.3"
+CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 SCHEMA_VERSION = 1
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -101,11 +102,13 @@ def _probe_python(cmd: list[str], timeout: float = 8.0) -> str | None:
     try:
         proc = subprocess.run(
             [*cmd, "-c", "import sys; print(sys.executable)"],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
+            creationflags=CREATE_NO_WINDOW,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -148,6 +151,26 @@ def _system_python_candidates() -> list[list[str]]:
     return candidates
 
 
+_SYSTEM_PYTHON_CACHE: dict[tuple[tuple[str, ...], ...], str | None] = {}
+
+
+def _discover_system_python() -> str | None:
+    """Probe system Python candidates once per candidate list (no console popups)."""
+
+    candidates = _system_python_candidates()
+    key = tuple(tuple(cmd) for cmd in candidates)
+    if key in _SYSTEM_PYTHON_CACHE:
+        return _SYSTEM_PYTHON_CACHE[key]
+    found_python: str | None = None
+    for cmd in candidates:
+        found = _probe_python(cmd)
+        if found:
+            found_python = found
+            break
+    _SYSTEM_PYTHON_CACHE[key] = found_python
+    return found_python
+
+
 def discover_python_exe(overrides: dict[str, Any] | None = None) -> tuple[str | None, str]:
     """Locate a real Python interpreter for launch commands.
 
@@ -173,10 +196,9 @@ def discover_python_exe(overrides: dict[str, Any] | None = None) -> tuple[str | 
                     return found, "configured"
     if not frozen and sys.executable:
         return sys.executable, "runtime"
-    for cmd in _system_python_candidates():
-        found = _probe_python(cmd)
-        if found:
-            return found, "system"
+    found = _discover_system_python()
+    if found:
+        return found, "system"
     return None, "missing"
 
 

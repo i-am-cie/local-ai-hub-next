@@ -15,15 +15,20 @@ from functools import lru_cache
 from pathlib import Path
 
 
+CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+
+
 def _probe(cmd: list[str], timeout: float = 10.0) -> str | None:
     try:
         proc = subprocess.run(
             [*cmd, "-c", "import sys; print(sys.executable)"],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
+            creationflags=CREATE_NO_WINDOW,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
