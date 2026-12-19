@@ -160,8 +160,8 @@ class PerformancePage(BasePage):
         card.box.addLayout(head)
         card.box.addWidget(
             label(
-                "通过本机 Ollama 的 /api/generate 实测生成速度（tokens/s）、首字延迟与总耗时；"
-                "结果写入本机跑分库并按硬件指纹匹配。运行前请先在工作台启动对应文本模型。",
+                "通过本机 Ollama 的 /api/generate 流式实测真实首 token 延迟、冷启动/热启动耗时、提示词处理速度、"
+                "生成速度与总耗时；结果写入本机跑分库并按硬件指纹匹配。运行前请先在工作台启动对应文本模型。",
                 "small",
                 wrap=True,
             )
@@ -306,15 +306,24 @@ class PerformancePage(BasePage):
             head.addWidget(label(str(record.get("model_name") or model_id), "h3"))
             head.addStretch(1)
             self._bench_layout.addLayout(head)
-            self._bench_layout.addWidget(
-                label(
-                    f"生成速度 {fmt_num(record.get('tokens_per_sec'), 2)} tokens/s · "
-                    f"首字延迟 {fmt_num(record.get('ttft_s'), 3)} s · 总耗时 {fmt_num(record.get('total_s'), 2)} s · "
-                    f"输出 {record.get('output_tokens', 0)} tokens",
-                    "mono",
-                    wrap=True,
-                )
-            )
+            parts = [
+                f"生成速度 {fmt_num(record.get('tokens_per_sec'), 2)} tokens/s",
+                f"首 token {fmt_num(record.get('ttft_s'), 3)} s",
+                f"冷启动 {fmt_num(record.get('cold_start_s'), 2)} s" if record.get("cold_start_s") is not None else "",
+                (
+                    f"热启动首 token {fmt_num(record.get('hot_ttft_s'), 3)} s"
+                    if record.get("hot_ttft_s") is not None
+                    else ""
+                ),
+                (
+                    f"提示词处理 {fmt_num(record.get('prompt_eval_tokens_per_sec'), 1)} tokens/s"
+                    if record.get("prompt_eval_tokens_per_sec") is not None
+                    else ""
+                ),
+                f"总耗时 {fmt_num(record.get('total_s'), 2)} s",
+                f"输出 {record.get('output_tokens', 0)} tokens",
+            ]
+            self._bench_layout.addWidget(label(" · ".join(p for p in parts if p), "mono", wrap=True))
             sample = str(record.get("sample") or "").strip()
             if sample:
                 self._bench_layout.addWidget(label(f"输出样本：{sample[:160]}", "small", wrap=True))
@@ -369,7 +378,9 @@ class PerformancePage(BasePage):
         theory_tone = {"ideal": "green", "good": "blue", "tight": "amber", "extreme": "purple"}.get(fit_key, "red")
         lhead.addWidget(badge(f"理论 {theory_label}", theory_tone))
         cur_status = str(fit.get("current_status") or "blocked")
-        cur_tone = "green" if cur_status == "runnable" else ("amber" if cur_status == "needs_release" else "red")
+        cur_tone = (
+            "green" if cur_status == "runnable" else ("amber" if cur_status in {"needs_release", "unknown"} else "red")
+        )
         lhead.addWidget(badge(str(fit.get("current_status_label") or "当前不可运行"), cur_tone))
         left.box.addLayout(lhead)
         for item in breakdown.get("items") or []:
@@ -377,14 +388,20 @@ class PerformancePage(BasePage):
             row.addWidget(label(str(item.get("label") or ""), "small"), 1)
             row.addWidget(label(f"{fmt_num(item.get('gb'), 2)} GB", "mono" if item.get("emphasis") else "monoMuted"))
             left.box.addLayout(row)
-        avail_line = (
-            f"当前空闲显存 {fmt_num(breakdown.get('available_vram_gb'), 1)} GB / "
-            f"总显存 {fmt_num(breakdown.get('vram_total_gb'), 1)} GB · "
-            f"扣除预留可用 {fmt_num(breakdown.get('usable_vram_gb'), 1)} GB"
-        )
-        gap = float(breakdown.get("vram_gap_gb") or 0.0)
-        if gap > 0:
-            avail_line += f" · 缺口约 {fmt_num(gap, 1)} GB"
+        if not breakdown.get("vram_live_known") and not fit.get("cpu_only"):
+            avail_line = (
+                "当前空闲显存：未知（nvidia-smi 未返回实时数据） · "
+                f"总显存 {fmt_num(breakdown.get('vram_total_gb'), 1)} GB"
+            )
+        else:
+            avail_line = (
+                f"当前空闲显存 {fmt_num(breakdown.get('available_vram_gb'), 1)} GB / "
+                f"总显存 {fmt_num(breakdown.get('vram_total_gb'), 1)} GB · "
+                f"扣除预留可用 {fmt_num(breakdown.get('usable_vram_gb'), 1)} GB"
+            )
+            gap = float(breakdown.get("vram_gap_gb") or 0.0)
+            if gap > 0:
+                avail_line += f" · 缺口约 {fmt_num(gap, 1)} GB"
         left.box.addWidget(label(avail_line, "small", wrap=True))
         hint = str(fit.get("current_hint") or "")
         if hint:
@@ -412,6 +429,7 @@ class PerformancePage(BasePage):
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
         self._calc_layout.addLayout(grid)
+        self._render_tier_results(info)
 
         params_b = specs.get("parameters_b")
         context_len = specs.get("context_length")
@@ -424,6 +442,44 @@ class PerformancePage(BasePage):
             f"评测状态 {specs.get('benchmark_status_label') or '理论估算'}",
         ]
         self._calc_layout.addWidget(label(" · ".join(spec_parts), "small", wrap=True))
+
+    def _render_tier_results(self, info: dict[str, Any]) -> None:
+        """Per-tier outcome table: never present a tier limit as hardware failure."""
+
+        rows = info.get("tier_results") or []
+        if not rows or self._calc_layout is None:
+            return
+        card = Card(object_name="cardFlat", margins=(12, 10, 12, 10), spacing=5)
+        card.box.addWidget(label("四档位评估（同一模型在不同档位下的结论）", "h3"))
+        for row in rows:
+            status = str(row.get("status") or "")
+            tone = {
+                "runnable": "green",
+                "runnable_offload": "blue",
+                "runnable_oom": "purple",
+                "runnable_tight": "amber",
+                "tier_limit": "amber",
+                "hardware_insufficient": "red",
+                "insufficient_disk": "red",
+            }.get(status, "gray")
+            line = QHBoxLayout()
+            line.setSpacing(8)
+            tier_label = label(str(row.get("tier_name") or row.get("tier_id") or ""), "h3")
+            tier_label.setFixedWidth(56)
+            line.addWidget(tier_label)
+            line.addWidget(badge(str(row.get("status_label") or status), tone))
+            detail = label(str(row.get("detail") or ""), "small", wrap=True)
+            line.addWidget(detail, 1)
+            card.box.addLayout(line)
+        card.box.addWidget(
+            label(
+                "说明：「超出档位限制」表示该档位的体积上限/预算不接受它，不代表电脑不能运行；"
+                "可切到更高档位查看；「当前无法确认」表示缺少实时遥测，不会自动当作资源充足。",
+                "small",
+                wrap=True,
+            )
+        )
+        self._calc_layout.addWidget(card)
 
     # ---------------------------------------------------------------- simulator
     def _set_sim_preset(self, vram_val: float, ram_val: float) -> None:

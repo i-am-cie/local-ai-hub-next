@@ -95,6 +95,7 @@ STATUS_META = {
     "succeeded": ("已完成", "green"),
     "failed": ("失败", "red"),
     "cancelled": ("已取消", "gray"),
+    "paused": ("已暂停", "amber"),
     "stopped": ("已停止", "gray"),
     "available": ("已就绪", "blue"),
     "pending": ("待执行", "gray"),

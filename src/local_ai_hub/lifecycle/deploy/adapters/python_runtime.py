@@ -30,6 +30,20 @@ from local_ai_hub.lifecycle.deploy.runner import (
 )
 
 
+def _python_interpreter(launch: dict[str, Any], settings: dict[str, Any] | None) -> str:
+    """Pick a real interpreter; never return the packaged LocalAIHub.exe."""
+
+    from local_ai_hub.config import _is_frozen_self, discover_python_exe
+
+    venv_py = str(launch.get("venv_py") or "").strip()
+    if venv_py and Path(venv_py).is_file() and not _is_frozen_self(venv_py):
+        return venv_py
+    found, _source = discover_python_exe(settings)
+    if found and not _is_frozen_self(found):
+        return found
+    raise DeployError("需要 Python 3.11+，未找到可用解释器。请选择 Python 路径，或安装对应运行环境")
+
+
 def _venv_python(venv_dir: Path) -> Path:
     if os.name == "nt":
         return venv_dir / "Scripts" / "python.exe"
@@ -296,9 +310,12 @@ class PythonRuntimeAdapter(RuntimeAdapter):
             health_url = self._endpoint(port, launch.get("health_path") or "/")
         tokens = shlex.split(str(launch.get("entry") or ""), posix=(os.name != "nt"))
         if tokens and tokens[0].lower() in {"python", "python3", "py"}:
-            tokens[0] = launch.get("venv_py") or sys.executable
+            tokens[0] = _python_interpreter(launch, settings)
         elif tokens and tokens[0].endswith(".py"):
-            tokens = [launch.get("venv_py") or sys.executable] + tokens
+            tokens = [_python_interpreter(launch, settings)] + tokens
+        elif tokens and Path(tokens[0]).name.lower() == "localaihub.exe":
+            tokens = tokens[1:]
+            tokens = [_python_interpreter(launch, settings)] + tokens
         if not tokens:
             raise DeployError("缺少启动命令")
         model_id = safe_model_dirname(record.get("model_id") or "model")

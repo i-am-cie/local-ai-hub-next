@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import threading
 import time
 import traceback
@@ -120,7 +121,13 @@ class DeploymentEngine:
                 }
             )
             cancel_event = threading.Event()
-            self._active[dep_id] = {"event": cancel_event, "model_id": model_id, "thread": None, "started": time.time()}
+            self._active[dep_id] = {
+                "event": cancel_event,
+                "model_id": model_id,
+                "thread": None,
+                "started": time.time(),
+                "paused": False,
+            }
 
         ctx = DeployContext(
             deployment_id=dep_id,
@@ -158,6 +165,24 @@ class DeploymentEngine:
 
         persist(status="running", started_at=None, current_stage=STAGE_DEFS[0][0])
         self._append_log(dep_id, f"开始部署：{model['name']}（{model['id']}）· 运行时 {adapter.label}")
+        preflight_error = self._disk_preflight_error(model, ctx.options)
+        if preflight_error:
+            stages[0]["status"] = "failed"
+            stages[0]["detail"] = preflight_error
+            stages[0]["started_at"] = _now()
+            stages[0]["finished_at"] = _now()
+            self._append_log(dep_id, f"✗ {STAGE_DEFS[0][1]} 失败：{preflight_error}")
+            persist(
+                status="failed",
+                stages=stages,
+                finished_at=_now(),
+                error=preflight_error,
+                current_stage=None,
+                progress=0,
+            )
+            with self._lock:
+                self._active.pop(dep_id, None)
+            return
 
         failed = False
         cancelled = False
@@ -202,7 +227,11 @@ class DeploymentEngine:
                 break
 
         finished = _now()
-        if cancelled:
+        paused = bool((self._active.get(dep_id) or {}).get("paused"))
+        if cancelled and paused:
+            self._append_log(dep_id, "部署已暂停，已下载的临时文件（.part）保留，可点击继续从断点恢复")
+            persist(status="paused", stages=stages, finished_at=finished, current_stage=None)
+        elif cancelled:
             self._append_log(dep_id, "部署已取消，已完成的步骤予以保留（支持断点续传/重试）")
             persist(status="cancelled", stages=stages, finished_at=finished, current_stage=None)
         elif failed:
@@ -292,6 +321,28 @@ class DeploymentEngine:
     def list_deployments(self, limit: int = 50) -> list[dict[str, Any]]:
         return self.store.list_deployments(limit=limit)
 
+    def _disk_preflight_error(self, model: dict[str, Any], options: dict[str, Any] | None) -> str | None:
+        """Refuse to start a large download when the target disk is too full."""
+
+        if (options or {}).get("skip_disk_check"):
+            return None
+        size = float(model.get("size_gb") or 0.0)
+        if size <= 0:
+            return None
+        required = round(size * 1.05 + 2.0, 2)
+        try:
+            usage = shutil.disk_usage(self.paths.work_dir)
+            free_gb = usage.free / 1024**3
+        except OSError:
+            return None
+        if free_gb < required:
+            drive = Path(self.paths.work_dir).anchor or str(self.paths.work_dir)
+            return (
+                f"磁盘空间不足：模型约 {size:g} GB，预计占用 {size * 1.05:.1f} GB（含余量共需 {required:g} GB），"
+                f"当前可用 {free_gb:.1f} GB（{drive}）。请清理磁盘或更换存储位置后重试。"
+            )
+        return None
+
     def cancel(self, dep_id: str) -> dict[str, Any]:
         dep = self.get_deployment(dep_id)
         with self._lock:
@@ -301,6 +352,63 @@ class DeploymentEngine:
         info["event"].set()
         self._append_log(dep_id, "收到取消请求，正在终止当前步骤…")
         return self.store.get_deployment(dep_id) or dep
+
+    def pause(self, dep_id: str) -> dict[str, Any]:
+        dep = self.get_deployment(dep_id)
+        with self._lock:
+            info = self._active.get(dep_id)
+            if not info:
+                raise DeployError("该部署已结束，无法暂停")
+            info["paused"] = True
+            info["event"].set()
+        self._append_log(dep_id, "收到暂停请求，保留已下载断点，可稍后继续…")
+        return self.store.get_deployment(dep_id) or dep
+
+    def resume(self, dep_id: str) -> dict[str, Any]:
+        """Continue a paused/cancelled/failed deployment with a fresh task."""
+
+        dep = self.get_deployment(dep_id)
+        status = str(dep.get("status") or "")
+        if status in {"queued", "running"}:
+            raise DeployError("该部署仍在进行中")
+        options = dict(dep.get("options") or {})
+        options["force"] = True
+        options["resume"] = True
+        options.pop("skip_disk_check", None)
+        return self.submit(str(dep.get("model_id") or ""), runtime=dep.get("runtime"), options=options)
+
+    def cleanup_partial(self, dep_id: str) -> dict[str, Any]:
+        """Delete unfinished temp files belonging to a stopped deployment."""
+
+        dep = self.get_deployment(dep_id)
+        with self._lock:
+            active = bool(self._active.get(dep_id))
+            other_active = any(k != dep_id for k in self._active)
+        if active:
+            raise DeployError("部署仍在进行中，请先取消或暂停后再清理未完成文件")
+        removed: list[str] = []
+        targets: list[Path] = [self.paths.work_dir / dep_id]
+        if not other_active:
+            try:
+                targets.extend(self.paths.work_dir.rglob("*.part"))
+            except OSError:
+                pass
+        seen: set[str] = set()
+        for target in targets:
+            key = str(target)
+            if key in seen or not target.exists():
+                continue
+            seen.add(key)
+            try:
+                if target.is_dir():
+                    shutil.rmtree(target, ignore_errors=True)
+                else:
+                    target.unlink(missing_ok=True)
+                removed.append(key)
+            except OSError:
+                continue
+        self._append_log(dep_id, f"已清理未完成文件 {len(removed)} 处")
+        return {"deployment_id": dep_id, "removed": removed, "count": len(removed)}
 
     def get_logs(self, dep_id: str, tail: int = 200) -> dict[str, Any]:
         dep = self.get_deployment(dep_id)
