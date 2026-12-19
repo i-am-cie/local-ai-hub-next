@@ -125,6 +125,109 @@ def test_main_window_navigates_all_pages(qapp: QApplication, service) -> None:
         qapp.processEvents()
 
 
+def test_dashboard_live_poll_updates_rings_and_stops_when_hidden(qapp: QApplication, service, monkeypatch) -> None:
+    base_payload = {
+        "generated_at": "2026-12-19T08:00:00+00:00",
+        "hardware": {
+            "cpu": {"model": "Test CPU"},
+            "memory": {"total_gb": 16.0, "available_gb": 10.0, "used_percent": 37.5},
+            "gpus": [{"index": 0, "vendor": "nvidia", "vram_total_gb": 8.0, "vram_free_gb": 6.0}],
+            "accelerator": {
+                "has_cuda": True,
+                "backend": "cuda",
+                "vram_total_gb": 8.0,
+                "vram_free_gb": 6.0,
+                "primary_gpu": "Test GPU",
+            },
+            "profile": {"vram_gb": 8.0, "ram_gb": 16.0, "label": "8GB 主流级", "summary": "Test GPU · 8GB"},
+        },
+        "catalog": {"version": 1, "total": 0, "categories": 0, "downloadable": 0},
+        "tiers": [],
+        "local_scan": {},
+        "planning_basis": {},
+        "supabase": {},
+        "new_recommendations": [],
+        "catalog_new_count": 0,
+    }
+
+    def fake_dashboard(refresh: bool = False) -> dict:
+        return base_payload
+
+    metrics = {
+        "captured_at": "2026-12-19T08:00:00+00:00",
+        "memory": {"total_gb": 16.0, "available_gb": 9.5, "used_percent": 40.6},
+        "cpu_usage_percent": 20.0,
+        "gpu": {
+            "index": 0,
+            "name": "Test GPU",
+            "vendor": "nvidia",
+            "vram_total_gb": 8.0,
+            "vram_free_gb": 5.0,
+            "vram_used_gb": 3.0,
+            "vram_utilization_percent": 37.5,
+            "utilization_percent": 41.0,
+            "temperature_c": 55.0,
+        },
+        "gpus": [
+            {
+                "index": 0,
+                "name": "Test GPU",
+                "vendor": "nvidia",
+                "vram_total_gb": 8.0,
+                "vram_free_gb": 5.0,
+                "vram_used_gb": 3.0,
+                "vram_utilization_percent": 37.5,
+                "utilization_percent": 41.0,
+                "temperature_c": 55.0,
+            }
+        ],
+    }
+    live_calls: list[int] = []
+
+    def fake_live(refresh: bool = False) -> dict:
+        live_calls.append(1)
+        return json.loads(json.dumps(metrics))
+
+    monkeypatch.setattr(service, "dashboard", fake_dashboard)
+    monkeypatch.setattr(service, "live_hardware", fake_live)
+    window = make_window(qapp, service)
+    try:
+        dashboard = window.pages["dashboard"]
+        wait_until(
+            qapp,
+            lambda: (
+                dashboard.loaded
+                and not dashboard._live_busy
+                and live_calls
+                and dashboard._live_label is not None
+                and dashboard._live_label.text().startswith("实时监测 · ")
+            ),
+        )
+        assert dashboard._live_timer.isActive()
+        assert dashboard._ram_ring is not None
+        assert dashboard._ram_ring._note == "空闲 9.5G"
+        assert dashboard._vram_ring is not None
+        assert dashboard._vram_ring._note == "空闲 5G"
+        assert dashboard._vram_ring._percent == 37.5
+
+        metrics["memory"] = {"total_gb": 16.0, "available_gb": 7.5, "used_percent": 53.1}
+        metrics["gpu"]["vram_free_gb"] = 2.5
+        metrics["gpu"]["vram_utilization_percent"] = 68.8
+        dashboard._poll_live()
+        wait_until(qapp, lambda: dashboard._ram_ring is not None and dashboard._ram_ring._note == "空闲 7.5G")
+        assert dashboard._vram_ring._note == "空闲 2.5G"
+        assert dashboard._vram_ring._percent == 68.8
+        assert dashboard.data is not None
+        assert dashboard.data["hardware"]["memory"]["available_gb"] == 7.5
+        assert dashboard.data["hardware"]["accelerator"]["vram_free_gb"] == 2.5
+
+        window.navigate("settings")
+        assert not dashboard._live_timer.isActive()
+    finally:
+        window.close()
+        qapp.processEvents()
+
+
 def test_tiers_page_switch_tier_and_copy_commands(qapp: QApplication, service) -> None:
     window = make_window(qapp, service)
     try:

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 
 from ..base import BasePage
@@ -24,6 +25,7 @@ from ..widgets import (
     make_button,
     section_header,
 )
+from ..workers import run_task
 
 TIER_TONE = {"easy": "cyan", "balanced": "lime", "hard": "amber", "extreme": "rose"}
 
@@ -75,12 +77,27 @@ class TierSummaryCard(QFrame):
 
 
 class DashboardPage(BasePage):
+    LIVE_INTERVAL_MS = 2000
+
     def __init__(self, service: Any, main_window: Any):
         super().__init__(service, main_window)
         self.data: dict[str, Any] | None = None
+        self._vram_ring: RingMeter | None = None
+        self._ram_ring: RingMeter | None = None
+        self._live_label: Any = None
+        self._live_busy = False
+        self._live_token = 0
+        self._live_timer = QTimer(self)
+        self._live_timer.setInterval(self.LIVE_INTERVAL_MS)
+        self._live_timer.timeout.connect(self._poll_live)
 
     def on_show(self, params: dict[str, Any] | None = None) -> None:
+        self._live_timer.start()
         self.load()
+
+    def on_hide(self) -> None:
+        self._live_timer.stop()
+        self._live_token += 1
 
     def refresh(self, force: bool = False) -> None:
         self.load(force=True)
@@ -93,7 +110,7 @@ class DashboardPage(BasePage):
             self.loading("正在探测硬件并生成四档位方案…")
 
         def _work() -> dict[str, Any]:
-            return self.service.dashboard()
+            return self.service.dashboard(refresh=force)
 
         def _ok(data: dict[str, Any]) -> None:
             if token != self._token:
@@ -102,6 +119,8 @@ class DashboardPage(BasePage):
             self.loaded = True
             self.stale = False
             self.rebuild()
+            # Pull fresh VRAM/RAM counters right away instead of waiting a tick.
+            self._poll_live()
 
         def _err(message: str) -> None:
             if token != self._token:
@@ -113,6 +132,77 @@ class DashboardPage(BasePage):
 
         self.run_async(_work, on_ok=_ok, on_err=_err)
 
+    # ------------------------------------------------------------ live metrics
+    def _poll_live(self) -> None:
+        """Background poll of live VRAM / RAM / GPU telemetry (every 2s)."""
+
+        if self._live_busy or not self.loaded:
+            return
+        self._live_busy = True
+        self._live_token += 1
+        token = self._live_token
+
+        def _work() -> dict[str, Any]:
+            return self.service.live_hardware()
+
+        run_task(
+            _work,
+            on_ok=lambda metrics: self._finish_live(token, metrics),
+            on_err=lambda _message: self._finish_live_error(token),
+        )
+
+    def _finish_live(self, token: int, metrics: dict[str, Any]) -> None:
+        self._live_busy = False
+        if token != self._live_token or not self.loaded:
+            return
+        self._apply_live_metrics(metrics)
+
+    def _finish_live_error(self, _token: int) -> None:
+        self._live_busy = False
+        # Live polling is best-effort; the last known numbers stay on screen.
+
+    def _apply_live_metrics(self, metrics: dict[str, Any]) -> None:
+        data: dict[str, Any] = self.data if isinstance(self.data, dict) else {}
+        raw_hw = data.get("hardware")
+        hw: dict[str, Any] = raw_hw if isinstance(raw_hw, dict) else {}
+        raw_mem = metrics.get("memory")
+        mem: dict[str, Any] = raw_mem if isinstance(raw_mem, dict) else {}
+        raw_gpu = metrics.get("gpu")
+        gpu: dict[str, Any] | None = raw_gpu if isinstance(raw_gpu, dict) else None
+        if mem and float(mem.get("total_gb") or 0) > 0:
+            hw["memory"] = dict(mem)
+            if self._ram_ring is not None:
+                total_ram = float(mem.get("total_gb") or 0)
+                avail_ram = float(mem.get("available_gb") or 0)
+                used_pct = float(mem.get("used_percent") or 0)
+                self._ram_ring.set_data(f"{total_ram:.1f}G", f"空闲 {avail_ram:.1f}G", used_pct)
+        if gpu and self._vram_ring is not None:
+            total_vram = float(gpu.get("vram_total_gb") or 0)
+            free_raw = gpu.get("vram_free_gb")
+            if total_vram > 0 and free_raw is not None:
+                free_vram = float(free_raw)
+                reported_pct = gpu.get("vram_utilization_percent")
+                used_pct = (
+                    float(reported_pct)
+                    if reported_pct is not None
+                    else max(0.0, min(100.0, (total_vram - free_vram) / total_vram * 100.0))
+                )
+                self._vram_ring.set_data(f"{total_vram:g}G", f"空闲 {free_vram:g}G", used_pct)
+            raw_acc = hw.get("accelerator")
+            acc: dict[str, Any] = raw_acc if isinstance(raw_acc, dict) else {}
+            if free_raw is not None:
+                acc["vram_free_gb"] = float(free_raw)
+            if total_vram > 0:
+                acc["vram_total_gb"] = total_vram
+            if gpu.get("vram_utilization_percent") is not None:
+                acc["vram_utilization_percent"] = gpu["vram_utilization_percent"]
+            hw["accelerator"] = acc
+        hw["live_captured_at"] = metrics.get("captured_at")
+        if isinstance(self.data, dict):
+            self.data["hardware"] = hw
+        if self._live_label is not None:
+            self._live_label.setText(f"实时监测 · {time.strftime('%H:%M:%S')} 更新")
+
     # ------------------------------------------------------------------ render
     def rebuild(self) -> None:
         data = self.data or {}
@@ -123,6 +213,9 @@ class DashboardPage(BasePage):
         self._build_bottom(data)
 
     def _build_hero(self, data: dict[str, Any]) -> None:
+        self._vram_ring = None
+        self._ram_ring = None
+        self._live_label = None
         hw = data.get("hardware") or {}
         profile = hw.get("profile") or {}
         acc = hw.get("accelerator") or {}
@@ -183,28 +276,28 @@ class DashboardPage(BasePage):
             total_vram = float(acc.get("vram_total_gb") or 0)
             free_vram = float(acc.get("vram_free_gb") or 0)
             used_pct = ((total_vram - free_vram) / total_vram * 100.0) if total_vram else 0.0
-            rings_lay.addWidget(
-                RingMeter(
-                    "显存",
-                    f"{total_vram:g}G",
-                    f"空闲 {free_vram:g}G",
-                    used_pct,
-                    COLORS["cyan"],
-                )
+            vram_ring = RingMeter(
+                "显存",
+                f"{total_vram:g}G",
+                f"空闲 {free_vram:g}G",
+                used_pct,
+                COLORS["cyan"],
             )
+            rings_lay.addWidget(vram_ring)
+            self._vram_ring = vram_ring
         else:
             rings_lay.addWidget(RingMeter("显存", "CPU", "无 CUDA GPU", 0, COLORS["muted_fg"]))
         total_ram = float(memory.get("total_gb") or ram)
         avail_ram = float(memory.get("available_gb") or 0)
-        rings_lay.addWidget(
-            RingMeter(
-                "内存",
-                f"{total_ram:.1f}G",
-                f"空闲 {avail_ram:.1f}G",
-                float(memory.get("used_percent") or 0),
-                COLORS["accent"],
-            )
+        ram_ring = RingMeter(
+            "内存",
+            f"{total_ram:.1f}G",
+            f"空闲 {avail_ram:.1f}G",
+            float(memory.get("used_percent") or 0),
+            COLORS["accent"],
         )
+        rings_lay.addWidget(ram_ring)
+        self._ram_ring = ram_ring
         disk = hw.get("model_disk") or hw.get("data_disk") or {}
         if pb.get("disk_known"):
             free_disk = float(pb.get("disk_free_gb") or disk.get("free_gb") or 0)
@@ -221,7 +314,14 @@ class DashboardPage(BasePage):
             )
         else:
             rings_lay.addWidget(RingMeter("可用磁盘", "未知", "容量探测失败", 0, COLORS["muted_fg"]))
-        row.addWidget(rings, 0)
+        right_col = QVBoxLayout()
+        right_col.setContentsMargins(0, 0, 0, 0)
+        right_col.setSpacing(4)
+        right_col.addWidget(rings)
+        self._live_label = label("实时监测 · 每 2 秒刷新", "small")
+        self._live_label.setAlignment(Qt.AlignmentFlag.AlignRight)
+        right_col.addWidget(self._live_label)
+        row.addLayout(right_col, 0)
         card.box.addLayout(row)
         self.body.addWidget(card)
 

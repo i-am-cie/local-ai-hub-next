@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.5] - 2026-12-19
+
+### Added
+
+- 桌面「总览」页显存 / 内存仪表改为准实时刷新：新增轻量采样 `sample_live_metrics()`（单次 `nvidia-smi --query-gpu=index,name,memory.total,memory.free,memory.used,utilization.gpu,temperature.gpu` CSV 查询 + 系统内存读取），`HubService.live_hardware()` 以约 1 秒缓存提供实时空闲显存、显存占用率、空闲内存与 CPU 占用，并把结果回写到 45 秒全量硬件快照而不触发档位重算。
+- `DashboardPage` 在页面可见时每 2 秒后台轮询并原地更新「显存」「内存」环形仪表，仪表下方显示「实时监测 · HH:MM:SS 更新」；离开页面自动停止轮询，后台任务带令牌防过期回调。进入页面和点击「刷新」会立即拉取一次最新遥测。
+- 模型广场进入页面 / 手动刷新时强制重探一次生命周期硬件快照，适配评级中的显存与内存压力不再等 5 秒 TTL。
+
+### Changed
+
+- `HubService.dashboard(refresh=True)` 会把 `refresh` 透传给 `hardware()`，手动刷新立即绕过 45 秒硬件缓存重新探测；`dashboard()` 无参调用保持兼容。
+- 版本号升至 0.4.5，README / USER_GUIDE / DESKTOP / ARCHITECTURE 文档与桌面 EXE 同步更新。
+
 ## [0.4.4] - 2026-12-19
 
 ### Added

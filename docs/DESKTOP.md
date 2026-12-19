@@ -66,6 +66,7 @@ requirements-desktop.txt         # -r requirements.txt + PySide6-Essentials + py
 - **服务直连**：每个页面持有 `AppContainer`，在 `QThread` 中调用 `HardwareDetector`、`ModelCatalog`、`Recommender`、`DeploymentEngine`、`DiscoveryService`、`WorkbenchService`、`AssistantService`、`SkillRegistryService`、`SettingsService` 与 `McpServer`，不经过 HTTP 层。
 - **十五个页面**：总览、四档位方案、模型目录、模型广场、部署中心、模型库、工作台、编程接入、智能管家、技能管理、MCP 集成、本机扫描、在线更新、模式与开关、设置；首次进入时按需创建并缓存。
 - **启动自动发现**：启动后后台扫描本机真实模型目录并刷新模型库、总览与档位方案；`编程接入`页可把本机文本模型一键接入 DSH / Claude Code / Codex / OpenClaw / OpenCode（单个或“一键接入全部已装工具”），写入前自动备份原配置并生成启动脚本。
+- **总览实时遥测**：页面可见时每 2 秒在后台调用 `HubService.live_hardware()`，原地更新「显存」「内存」环形仪表并显示「实时监测 · HH:MM:SS 更新」；离开页面停止 QTimer，轮询带令牌防过期回调；手动刷新 / 进入模型广场时强制重探硬件快照。
 - **双模式**：侧栏底部「简单 / 复杂」快捷切换 + 设置页模式卡片；简单模式强制锁定 4 个高级开关并即时通知各页面。
 - **一键部署**：模型卡片/详情弹窗/推荐方案均调用 `confirm_deploy(model_id)` → 确认框 → `DeploymentEngine.submit(...)` → 跳转部署中心；部署详情弹窗每 1.2s 轮询阶段与日志。模型广场支持「模型来源」筛选（官方模型 / 社区无审查）与「只看社区口碑精选」筛选，卡片、详情与部署确认框均展示来源及社区无审查风险提示；顶部展示 2026-12 社区调研摘要，详情弹窗展示社区口碑依据。
 - **MCP / 智能管家**：与 Web 版共用同一 `McpServer` 与 `ToolRegistry`（26 个工具），写操作仍受 `mcp_write_access` 门控；`--mcp-stdio` 复用同一工具层。
