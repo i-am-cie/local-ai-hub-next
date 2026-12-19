@@ -176,6 +176,9 @@ class TiersPage(BasePage):
 
         actions = QHBoxLayout()
         actions.setSpacing(8)
+        deploy_btn = make_button("一键部署本档", "primary", size="sm")
+        deploy_btn.clicked.connect(self.deploy_active_tier)
+        actions.addWidget(deploy_btn)
         copy_btn = make_button("复制本档全部命令", "secondary", size="sm", icon_name="copy")
         copy_btn.clicked.connect(self.copy_tier_commands)
         actions.addWidget(copy_btn)
@@ -296,8 +299,22 @@ class TiersPage(BasePage):
         grid = QGridLayout()
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(12)
+        deployable_ids: set[str] = set()
+        lifecycle = getattr(self.main, "lifecycle", None)
+        if lifecycle is not None:
+            try:
+                deployable_ids = {str(m.get("id")) for m in lifecycle.catalog.models()}
+            except Exception:  # noqa: BLE001
+                deployable_ids = set()
+        deploy_model = getattr(self.main, "confirm_deploy", None)
         for idx, cat in enumerate(categories):
-            card = CategoryPlanCard(cat, self._open_model, self.notify)
+            card = CategoryPlanCard(
+                cat,
+                self._open_model,
+                self.notify,
+                deploy_model=deploy_model,
+                deployable_ids=deployable_ids,
+            )
             grid.addWidget(card, idx // 2, idx % 2)
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
@@ -326,6 +343,11 @@ class TiersPage(BasePage):
 
     def _open_model(self, model_id: str) -> None:
         self.main.navigate("catalog", {"model": model_id})
+
+    def deploy_active_tier(self) -> None:
+        cb = getattr(self.main, "confirm_deploy_tier", None)
+        if callable(cb):
+            cb(self.active_tier)
 
     def copy_tier_commands(self) -> None:
         plan = self.current_plan()
@@ -365,8 +387,18 @@ def _tier_tab_button(text: str, active: bool, color: str) -> Any:
 
 
 class CategoryPlanCard(Card):
-    def __init__(self, cat: dict[str, Any], open_model, notify, parent: QWidget | None = None):
+    def __init__(
+        self,
+        cat: dict[str, Any],
+        open_model,
+        notify,
+        deploy_model=None,
+        deployable_ids: set[str] | None = None,
+        parent: QWidget | None = None,
+    ):
         super().__init__(parent, margins=(16, 14, 16, 14), spacing=8)
+        self._deploy_model = deploy_model
+        self._deployable_ids = set(deployable_ids or ())
         head = QHBoxLayout()
         head.setSpacing(8)
         name = str(cat.get("name") or cat.get("category") or "")
@@ -468,5 +500,9 @@ class CategoryPlanCard(Card):
         mid = str(model.get("id") or "")
         view_btn.clicked.connect(lambda _=False, m=mid: open_model(m))
         actions.addWidget(view_btn)
+        if self._deploy_model is not None and mid in self._deployable_ids:
+            deploy_btn = make_button("一键部署", "primary", size="xs")
+            deploy_btn.clicked.connect(lambda _=False, m=mid: self._deploy_model(m))
+            actions.addWidget(deploy_btn)
         box.box.addLayout(actions)
         self.box.addWidget(box)

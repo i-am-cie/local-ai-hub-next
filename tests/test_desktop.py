@@ -21,7 +21,7 @@ os.environ.setdefault("LAH_DISABLE_NETWORK", "1")
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QPoint, Qt  # noqa: E402
-from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QVBoxLayout, QWidget  # noqa: E402
+from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QPushButton, QVBoxLayout, QWidget  # noqa: E402
 
 from local_ai_hub.desktop.main_window import NAV_ITEMS, MainWindow  # noqa: E402
 from local_ai_hub.desktop.theme import COLORS, apply_theme  # noqa: E402
@@ -223,6 +223,39 @@ def test_dashboard_live_poll_updates_rings_and_stops_when_hidden(qapp: QApplicat
 
         window.navigate("settings")
         assert not dashboard._live_timer.isActive()
+    finally:
+        window.close()
+        qapp.processEvents()
+
+
+def test_tier_deploy_buttons_and_bulk_deploy(qapp: QApplication, service, monkeypatch) -> None:
+    window = make_window(qapp, service)
+    try:
+        dashboard = window.pages["dashboard"]
+        wait_until(qapp, lambda: dashboard.loaded)
+        dashboard_buttons = [b.text() for b in dashboard.findChildren(QPushButton)]
+        assert dashboard_buttons.count("一键部署") >= 4
+
+        window.navigate("tiers")
+        tiers_page = window.pages["tiers"]
+        wait_until(qapp, lambda: tiers_page.loaded)
+        tiers_page.set_active_tier("balanced")
+        button_texts = [b.text() for b in tiers_page.findChildren(QPushButton)]
+        assert "一键部署本档" in button_texts
+        assert "一键部署" in button_texts
+
+        assert window.lifecycle is not None
+        submitted: list[str] = []
+
+        def fake_submit(model_id: str, runtime=None, options=None) -> dict:
+            submitted.append(model_id)
+            return {"id": f"dep-{model_id}"}
+
+        monkeypatch.setattr(window, "confirm", lambda *args, **kwargs: True)
+        monkeypatch.setattr(window.lifecycle.engine, "submit", fake_submit)
+        window.confirm_deploy_tier("balanced")
+        wait_until(qapp, lambda: len(submitted) == 3 and window.current_key == "deploy")
+        assert submitted == ["qwen3.5-9b", "sdxl-base-1.0", "ltx-video-2b"]
     finally:
         window.close()
         qapp.processEvents()

@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.7] - 2026-12-19
+
+### Added
+
+- 四档位模式补齐一键部署：总览页每个档位卡片新增「一键部署」按钮；档位方案页新增「一键部署本档」批量按钮，并为可部署目录内的首选模型在卡片上新增「一键部署」按钮。
+- `MainWindow.confirm_deploy_tier()` 汇总当前档位所有可部署首选模型，确认后一次性创建部署任务并跳转部署中心；本机专属或不在部署目录的品类自动跳过，已部署模型提示跳过避免覆盖。
+- 版本号升至 0.4.7，桌面 EXE 与快捷方式同步更新。
+
 ## [0.4.6] - 2026-12-19
 
 ### Changed

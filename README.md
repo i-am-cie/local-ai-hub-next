@@ -139,7 +139,7 @@ bash scripts/dev.sh --serve
 
 ### 原生桌面应用（PySide6，无 WebUI、不监听 HTTP WebUI 端口）
 
-v0.4.6 的原生 Windows 桌面客户端同时保留 v0.3.x 的规划/目录/扫描/在线更新能力，并补齐完整的模型全生命周期管理与 AI 漫剧创作入口：
+v0.4.7 的原生 Windows 桌面客户端同时保留 v0.3.x 的规划/目录/扫描/在线更新能力，并补齐完整的模型全生命周期管理与 AI 漫剧创作入口：
 
 - **规划与目录**：总览、四档位方案、模型目录、本机扫描、在线更新、设置（数据目录 / 诊断导出 / 工具链探测）
 - **部署与管理**：模型广场、部署中心（预检 → 运行时 → 下载 → 配置与扩展 → 依赖安装 → 启动 → 服务验证）、模型库（平台托管 + 本机第三方模型统一入口）
@@ -160,7 +160,7 @@ v0.4.6 的原生 Windows 桌面客户端同时保留 v0.3.x 的规划/目录/扫
 # 直接从源码启动原生桌面端
 .\.venv\Scripts\python.exe -m local_ai_hub.desktop_app
 
-# 打包单文件 Windows EXE → dist\LocalAIHub.exe（内嵌 0.4.6 版本信息、品牌图标、技能与设计文档）
+# 打包单文件 Windows EXE → dist\LocalAIHub.exe（内嵌 0.4.7 版本信息、品牌图标、技能与设计文档）
 powershell -ExecutionPolicy Bypass -File scripts\build_desktop.ps1
 
 # 打包后离屏冒烟测试（依次打开全部页面并退出）

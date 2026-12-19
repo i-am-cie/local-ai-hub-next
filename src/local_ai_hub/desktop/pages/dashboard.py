@@ -31,7 +31,7 @@ TIER_TONE = {"easy": "cyan", "balanced": "lime", "hard": "amber", "extreme": "ro
 
 
 class TierSummaryCard(QFrame):
-    def __init__(self, tier: dict[str, Any], on_open, parent: QWidget | None = None):
+    def __init__(self, tier: dict[str, Any], on_open, on_deploy=None, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("tierCard")
         self.setSizePolicy(self.sizePolicy().horizontalPolicy(), self.sizePolicy().verticalPolicy())
@@ -68,6 +68,10 @@ class TierSummaryCard(QFrame):
         foot = QHBoxLayout()
         latency = label(str(tier.get("latency") or "—"), "small", wrap=True)
         foot.addWidget(latency, 1)
+        if on_deploy is not None:
+            deploy_btn = make_button("一键部署", "primary", size="xs")
+            deploy_btn.clicked.connect(on_deploy)
+            foot.addWidget(deploy_btn, 0, Qt.AlignmentFlag.AlignBottom)
         open_btn = make_button("查看方案 →", "ghost", size="xs")
         open_btn.setStyleSheet(f"color: {color}; font-weight: 700;")
         open_btn.clicked.connect(on_open)
@@ -386,7 +390,11 @@ class DashboardPage(BasePage):
         row.setSpacing(12)
         for tier in tiers:
             tid = str(tier.get("id") or "")
-            card = TierSummaryCard(tier, lambda _=False, t=tid: self.main.navigate("tiers", {"tier": t}))
+            card = TierSummaryCard(
+                tier,
+                lambda _=False, t=tid: self.main.navigate("tiers", {"tier": t}),
+                on_deploy=lambda _=False, t=tid: self.main.confirm_deploy_tier(t),
+            )
             row.addWidget(card, 1)
         if not tiers:
             self.body.addWidget(label("暂无可用的档位方案", "muted"))
