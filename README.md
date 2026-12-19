@@ -150,6 +150,7 @@ v0.5.0 的原生 Windows 桌面客户端同时保留 v0.3.x 的规划/目录/扫
 - **社区口碑选型刷新（v0.4.4）**：模型广场支持「只看社区口碑精选」筛选、调研摘要条与详情弹窗社区口碑卡片；8GB 显存 + 16GB 内存默认推荐 Qwen3.5 9B
 - **国内外社区调研与下载加速（v0.4.8）**：实地调研 Hugging Face、GitHub、魔搭、魔乐、AtomGit、国家超算互联网、OpenCSG、OpenI、OpenBMB、模力方舟与 HF-Mirror，目录扩至 47 个模型（官方 35 + 社区无审查 12，文本 32），新增 Qwen3.5 2B / 0.8B 超轻量档；35 个官方模型补全 73 条已校验的魔搭 / AtomGit / OpenCSG 直达链接，模型广场新增「社区资源」弹窗，详情新增「社区与镜像」；「模式与开关 → 部署与存储配置」可切换 HF 官方 / hf-mirror.com 下载源，失败自动回退另一个源
 - **退出临时目录清理修复（v0.4.9）**：技能搜索在冻结版改为进程内执行，不再二次启动单文件 EXE 辅助进程，消除偶发的 `Failed to remove temporary directory` 弹窗
+- **MCP HTTP 服务冻结版修复（v0.5.2）**：修复打包 EXE 中开启 MCP HTTP 服务时出现 `Unable to configure formatter 'default'` 的问题——启动 uvicorn 时传入 `log_config=None`，不再执行其默认 logging 字典配置（冻结环境无法动态导入 `uvicorn.logging` 格式化器），交由桌面应用自身的日志配置处理
 - **部署可信度与体验修复（v0.5.1）**：
   - **一键部署与页面策略一致**：修复推荐策略切换后一键部署仍按「均衡」取清单的问题；确认弹窗明确展示推荐策略、部署档位、待部署模型数、已存在/将跳过数量，并按页面当前清单提交
   - **性能中心逐档位解释**：显存计算器新增四档位评估表，区分「超出档位限制」「硬件不足」「需要内存卸载」「可以运行（有 OOM 风险）」与当前实时资源状态；「当前需释放资源」给出显存/内存缺口与释放建议，不再把均衡档位限制误报为电脑不能运行
@@ -178,7 +179,7 @@ v0.5.0 的原生 Windows 桌面客户端同时保留 v0.3.x 的规划/目录/扫
 # 直接从源码启动原生桌面端
 .\.venv\Scripts\python.exe -m local_ai_hub.desktop_app
 
-# 打包单文件 Windows EXE → dist\LocalAIHub.exe（内嵌 0.5.1 版本信息、品牌图标、技能与设计文档）
+# 打包单文件 Windows EXE → dist\LocalAIHub.exe（内嵌 0.5.2 版本信息、品牌图标、技能与设计文档）
 powershell -ExecutionPolicy Bypass -File scripts\build_desktop.ps1
 
 # 打包后离屏冒烟测试（依次打开全部页面并退出）
