@@ -738,6 +738,48 @@ def _safe_call(func: Callable[[], Any], default: Any, label: str | None = None) 
         return default
 
 
+def _vendor_backend(vendor: Any) -> str:
+    """Map a GPU vendor to its most likely local inference backend."""
+
+    value = str(vendor or "").strip().lower()
+    if value == "nvidia":
+        return "cuda"
+    if value in {"amd", "radeon"}:
+        return "rocm"
+    if value == "intel":
+        return "xpu"
+    if value == "apple":
+        return "metal"
+    return "cpu"
+
+
+def _summarize_multi_gpu(gpus: list[dict[str, Any]], primary_vram: float) -> dict[str, Any]:
+    count = len(gpus)
+    vendors = list(dict.fromkeys(str(g.get("vendor") or "unknown") for g in gpus))
+    total = round(sum(float(g.get("vram_total_gb") or 0.0) for g in gpus), 2)
+    max_single = round(max((float(g.get("vram_total_gb") or 0.0) for g in gpus), default=0.0), 2)
+    nvidia_count = sum(1 for g in gpus if g.get("vendor") == "nvidia" and float(g.get("vram_total_gb") or 0.0) > 0)
+    layer_split = nvidia_count >= 2
+    if count == 0:
+        note = "未检测到独立 GPU"
+    elif count == 1:
+        note = f"单卡：规划按 {primary_vram:g} GB 显存计算"
+    else:
+        note = (
+            f"检测到 {count} 张 GPU（{', '.join(vendors)}），规划按主卡 {primary_vram:g} GB 显存计算，"
+            "不将多卡显存直接相加；Ollama 支持分层卸载，其他运行时保守按单卡处理"
+        )
+    return {
+        "count": count,
+        "vendors": vendors,
+        "total_vram_gb": total,
+        "single_gpu_max_vram_gb": max_single,
+        "layer_split_available": layer_split,
+        "tensor_parallel_available": False,
+        "note": note,
+    }
+
+
 def detect_hardware() -> dict[str, Any]:
     """Collect a fresh hardware snapshot as a JSON-serialisable dict."""
 
@@ -765,25 +807,60 @@ def detect_hardware() -> dict[str, Any]:
         gpus, cuda_version = nvidia_future.result()
     if not gpus:
         gpus = _safe_call(_detect_other_gpus, [], "other_gpus")
-    primary = max(gpus, key=lambda g: (g.get("vendor") == "nvidia", g.get("vram_total_gb") or 0)) if gpus else None
+    for gpu in gpus:
+        gpu["backend"] = _vendor_backend(gpu.get("vendor"))
+    # Prefer a CUDA card, then the card with the most *free* VRAM (a busy
+    # display card is a poor primary target), then total VRAM as fallback.
+    primary = (
+        max(
+            gpus,
+            key=lambda g: (
+                g.get("vendor") == "nvidia",
+                float(g.get("vram_free_gb") or 0.0),
+                float(g.get("vram_total_gb") or 0.0),
+            ),
+        )
+        if gpus
+        else None
+    )
     vram = float(primary.get("vram_total_gb") or 0.0) if primary else 0.0
     ram = float(memory.get("total_gb") or 0.0)
     has_cuda = any(g.get("vendor") == "nvidia" and float(g.get("vram_total_gb") or 0) > 0 for g in gpus)
     primary_vendor = primary.get("vendor") if primary else None
+    backends: list[str] = []
+    if has_cuda:
+        backends.append("cuda")
+    for gpu in gpus:
+        backend = str(gpu.get("backend") or "cpu")
+        if backend != "cpu" and backend not in backends:
+            backends.append(backend)
+    if "cpu" not in backends:
+        backends.append("cpu")
+    multi_gpu = _summarize_multi_gpu(gpus, vram)
 
     data_disk = max(disks, key=lambda d: d.get("free_gb", 0)) if disks else None
+    other_backends = [b for b in backends if b not in {"cuda", "cpu"}]
     if has_cuda:
-        backend_note = None
+        backend_note = (
+            f"检测到 {len(gpus)} 张显卡，规划按主卡 {vram:g} GB 显存计算（不直接相加多卡显存）"
+            if len(gpus) > 1
+            else None
+        )
     elif primary_vendor == "apple":
-        backend_note = "检测到 Apple 统一内存 GPU，但本版仅支持 NVIDIA CUDA，规划按 CPU 模式处理"
+        backend_note = (
+            "检测到 Apple 统一内存 GPU（Metal 候选），当前部署链路仅支持 NVIDIA CUDA，规划按 CPU/统一内存保守处理"
+        )
     elif primary_vendor:
-        backend_note = f"检测到 {primary_vendor} 显卡，但本版仅支持 NVIDIA CUDA，规划按 CPU 模式处理"
+        extra = f"（{'/'.join(other_backends)} 候选）" if other_backends else ""
+        backend_note = f"检测到 {primary_vendor} 显卡{extra}，当前部署链路仅支持 NVIDIA CUDA，规划按 CPU 模式保守处理"
     else:
         backend_note = "未检测到 NVIDIA CUDA GPU，规划按 CPU 模式处理"
     accelerator = {
         "has_cuda": has_cuda,
         "cuda_supported": has_cuda,
         "backend": "cuda" if has_cuda else "cpu",
+        "backends": backends,
+        "multi_gpu": multi_gpu,
         "vendor": primary_vendor,
         "vram_total_gb": round(vram, 2),
         "vram_free_gb": primary.get("vram_free_gb") if primary else None,
@@ -820,6 +897,8 @@ def detect_hardware() -> dict[str, Any]:
         "cpu": cpu,
         "memory": memory,
         "gpus": gpus,
+        "backends": backends,
+        "multi_gpu": multi_gpu,
         "disks": disks,
         "data_disk": data_disk,
         "accelerator": accelerator,

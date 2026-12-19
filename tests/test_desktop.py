@@ -255,7 +255,7 @@ def test_tier_deploy_buttons_and_bulk_deploy(qapp: QApplication, service, monkey
         monkeypatch.setattr(window.lifecycle.engine, "submit", fake_submit)
         window.confirm_deploy_tier("balanced")
         wait_until(qapp, lambda: len(submitted) == 3 and window.current_key == "deploy")
-        assert submitted == ["qwen3.5-9b", "sdxl-base-1.0", "ltx-video-2b"]
+        assert submitted == ["gemma4-e4b", "sdxl-base-1.0", "ltx-video-2b"]
     finally:
         window.close()
         qapp.processEvents()

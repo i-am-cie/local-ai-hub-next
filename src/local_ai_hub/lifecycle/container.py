@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 from typing import Any
 
+from local_ai_hub.benchmark import model_specs
 from local_ai_hub.lifecycle.config import AppPaths, get_paths
 from local_ai_hub.lifecycle.core.catalog import ModelCatalog
 from local_ai_hub.lifecycle.core.hardware import HardwareDetector, HardwareSnapshot, pick_data_disk
@@ -128,6 +129,7 @@ class AppContainer:
         for m in models:
             item = dict(m)
             item["fit"] = fits.get(m["id"], {})
+            item["specs"] = model_specs(m)
             enriched.append(item)
         return {
             "categories": self.catalog.categories(),

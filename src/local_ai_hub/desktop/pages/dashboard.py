@@ -62,6 +62,12 @@ class TierSummaryCard(QFrame):
         meta = QHBoxLayout()
         meta.addWidget(label(f"覆盖 {tier.get('covered_categories', 0)}/{tier.get('category_count', 0)} 类", "small"))
         meta.addStretch(1)
+        cur_ready = tier.get("current_runnable_categories")
+        if cur_ready is not None:
+            meta.addWidget(
+                label(f"当前可运行 {cur_ready}/{tier.get('covered_categories', 0)}", "small"),
+            )
+            meta.addStretch(1)
         meta.addWidget(label(f"本机就绪 {tier.get('local_ready_count', 0)} 项", "small"))
         lay.addLayout(meta)
 

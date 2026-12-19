@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import json
 import logging
 import os
 import re
@@ -13,6 +14,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
+from . import benchmark as bench
 from .catalog import ModelCatalog, is_local_only, model_family
 from .config import (
     APP_NAME,
@@ -26,6 +28,11 @@ from .config import (
 )
 from .fsutil import atomic_write_json
 from .hardware import detect_environment, detect_hardware, disk_usage_for_path, sample_live_metrics
+from .recommendation_strategy import (
+    DEFAULT_STRATEGY,
+    list_strategies,
+    normalize_strategy,
+)
 from .scanner import default_model_roots, load_scan_cache, match_catalog, save_scan_cache, scan_local
 from .supabase_sync import (
     SupabaseCatalogClient,
@@ -45,6 +52,7 @@ from .tiers import (
     launch_for_model,
     load_tiers,
 )
+from .upgrade_simulator import simulate_hardware_upgrade
 
 HARDWARE_TTL = 45.0
 LIVE_TTL = 1.0
@@ -369,6 +377,63 @@ class OperationBusyError(RuntimeError):
     def __init__(self, operation: str):
         super().__init__(f"{operation} 正在进行中，请稍后重试")
         self.operation = operation
+
+
+class _MergedCatalog(ModelCatalog):
+    """Core catalog plus lifecycle-only extras (used by performance/upgrade tools)."""
+
+    def __init__(self, primary: ModelCatalog, extra_models: list[dict[str, Any]]):
+        self.primary = primary
+        self.catalog_file = primary.catalog_file
+        base_ids = {str(m.get("id")) for m in primary.models()}
+        self._extras = [dict(m) for m in extra_models if str(m.get("id")) not in base_ids]
+        self._data = primary.data
+
+    def categories(self) -> list[dict[str, Any]]:
+        return self.primary.categories()
+
+    def models(
+        self,
+        category: str | None = None,
+        query: str | None = None,
+        runtime: str | None = None,
+        tier: str | None = None,
+    ) -> list[dict[str, Any]]:
+        base = self.primary.models(category=category, query=query, runtime=runtime, tier=tier)
+        extras: list[dict[str, Any]] = []
+        tokens = (query or "").strip().lower().split()
+        for model in self._extras:
+            if category and model.get("category") != category:
+                continue
+            if runtime and model.get("runtime") != runtime:
+                continue
+            if tier and tier not in (model.get("tier_tags") or []):
+                continue
+            if tokens:
+                haystack = " ".join(
+                    str(part)
+                    for part in (
+                        model.get("id"),
+                        model.get("name"),
+                        model.get("vendor"),
+                        model.get("description"),
+                        " ".join(model.get("tags") or []),
+                        " ".join(model.get("capabilities") or []),
+                    )
+                ).lower()
+                if not all(token in haystack for token in tokens):
+                    continue
+            extras.append(dict(model))
+        return base + extras
+
+    def get(self, model_id: str) -> dict[str, Any] | None:
+        model = self.primary.get(model_id)
+        if model is not None:
+            return model
+        for item in self._extras:
+            if item.get("id") == model_id:
+                return dict(item)
+        return None
 
 
 class HubService:
@@ -931,7 +996,7 @@ class HubService:
         installed = self.installed_map()
         return tuple(sorted((str(mid), info.get("local_size_gb")) for mid, info in installed.items()))
 
-    def _tiers_cache_token(self, hardware: dict[str, Any]) -> tuple[Any, ...]:
+    def _tiers_cache_token(self, hardware: dict[str, Any], strategy: str = DEFAULT_STRATEGY) -> tuple[Any, ...]:
         scan = self._scan_cache or {}
         return (
             self.catalog.version,
@@ -942,16 +1007,18 @@ class HubService:
             self._config_revision,
             self._env_revision,
             self._installed_signature(),
+            normalize_strategy(strategy),
         )
 
-    def tiers(self) -> dict[str, Any]:
+    def tiers(self, strategy: str | None = None) -> dict[str, Any]:
+        strategy_id = normalize_strategy(strategy)
         hw = self.hardware()
         # Resolve launch context (and warm the environment probe) before the
         # cache token is computed; environment probing bumps _env_revision, so
         # computing the token first caused an extra full tier rebuild on the
         # first screen.
         context = self._launch_context()
-        token = self._tiers_cache_token(hw)
+        token = self._tiers_cache_token(hw, strategy_id)
         with self._lock:
             if self._tiers_cache is not None and self._tiers_cache_key == token:
                 return copy.deepcopy(self._tiers_cache)
@@ -961,25 +1028,34 @@ class HubService:
             self.catalog,
             installed=self.installed_map(),
             launch_context=context,
+            strategy=strategy_id,
         )
         with self._lock:
             # Recheck under the lock before publishing: a concurrent refresh
             # may have changed config/env while we were building.
-            if self._tiers_cache_token(hw) == token:
+            if self._tiers_cache_token(hw, strategy_id) == token:
                 self._tiers_cache = plan
                 self._tiers_cache_key = token
+                self._tier_cache.clear()
             return copy.deepcopy(plan)
 
-    def tier(self, tier_id: str) -> dict[str, Any]:
+    def tier(self, tier_id: str, strategy: str | None = None) -> dict[str, Any]:
         if tier_id not in TIER_ORDER:
             raise KeyError(f"Unknown tier: {tier_id}")
+        strategy_id = normalize_strategy(strategy)
         hw = self.hardware()
         context = self._launch_context()
-        token = self._tiers_cache_token(hw)
+        token = self._tiers_cache_token(hw, strategy_id)
+        cache_key = f"{strategy_id}:{tier_id}"
         with self._lock:
-            cached = self._tier_cache.get(tier_id)
+            cached = self._tier_cache.get(cache_key)
             if cached is not None and cached[0] == token:
                 return copy.deepcopy(cached[1])
+            # Backwards-compatible cache bucket for the default strategy.
+            if strategy_id == DEFAULT_STRATEGY:
+                legacy = self._tier_cache.get(tier_id)
+                if legacy is not None and legacy[0] == token:
+                    return copy.deepcopy(legacy[1])
         tier_cfg = next(t for t in self.tiers_data["tiers"] if t["id"] == tier_id)
         plan = build_tier_plan(
             tier_cfg,
@@ -987,14 +1063,203 @@ class HubService:
             self.catalog,
             installed=self.installed_map(),
             launch_context=context,
+            strategy=strategy_id,
         )
         with self._lock:
-            cached = self._tier_cache.get(tier_id)
+            cached = self._tier_cache.get(cache_key)
             if cached is not None and cached[0] == token:
                 return copy.deepcopy(cached[1])
-            if self._tiers_cache_token(hw) == token:
-                self._tier_cache[tier_id] = (token, plan)
+            if self._tiers_cache_token(hw, strategy_id) == token:
+                self._tier_cache[cache_key] = (token, plan)
+                if strategy_id == DEFAULT_STRATEGY:
+                    # Existing tests / callers look up ``_tier_cache[tier_id]``.
+                    self._tier_cache[tier_id] = (token, plan)
             return copy.deepcopy(plan)
+
+    # ------------------------------------------------- performance & upgrade
+    def recommendation_strategies(self) -> dict[str, Any]:
+        return {"default": DEFAULT_STRATEGY, "strategies": list_strategies()}
+
+    def _lifecycle_extra_models(self) -> list[dict[str, Any]]:
+        """Load the 47-model lifecycle catalog so performance tools see all models."""
+
+        try:
+            from .lifecycle.config import AppPaths as LifecyclePaths
+
+            catalog_file = LifecyclePaths.resolve(data_dir=self.paths.data_dir).catalog_file
+            raw = json.loads(catalog_file.read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001 - optional extras must never break the page
+            logger.debug("lifecycle catalog unavailable for performance tools: %s", exc)
+            return []
+        items = raw.get("models") if isinstance(raw, dict) else raw
+        if not isinstance(items, list):
+            return []
+        return [dict(item) for item in items if isinstance(item, dict) and item.get("id")]
+
+    def _merged_catalog(self) -> ModelCatalog:
+        extra = self._lifecycle_extra_models()
+        if not extra:
+            return self.catalog
+        return _MergedCatalog(self.catalog, extra)
+
+    def _resolve_model(self, model_id: str) -> dict[str, Any] | None:
+        model = self.catalog.get(model_id)
+        if model is not None:
+            return model
+        for item in self._lifecycle_extra_models():
+            if str(item.get("id") or "") == model_id:
+                return item
+        return None
+
+    def _benchmarks_path(self) -> Path:
+        return self.paths.data_dir / bench.BENCHMARK_FILENAME
+
+    def benchmark_records(self) -> list[dict[str, Any]]:
+        return bench.load_benchmarks(self._benchmarks_path())
+
+    def performance_for_model(
+        self,
+        model: dict[str, Any],
+        installed: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        hw = self.hardware()
+        fingerprint = bench.hardware_fingerprint(hw)
+        record = bench.latest_benchmark(self.benchmark_records(), str(model.get("id") or ""), fingerprint)
+        return bench.estimate_performance(model, hw, benchmark=record)
+
+    def vram_breakdown_for_model(self, model_id: str) -> dict[str, Any]:
+        model = self._resolve_model(model_id)
+        if model is None:
+            raise KeyError(f"Unknown model: {model_id}")
+        hw = self.hardware()
+        local = self.installed_map().get(model_id) or {}
+        tier_cfg = next((t for t in self.tiers_data["tiers"] if t["id"] == "balanced"), self.tiers_data["tiers"][0])
+        fit = evaluate_model(model, hw, tier_cfg, installed=local)
+        fingerprint = bench.hardware_fingerprint(hw)
+        record = bench.latest_benchmark(self.benchmark_records(), model_id, fingerprint)
+        return {
+            "model_id": model_id,
+            "name": str(model.get("name") or model_id),
+            "specs": bench.model_specs(model, record),
+            "breakdown": bench.vram_breakdown(model, hw, installed=local, fit=fit),
+            "performance": bench.estimate_performance(model, hw, benchmark=record),
+            "fit": fit,
+        }
+
+    def performance_overview(self) -> dict[str, Any]:
+        hw = self.hardware()
+        installed = self.installed_map()
+        records = self.benchmark_records()
+        merged = self._merged_catalog()
+        models = []
+        for model in merged.models():
+            local = installed.get(model["id"]) or {}
+            models.append(
+                {
+                    "id": str(model.get("id") or ""),
+                    "name": str(model.get("name") or model.get("id") or ""),
+                    "category": str(model.get("category") or ""),
+                    "vendor": str(model.get("vendor") or ""),
+                    "size_gb": float(model.get("size_gb") or 0.0),
+                    "runtime": str(model.get("runtime") or ""),
+                    "quant": str(model.get("quant") or ""),
+                    "installed": bool(local.get("installed")),
+                    "source_type": str(model.get("source_type") or "official"),
+                }
+            )
+        candidates: list[dict[str, Any]] = []
+        for model in merged.models(category="text"):
+            deploy = model.get("deploy") or {}
+            raw_ollama = deploy.get("ollama")
+            ollama: dict[str, Any] = raw_ollama if isinstance(raw_ollama, dict) else {}
+            pull = str(ollama.get("pull") or "").strip()
+            if not pull:
+                continue
+            local = installed.get(model["id"]) or {}
+            candidates.append(
+                {
+                    "model_id": str(model.get("id") or ""),
+                    "name": str(model.get("name") or model.get("id") or ""),
+                    "ollama_model": pull,
+                    "size_gb": float(model.get("size_gb") or 0.0),
+                    "quant": str(model.get("quant") or ""),
+                    "installed": bool(local.get("installed")),
+                    "quality_score": float(model.get("quality_score") or 0.0),
+                }
+            )
+        candidates.sort(key=lambda c: (not c["installed"], -c["quality_score"], c["model_id"]))
+        acc = hw.get("accelerator") or {}
+        memory = hw.get("memory") or {}
+        return {
+            "generated_at": _now(),
+            "hardware": {
+                "profile": hw.get("profile") or {},
+                "accelerator": acc,
+                "memory": memory,
+                "backends": hw.get("backends") or acc.get("backends") or ["cpu"],
+                "multi_gpu": hw.get("multi_gpu") or acc.get("multi_gpu") or {},
+                "fingerprint": bench.hardware_fingerprint(hw),
+            },
+            "models": models,
+            "benchmark_candidates": candidates,
+            "benchmark_records": records,
+            "benchmark_count": len(records),
+        }
+
+    def run_model_benchmark(self, model_id: str, *, max_tokens: int = 96) -> dict[str, Any]:
+        if os.environ.get("LAH_DISABLE_NETWORK") == "1":
+            raise RuntimeError("离线模式（LAH_DISABLE_NETWORK=1）已禁用网络请求，无法执行本机 Ollama 跑分")
+        model = self._resolve_model(model_id)
+        if model is None:
+            raise KeyError(f"Unknown model: {model_id}")
+        deploy = model.get("deploy") or {}
+        raw_ollama = deploy.get("ollama")
+        ollama: dict[str, Any] = raw_ollama if isinstance(raw_ollama, dict) else {}
+        pull = str(ollama.get("pull") or "").strip()
+        if not pull:
+            raise ValueError("该模型不是 Ollama 文本模型，暂不支持自动跑分")
+        base_url = os.environ.get("OLLAMA_HOST") or "http://127.0.0.1:11434"
+        if not base_url.startswith(("http://", "https://")):
+            base_url = "http://" + base_url
+        record = bench.run_ollama_benchmark(model_id, pull, base_url=base_url, max_tokens=max_tokens)
+        hw = self.hardware()
+        record["hardware_fingerprint"] = bench.hardware_fingerprint(hw)
+        record["hardware_summary"] = str((hw.get("profile") or {}).get("summary") or "")
+        record["model_name"] = str(model.get("name") or model_id)
+        record["created_at"] = datetime.now(UTC).isoformat(timespec="seconds")
+        with self._lock:
+            records = bench.load_benchmarks(self._benchmarks_path())
+            records.append(record)
+            # Keep the history bounded (latest 200 measurements).
+            bench.save_benchmarks(self._benchmarks_path(), records[-200:])
+        return record
+
+    def simulate_upgrade(
+        self,
+        *,
+        vram_gb: float,
+        ram_gb: float,
+        strategy: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            vram = float(vram_gb)
+            ram = float(ram_gb)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("显存与内存必须是数字") from exc
+        if not (0.0 <= vram <= 256.0):
+            raise ValueError("模拟显存需在 0–256 GB 之间")
+        if not (1.0 <= ram <= 2048.0):
+            raise ValueError("模拟内存需在 1–2048 GB 之间")
+        return simulate_hardware_upgrade(
+            self.tiers_data,
+            self.hardware(),
+            self._merged_catalog(),
+            self.installed_map(),
+            vram_gb=vram,
+            ram_gb=ram,
+            strategy=strategy,
+            launch_context=self._launch_context(),
+        )
 
     # ----------------------------------------------------------------- models
     def _model_fits(self, model: dict[str, Any]) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
@@ -1099,6 +1364,7 @@ class HubService:
         view["fit_by_tier"] = copy.deepcopy(fit_by_tier)
         context = launch_context if launch_context is not None else self._launch_context()
         view["launch"] = launch_for_model(model, installed, context=context)
+        view["specs"] = bench.model_specs(model)
         return view
 
     def list_models(
@@ -1389,6 +1655,8 @@ class HubService:
                     "category_count": p["summary"]["category_count"],
                     "estimated_download_gb": p["summary"]["estimated_download_gb"],
                     "local_ready_count": p["summary"]["local_ready_count"],
+                    "current_runnable_categories": p["summary"].get("current_runnable_categories", 0),
+                    "current_needs_release_categories": p["summary"].get("current_needs_release_categories", 0),
                     "roster_count": p["summary"]["roster_count"],
                     "pressure_percent": p["summary"]["pressure_percent"],
                     "pressure_label": p["summary"].get("pressure_label", "档位固有压力"),

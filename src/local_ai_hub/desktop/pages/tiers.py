@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 
 from ..base import BasePage
 from ..theme import COLORS
@@ -32,6 +32,16 @@ class TiersPage(BasePage):
         self.data: dict[str, Any] | None = None
         self.active_tier = "extreme"
         self._pending_tier: str | None = None
+        self.strategy = "balanced"
+        self._strategy_info: list[dict[str, Any]] = []
+        try:
+            payload = self.service.recommendation_strategies()
+            self._strategy_info = list(payload.get("strategies") or [])
+            self.strategy = str(payload.get("default") or "balanced")
+        except Exception:  # noqa: BLE001 - older / stub service fallback
+            self._strategy_info = [
+                {"id": "balanced", "name": "均衡模式", "description": "按硬件适配与模型质量综合评分"}
+            ]
 
     def on_show(self, params: dict[str, Any] | None = None) -> None:
         params = params or {}
@@ -54,7 +64,7 @@ class TiersPage(BasePage):
             self.loading("正在根据硬件画像计算四档位方案…")
 
         def _work() -> dict[str, Any]:
-            return self.service.tiers()
+            return self.service.tiers(strategy=self.strategy)
 
         def _ok(data: dict[str, Any]) -> None:
             if token != self._token:
@@ -132,7 +142,35 @@ class TiersPage(BasePage):
             btn.clicked.connect(lambda _=False, t=tid: self.set_active_tier(t))
             row.addWidget(btn)
         row.addStretch(1)
+        if self._strategy_info:
+            row.addWidget(label("推荐策略", "small"))
+            combo = QComboBox()
+            combo.setFixedWidth(156)
+            for item in self._strategy_info:
+                combo.addItem(str(item.get("name") or item.get("id")), str(item.get("id")))
+            idx = combo.findData(self.strategy)
+            if idx >= 0:
+                combo.setCurrentIndex(idx)
+            current_desc = next(
+                (str(i.get("description") or "") for i in self._strategy_info if i.get("id") == self.strategy), ""
+            )
+            combo.setToolTip(current_desc)
+            combo.currentIndexChanged.connect(self._strategy_changed)
+            row.addWidget(combo)
         self.body.addLayout(row)
+
+    def _strategy_changed(self, _index: int) -> None:
+        combo = self.sender()
+        if not isinstance(combo, QComboBox):
+            return
+        chosen = str(combo.currentData() or "balanced")
+        if chosen == self.strategy:
+            return
+        self.strategy = chosen
+        desc = next((str(i.get("description") or "") for i in self._strategy_info if i.get("id") == chosen), "")
+        if desc:
+            combo.setToolTip(desc)
+        self.load(force=True)
 
     def _build_banner(self, plan: dict[str, Any]) -> None:
         tier = plan.get("tier") or {}
@@ -158,6 +196,16 @@ class TiersPage(BasePage):
             left.addWidget(label(str(tier["description"]), "muted", wrap=True))
         if tier.get("strategy"):
             left.addWidget(label(f"策略：{tier['strategy']}", "small", wrap=True))
+        rec_strategy = plan.get("recommendation_strategy") or {}
+        if rec_strategy:
+            left.addWidget(
+                label(
+                    f"推荐策略 · {rec_strategy.get('name', rec_strategy.get('id', ''))}："
+                    f"{rec_strategy.get('description', '')}",
+                    "small",
+                    wrap=True,
+                )
+            )
         top.addLayout(left, 1)
 
         pressure_col = QVBoxLayout()
@@ -203,6 +251,12 @@ class TiersPage(BasePage):
         cards = [
             StatCard("品类覆盖", f"{covered}/{total_cats}", cover_foot, accent=color),
             StatCard("本机就绪", str(summary.get("local_ready_count") or 0), "直接复用已扫描命中的本机模型"),
+            StatCard(
+                "当前可运行",
+                f"{summary.get('current_runnable_categories', covered)}/{covered}",
+                "按当前空闲显存与可用内存实测",
+                accent=COLORS["green"] if summary.get("current_needs_release_categories", 0) == 0 else COLORS["amber"],
+            ),
             StatCard("方案体积", fmt_gb(summary.get("total_model_size_gb"), 2), "装机后模型占用的估算体积"),
             StatCard(
                 "待下载",
@@ -466,7 +520,41 @@ class CategoryPlanCard(Card):
             f"质量 {fmt_num(model.get('quality_score'), 1)}/10 · 速度 {fmt_num(model.get('speed_score'), 1)}/10 · "
             f"显存需求 {fmt_num(model.get('min_vram_gb'), 1)}–{fmt_num(model.get('recommended_vram_gb'), 1)} GB"
         )
+        rec_score = primary.get("recommendation_score")
+        if isinstance(rec_score, dict) and rec_score.get("score") is not None:
+            scores += f" · 策略评分 {fmt_num(rec_score.get('score'), 1)}"
         box.box.addWidget(label(scores, "small", wrap=True))
+        current_row = QHBoxLayout()
+        current_row.setSpacing(6)
+        current_row.addWidget(badge(f"理论 {fit_label}", fit_tone))
+        cur_status = str(fit.get("current_status") or "blocked")
+        cur_tone = "green" if cur_status == "runnable" else ("amber" if cur_status == "needs_release" else "red")
+        cur_label = str(fit.get("current_status_label") or "当前不可运行")
+        current_row.addWidget(badge(cur_label, cur_tone))
+        current_row.addStretch(1)
+        box.box.addLayout(current_row)
+        required = float(fit.get("required_gb") or 0.0)
+        cur_vram_avail = float(fit.get("current_vram_available_gb") or 0.0)
+        cur_ram_avail = float(fit.get("current_ram_available_gb") or 0.0)
+        if fit.get("cpu_only"):
+            current_detail = (
+                f"预计内存工作集 {required:g} GB · 当前可用内存 {cur_ram_avail:g} GB · "
+                f"总内存 {fmt_num(fit.get('current_ram_total_gb'), 1)} GB"
+            )
+            if float(fit.get("current_gap_gb") or 0) > 0:
+                current_detail += f" · 内存缺口 {fmt_num(fit.get('current_gap_gb'), 1)} GB"
+        else:
+            current_detail = (
+                f"预计显存工作集 {required:g} GB · 当前空闲显存 {fmt_num(cur_vram_avail, 1)} GB "
+                f"(总 {fmt_num(fit.get('current_vram_total_gb'), 1)} GB)"
+            )
+            gap = float(fit.get("current_gap_gb") or 0)
+            if gap > 0:
+                current_detail += f" · 缺口约 {fmt_num(gap, 1)} GB"
+        box.box.addWidget(label(current_detail, "monoMuted", wrap=True))
+        cur_hint = str(fit.get("current_hint") or "")
+        if cur_hint:
+            box.box.addWidget(label(f"! {cur_hint}", "warn", wrap=True))
 
         reasons = fit.get("reasons") or []
         for reason in reasons[:2]:
