@@ -631,6 +631,135 @@ class MainWindow(QMainWindow):
         lifecycle = self.lifecycle
         run_task(lambda: lifecycle.engine.submit(model_id, runtime=None, options=options), on_ok=_ok, on_err=_err)
 
+    def tier_deploy_items(self, tier_id: str) -> list[dict[str, Any]]:
+        """Primary models of a four-tier plan that exist in the deploy catalog."""
+
+        if self.lifecycle is None:
+            return []
+        try:
+            payload = self.service.tiers()
+        except Exception:  # noqa: BLE001
+            return []
+        plan = next(
+            (p for p in payload.get("tiers") or [] if str((p.get("tier") or {}).get("id")) == str(tier_id)),
+            None,
+        )
+        if plan is None:
+            return []
+        items: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for cat in plan.get("categories") or []:
+            primary = cat.get("primary") or {}
+            raw = primary.get("model") or {}
+            mid = str(raw.get("id") or "")
+            if not mid or mid in seen:
+                continue
+            try:
+                model = self.lifecycle.catalog.require(mid)
+            except Exception:  # noqa: BLE001
+                continue
+            seen.add(mid)
+            items.append(
+                {
+                    "category": str(cat.get("name") or cat.get("category") or ""),
+                    "model": model,
+                }
+            )
+        return items
+
+    def confirm_deploy_tier(self, tier_id: str | None) -> None:
+        """One-click deploy every primary model of a tier that is in the catalog."""
+
+        if not tier_id or self.lifecycle is None:
+            return
+        try:
+            payload = self.service.tiers()
+        except Exception as exc:  # noqa: BLE001
+            self.toast(f"无法读取档位方案：{exc}", "error", 3200)
+            return
+        plan = next(
+            (p for p in payload.get("tiers") or [] if str((p.get("tier") or {}).get("id")) == str(tier_id)),
+            None,
+        )
+        tier_name = str(((plan or {}).get("tier") or {}).get("name") or tier_id)
+        items = self.tier_deploy_items(str(tier_id))
+        if not items:
+            self.toast(f"「{tier_name}」模式暂无可一键部署的模型（首选模型可能为本机专属或不在部署目录）", "warn", 3800)
+            return
+        pending: list[dict[str, Any]] = []
+        skipped: list[str] = []
+        for item in items:
+            model = item["model"]
+            mid = str(model.get("id") or "")
+            try:
+                existing = self.lifecycle.store.get_model(f"managed:{mid}")
+            except Exception:  # noqa: BLE001
+                existing = None
+            if existing is not None:
+                skipped.append(str(model.get("name") or mid))
+            else:
+                pending.append(item)
+        if not pending:
+            self.toast(f"「{tier_name}」模式的首选模型均已部署，无需重复部署", "success", 3200)
+            return
+        lines = [
+            f"模式：{tier_name}",
+            f"将部署 {len(pending)} 个首选模型（后台排队执行七阶段流水线）：",
+            "",
+        ]
+        for item in pending:
+            model = item["model"]
+            runtime = RUNTIME_LABEL.get(str(model.get("runtime") or ""), str(model.get("runtime") or "—"))
+            lines.append(f"• {item['category']}：{model.get('name')}（{runtime} · {fmt_gb(model.get('size_gb'), 2)}）")
+        if skipped:
+            lines.extend(["", "已部署跳过：" + "、".join(skipped)])
+        lines.extend(
+            [
+                "",
+                "确认后自动执行：环境预检 → 准备运行时 → 下载模型 → 配置与扩展 → 安装依赖 → 启动服务 → 服务验证。",
+            ]
+        )
+        if not self.confirm("一键部署本档推荐", "\n".join(lines), "确认部署"):
+            return
+        lifecycle = self.lifecycle
+        model_ids = [str(item["model"].get("id")) for item in pending]
+
+        def _work() -> dict[str, Any]:
+            created: list[str] = []
+            errors: list[str] = []
+            for mid in model_ids:
+                try:
+                    dep = lifecycle.engine.submit(mid, runtime=None, options=None)
+                    if isinstance(dep, dict) and dep.get("id"):
+                        created.append(str(dep["id"]))
+                    else:
+                        created.append(mid)
+                except Exception as exc:  # noqa: BLE001 - keep deploying the rest
+                    errors.append(f"{mid}：{exc}")
+            return {"created": created, "errors": errors}
+
+        def _ok(result: dict[str, Any]) -> None:
+            created = result.get("created") or []
+            errors = result.get("errors") or []
+            if created and not errors:
+                self.toast(f"已为「{tier_name}」模式创建 {len(created)} 个部署任务", "success", 3200)
+            elif created:
+                self.toast(
+                    f"已创建 {len(created)} 个部署任务，{len(errors)} 个失败：{errors[0]}",
+                    "warn",
+                    4400,
+                )
+            else:
+                self.toast(f"无法创建部署：{errors[0] if errors else '未知错误'}", "error", 4400)
+            if created:
+                self.refresh_chrome()
+                self.navigate("deploy")
+
+        def _err(message: str) -> None:
+            self.toast(f"无法创建部署：{message}", "error", 4200)
+
+        run_task(_work, on_ok=_ok, on_err=_err)
+
     # ------------------------------------------------------------------ smoke helper
     def smoke_run(self, interval_ms: int = 450) -> None:
         """Visit every page once, then quit (used by packaging smoke tests)."""
