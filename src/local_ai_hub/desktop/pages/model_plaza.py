@@ -1,4 +1,4 @@
-"""Model catalog page: 45 curated models across text / image / video / 3D and official / community sources."""
+"""Model catalog page: 47 curated models across text / image / video / 3D and official / community sources."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import Any
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
 
-from ..dialogs import ModelDetailDialog
+from ..dialogs import CommunityHubDialog, ModelDetailDialog
 from ..widgets import (
     Badge,
     Card,
@@ -43,6 +43,7 @@ class CatalogPage(QWidget):
         self._runtime = ""
         self._source = ""
         self._pick_only = False
+        self._platforms: list[dict[str, Any]] = []
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -65,6 +66,10 @@ class CatalogPage(QWidget):
             row1.addWidget(b)
             self._cat_buttons[cid] = b
         row1.addStretch(1)
+        self.community_btn = make_button("社区资源", "secondary", size="sm", icon_name="book")
+        self.community_btn.setToolTip("国内外 AI 社区与国内镜像入口（2026-12 实地校验，共 11 个）")
+        self.community_btn.clicked.connect(self._open_community_hub)
+        row1.addWidget(self.community_btn)
         bl.addLayout(row1)
 
         row2 = QHBoxLayout()
@@ -99,7 +104,7 @@ class CatalogPage(QWidget):
         self.pick_combo.addItem("全部模型", False)
         self.pick_combo.addItem("只看社区口碑精选", True)
         self.pick_combo.setFixedWidth(170)
-        self.pick_combo.setToolTip("按 2026-12 社区实测（Apidog、Locul、InsiderLLM、Pinggy 等）筛选出的口碑精选模型")
+        self.pick_combo.setToolTip("按 2026-12 国内外社区调研（Apidog、Locul、InsiderLLM、Pinggy、魔搭、AtomGit、OpenCSG 等）筛选出的口碑精选模型")
         self.pick_combo.currentIndexChanged.connect(self._pick_changed)
         row2.addWidget(self.pick_combo)
         row2.addStretch(1)
@@ -175,6 +180,9 @@ class CatalogPage(QWidget):
 
     # ------------------------------------------------------------------ render
     def _render(self, payload: dict[str, Any]) -> None:
+        self._platforms = [p for p in (payload.get("community_platforms") or []) if isinstance(p, dict)]
+        if self._platforms:
+            self.community_btn.setText(f"社区资源 · {len(self._platforms)}")
         all_models = payload.get("models") or []
         models = all_models
         if self._pick_only:
@@ -273,6 +281,10 @@ class CatalogPage(QWidget):
         bottom.addWidget(deploy_btn)
         card.layout.addLayout(bottom)
         return card
+
+    def _open_community_hub(self) -> None:
+        dlg = CommunityHubDialog(self._platforms, parent=self)
+        dlg.exec()
 
     def _open_detail(self, model: dict[str, Any]) -> None:
         model_id = str(model.get("id") or "")

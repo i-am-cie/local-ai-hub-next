@@ -231,6 +231,7 @@ class ToolRegistry:
                         "uncensored": bool(m.get("uncensored")),
                         "community_pick": bool(m.get("community_pick")),
                         "community_note": m.get("community_note"),
+                        "community_links": m.get("community_links") or [],
                         "vendor": m.get("vendor"),
                         "size_gb": m.get("size_gb"),
                         "min_vram_gb": m.get("min_vram_gb"),
@@ -247,7 +248,7 @@ class ToolRegistry:
 
         self._add(
             "list_catalog_models",
-            "列出平台模型库（45 个可选模型：官方模型 33 + 社区无审查 12）及当前硬件适配评级，可按品类/关键词/运行时/模型来源过滤，返回结果含 2026-12 社区口碑标记 community_pick 与调研说明 community_note。",
+            "列出平台模型库（47 个可选模型：官方模型 35 + 社区无审查 12）及当前硬件适配评级，可按品类/关键词/运行时/模型来源过滤，返回结果含 2026-12 社区口碑标记 community_pick、调研说明 community_note 以及已校验的国内社区直达链接 community_links（魔搭 / AtomGit / OpenCSG）。",
             {
                 "category": {"type": "string", "enum": ["text", "image", "video", "3d"]},
                 "query": {"type": "string"},

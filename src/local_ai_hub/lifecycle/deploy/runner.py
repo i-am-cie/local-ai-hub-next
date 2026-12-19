@@ -14,6 +14,7 @@ import subprocess
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable
@@ -21,6 +22,47 @@ from typing import Any, Callable
 from local_ai_hub.lifecycle.deploy.context import DeployCancelled, DeployError
 
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+HF_OFFICIAL_ENDPOINT = "https://huggingface.co"
+HF_MIRROR_ENDPOINT = "https://hf-mirror.com"
+_HF_HOSTS = {"huggingface.co", "www.huggingface.co", "hf-mirror.com"}
+
+
+def hf_endpoint_from_settings(settings: dict[str, Any] | None) -> str:
+    """Return the configured Hugging Face endpoint, falling back to official."""
+
+    raw = str(((settings or {}).get("deploy") or {}).get("hf_endpoint") or "").strip().rstrip("/")
+    if raw == HF_MIRROR_ENDPOINT:
+        return HF_MIRROR_ENDPOINT
+    return HF_OFFICIAL_ENDPOINT
+
+
+def hf_endpoint_candidates(preferred: str) -> list[str]:
+    """Preferred endpoint first, then the alternative for automatic fallback."""
+
+    primary = HF_MIRROR_ENDPOINT if str(preferred or "").strip().rstrip("/") == HF_MIRROR_ENDPOINT else HF_OFFICIAL_ENDPOINT
+    other = HF_OFFICIAL_ENDPOINT if primary == HF_MIRROR_ENDPOINT else HF_MIRROR_ENDPOINT
+    return [primary, other]
+
+
+def rewrite_hf_url(url: str, endpoint: str) -> str:
+    """Rewrite a huggingface.co / hf-mirror.com URL to ``endpoint`` preserving the path/query."""
+
+    parsed = urllib.parse.urlsplit(str(url or ""))
+    if (parsed.hostname or "").lower() not in _HF_HOSTS:
+        return str(url or "")
+    host = urllib.parse.urlsplit(endpoint).netloc or "huggingface.co"
+    return urllib.parse.urlunsplit((parsed.scheme or "https", host, parsed.path, parsed.query, parsed.fragment))
+
+
+def hf_url_candidates(url: str, preferred: str) -> list[str]:
+    """Download URL variants for a Hugging Face URL: preferred source then fallback source."""
+
+    variants: list[str] = []
+    for endpoint in hf_endpoint_candidates(preferred):
+        candidate = rewrite_hf_url(url, endpoint)
+        if candidate and candidate not in variants:
+            variants.append(candidate)
+    return variants or [str(url or "")]
 
 
 def _terminate_process_tree(proc: subprocess.Popen[Any]) -> None:

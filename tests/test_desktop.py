@@ -21,7 +21,7 @@ os.environ.setdefault("LAH_DISABLE_NETWORK", "1")
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QPoint, Qt  # noqa: E402
-from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QPushButton, QVBoxLayout, QWidget  # noqa: E402
+from PySide6.QtWidgets import QApplication, QComboBox, QFileDialog, QLabel, QPushButton, QVBoxLayout, QWidget  # noqa: E402
 
 from local_ai_hub.desktop.main_window import NAV_ITEMS, MainWindow  # noqa: E402
 from local_ai_hub.desktop.theme import COLORS, apply_theme  # noqa: E402
@@ -859,6 +859,55 @@ def test_model_plaza_source_filter_and_community_deploy(qapp: QApplication, serv
         assert submitted == [("qwen3-8b-abliterated", None)]
         assert dialogs and "模型来源：社区无审查模型" in dialogs[0]
         assert "社区无审查" in dialogs[0]
+    finally:
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()
+
+
+def test_community_hub_dialog_detail_links_and_hf_mirror_setting(qapp: QApplication, service) -> None:
+    from local_ai_hub.desktop.dialogs import CommunityHubDialog, ModelDetailDialog
+
+    window = make_window(qapp, service)
+    try:
+        window.navigate("model_plaza")
+        page = window.pages["model_plaza"]
+        wait_until(qapp, lambda: page._loaded)
+        assert len(page._platforms) == 11
+        assert "11" in page.community_btn.text()
+
+        hub = CommunityHubDialog(page._platforms, parent=page)
+        hub_texts = [lbl.text() for lbl in hub.findChildren(QLabel)]
+        assert any("国家超算互联网 AI 社区" in t for t in hub_texts)
+        assert any("魔乐社区" in t for t in hub_texts)
+        assert any("模力方舟" in t for t in hub_texts)
+        assert any("HF-Mirror" in t for t in hub_texts)
+        hub.close()
+        hub.deleteLater()
+
+        payload = window.lifecycle.catalog_payload(category="text")
+        qwen9 = next(m for m in payload["models"] if m["id"] == "qwen3.5-9b")
+        detail = ModelDetailDialog(window.lifecycle, qwen9, parent=page)
+        detail_texts = [lbl.text() for lbl in detail.findChildren(QLabel)]
+        assert any("社区与镜像" in t for t in detail_texts)
+        assert any("modelscope.cn/models/Qwen/Qwen3.5-9B" in t for t in detail_texts)
+        assert any("ai.atomgit.com/hf_mirrors/Qwen/Qwen3.5-9B" in t for t in detail_texts)
+        detail.close()
+        detail.deleteLater()
+
+        window.navigate("runtime_settings")
+        settings_page = window.pages["runtime_settings"]
+        wait_until(qapp, lambda: settings_page._loaded)
+        hf_combo = next(
+            combo for combo in settings_page.findChildren(QComboBox) if combo.findData("https://hf-mirror.com") >= 0
+        )
+        hf_combo.setCurrentIndex(hf_combo.findData("https://hf-mirror.com"))
+        settings_page._save_deploy("", 18000, True, str(hf_combo.currentData()))
+        wait_until(
+            qapp,
+            lambda: window.lifecycle.settings.get()["deploy"]["hf_endpoint"] == "https://hf-mirror.com",
+        )
+        assert window.lifecycle.settings.get()["deploy"]["hf_endpoint"] == "https://hf-mirror.com"
     finally:
         window.close()
         window.deleteLater()

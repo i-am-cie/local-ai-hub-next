@@ -88,6 +88,20 @@ class ModelCatalog:
             source_type = model.get("source_type")
             if source_type is not None and source_type not in SOURCE_TYPES:
                 issues.append(f"{label}: unknown source_type '{source_type}'")
+            links = model.get("community_links")
+            if links is not None:
+                if not isinstance(links, list):
+                    issues.append(f"{label}: community_links must be a list")
+                else:
+                    for idx, link in enumerate(links):
+                        if not isinstance(link, dict):
+                            issues.append(f"{label}: community_links[{idx}] must be an object")
+                            continue
+                        for key in ("platform", "label", "url"):
+                            if not str(link.get(key) or "").strip():
+                                issues.append(f"{label}: community_links[{idx}] missing '{key}'")
+                        if not str(link.get("url") or "").startswith(("https://", "http://")):
+                            issues.append(f"{label}: community_links[{idx}] url must be http(s)")
             runtime = model.get("runtime")
             deploy = model.get("deploy") or {}
             if runtime and runtime not in deploy:
@@ -107,6 +121,30 @@ class ModelCatalog:
                 spec = deploy.get("python") or {}
                 if not spec.get("repo") or not spec.get("entry"):
                     issues.append(f"{label}: python deploy requires repo and entry")
+        platforms = data.get("community_platforms")
+        if platforms is not None:
+            if not isinstance(platforms, list):
+                issues.append("community_platforms must be a list")
+            else:
+                seen_platforms: set[str] = set()
+                for idx, item in enumerate(platforms):
+                    if not isinstance(item, dict):
+                        issues.append(f"community_platforms[{idx}] must be an object")
+                        continue
+                    pid = str(item.get("id") or "")
+                    if not pid:
+                        issues.append(f"community_platforms[{idx}]: missing 'id'")
+                    elif pid in seen_platforms:
+                        issues.append(f"community_platforms[{idx}]: duplicate id '{pid}'")
+                    seen_platforms.add(pid)
+                    for key in ("name", "region", "kind", "url", "tagline", "best_for"):
+                        if not str(item.get(key) or "").strip():
+                            issues.append(f"community_platforms[{idx}] missing '{key}'")
+                    if not str(item.get("url") or "").startswith(("https://", "http://")):
+                        issues.append(f"community_platforms[{idx}] url must be http(s)")
+                    strengths = item.get("strengths")
+                    if not isinstance(strengths, list) or not strengths:
+                        issues.append(f"community_platforms[{idx}] strengths must be a non-empty list")
         return issues
 
     # --------------------------------------------------------------- queries
@@ -116,6 +154,12 @@ class ModelCatalog:
 
     def categories(self) -> list[dict[str, Any]]:
         return [dict(c) for c in self._data.get("categories", [])]
+
+    def community_platforms(self) -> list[dict[str, Any]]:
+        """Verified AI community / mirror directory entries shown in-app."""
+
+        platforms = self._data.get("community_platforms") or []
+        return [dict(item) for item in platforms if isinstance(item, dict)]
 
     def source_types(self) -> list[dict[str, Any]]:
         """Model source options (official models vs community uncensored variants)."""
@@ -168,6 +212,11 @@ class ModelCatalog:
                             m.get("category"),
                             m.get("source_type"),
                             "社区无审查" if self.model_source(m) == "community" else "官方模型",
+                            " ".join(
+                                f"{link.get('label', '')} {link.get('platform', '')} {link.get('note', '')}"
+                                for link in (m.get("community_links") or [])
+                                if isinstance(link, dict)
+                            ),
                         ]
                     ).lower()
                     return all(token in haystack for token in q.split())

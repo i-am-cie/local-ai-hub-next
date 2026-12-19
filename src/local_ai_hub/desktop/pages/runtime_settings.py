@@ -426,20 +426,48 @@ class SettingsPage(ScrollPage):
         row2.addStretch(1)
         card.layout.addLayout(row2)
 
+        row3 = QHBoxLayout()
+        row3.setSpacing(8)
+        row3.addWidget(label("HF 模型下载源", "muted"))
+        hf_combo = QComboBox()
+        hf_combo.addItem("Hugging Face 官方（huggingface.co）", "https://huggingface.co")
+        hf_combo.addItem("国内镜像（hf-mirror.com）", "https://hf-mirror.com")
+        hf_idx = hf_combo.findData(str(cfg.get("hf_endpoint") or "https://huggingface.co"))
+        hf_combo.setCurrentIndex(hf_idx if hf_idx >= 0 else 0)
+        hf_combo.setToolTip(
+            "仅影响 huggingface.co 权重下载（ComfyUI / Python 模型）；下载失败会自动尝试另一个源并复用断点。Ollama 模型仍走 Ollama 拉取。"
+        )
+        row3.addWidget(hf_combo, 1)
+        card.layout.addLayout(row3)
+
         actions = QHBoxLayout()
         actions.addStretch(1)
         save_btn = make_button("保存部署配置", "primary", size="sm")
-        save_btn.clicked.connect(lambda: self._save_deploy(models_dir.text(), port.value(), cpu_fallback.isChecked()))
+        save_btn.clicked.connect(
+            lambda: self._save_deploy(
+                models_dir.text(),
+                port.value(),
+                cpu_fallback.isChecked(),
+                str(hf_combo.currentData() or "https://huggingface.co"),
+            )
+        )
         actions.addWidget(save_btn)
         card.layout.addLayout(actions)
         return card
 
-    def _save_deploy(self, models_dir: str, port_start: int, cpu_fallback: bool) -> None:
+    def _save_deploy(
+        self,
+        models_dir: str,
+        port_start: int,
+        cpu_fallback: bool,
+        hf_endpoint: str = "https://huggingface.co",
+    ) -> None:
         patch = {
             "deploy": {
                 "models_dir": str(models_dir or "").strip(),
                 "port_start": int(port_start),
                 "allow_cpu_fallback": bool(cpu_fallback),
+                "hf_endpoint": str(hf_endpoint or "https://huggingface.co").strip(),
             }
         }
         self._save_section(patch, "部署配置已保存")

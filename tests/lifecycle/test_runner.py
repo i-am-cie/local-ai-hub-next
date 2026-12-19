@@ -9,7 +9,13 @@ import time
 import pytest
 
 from local_ai_hub.lifecycle.deploy.context import DeployCancelled
-from local_ai_hub.lifecycle.deploy.runner import CommandRunner
+from local_ai_hub.lifecycle.deploy.runner import (
+    CommandRunner,
+    hf_endpoint_candidates,
+    hf_endpoint_from_settings,
+    hf_url_candidates,
+    rewrite_hf_url,
+)
 
 
 def test_streaming_captures_output_and_calls_callback() -> None:
@@ -59,3 +65,28 @@ def test_streaming_timeout_kills_silent_child() -> None:
     assert rc == 124
     assert "timed out" in err
     assert time.monotonic() - started < 5.0
+
+
+def test_hf_download_source_helpers() -> None:
+    assert hf_endpoint_from_settings({}) == "https://huggingface.co"
+    assert hf_endpoint_from_settings({"deploy": {"hf_endpoint": "https://hf-mirror.com/"}}) == "https://hf-mirror.com"
+    assert hf_endpoint_from_settings({"deploy": {"hf_endpoint": "https://evil.example"}}) == "https://huggingface.co"
+    assert hf_endpoint_candidates("https://hf-mirror.com") == [
+        "https://hf-mirror.com",
+        "https://huggingface.co",
+    ]
+    assert hf_endpoint_candidates("https://huggingface.co") == [
+        "https://huggingface.co",
+        "https://hf-mirror.com",
+    ]
+    original = "https://huggingface.co/Qwen/Qwen3.5-9B/resolve/main/model.safetensors?download=1"
+    assert rewrite_hf_url(original, "https://hf-mirror.com") == (
+        "https://hf-mirror.com/Qwen/Qwen3.5-9B/resolve/main/model.safetensors?download=1"
+    )
+    assert hf_url_candidates(original, "https://hf-mirror.com") == [
+        "https://hf-mirror.com/Qwen/Qwen3.5-9B/resolve/main/model.safetensors?download=1",
+        original,
+    ]
+    assert hf_url_candidates("https://cdn.example.com/model.bin", "https://hf-mirror.com") == [
+        "https://cdn.example.com/model.bin"
+    ]

@@ -18,9 +18,11 @@ from typing import Any
 
 from local_ai_hub.lifecycle.deploy.adapters.base import RuntimeAdapter
 from local_ai_hub.lifecycle.deploy.envpython import system_python
-from local_ai_hub.lifecycle.deploy.context import DeployContext, DeployError, safe_model_dirname
+from local_ai_hub.lifecycle.deploy.context import DeployCancelled, DeployContext, DeployError, safe_model_dirname
 from local_ai_hub.lifecycle.deploy.runner import (
     find_free_port,
+    hf_endpoint_candidates,
+    hf_endpoint_from_settings,
     http_ok,
     port_in_use,
     run_command_checked,
@@ -145,15 +147,28 @@ class PythonRuntimeAdapter(RuntimeAdapter):
             script_path = model_dir / "download_weights.py"
             script_path.write_text(script, encoding="utf-8")
             venv_py = ctx.stages_data.get("venv_py") or str(self._venv_py(ctx))
-            rc, out, err = ctx.runner.run(
-                [venv_py, str(script_path), str(weights_repo), str(weights_dir), json.dumps(allow)],
-                timeout=12 * 3600,
-                on_chunk=ctx.log_stream,
-                cancel_event=ctx.cancel_event,
-            )
-            ctx.flush_stream()
-            if rc != 0:
-                raise DeployError(f"下载权重失败（退出码 {rc}）：{(out or err)[-300:]}")
+            endpoints = hf_endpoint_candidates(hf_endpoint_from_settings(ctx.settings))
+            last_error = ""
+            for endpoint_index, endpoint in enumerate(endpoints):
+                env = dict(os.environ)
+                env["HF_ENDPOINT"] = endpoint
+                ctx.log(f"使用 Hugging Face 下载源：{endpoint}")
+                rc, out, err = ctx.runner.run(
+                    [venv_py, str(script_path), str(weights_repo), str(weights_dir), json.dumps(allow)],
+                    timeout=12 * 3600,
+                    env=env,
+                    on_chunk=ctx.log_stream,
+                    cancel_event=ctx.cancel_event,
+                )
+                ctx.flush_stream()
+                if rc == 0:
+                    break
+                if ctx.cancel_event.is_set():
+                    raise DeployCancelled("下载已取消")
+                last_error = (out or err or "").strip()[-300:]
+                if endpoint_index >= len(endpoints) - 1:
+                    raise DeployError(f"下载权重失败（退出码 {rc}）：{last_error}")
+                ctx.log(f"下载源 {endpoint} 失败，自动切换备用源重试：{endpoints[endpoint_index + 1]}")
         else:
             ctx.log("该模型无独立权重仓库，仓库自带权重/脚本")
         return {"detail": "模型仓库与权重下载完成"}
