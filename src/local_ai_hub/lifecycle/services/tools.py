@@ -229,6 +229,8 @@ class ToolRegistry:
                         "runtime": m["runtime"],
                         "source_type": c.catalog.model_source(m),
                         "uncensored": bool(m.get("uncensored")),
+                        "community_pick": bool(m.get("community_pick")),
+                        "community_note": m.get("community_note"),
                         "vendor": m.get("vendor"),
                         "size_gb": m.get("size_gb"),
                         "min_vram_gb": m.get("min_vram_gb"),
@@ -245,7 +247,7 @@ class ToolRegistry:
 
         self._add(
             "list_catalog_models",
-            "列出平台模型库（31 个可选模型：官方模型 + 社区无审查模型）及当前硬件适配评级，可按品类/关键词/运行时/模型来源过滤。",
+            "列出平台模型库（45 个可选模型：官方模型 33 + 社区无审查 12）及当前硬件适配评级，可按品类/关键词/运行时/模型来源过滤，返回结果含 2026-12 社区口碑标记 community_pick 与调研说明 community_note。",
             {
                 "category": {"type": "string", "enum": ["text", "image", "video", "3d"]},
                 "query": {"type": "string"},

@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.4] - 2026-12-19
+
+### Added
+
+- Lifecycle model catalog refreshed against December 2026 community benchmarks (Apidog, Locul, InsiderLLM, Pinggy, PromptQuorum, TechieHub, TechVerdict, WebCraft) and Ollama tag pages: catalog grows from 31 to 45 deployable models (official 33 + community 12; text 30, image 6, video 5, 3D 4).
+- Eight 2026 community-pick official text models added via Ollama: Qwen3.5 9B, Qwen3.5 4B, Gemma 4 12B, Gemma 4 E4B, gpt-oss 20B, Qwen3.8 27B, Qwen3.6 35B-A3B, Qwen4 35B-A3B. Six refreshed community uncensored models added: Qwen3.5 9B / 4B abliterated, Gemma 4 E4B / 12B abliterated, Qwen3.8 27B abliterated, Qwen3.6 35B-A3B abliterated.
+- Each community pick carries `community_pick: true` and a `community_note` explaining the benchmark evidence; catalog top level adds `research_checked_at`, `selection_summary`, and `research_sources`.
+- Desktop「模型广场」adds a「只看社区口碑精选」filter, a research summary banner, and a「社区口碑 · 2026-12 调研」card in model details. MCP `list_catalog_models` and `/api/catalog/models` expose `community_pick`, `community_note`, `selection_summary`, `research_checked_at`, and `research_sources`.
+
+### Changed
+
+- Default recommendation order now matches community consensus by VRAM tier: 8GB VRAM + 16GB RAM → Qwen3.5 9B (alternatives: Gemma 4 E4B, Qwen3.5 4B, Qwen3 8B); 12GB → Gemma 4 12B; 16GB → gpt-oss 20B; 24GB → Qwen3.6 35B-A3B; 32GB+ → Qwen4 35B-A3B. Legacy Qwen3 8B copy is kept as a stable alternative instead of claiming the 8GB default.
+- Catalog counts, MCP tool description, tests, README and docs updated (45 models / official 33 / community 12 / text 30). Version bumped to 0.4.4 and desktop EXE rebuilt.
+
 ## [0.4.3] - 2026-12-19
 
 ### Added

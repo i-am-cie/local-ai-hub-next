@@ -151,6 +151,17 @@ class ModelDetailDialog(QDialog):
                 hc.layout.addWidget(label(f"· {item}", "muted", wrap=True))
             body.addWidget(hc)
 
+        note = str(model.get("community_note") or "")
+        if note:
+            nc = Card()
+            title_row = QHBoxLayout()
+            title_row.addWidget(card_title("社区口碑 · 2026-12 调研"))
+            title_row.addStretch(1)
+            title_row.addWidget(badge("口碑精选", "blue"))
+            nc.layout.addLayout(title_row)
+            nc.layout.addWidget(label(note, "muted", wrap=True))
+            body.addWidget(nc)
+
         tags = model.get("tags") or []
         if isinstance(tags, str):
             tags = [tags]
