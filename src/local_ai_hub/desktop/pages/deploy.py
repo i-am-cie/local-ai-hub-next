@@ -153,7 +153,7 @@ class DeployPage(ScrollPage):
         progress = int(dep.get("progress") or 0)
         prow = QHBoxLayout()
         prow.setSpacing(10)
-        tone = {"running": "blue", "succeeded": "green", "failed": "red", "cancelled": "gray"}.get(status, "blue")
+        tone = {"running": "blue", "succeeded": "green", "failed": "red", "cancelled": "gray", "paused": "amber"}.get(status, "blue")
         bar = ProgressBar(progress, tone)
         prow.addWidget(bar, 1)
         prow.addWidget(label(f"{progress}%", "mono"))
@@ -174,7 +174,9 @@ class DeployPage(ScrollPage):
         elif status == "failed":
             card.layout.addWidget(label(f"失败原因：{dep.get('error') or '未知错误'}（打开详情查看各阶段日志）", "error", wrap=True, selectable=True))
         elif status == "cancelled":
-            card.layout.addWidget(label("任务已取消，残留文件可在模型库中卸载清理。", "muted", wrap=True))
+            card.layout.addWidget(label("任务已取消，已下载的临时文件保留用于断点续传，可重试或清理未完成文件。", "muted", wrap=True))
+        elif status == "paused":
+            card.layout.addWidget(label("任务已暂停，已下载的断点（.part）保留，可点击「继续部署」从断点恢复。", "muted", wrap=True))
 
         if stages:
             summary_bits = []
@@ -189,19 +191,58 @@ class DeployPage(ScrollPage):
         detail_btn.clicked.connect(lambda _=False, did=dep.get("id"): self._open_detail(str(did)))
         bottom.addWidget(detail_btn)
         if status in ACTIVE_STATUSES:
+            if status == "running":
+                pause_btn = make_button("暂停", "secondary", size="sm")
+                pause_btn.clicked.connect(lambda _=False, did=str(dep.get("id")): self._pause(str(did)))
+                bottom.addWidget(pause_btn)
             cancel_btn = make_button("取消部署", "danger", size="sm")
             cancel_btn.clicked.connect(lambda _=False, did=str(dep.get("id")): self._cancel(str(did)))
             bottom.addWidget(cancel_btn)
-        elif status == "failed":
-            logs_btn = make_button("查看日志", "ghost", size="sm")
-            logs_btn.clicked.connect(lambda _=False, did=str(dep.get("id")): self._open_detail(str(did)))
-            bottom.addWidget(logs_btn)
+        elif status in {"failed", "cancelled", "paused"}:
+            if status == "failed":
+                logs_btn = make_button("查看日志", "ghost", size="sm")
+                logs_btn.clicked.connect(lambda _=False, did=str(dep.get("id")): self._open_detail(str(did)))
+                bottom.addWidget(logs_btn)
+            resume_text = "继续部署" if status == "paused" else "重试部署"
+            resume_btn = make_button(resume_text, "primary", size="sm")
+            resume_btn.clicked.connect(lambda _=False, did=str(dep.get("id")): self._resume(str(did)))
+            bottom.addWidget(resume_btn)
+            cleanup_btn = make_button("清理未完成文件", "secondary", size="sm")
+            cleanup_btn.clicked.connect(lambda _=False, did=str(dep.get("id")): self._cleanup(str(did)))
+            bottom.addWidget(cleanup_btn)
         card.layout.addLayout(bottom)
         return card
 
     def _open_detail(self, dep_id: str) -> None:
         dlg = DeploymentDetailDialog(self.container, self.ctx, dep_id, parent=self)
         dlg.exec()
+        self.refresh()
+
+    def _pause(self, dep_id: str) -> None:
+        try:
+            self.container.engine.pause(dep_id)
+            self.ctx.toast("已发送暂停请求，断点已保留", "success")
+        except Exception as exc:  # noqa: BLE001
+            self.ctx.toast(f"暂停失败：{exc}", "error")
+        self.refresh()
+
+    def _resume(self, dep_id: str) -> None:
+        try:
+            new_dep = self.container.engine.resume(dep_id)
+            new_id = new_dep.get("id") if isinstance(new_dep, dict) else ""
+            self.ctx.toast(f"已创建续传任务{('：' + str(new_id)) if new_id else ''}", "success")
+        except Exception as exc:  # noqa: BLE001
+            self.ctx.toast(f"无法继续部署：{exc}", "error", 4200)
+        self.refresh()
+
+    def _cleanup(self, dep_id: str) -> None:
+        if not self.ctx.confirm("清理未完成文件", f"确定删除任务 {dep_id} 留下的 .part 临时文件与半成品目录吗？", "清理", danger=True):
+            return
+        try:
+            result = self.container.engine.cleanup_partial(dep_id)
+            self.ctx.toast(f"已清理 {int(result.get('count') or 0)} 处未完成文件", "success")
+        except Exception as exc:  # noqa: BLE001
+            self.ctx.toast(f"清理失败：{exc}", "error")
         self.refresh()
 
     def _cancel(self, dep_id: str) -> None:

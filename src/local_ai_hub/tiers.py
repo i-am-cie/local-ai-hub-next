@@ -157,10 +157,16 @@ def hardware_metrics(
         vram = max(float(g.get("vram_total_gb") or 0.0) for g in gpus)
     ram = float(memory.get("total_gb") or 0.0)
     available_raw = memory.get("available_gb")
-    try:
-        available = float(available_raw) if available_raw is not None else ram
-    except (TypeError, ValueError):
-        available = ram
+    available_known = False
+    available = ram
+    if available_raw is not None and not isinstance(available_raw, bool):
+        try:
+            parsed = float(available_raw)
+        except (TypeError, ValueError):
+            parsed = float("nan")
+        if math.isfinite(parsed) and parsed >= 0:
+            available = parsed
+            available_known = True
     available = max(0.0, min(available, ram)) if ram > 0 else max(0.0, available)
     # Planning uses total RAM as a stable basis so results do not drift with
     # whatever apps happen to be open; available RAM only drives live warnings.
@@ -181,6 +187,7 @@ def hardware_metrics(
         "vram_gb": round(vram, 2),
         "ram_gb": round(ram, 2),
         "ram_available_gb": round(available, 2),
+        "ram_available_known": 1.0 if available_known else 0.0,
         "ram_planning_gb": round(ram_planning, 2),
         "disk_free_gb": round(disk_free, 2),
         "disk_known": 1.0 if disk_known else 0.0,
@@ -290,32 +297,60 @@ def _assess_current(
 ) -> dict[str, Any]:
     """Evaluate whether the model can run *right now* with live free memory.
 
-    Planning intentionally uses total VRAM/RAM as a stable basis.  Users still
-    need to know whether a model fits at this moment, so we evaluate the same
-    workload against live free VRAM and available RAM and report the gap.
+    Missing live telemetry is reported as ``unknown`` instead of optimistically
+    falling back to total VRAM/RAM. On CPU-only machines VRAM fields are never
+    consulted, even if an unsupported GPU was detected.
     """
 
     budgets = tier.get("budgets") or {}
     reserve = ram_reserve_gb(budgets)
     acc = hardware.get("accelerator") or {}
-    vram_total = float(metrics["vram_gb"] or 0.0)
+    memory = hardware.get("memory") or {}
+    vram_total = 0.0 if cpu_only else float(metrics["vram_gb"] or 0.0)
     ram_total = float(metrics["ram_gb"] or 0.0)
 
+    vram_free_known = False
+    vram_free = 0.0
     raw_free = acc.get("vram_free_gb")
-    try:
-        vram_free = float(raw_free) if raw_free is not None else vram_total
-    except (TypeError, ValueError):
-        vram_free = vram_total
-    vram_free = max(0.0, min(vram_free, vram_total)) if vram_total > 0 else 0.0
-    ram_available = float(metrics["ram_available_gb"] or 0.0)
-    if ram_total > 0 and ram_available <= 0 and raw_free is None:
-        # Snapshot simply omitted live RAM; fall back to total rather than 0.
-        ram_available = ram_total
-    current_vram_cap = max(0.0, vram_free - min(vram_free, VRAM_PLANNING_RESERVE_GB)) if not cpu_only else 0.0
-    current_ram_cap = max(0.0, ram_available - min(ram_available, reserve))
+    if not cpu_only and vram_total > 0 and raw_free is not None and not isinstance(raw_free, bool):
+        try:
+            parsed = float(raw_free)
+        except (TypeError, ValueError):
+            parsed = float("nan")
+        if math.isfinite(parsed) and parsed >= 0:
+            vram_free = max(0.0, min(parsed, vram_total))
+            vram_free_known = True
+
+    ram_available_known = False
+    ram_available = 0.0
+    raw_ram_available = memory.get("available_gb")
+    if raw_ram_available is not None and not isinstance(raw_ram_available, bool):
+        try:
+            parsed_ram = float(raw_ram_available)
+        except (TypeError, ValueError):
+            parsed_ram = float("nan")
+        if math.isfinite(parsed_ram) and parsed_ram >= 0:
+            ram_available = max(0.0, min(parsed_ram, ram_total)) if ram_total > 0 else parsed_ram
+            ram_available_known = True
+
+    current_vram_cap = max(0.0, vram_free - min(vram_free, VRAM_PLANNING_RESERVE_GB)) if vram_free_known else 0.0
+    current_ram_cap = max(0.0, ram_available - min(ram_available, reserve)) if ram_available_known else 0.0
     ram_offload_budget = float(budgets.get("ram_offload_gb") or 0.0)
-    current_ram_offload = min(ram_offload_budget, current_ram_cap)
+    current_ram_offload = min(ram_offload_budget, current_ram_cap) if ram_available_known else 0.0
     current_disk_stream = min(disk_stream, max(0.0, float(budgets.get("disk_stream_gb") or 0.0)))
+
+    unknown_reasons: list[str] = []
+    if cpu_only:
+        if not ram_available_known:
+            unknown_reasons.append("无法读取当前可用内存")
+    else:
+        if vram_total <= 0:
+            unknown_reasons.append("未读取到显存总量")
+        elif not vram_free_known:
+            unknown_reasons.append("nvidia-smi 未返回实时显存数据")
+        if not ram_available_known:
+            unknown_reasons.append("无法读取当前可用内存")
+    resource_known = not unknown_reasons
 
     result: dict[str, Any] = {
         "theoretical_fit": theoretical_fit,
@@ -326,11 +361,15 @@ def _assess_current(
         "current_runnable": False,
         "current_status": "blocked",
         "current_status_label": "当前不可运行",
+        "current_resource_known": resource_known,
+        "current_vram_known": True if cpu_only else vram_free_known,
+        "current_ram_known": ram_available_known,
+        "current_unknown_reason": "；".join(unknown_reasons),
         "current_vram_total_gb": round(vram_total, 2),
-        "current_vram_available_gb": round(vram_free, 2),
+        "current_vram_available_gb": (round(vram_free, 2) if vram_free_known else (0.0 if cpu_only else None)),
         "current_vram_cap_gb": round(current_vram_cap, 2),
         "current_ram_total_gb": round(ram_total, 2),
-        "current_ram_available_gb": round(ram_available, 2),
+        "current_ram_available_gb": round(ram_available, 2) if ram_available_known else None,
         "current_ram_usable_gb": round(current_ram_cap, 2),
         "current_vram_gap_gb": 0.0,
         "current_ram_gap_gb": 0.0,
@@ -345,6 +384,23 @@ def _assess_current(
             reasons.append("该品类需要 NVIDIA GPU 加速")
         result["current_gap_gb"] = 0.0
         result["current_hint"] = reasons[0] if reasons else "当前硬件/档位定位不满足该模型，需调整档位或硬件后再运行"
+        return result
+
+    if not resource_known:
+        reason_text = "；".join(unknown_reasons)
+        result.update(
+            {
+                "current_fit": "unknown",
+                "current_fit_label": "资源未知",
+                "current_runnable": False,
+                "current_status": "unknown",
+                "current_status_label": "当前无法确认",
+                "current_mode": "unknown",
+                "current_hint": (
+                    f"当前实时资源未知（{reason_text}），无法确认是否可立即运行；请点击刷新或检查驱动后重试"
+                ),
+            }
+        )
         return result
 
     if cpu_only:
@@ -504,27 +560,34 @@ def evaluate_model(
         max_size = float(budgets.get("max_model_size_gb") or 999.0)
         if category in CUDA_ONLY_CATEGORIES:
             fit = "insufficient"
+            fit_reason_code, fit_reason_label = "requires_cuda", "需要 NVIDIA GPU"
             reasons.append("该品类需要 NVIDIA GPU 加速，当前未检测到可用 CUDA GPU（本版仅支持 NVIDIA CUDA）")
         elif size and not disk_ok:
             fit = "insufficient"
+            fit_reason_code, fit_reason_label = "insufficient_disk", "磁盘空间不足"
             reasons.append(
                 f"模型体积 {size:g} GB，{disk_mount or '目标盘'} 剩余 {disk_free:.1f} GB，"
                 f"不足下载并保留 {DISK_HEADROOM_GB:g} GB 余量（判定基于 {disk_label}）"
             )
         elif size > CPU_ONLY_MAX_TEXT_SIZE_GB:
             fit = "insufficient"
+            fit_reason_code, fit_reason_label = "cpu_size_limit", "超出纯 CPU 体积上限"
             reasons.append(f"纯 CPU 模式仅建议 ≤{CPU_ONLY_MAX_TEXT_SIZE_GB:g} GB 的模型（当前 {size:g} GB）")
         elif size > max_size:
             fit = "insufficient"
+            fit_reason_code, fit_reason_label = "tier_limit", "超出档位体积上限"
             reasons.append(f"模型 {size:g} GB 超出「{tier['name']}」档位体积上限 {max_size:g} GB")
         elif required <= usable * RESIDENT_RATIO:
             fit = "ideal"
+            fit_reason_code, fit_reason_label = "resident_ram", "可内存驻留"
             reasons.append(f"工作集约 {required:g} GB，可驻留内存（可用 {usable:g} GB）")
         elif required <= usable:
             fit = "tight"
+            fit_reason_code, fit_reason_label = "tight_ram", "内存较紧"
             reasons.append(f"工作集约 {required:g} GB，接近内存可用上限 {usable:g} GB，需要关闭其他程序")
         else:
             fit = "insufficient"
+            fit_reason_code, fit_reason_label = "hardware_insufficient", "内存不足"
             reasons.append(f"工作集约 {required:g} GB，超过可用内存上限 {usable:g} GB")
         needs_offload = False
         fit_label = _fit_label(fit, needs_offload, cpu_only=True)
@@ -549,9 +612,13 @@ def evaluate_model(
             theoretical_usable=usable_for_tier,
             disk_stream=0.0,
         )
+        if current.get("current_status") == "unknown":
+            warnings.append(f"当前实时资源未知：{current.get('current_unknown_reason') or '无法确认'}")
         return {
             "fit": fit,
             "fit_label": fit_label,
+            "fit_reason_code": fit_reason_code,
+            "fit_reason_label": fit_reason_label,
             "usable": bool(usable_for_tier),
             "required_gb": required,
             "usable_memory_gb": round(usable, 2),
@@ -570,6 +637,7 @@ def evaluate_model(
             "below_min_requirements": below_min,
             "below_recommended_requirements": below_recommended,
             "tier_size_cap_gb": max_size,
+            "tier_name": str(tier.get("name") or tier.get("id") or ""),
             "reasons": reasons,
             "warnings": warnings,
             **current,
@@ -587,11 +655,13 @@ def evaluate_model(
 
     if too_large_for_tier:
         fit = "insufficient"
+        fit_reason_code, fit_reason_label = "tier_limit", "超出档位定位上限"
         reasons.append(
             f"模型 {size:g} GB 超出「{tier['name']}」档位定位上限 {max_size:g} GB（档位意图护栏，不随显存放大）"
         )
     elif size and not disk_ok:
         fit = "insufficient"
+        fit_reason_code, fit_reason_label = "insufficient_disk", "磁盘空间不足"
         if is_installed:
             reasons.append(
                 f"模型已落盘（{size:g} GB），但 {disk_mount or '目标盘'} 剩余 {disk_free:.1f} GB，"
@@ -604,21 +674,26 @@ def evaluate_model(
             )
     elif required <= vram_ideal:
         fit = "ideal"
+        fit_reason_code, fit_reason_label = "resident", "可全量驻留显存"
         reasons.append(f"工作集约 {required:g} GB，可全量驻留 {vram:g} GB 显存")
     elif required <= vram_cap + ram_offload:
         fit = "good"
         if required > vram_cap:
+            fit_reason_code, fit_reason_label = "needs_offload", "需要内存卸载"
             reasons.append(f"工作集约 {required:g} GB，{vram:g} GB 显存 + 最多 {ram_offload:g} GB 内存卸载可承载")
         else:
+            fit_reason_code, fit_reason_label = "resident", "可显存驻留（余量较紧）"
             reasons.append(f"工作集约 {required:g} GB，{vram:g} GB 显存可承载（余量较紧）")
     elif required <= usable and disk_stream > 0:
         fit = "extreme"
+        fit_reason_code, fit_reason_label = "needs_ssd_stream", "需要 SSD 流式"
         reasons.append(
             f"工作集约 {required:g} GB，超出显存+内存可承载范围，需启用 SSD mmap/页面文件流式加载"
             f"（余量 {max(0.0, usable - required):.1f} GB；判定基于 {disk_label}）"
         )
     else:
         fit = "insufficient"
+        fit_reason_code, fit_reason_label = "hardware_insufficient", "显存与内存不足"
         reasons.append(f"工作集约 {required:g} GB，超过本档位可用内存上限 {usable:g} GB（磁盘判定基于 {disk_label}）")
 
     if not any("判定基于" in reason or "跳过磁盘" in reason for reason in reasons):
@@ -666,9 +741,13 @@ def evaluate_model(
         warning = f"当前资源不足：{current['current_hint']}"
         if warning not in warnings:
             warnings.append(warning)
+    if current.get("current_status") == "unknown":
+        warnings.append(f"当前实时资源未知：{current.get('current_unknown_reason') or '无法确认'}")
     return {
         "fit": fit,
         "fit_label": _fit_label(fit, needs_offload, cpu_only=False),
+        "fit_reason_code": fit_reason_code,
+        "fit_reason_label": fit_reason_label,
         "usable": bool(usable_for_tier),
         "required_gb": required,
         "usable_memory_gb": round(usable, 2),
@@ -687,10 +766,59 @@ def evaluate_model(
         "below_min_requirements": below_min,
         "below_recommended_requirements": below_recommended,
         "tier_size_cap_gb": max_size,
+        "tier_name": str(tier.get("name") or tier.get("id") or ""),
         "reasons": reasons,
         "warnings": warnings,
         **current,
     }
+
+
+def classify_tier_outcome(fit: dict[str, Any]) -> dict[str, Any]:
+    """Human-readable per-tier result for the performance center.
+
+    Separates hardware limits, tier intent limits, offload/SSD streaming needs
+    and live-resource shortages so "not recommended in balanced" is never shown
+    as "this computer cannot run it".
+    """
+
+    code = str(fit.get("fit_reason_code") or "")
+    current_status = str(fit.get("current_status") or "blocked")
+    current_label = str(fit.get("current_status_label") or "当前不可运行")
+    if not fit.get("usable"):
+        if code == "tier_limit":
+            return {
+                "status": "tier_limit",
+                "status_label": "超出档位限制",
+                "detail": str(fit.get("fit_reason_label") or "超出档位限制"),
+            }
+        if code == "insufficient_disk":
+            return {
+                "status": "insufficient_disk",
+                "status_label": "磁盘空间不足",
+                "detail": str(fit.get("fit_reason_label") or "磁盘空间不足"),
+            }
+        label = "硬件不足" if code != "requires_cuda" else "需要 NVIDIA GPU"
+        return {
+            "status": "hardware_insufficient",
+            "status_label": label,
+            "detail": str(fit.get("fit_reason_label") or label),
+        }
+    if code == "needs_ssd_stream":
+        status, label = "runnable_oom", "可以运行（有 OOM 风险）"
+    elif code == "needs_offload":
+        status, label = "runnable_offload", "可以运行（需内存卸载）"
+    elif code in {"tight", "tight_ram"}:
+        status, label = "runnable_tight", "可以运行（内存较紧）"
+    else:
+        status, label = "runnable", "可以运行"
+    detail = str(fit.get("fit_reason_label") or label)
+    if current_status in {"needs_release", "blocked", "unknown"}:
+        detail = f"{detail} · 当前实时：{current_label}"
+    elif current_status == "runnable" and fit.get("current_mode") == "offload":
+        detail = f"{detail} · 当前需内存卸载"
+    elif current_status == "runnable" and fit.get("current_mode") == "disk_stream":
+        detail = f"{detail} · 当前走磁盘流式"
+    return {"status": status, "status_label": label, "detail": detail}
 
 
 VRAM_LOW_WATERMARK = 0.55
@@ -1054,6 +1182,8 @@ def _launch_for_model(
                     f'# 模型未安装：huggingface-cli download {repo}{include} --local-dir "{target_dir}"{quant_note}'
                 )
         if entry:
+            if (context or {}).get("python_missing"):
+                cmds.append("# 需要 Python 3.11+：未找到可用解释器，请选择 Python 路径，或安装对应运行环境")
             entry_cmd = _apply_placeholders(str(entry), placeholders)
             cmds.append(entry_cmd)
     return cmds

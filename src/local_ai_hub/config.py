@@ -6,10 +6,13 @@ the source tree by default. Use ``LAH_DATA_DIR`` to relocate it.
 
 from __future__ import annotations
 
+import glob
 import json
 import logging
 import os
 import re
+import shutil
+import subprocess
 import sys
 from dataclasses import dataclass
 from functools import lru_cache
@@ -17,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "Local AI Hub"
-APP_VERSION = "0.5.0"
+APP_VERSION = "0.5.1"
 SCHEMA_VERSION = 1
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -81,21 +84,112 @@ def _default_data_dir() -> Path:
     return (Path.home() / ".local-ai-hub").resolve()
 
 
-def resolve_python_exe(overrides: dict[str, Any] | None = None) -> str:
-    """Resolve the Python interpreter shown in toolchain info and launch commands.
+def _is_frozen_self(path: str | Path) -> bool:
+    """True when ``path`` points at the packaged LocalAIHub executable itself."""
 
-    ``LAH_PYTHON`` wins so pipx / uv-tool / virtualenv users can point launch
-    commands at a specific interpreter; ``local_overrides.python_exe`` is the
-    persistent equivalent, otherwise the running application interpreter is
-    used instead of whatever ``python`` happens to be first on PATH.
+    if not getattr(sys, "frozen", False):
+        return False
+    try:
+        return Path(path).resolve() == Path(sys.executable).resolve()
+    except OSError:
+        return os.path.normcase(str(path)) == os.path.normcase(str(sys.executable))
+
+
+def _probe_python(cmd: list[str], timeout: float = 8.0) -> str | None:
+    """Run ``cmd -c ...`` and return the real interpreter path it reports."""
+
+    try:
+        proc = subprocess.run(
+            [*cmd, "-c", "import sys; print(sys.executable)"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    text = (proc.stdout or "").strip()
+    if not text:
+        return None
+    candidate = text.splitlines()[-1].strip()
+    if not candidate or _is_frozen_self(candidate) or not Path(candidate).is_file():
+        return None
+    return candidate
+
+
+def _system_python_candidates() -> list[list[str]]:
+    candidates: list[list[str]] = []
+    launcher = shutil.which("py")
+    if launcher:
+        candidates.append([launcher, "-3"])
+    for name in ("python", "python3"):
+        exe = shutil.which(name)
+        if exe and not _is_frozen_self(exe):
+            candidates.append([exe])
+    if os.name == "nt":
+        patterns = [
+            Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Python" / "Python3*" / "python.exe",
+            Path(os.environ.get("USERPROFILE", "")) / "miniconda3" / "python.exe",
+            Path(os.environ.get("USERPROFILE", "")) / "anaconda3" / "python.exe",
+        ]
+        for base in (Path("C:/"), Path(os.environ.get("PROGRAMFILES", "C:/Program Files"))):
+            patterns.append(base / "Python3*" / "python.exe")
+        for pattern in patterns:
+            try:
+                matches = [Path(m) for m in sorted(glob.glob(str(pattern)), reverse=True)]
+            except OSError:
+                matches = []
+            for match in matches:
+                if match.is_file() and not _is_frozen_self(match):
+                    candidates.append([str(match)])
+    return candidates
+
+
+def discover_python_exe(overrides: dict[str, Any] | None = None) -> tuple[str | None, str]:
+    """Locate a real Python interpreter for launch commands.
+
+    Returns ``(path, source)`` where source is ``configured``, ``runtime``,
+    ``system`` or ``missing``. In a frozen single-file EXE ``sys.executable``
+    points at LocalAIHub.exe and is never returned as a Python interpreter.
     """
 
+    frozen = bool(getattr(sys, "frozen", False))
     env_value = os.environ.get("LAH_PYTHON")
     override_value = (overrides or {}).get("python_exe")
     for candidate in (env_value, override_value):
         if isinstance(candidate, str) and candidate.strip():
-            return candidate.strip()
-    return sys.executable or "python"
+            text = candidate.strip().strip('"')
+            if not frozen:
+                return text, "configured"
+            resolved = text if Path(text).is_file() else shutil.which(text)
+            if resolved and _is_frozen_self(resolved):
+                resolved = None
+            if resolved:
+                found = _probe_python([resolved])
+                if found:
+                    return found, "configured"
+    if not frozen and sys.executable:
+        return sys.executable, "runtime"
+    for cmd in _system_python_candidates():
+        found = _probe_python(cmd)
+        if found:
+            return found, "system"
+    return None, "missing"
+
+
+def resolve_python_exe(overrides: dict[str, Any] | None = None) -> str:
+    """Resolve the Python interpreter shown in toolchain info and launch commands.
+
+    Order: configured override (``LAH_PYTHON`` / ``local_overrides.python_exe``),
+    running interpreter (source mode only), then discovered system Python.
+    Frozen builds never substitute LocalAIHub.exe for Python.
+    """
+
+    found, _source = discover_python_exe(overrides)
+    return found or "python"
 
 
 def env_list(name: str) -> list[str]:

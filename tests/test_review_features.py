@@ -205,34 +205,67 @@ def _fake_response(payload: dict[str, Any]):
     return _Response()
 
 
+def _fake_stream_response(events: list[dict[str, Any]]):
+    lines = [json.dumps(e, ensure_ascii=False).encode("utf-8") for e in events]
+
+    class _Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def __iter__(self):
+            return iter(lines)
+
+    return _Response()
+
+
 def test_run_ollama_benchmark_parses_timings(monkeypatch) -> None:
-    captured: dict[str, Any] = {}
+    captured: list[dict[str, Any]] = []
 
     def fake_urlopen(request, timeout=0):
-        captured["url"] = request.full_url
-        captured["payload"] = json.loads(request.data.decode("utf-8"))
-        captured["timeout"] = timeout
-        return _fake_response(
+        captured.append(
             {
-                "response": "本地部署更私密。",
-                "eval_count": 40,
-                "eval_duration": 2_000_000_000,
-                "prompt_eval_count": 20,
-                "prompt_eval_duration": 500_000_000,
-                "load_duration": 250_000_000,
-                "total_duration": 3_000_000_000,
+                "url": request.full_url,
+                "payload": json.loads(request.data.decode("utf-8")),
+                "timeout": timeout,
             }
         )
+        if len(captured) == 1:
+            return _fake_stream_response(
+                [
+                    {"response": "本地部署", "done": False},
+                    {
+                        "response": "更私密。",
+                        "eval_count": 40,
+                        "eval_duration": 2_000_000_000,
+                        "prompt_eval_count": 20,
+                        "prompt_eval_duration": 500_000_000,
+                        "load_duration": 250_000_000,
+                        "total_duration": 3_000_000_000,
+                        "done": True,
+                    },
+                ]
+            )
+        return _fake_stream_response([{"response": "好", "done": False}, {"done": True}])
 
     monkeypatch.setattr(bench.urllib.request, "urlopen", fake_urlopen)
     record = bench.run_ollama_benchmark("qwen3.5-9b", "qwen3.5:9b", timeout=30.0)
-    assert captured["url"] == "http://127.0.0.1:11434/api/generate"
-    assert captured["payload"]["model"] == "qwen3.5:9b"
-    assert captured["timeout"] == 30.0
+    assert captured[0]["url"] == "http://127.0.0.1:11434/api/generate"
+    assert captured[0]["payload"]["model"] == "qwen3.5:9b"
+    assert captured[0]["payload"]["stream"] is True
+    assert captured[0]["timeout"] == 30.0
+    assert len(captured) == 2 and captured[1]["payload"]["options"]["num_predict"] == 1
     assert record["tokens_per_sec"] == 20.0
-    assert record["ttft_s"] == 0.75
+    assert record["ttft_s"] >= 0.0  # wall-clock first token latency
+    assert record["cold_start_s"] == 0.25
+    assert record["hot_ttft_s"] is not None
+    assert record["prompt_eval_tokens_per_sec"] == 40.0
     assert record["total_s"] == 3.0
     assert record["output_tokens"] == 40
+    assert record["measurement"] == "streaming"
+    assert record["ttft_kind"] == "first_token"
     assert "私密" in record["sample"]
 
 

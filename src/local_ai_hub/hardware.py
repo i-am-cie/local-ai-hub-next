@@ -24,7 +24,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .config import resolve_python_exe
+from .config import discover_python_exe, resolve_python_exe
 
 try:  # optional, present in requirements.txt
     import psutil
@@ -989,11 +989,26 @@ def detect_environment(
     python_exe = resolve_python_exe(overrides)
     python_version: str | None = platform.python_version()
     python_status = "ready"
-    if python_exe != sys.executable:
+    python_hint = "本应用与 Python 推理脚本的运行时"
+    if getattr(sys, "frozen", False):
+        found_python, _source = discover_python_exe(overrides)
+        if found_python:
+            python_exe = found_python
+            probed = _safe_call(lambda: _version_of([found_python, "--version"], r"Python\s+([\w.]+)"), None)
+            python_version = probed or platform.python_version()
+        else:
+            python_exe = ""
+            python_status = "missing"
+            python_version = None
+            python_hint = (
+                "需要 Python 3.11+，未找到可用解释器：请选择 Python 路径，或安装对应运行环境（也可设置 LAH_PYTHON）"
+            )
+    elif python_exe != sys.executable:
         resolved_python = python_exe if Path(python_exe).is_file() else shutil.which(python_exe)
         if not resolved_python:
             python_status = "missing"
             python_version = None
+            python_hint = "需要 Python 3.11+，未找到可用解释器：请选择 Python 路径，或安装对应运行环境"
         else:
             python_exe = resolved_python
     tools.append(
@@ -1003,7 +1018,7 @@ def detect_environment(
             "status": python_status,
             "path": python_exe,
             "version": python_version,
-            "hint": "本应用与 Python 推理脚本的运行时",
+            "hint": python_hint,
         }
     )
 

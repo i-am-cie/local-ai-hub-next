@@ -40,25 +40,11 @@ def system_python() -> str:
     if not getattr(sys, "frozen", False):
         return sys.executable
 
-    override = os.environ.get("LAH_PYTHON")
-    if override and Path(override).is_file():
-        found = _probe([override])
-        if found:
-            return found
+    from local_ai_hub.config import discover_python_exe
 
-    launcher = shutil.which("py")
-    if launcher:
-        found = _probe([launcher, "-3"])
-        if found:
-            return found
-
-    for name in ("python", "python3"):
-        exe = shutil.which(name)
-        if not exe:
-            continue
-        # Guard against the Windows Store placeholder that exists on PATH.
-        found = _probe([exe])
-        if found:
-            return found
-
-    raise RuntimeError("未找到可用于创建虚拟环境的系统 Python（可安装 Python 3.11+ 或设置 LAH_PYTHON）")
+    found, _source = discover_python_exe(None)
+    if found:
+        return found
+    raise RuntimeError(
+        "需要 Python 3.11+，未找到可用解释器。请设置 LAH_PYTHON 或在设置中选择 Python 路径，或安装对应运行环境"
+    )

@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..benchmark import model_specs
+from ..benchmark import credibility_for_model, hardware_fingerprint, latest_benchmark, load_benchmarks, model_specs
 
 from .widgets import (
     Badge,
@@ -123,8 +123,42 @@ class ModelDetailDialog(QDialog):
                 fc.layout.addWidget(label("暂无额外说明", "muted"))
             body.addWidget(fc)
 
+        # Credibility & local measurement data
+        record: dict[str, Any] | None = None
+        hw_snapshot: dict[str, Any] = {}
+        try:
+            if container is not None and hasattr(container, "paths") and hasattr(container, "snapshot"):
+                hw_snapshot = container.snapshot().to_dict()
+                records = load_benchmarks(container.paths.data_dir / "benchmarks.json")
+                record = latest_benchmark(records, str(model.get("id") or ""), hardware_fingerprint(hw_snapshot))
+        except Exception:  # noqa: BLE001 - detail dialog stays usable without telemetry
+            record = None
+        credibility = credibility_for_model(model, hw_snapshot, record)
+        cred_card = Card(flat=True)
+        cred_head = QHBoxLayout()
+        cred_head.addWidget(label("适配可信度与数据来源", "h3"), 1)
+        cred_tone = "green" if not credibility.get("estimated") else "gray"
+        cred_head.addWidget(badge(str(credibility.get("confidence_label") or "可信度：低（理论估算）"), cred_tone))
+        cred_card.layout.addLayout(cred_head)
+        cred_rows = [
+            ("适配结论", str(credibility.get("conclusion_label") or "适配结论：理论估算，未在本机验证")),
+            ("数据时间", str(credibility.get("data_time") or "—")),
+            ("测试硬件", str(credibility.get("hardware_summary") or "—")),
+            ("测试模式", str(credibility.get("test_mode") or "—")),
+        ]
+        for key, value in cred_rows:
+            row = QHBoxLayout()
+            row.addWidget(label(key, "small"))
+            row.addWidget(label(value, "monoMuted", wrap=True), 1)
+            cred_card.layout.addLayout(row)
+        if credibility.get("estimated"):
+            cred_card.layout.addWidget(label("理论估算，未在本机验证；官方最低配置来自模型目录，运行时间为项目估算。", "small", wrap=True))
+        else:
+            cred_card.layout.addWidget(label(str(credibility.get("note") or ""), "small", wrap=True))
+        body.addWidget(cred_card)
+
         # Specs
-        spec_info = model_specs(model)
+        spec_info = model_specs(model, record)
         params_b = model.get("params_b") or spec_info.get("parameters_b")
         context_len = spec_info.get("context_length")
         specs = [

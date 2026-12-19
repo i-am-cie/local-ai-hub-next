@@ -6,6 +6,8 @@ streaming honors cancellation, HTTP probes never raise.
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 import os
 import queue
@@ -265,27 +267,27 @@ def find_free_port(start: int = 8188, host: str = "127.0.0.1", limit: int = 50) 
     raise DeployError(f"无法在 {start}-{start + limit} 范围内找到空闲端口")
 
 
-def streaming_download(
+def file_sha256(path: Path | str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _download_once(
     url: str,
     destination: Path,
+    part: Path,
     *,
-    on_progress: Callable[[int, str], None] | None = None,
-    cancel_event: threading.Event | None = None,
-    timeout: float = 60.0,
-    log: Callable[[str], None] | None = None,
-    chunk_size: int = 1024 * 512,
-    resume: bool = True,
+    on_progress: Callable[[int, str], None] | None,
+    cancel_event: threading.Event | None,
+    timeout: float,
+    chunk_size: int,
+    resume: bool,
 ) -> Path:
-    """Download ``url`` to ``destination`` with resume support and progress.
-
-    Progress passed to ``on_progress`` is an integer 0-100 and a human message.
-    """
-
-    destination = Path(destination)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    part = destination.with_suffix(destination.suffix + ".part")
     existing = part.stat().st_size if (resume and part.exists()) else 0
-    headers = {"User-Agent": "LocalAIHub/0.1"}
+    headers = {"User-Agent": "LocalAIHub/0.2"}
     if existing > 0:
         headers["Range"] = f"bytes={existing}-"
     req = urllib.request.Request(url, headers=headers)
@@ -330,12 +332,73 @@ def streaming_download(
                             on_progress(pct, f"{destination.name} {downloaded / 1024**2:.0f}/{total / 1024**2:.0f} MB")
     if total and downloaded < total and total > 0:
         raise DeployError(f"下载不完整：{destination.name} 仅得到 {downloaded}/{total} 字节")
-    part.replace(destination)
-    if log:
-        log(f"下载完成：{destination.name}（{destination.stat().st_size / 1024**2:.1f} MB）")
-    if on_progress:
-        on_progress(100, destination.name)
-    return destination
+    return part
+
+
+def streaming_download(
+    url: str,
+    destination: Path,
+    *,
+    on_progress: Callable[[int, str], None] | None = None,
+    cancel_event: threading.Event | None = None,
+    timeout: float = 60.0,
+    log: Callable[[str], None] | None = None,
+    chunk_size: int = 1024 * 512,
+    resume: bool = True,
+    expected_sha256: str | None = None,
+    max_retries: int = 3,
+    retry_delay: float = 0.0,
+) -> Path:
+    """Download into a ``.part`` temp file with resume, retry and hash checks.
+
+    The final file only appears after the download completes and (when provided)
+    its SHA-256 matches ``expected_sha256``. Existing ``.part`` data is kept on
+    pause/cancel/failure so a later resume continues from the breakpoint.
+    """
+
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    part = destination.with_suffix(destination.suffix + ".part")
+    attempts = max(1, int(max_retries))
+    expected = (expected_sha256 or "").strip().lower() or None
+    last_error = "未知错误"
+    for attempt in range(1, attempts + 1):
+        try:
+            _download_once(
+                url,
+                destination,
+                part,
+                on_progress=on_progress,
+                cancel_event=cancel_event,
+                timeout=timeout,
+                chunk_size=chunk_size,
+                resume=resume,
+            )
+            if expected:
+                actual = file_sha256(part)
+                if actual != expected:
+                    with contextlib.suppress(OSError):
+                        part.unlink()
+                    raise DeployError(
+                        f"SHA-256 校验失败：{destination.name}（期望 {expected[:12]}…，实际 {actual[:12]}…），已删除损坏临时文件"
+                    )
+            part.replace(destination)
+            if log:
+                log(f"下载完成：{destination.name}（{destination.stat().st_size / 1024**2:.1f} MB）")
+            if on_progress:
+                on_progress(100, destination.name)
+            return destination
+        except DeployCancelled:
+            raise
+        except DeployError as exc:
+            last_error = str(exc)
+            if attempt >= attempts:
+                break
+            if log:
+                log(f"下载失败（第 {attempt}/{attempts} 次）：{last_error}；准备重试…")
+            if retry_delay > 0:
+                time.sleep(retry_delay)
+    raise DeployError(f"{last_error}（已尝试 {attempts} 次）")
 
 
 def run_command_checked(

@@ -21,10 +21,10 @@ from .config import (
     APP_VERSION,
     AppPaths,
     LocalOverridesError,
+    discover_python_exe,
     env_list,
     get_paths,
     read_local_overrides,
-    resolve_python_exe,
 )
 from .fsutil import atomic_write_json
 from .hardware import detect_environment, detect_hardware, disk_usage_for_path, sample_live_metrics
@@ -48,6 +48,7 @@ from .tiers import (
     TIER_ORDER,
     build_all_tiers,
     build_tier_plan,
+    classify_tier_outcome,
     evaluate_model,
     launch_for_model,
     load_tiers,
@@ -597,7 +598,10 @@ class HubService:
                     context.setdefault("llama_cpp_dir", path)
         except Exception as exc:  # noqa: BLE001 - environment probing is best-effort
             logger.warning("environment probe failed while resolving launch paths: %s", exc)
-        context["python"] = resolve_python_exe(self.overrides)
+        found_python, _python_source = discover_python_exe(self.overrides)
+        context["python"] = found_python or "python"
+        if not found_python:
+            context["python_missing"] = "1"
         return context
 
     # ------------------------------------------------------------- lifecycle
@@ -1133,17 +1137,53 @@ class HubService:
             raise KeyError(f"Unknown model: {model_id}")
         hw = self.hardware()
         local = self.installed_map().get(model_id) or {}
-        tier_cfg = next((t for t in self.tiers_data["tiers"] if t["id"] == "balanced"), self.tiers_data["tiers"][0])
-        fit = evaluate_model(model, hw, tier_cfg, installed=local)
+        tier_results: list[dict[str, Any]] = []
+        fit: dict[str, Any] = {}
+        for tier_cfg in self.tiers_data["tiers"]:
+            tier_fit = evaluate_model(model, hw, tier_cfg, installed=local)
+            outcome = classify_tier_outcome(tier_fit)
+            tier_results.append(
+                {
+                    "tier_id": str(tier_cfg.get("id") or ""),
+                    "tier_name": str(tier_cfg.get("name") or tier_cfg.get("id") or ""),
+                    "tier_color": str(tier_cfg.get("color") or ""),
+                    "fit": str(tier_fit.get("fit") or ""),
+                    "fit_label": str(tier_fit.get("fit_label") or ""),
+                    "usable": bool(tier_fit.get("usable")),
+                    "required_gb": float(tier_fit.get("required_gb") or 0.0),
+                    "vram_cap_gb": float(tier_fit.get("vram_cap_gb") or 0.0),
+                    "usable_memory_gb": float(tier_fit.get("usable_memory_gb") or 0.0),
+                    "tier_size_cap_gb": tier_fit.get("tier_size_cap_gb"),
+                    "cpu_only": bool(tier_fit.get("cpu_only")),
+                    "fit_reason_code": str(tier_fit.get("fit_reason_code") or ""),
+                    "fit_reason_label": str(tier_fit.get("fit_reason_label") or ""),
+                    "current_status": str(tier_fit.get("current_status") or ""),
+                    "current_status_label": str(tier_fit.get("current_status_label") or ""),
+                    "current_runnable": bool(tier_fit.get("current_runnable")),
+                    "current_resource_known": bool(tier_fit.get("current_resource_known", True)),
+                    "current_gap_gb": float(tier_fit.get("current_gap_gb") or 0.0),
+                    "current_hint": str(tier_fit.get("current_hint") or ""),
+                    "status": outcome["status"],
+                    "status_label": outcome["status_label"],
+                    "detail": outcome["detail"],
+                }
+            )
+            if str(tier_cfg.get("id") or "") == "balanced":
+                fit = tier_fit
+        if not fit:
+            tier_cfg = self.tiers_data["tiers"][0]
+            fit = evaluate_model(model, hw, tier_cfg, installed=local)
         fingerprint = bench.hardware_fingerprint(hw)
         record = bench.latest_benchmark(self.benchmark_records(), model_id, fingerprint)
         return {
             "model_id": model_id,
             "name": str(model.get("name") or model_id),
             "specs": bench.model_specs(model, record),
+            "credibility": bench.credibility_for_model(model, hw, record),
             "breakdown": bench.vram_breakdown(model, hw, installed=local, fit=fit),
             "performance": bench.estimate_performance(model, hw, benchmark=record),
             "fit": fit,
+            "tier_results": tier_results,
         }
 
     def performance_overview(self) -> dict[str, Any]:

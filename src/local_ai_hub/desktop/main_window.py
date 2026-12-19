@@ -580,6 +580,50 @@ class MainWindow(QMainWindow):
         box.exec()
         return box.clickedButton() is ok_btn
 
+    def _deployment_preflight(self, models: list[dict[str, Any]]) -> dict[str, Any]:
+        """Disk/time/source estimates shown before a deployment is confirmed."""
+
+        expected_gb = round(sum(float(m.get("size_gb") or 0.0) for m in models) * 1.05, 2)
+        hw: dict[str, Any] = {}
+        try:
+            hw = self.service.hardware()
+        except Exception:  # noqa: BLE001 - preflight is best-effort
+            hw = {}
+        disk = hw.get("model_disk") or hw.get("data_disk") or {}
+        try:
+            disk_free = float(disk.get("free_gb") or 0.0) if disk else 0.0
+        except (TypeError, ValueError):
+            disk_free = 0.0
+        disk_mount = str(disk.get("mount") or "目标盘") if disk else "目标盘"
+        hf_endpoint = "https://huggingface.co"
+        try:
+            settings = self.lifecycle.settings.get() if self.lifecycle is not None else {}
+            hf_endpoint = str((settings.get("deploy") or {}).get("hf_endpoint") or hf_endpoint)
+        except Exception:  # noqa: BLE001
+            pass
+        non_ollama = [m for m in models if str(m.get("runtime") or "") != "ollama"]
+        if not non_ollama:
+            source = "Ollama 官方模型库"
+            fallback = "手动重新运行 ollama pull / 切换网络"
+        elif "hf-mirror" in hf_endpoint:
+            source = "hf-mirror.com（HF 国内镜像）"
+            fallback = "Hugging Face 官方源"
+        else:
+            source = "Hugging Face 官方源"
+            fallback = "hf-mirror.com（在「模式与开关 → 部署与存储」切换）"
+        # Conservative 40 MB/s effective throughput plus 2 minutes per model setup.
+        eta_minutes = max(1.0, expected_gb * 1024.0 / 40.0 / 60.0 + len(models) * 2.0) if models else 0.0
+        return {
+            "expected_gb": expected_gb,
+            "disk_free_gb": round(disk_free, 2),
+            "disk_mount": disk_mount,
+            "disk_ok": bool(disk_free <= 0 or disk_free >= expected_gb + 5.0),
+            "disk_known": disk_free > 0,
+            "eta_minutes": round(eta_minutes, 1),
+            "source": source,
+            "fallback": fallback,
+        }
+
     def confirm_deploy(self, model_id: str | None) -> None:
         if not model_id or self.lifecycle is None:
             return
@@ -598,15 +642,30 @@ class MainWindow(QMainWindow):
         runtime_label = RUNTIME_LABEL.get(runtime, runtime or "—")
         is_community = str(model.get("source_type") or "").lower() == "community" or bool(model.get("uncensored"))
         source_label = "社区无审查模型" if is_community else "官方模型"
+        preflight = self._deployment_preflight([model])
         lines = [
             f"模型：{model.get('name')}（{model_id}）",
             f"模型来源：{source_label}",
             f"品类：{category} · 运行时：{runtime_label}",
             f"下载体积：{fmt_gb(model.get('size_gb'), 2)} · 推荐显存：{model.get('recommended_vram_gb', '—')} GB",
             "",
+            f"预计占用空间：{preflight['expected_gb']:g} GB",
+            (
+                f"当前可用空间：{preflight['disk_free_gb']:g} GB（{preflight['disk_mount']}）"
+                if preflight["disk_known"]
+                else "当前可用空间：未知（部署前将自动检查）"
+            ),
+            f"预计需要时间：约 {preflight['eta_minutes']:g} 分钟",
+            f"下载源：{preflight['source']}",
+            f"失败后可切换：{preflight['fallback']}",
+            "",
             "确认后将自动执行七阶段部署：环境预检 → 准备运行时 → 下载模型 → 配置与扩展 → "
-            "安装依赖 → 启动服务 → 服务验证。",
+            "安装依赖 → 启动服务 → 服务验证（下载采用临时文件，支持断点续传与失败重试）。",
         ]
+        if not preflight["disk_ok"]:
+            lines.append(
+                f"注意：当前可用空间小于预计占用空间，部署预检可能提示磁盘空间不足（{preflight['disk_mount']}）。"
+            )
         if is_community:
             lines.append("")
             lines.append(
@@ -634,24 +693,41 @@ class MainWindow(QMainWindow):
         lifecycle = self.lifecycle
         run_task(lambda: lifecycle.engine.submit(model_id, runtime=None, options=options), on_ok=_ok, on_err=_err)
 
-    def tier_deploy_items(self, tier_id: str) -> list[dict[str, Any]]:
-        """Primary models of a four-tier plan that exist in the deploy catalog."""
+    def _plan_for(
+        self, tier_id: str, strategy: str | None = None, plan: dict[str, Any] | None = None
+    ) -> dict[str, Any] | None:
+        if isinstance(plan, dict) and str((plan.get("tier") or {}).get("id") or "") == str(tier_id):
+            return plan
+        payload = self.service.tiers(strategy=strategy) if strategy else self.service.tiers()
+        return next(
+            (p for p in payload.get("tiers") or [] if str((p.get("tier") or {}).get("id")) == str(tier_id)),
+            None,
+        )
+
+    def tier_deploy_items(
+        self,
+        tier_id: str,
+        *,
+        strategy: str | None = None,
+        plan: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Primary models of a four-tier plan that exist in the deploy catalog.
+
+        When ``plan`` is supplied the exact snapshot shown on the tiers page is
+        used, so deployment can never silently fall back to another strategy.
+        """
 
         if self.lifecycle is None:
             return []
         try:
-            payload = self.service.tiers()
+            resolved = self._plan_for(str(tier_id), strategy=strategy, plan=plan)
         except Exception:  # noqa: BLE001
             return []
-        plan = next(
-            (p for p in payload.get("tiers") or [] if str((p.get("tier") or {}).get("id")) == str(tier_id)),
-            None,
-        )
-        if plan is None:
+        if resolved is None:
             return []
         items: list[dict[str, Any]] = []
         seen: set[str] = set()
-        for cat in plan.get("categories") or []:
+        for cat in resolved.get("categories") or []:
             primary = cat.get("primary") or {}
             raw = primary.get("model") or {}
             mid = str(raw.get("id") or "")
@@ -670,22 +746,27 @@ class MainWindow(QMainWindow):
             )
         return items
 
-    def confirm_deploy_tier(self, tier_id: str | None) -> None:
-        """One-click deploy every primary model of a tier that is in the catalog."""
+    def confirm_deploy_tier(
+        self,
+        tier_id: str | None,
+        strategy: str | None = None,
+        plan: dict[str, Any] | None = None,
+    ) -> None:
+        """One-click deploy every primary model of the *currently displayed* plan."""
 
         if not tier_id or self.lifecycle is None:
             return
         try:
-            payload = self.service.tiers()
+            resolved_plan = self._plan_for(str(tier_id), strategy=strategy, plan=plan)
         except Exception as exc:  # noqa: BLE001
             self.toast(f"无法读取档位方案：{exc}", "error", 3200)
             return
-        plan = next(
-            (p for p in payload.get("tiers") or [] if str((p.get("tier") or {}).get("id")) == str(tier_id)),
-            None,
+        tier_name = str(((resolved_plan or {}).get("tier") or {}).get("name") or tier_id)
+        strategy_id = str(
+            ((resolved_plan or {}).get("recommendation_strategy") or {}).get("id") or strategy or "balanced"
         )
-        tier_name = str(((plan or {}).get("tier") or {}).get("name") or tier_id)
-        items = self.tier_deploy_items(str(tier_id))
+        strategy_name = str(((resolved_plan or {}).get("recommendation_strategy") or {}).get("name") or strategy_id)
+        items = self.tier_deploy_items(str(tier_id), strategy=strategy, plan=resolved_plan)
         if not items:
             self.toast(f"「{tier_name}」模式暂无可一键部署的模型（首选模型可能为本机专属或不在部署目录）", "warn", 3800)
             return
@@ -705,10 +786,26 @@ class MainWindow(QMainWindow):
         if not pending:
             self.toast(f"「{tier_name}」模式的首选模型均已部署，无需重复部署", "success", 3200)
             return
+        preflight = self._deployment_preflight([item["model"] for item in pending])
         lines = [
-            f"模式：{tier_name}",
-            f"将部署 {len(pending)} 个首选模型（后台排队执行七阶段流水线）：",
+            f"推荐策略：{strategy_name}",
+            f"部署档位：{tier_name}",
+            f"待部署模型：{len(pending)} 个",
+            f"预计下载：{fmt_gb(preflight['expected_gb'], 2)}",
+            f"已存在模型：{len(skipped)} 个",
+            f"将跳过模型：{len(skipped)} 个",
             "",
+            f"预计占用空间：{preflight['expected_gb']:g} GB",
+            (
+                f"当前可用空间：{preflight['disk_free_gb']:g} GB（{preflight['disk_mount']}）"
+                if preflight["disk_known"]
+                else "当前可用空间：未知（部署前将自动检查）"
+            ),
+            f"预计需要时间：约 {preflight['eta_minutes']:g} 分钟",
+            f"下载源：{preflight['source']}",
+            f"失败后可切换：{preflight['fallback']}",
+            "",
+            "将按当前页面清单部署（后台排队执行七阶段流水线）：",
         ]
         for item in pending:
             model = item["model"]
@@ -716,6 +813,8 @@ class MainWindow(QMainWindow):
             lines.append(f"• {item['category']}：{model.get('name')}（{runtime} · {fmt_gb(model.get('size_gb'), 2)}）")
         if skipped:
             lines.extend(["", "已部署跳过：" + "、".join(skipped)])
+        if not preflight["disk_ok"]:
+            lines.append(f"注意：当前可用空间小于预计占用空间，预检可能提示磁盘空间不足（{preflight['disk_mount']}）。")
         lines.extend(
             [
                 "",

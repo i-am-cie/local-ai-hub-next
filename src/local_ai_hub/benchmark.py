@@ -16,6 +16,7 @@ never presented as a local fact.
 from __future__ import annotations
 
 import json
+import math
 import re
 import time
 import urllib.error
@@ -99,8 +100,62 @@ def model_specs(model: dict[str, Any], benchmark: dict[str, Any] | None = None) 
         "min_ram_gb": model.get("min_ram_gb"),
         "context_length": context_length,
         "supported_backends": backends,
+        "release": str(model.get("release") or "—"),
         "benchmark_status": "local_verified" if verified else "estimated",
-        "benchmark_status_label": "本机实测" if verified else "理论估算",
+        "benchmark_status_label": "本机实测" if verified else "理论估算，未在本机验证",
+    }
+
+
+def credibility_for_model(
+    model: dict[str, Any],
+    hardware: dict[str, Any],
+    benchmark: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Unified data-credibility block for model details."""
+
+    specs = model_specs(model, benchmark)
+    summary = (hardware.get("profile") or {}).get("summary") or ""
+    acc = hardware.get("accelerator") or {}
+    if not summary:
+        vram = float(acc.get("vram_total_gb") or 0.0)
+        ram = float((hardware.get("memory") or {}).get("total_gb") or 0.0)
+        summary = (
+            f"{acc.get('primary_gpu') or 'CPU'} · {vram:g} GB 显存 / {ram:g} GB 内存"
+            if vram > 0
+            else f"纯 CPU / {ram:g} GB 内存"
+        )
+    if benchmark and benchmark.get("tokens_per_sec"):
+        created = str(benchmark.get("created_at") or "")
+        data_time = created[:10] if created else "—"
+        quant = str(model.get("quant") or "—")
+        mode = f"Ollama，{quant}" + (
+            "（流式实测）" if benchmark.get("ttft_kind") == "first_token" else "（历史估算值）"
+        )
+        return {
+            "conclusion": "local_verified",
+            "conclusion_label": "适配结论：本机实测",
+            "data_time": data_time,
+            "hardware_summary": str(benchmark.get("hardware_summary") or summary),
+            "test_mode": mode,
+            "confidence": "高",
+            "confidence_label": "可信度：高（本机实测）",
+            "benchmark_status": "local_verified",
+            "benchmark_status_label": "本机实测",
+            "estimated": False,
+            "note": "数值来自本机实测，可直接作为选型依据。",
+        }
+    return {
+        "conclusion": "estimated",
+        "conclusion_label": "适配结论：理论估算，未在本机验证",
+        "data_time": str(specs.get("release") or "—"),
+        "hardware_summary": summary,
+        "test_mode": f"模拟（Ollama，{model.get('quant') or '—'}）",
+        "confidence": "低",
+        "confidence_label": "可信度：低（理论估算）",
+        "benchmark_status": "estimated",
+        "benchmark_status_label": "理论估算，未在本机验证",
+        "estimated": True,
+        "note": "官方最低配置来自模型目录；运行时间为项目估算，未在本机验证。",
     }
 
 
@@ -153,54 +208,132 @@ def run_ollama_benchmark(
     max_tokens: int = 96,
     timeout: float = 180.0,
 ) -> dict[str, Any]:
-    """Measure a real local text-model generation through Ollama's HTTP API."""
+    """Stream a real local text-model generation through Ollama's HTTP API.
+
+    Measures wall-clock first-token latency (cold and hot), cold start, prompt
+    processing speed, generation speed and total time from streamed NDJSON.
+    """
 
     url = base_url.rstrip("/") + "/api/generate"
-    payload = {
-        "model": ollama_model,
-        "prompt": prompt,
-        "stream": False,
-        "options": {"num_predict": int(max_tokens), "temperature": 0.0},
-    }
-    request = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    started = time.perf_counter()
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - local Ollama endpoint
-            body = response.read().decode("utf-8", errors="replace")
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise RuntimeError(
-            f"无法连接本机 Ollama（{base_url}）：{exc}。请先在工作台启动 Ollama 并加载模型 {ollama_model}，"
-            "或确认 OLLAMA_HOST 地址"
-        ) from exc
-    elapsed = time.perf_counter() - started
-    try:
-        data = json.loads(body)
-    except ValueError as exc:
-        raise RuntimeError("Ollama 返回了无法解析的响应") from exc
+    headers = {"Content-Type": "application/json"}
 
+    def _open(payload: dict[str, Any]) -> Any:
+        request = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+        try:
+            return urllib.request.urlopen(request, timeout=timeout)  # noqa: S310 - local Ollama endpoint
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise RuntimeError(
+                f"无法连接本机 Ollama（{base_url}）：{exc}。请先在工作台启动 Ollama 并加载模型 {ollama_model}，"
+                "或确认 OLLAMA_HOST 地址"
+            ) from exc
+
+    def _stream(payload: dict[str, Any], stop_after_first: bool = False) -> dict[str, Any]:
+        started = time.perf_counter()
+        first_token_at: float | None = None
+        chunks: list[str] = []
+        final: dict[str, Any] = {}
+        response = _open(payload)
+        try:
+            with response:
+                lines: Any
+                if hasattr(response, "__iter__"):
+                    lines = response
+                else:
+                    lines = response.read().decode("utf-8", errors="replace").splitlines()
+                for raw_line in lines:
+                    line = raw_line.decode("utf-8", errors="replace") if isinstance(raw_line, bytes) else str(raw_line)
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(event, dict):
+                        continue
+                    piece = str(event.get("response") or "")
+                    if piece:
+                        if first_token_at is None:
+                            first_token_at = time.perf_counter() - started
+                        if not stop_after_first:
+                            chunks.append(piece)
+                        else:
+                            break
+                    if event.get("error"):
+                        raise RuntimeError(f"Ollama 返回错误：{event['error']}")
+                    if event.get("done") or any(k in event for k in ("eval_count", "total_duration")):
+                        final = event
+                    elif event:
+                        final.update({k: v for k, v in event.items() if k != "response"})
+        except RuntimeError:
+            raise
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+            raise RuntimeError(f"读取 Ollama 流式响应失败：{exc}") from exc
+        elapsed = time.perf_counter() - started
+        return {
+            "final": final,
+            "sample": "".join(chunks)[:500],
+            "first_token_wall_s": first_token_at,
+            "elapsed": elapsed,
+        }
+
+    cold = _stream(
+        {
+            "model": ollama_model,
+            "prompt": prompt,
+            "stream": True,
+            "options": {"num_predict": int(max_tokens), "temperature": 0.0},
+        }
+    )
+    data = cold["final"]
+    elapsed = float(cold["elapsed"])
     eval_count = int(data.get("eval_count") or 0)
     eval_duration = float(data.get("eval_duration") or 0.0)
     if eval_count <= 0 or eval_duration <= 0:
         raise RuntimeError("Ollama 返回中缺少推理 token 或耗时数据，无法计算 tokens/s")
     tokens_per_sec = eval_count / (eval_duration / 1e9)
-    load_duration = float(data.get("load_duration") or 0.0)
+    load_s = float(data.get("load_duration") or 0.0) / 1e9
     prompt_eval_duration = float(data.get("prompt_eval_duration") or 0.0)
+    prompt_eval_count = int(data.get("prompt_eval_count") or 0)
     total_duration = float(data.get("total_duration") or 0.0)
+    wall_ttft = cold["first_token_wall_s"]
+    ttft_s = float(wall_ttft) if wall_ttft is not None else (load_s + prompt_eval_duration / 1e9)
+    cold_start_s = load_s if load_s > 0 else ttft_s
+
+    hot_ttft: float | None = None
+    try:
+        hot = _stream(
+            {
+                "model": ollama_model,
+                "prompt": "你好",
+                "stream": True,
+                "options": {"num_predict": 1, "temperature": 0.0},
+            },
+            stop_after_first=True,
+        )
+        if hot["first_token_wall_s"] is not None:
+            hot_ttft = float(hot["first_token_wall_s"])
+    except RuntimeError:
+        hot_ttft = None
+
+    prompt_tps = (
+        prompt_eval_count / (prompt_eval_duration / 1e9) if prompt_eval_count > 0 and prompt_eval_duration > 0 else None
+    )
     return {
         "model_id": model_id,
         "ollama_model": ollama_model,
         "tokens_per_sec": round(tokens_per_sec, 2),
-        "ttft_s": round((load_duration + prompt_eval_duration) / 1e9, 3),
+        "ttft_s": round(ttft_s, 3),
+        "cold_start_s": round(cold_start_s, 3),
+        "hot_ttft_s": round(hot_ttft, 3) if hot_ttft is not None else None,
+        "prompt_eval_tokens_per_sec": round(prompt_tps, 2) if prompt_tps is not None else None,
         "total_s": round(total_duration / 1e9 if total_duration > 0 else elapsed, 2),
-        "prompt_tokens": int(data.get("prompt_eval_count") or 0),
+        "prompt_tokens": prompt_eval_count,
         "output_tokens": eval_count,
-        "sample": str(data.get("response") or "")[:500],
+        "sample": str(cold["sample"] or ""),
         "base_url": base_url,
+        "measurement": "streaming",
+        "ttft_kind": "first_token",
     }
 
 
@@ -222,15 +355,20 @@ def vram_breakdown(
     vram_total = float(metrics["vram_gb"] or 0.0)
     has_cuda = metrics["has_cuda"] >= 1
     raw_free = acc.get("vram_free_gb")
-    try:
-        vram_free = float(raw_free) if raw_free is not None else vram_total
-    except (TypeError, ValueError):
-        vram_free = vram_total
-    vram_free = max(0.0, min(vram_free, vram_total)) if vram_total > 0 else 0.0
-    vram_cap = max(0.0, vram_free - min(vram_free, VRAM_PLANNING_RESERVE_GB)) if has_cuda else 0.0
+    vram_live_known = False
+    vram_free = 0.0
+    if has_cuda and vram_total > 0 and raw_free is not None and not isinstance(raw_free, bool):
+        try:
+            parsed_free = float(raw_free)
+        except (TypeError, ValueError):
+            parsed_free = float("nan")
+        if math.isfinite(parsed_free) and parsed_free >= 0:
+            vram_free = max(0.0, min(parsed_free, vram_total))
+            vram_live_known = True
+    vram_cap = max(0.0, vram_free - min(vram_free, VRAM_PLANNING_RESERVE_GB)) if has_cuda and vram_live_known else 0.0
     category = str(model.get("category") or "")
     if has_cuda:
-        gap = max(0.0, round(required - vram_cap, 2))
+        gap = max(0.0, round(required - vram_cap, 2)) if vram_live_known else 0.0
         items = [
             {"label": "模型权重（磁盘体积）", "gb": round(size, 2)},
             {"label": "KV 缓存 / 激活 / 系统开销", "gb": overhead},
@@ -240,6 +378,8 @@ def vram_breakdown(
             f"按目录 Q4/当前量化体积 × {SIZE_OVERHEAD_FACTOR:g} + {SIZE_OVERHEAD_GB:g} GB 估算；"
             "文本模型实际 KV 缓存会随上下文长度增长，图像/视频会随分辨率与帧数增长。"
         )
+        if not vram_live_known:
+            note += " 当前实时显存未知（nvidia-smi 未返回数据），不计算实时缺口。"
     else:
         gap = 0.0
         ram_avail = float(metrics["ram_available_gb"] or 0.0)
@@ -259,6 +399,7 @@ def vram_breakdown(
         "total_gb": round(required, 2),
         "vram_total_gb": round(vram_total, 2),
         "available_vram_gb": round(vram_free, 2),
+        "vram_live_known": vram_live_known if has_cuda else False,
         "usable_vram_gb": round(vram_cap, 2),
         "vram_gap_gb": round(gap, 2),
         "items": items,
@@ -292,6 +433,24 @@ def estimate_performance(
     if benchmark and benchmark.get("tokens_per_sec"):
         tok_s = float(benchmark["tokens_per_sec"])
         ttft = float(benchmark.get("ttft_s") or 0.0)
+        streaming = benchmark.get("ttft_kind") == "first_token"
+        ttft_label = "首 token 延迟" if streaming else "首字延迟（历史估算值）"
+        cold = benchmark.get("cold_start_s")
+        hot = benchmark.get("hot_ttft_s")
+        prompt_tps = benchmark.get("prompt_eval_tokens_per_sec")
+        items = [
+            {"label": "生成速度", "value": f"{tok_s:g} tokens/s"},
+            {"label": ttft_label, "value": f"{ttft:g} s"},
+        ]
+        if cold is not None:
+            items.append({"label": "冷启动", "value": f"{float(cold):g} s"})
+        if hot is not None:
+            items.append({"label": "热启动首 token", "value": f"{float(hot):g} s"})
+        if prompt_tps is not None:
+            items.append({"label": "提示词处理速度", "value": f"{float(prompt_tps):g} tokens/s"})
+        items.append({"label": "512 tokens 耗时", "value": f"{512 / max(tok_s, 0.01) + ttft:.1f} s"})
+        items.append({"label": "总耗时", "value": f"{float(benchmark.get('total_s') or 0.0):g} s"})
+        items.append({"label": "输出样本", "value": "已记录在本机跑分库"})
         return {
             **base,
             "confidence": "local_verified",
@@ -299,14 +458,13 @@ def estimate_performance(
             "source": f"Ollama 本机实测（{benchmark.get('created_at') or '最近一次'}）",
             "primary_value": round(tok_s, 2),
             "primary_unit": "tokens/s",
-            "headline": f"{tok_s:g} tokens/s · 首字延迟 {ttft:g} s",
-            "items": [
-                {"label": "生成速度", "value": f"{tok_s:g} tokens/s"},
-                {"label": "首字延迟", "value": f"{ttft:g} s"},
-                {"label": "512 tokens 耗时", "value": f"{512 / max(tok_s, 0.01) + ttft:.1f} s"},
-                {"label": "输出样本", "value": "已记录在本机跑分库"},
-            ],
-            "note": "数值来自本机 Ollama 实测（temperature=0，固定提示词），可直接作为选型依据。",
+            "headline": f"{tok_s:g} tokens/s · {ttft_label} {ttft:g} s",
+            "items": items,
+            "note": (
+                "数值来自本机 Ollama 流式实测（temperature=0，固定提示词），可直接作为选型依据。"
+                if streaming
+                else "该记录来自旧版非流式跑分，首字延迟为加载+提示词耗时（历史估算值），建议重新跑分。"
+            ),
         }
 
     if category == "image":

@@ -219,6 +219,7 @@ class ComfyUIAdapter(RuntimeAdapter):
                         cancel_event=ctx.cancel_event,
                         timeout=120.0,
                         log=ctx.log,
+                        expected_sha256=str(item.get("sha256") or "") or None,
                     )
                     break
                 except DeployError as exc:

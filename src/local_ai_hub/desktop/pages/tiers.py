@@ -30,7 +30,7 @@ class TiersPage(BasePage):
     def __init__(self, service: Any, main_window: Any):
         super().__init__(service, main_window)
         self.data: dict[str, Any] | None = None
-        self.active_tier = "extreme"
+        self.active_tier = "balanced"
         self._pending_tier: str | None = None
         self.strategy = "balanced"
         self._strategy_info: list[dict[str, Any]] = []
@@ -78,7 +78,7 @@ class TiersPage(BasePage):
                 self.active_tier = self._pending_tier
             self._pending_tier = None
             if ids and self.active_tier not in ids:
-                self.active_tier = ids[-1]
+                self.active_tier = "balanced" if "balanced" in ids else ids[0]
             self.rebuild()
 
         def _err(message: str) -> None:
@@ -196,6 +196,15 @@ class TiersPage(BasePage):
             left.addWidget(label(str(tier["description"]), "muted", wrap=True))
         if tier.get("strategy"):
             left.addWidget(label(f"策略：{tier['strategy']}", "small", wrap=True))
+        if str(tier.get("id") or "") == "extreme":
+            left.addWidget(
+                label(
+                    "高级选项：榨干档会启用 SSD 流式加载与较大页面文件，下载与等待时间更长，易触发 OOM；"
+                    "日常使用建议先看「中等 · 均衡策略」。",
+                    "small",
+                    wrap=True,
+                )
+            )
         rec_strategy = plan.get("recommendation_strategy") or {}
         if rec_strategy:
             left.addWidget(
@@ -400,7 +409,13 @@ class TiersPage(BasePage):
 
     def deploy_active_tier(self) -> None:
         cb = getattr(self.main, "confirm_deploy_tier", None)
-        if callable(cb):
+        if not callable(cb):
+            return
+        plan = self.current_plan()
+        try:
+            cb(self.active_tier, strategy=self.strategy, plan=plan)
+        except TypeError:
+            # Stub / legacy callbacks that only accept the tier id.
             cb(self.active_tier)
 
     def copy_tier_commands(self) -> None:
@@ -528,7 +543,9 @@ class CategoryPlanCard(Card):
         current_row.setSpacing(6)
         current_row.addWidget(badge(f"理论 {fit_label}", fit_tone))
         cur_status = str(fit.get("current_status") or "blocked")
-        cur_tone = "green" if cur_status == "runnable" else ("amber" if cur_status == "needs_release" else "red")
+        cur_tone = (
+            "green" if cur_status == "runnable" else ("amber" if cur_status in {"needs_release", "unknown"} else "red")
+        )
         cur_label = str(fit.get("current_status_label") or "当前不可运行")
         current_row.addWidget(badge(cur_label, cur_tone))
         current_row.addStretch(1)
@@ -536,7 +553,13 @@ class CategoryPlanCard(Card):
         required = float(fit.get("required_gb") or 0.0)
         cur_vram_avail = float(fit.get("current_vram_available_gb") or 0.0)
         cur_ram_avail = float(fit.get("current_ram_available_gb") or 0.0)
-        if fit.get("cpu_only"):
+        if fit.get("current_status") == "unknown":
+            unknown_detail = (
+                "当前可用显存：未知 · 当前可用内存：未知" if not fit.get("cpu_only") else "当前可用内存：未知"
+            )
+            reason = str(fit.get("current_unknown_reason") or "未返回实时数据")
+            current_detail = f"{unknown_detail} · 原因：{reason}"
+        elif fit.get("cpu_only"):
             current_detail = (
                 f"预计内存工作集 {required:g} GB · 当前可用内存 {cur_ram_avail:g} GB · "
                 f"总内存 {fmt_num(fit.get('current_ram_total_gb'), 1)} GB"
