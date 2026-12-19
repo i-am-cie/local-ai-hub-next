@@ -23,7 +23,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QPoint, Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication, QComboBox, QFileDialog, QLabel, QPushButton, QVBoxLayout, QWidget  # noqa: E402
 
-from local_ai_hub.desktop.main_window import NAV_ITEMS, MainWindow  # noqa: E402
+from local_ai_hub.desktop.main_window import NAV_GROUPS, NAV_ITEMS, MainWindow  # noqa: E402
 from local_ai_hub.desktop.theme import COLORS, apply_theme  # noqa: E402
 from local_ai_hub.desktop.widgets import (  # noqa: E402
     Badge,
@@ -120,6 +120,54 @@ def test_main_window_navigates_all_pages(qapp: QApplication, service) -> None:
         window._quick_scan()
         assert window.current_key == "scan"
         wait_until(qapp, lambda: window.pages["scan"].loaded)
+    finally:
+        window.close()
+        qapp.processEvents()
+
+
+def test_sidebar_groups_consolidate_related_pages(qapp: QApplication, service) -> None:
+    window = make_window(qapp, service)
+    try:
+        # Seven top-level groups instead of sixteen flat items.
+        assert len(NAV_GROUPS) == 7
+        assert list(window.nav_buttons) == [group[0] for group in NAV_GROUPS]
+        assert len(NAV_ITEMS) == 16
+
+        window.navigate("performance")
+        assert window.current_key == "performance"
+        assert window.nav_buttons["planning"].isChecked()
+        assert not window.nav_buttons["dashboard"].isChecked()
+        assert window.subnav_bar.isVisibleTo(window)
+        assert set(window.subnav_buttons) == {"tiers", "performance"}
+        assert window.subnav_buttons["performance"].isChecked()
+        assert not window.subnav_buttons["tiers"].isChecked()
+
+        window.navigate("model_plaza")
+        assert window.nav_buttons["model_hub"].isChecked()
+        assert set(window.subnav_buttons) == {"catalog", "model_plaza", "sync"}
+        assert window.subnav_buttons["model_plaza"].isChecked()
+
+        window.navigate("workbench")
+        assert window.nav_buttons["workspace"].isChecked()
+        assert set(window.subnav_buttons) == {"workbench", "coding_tools"}
+
+        window.navigate("mcp")
+        assert window.nav_buttons["control"].isChecked()
+        assert set(window.subnav_buttons) == {"assistant", "mcp", "skills"}
+
+        window.navigate("runtime_settings")
+        assert window.nav_buttons["preferences"].isChecked()
+        assert set(window.subnav_buttons) == {"settings", "runtime_settings"}
+
+        # Navigating by group key lands on the group's default child page.
+        window.navigate("deploy_assets")
+        assert window.current_key == "deploy"
+        assert window.nav_buttons["deploy_assets"].isChecked()
+
+        # Single-page groups hide the sub-navigation bar.
+        window.navigate("dashboard")
+        assert not window.subnav_bar.isVisibleTo(window)
+        assert window.nav_buttons["dashboard"].isChecked()
     finally:
         window.close()
         qapp.processEvents()
