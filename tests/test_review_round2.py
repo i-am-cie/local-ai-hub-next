@@ -250,6 +250,42 @@ def test_frozen_exe_never_uses_itself_as_python(service, monkeypatch, tmp_path: 
     assert str(fake_python) in joined
 
 
+def test_python_probe_hides_console_window_and_caches_discovery(monkeypatch, tmp_path: Path) -> None:
+    import os
+    import subprocess
+    from types import SimpleNamespace
+
+    fake_python = tmp_path / "python.exe"
+    fake_python.write_text("stub", encoding="utf-8")
+    captured: dict[str, Any] = {}
+
+    def fake_run(*args, **kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(returncode=0, stdout=f"{fake_python}\n", stderr="")
+
+    monkeypatch.setattr(app_config.subprocess, "run", fake_run)
+    assert app_config._probe_python([str(fake_python)]) == str(fake_python)
+    if os.name == "nt":
+        assert captured.get("creationflags") == app_config.CREATE_NO_WINDOW
+    assert captured.get("stdin") is subprocess.DEVNULL
+
+    calls: list[list[str]] = []
+    monkeypatch.delenv("LAH_PYTHON", raising=False)
+    monkeypatch.setattr(app_config.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(app_config.sys, "executable", str(tmp_path / "LocalAIHub.exe"))
+    monkeypatch.setattr(app_config, "_system_python_candidates", lambda: [["cache-test-python"]])
+    monkeypatch.setattr(app_config, "_probe_python", lambda cmd, timeout=8.0: calls.append(cmd) or str(fake_python))
+    app_config._SYSTEM_PYTHON_CACHE.clear()
+    try:
+        first = app_config.discover_python_exe(None)
+        second = app_config.discover_python_exe(None)
+        third = app_config.discover_python_exe(None)
+        assert first == second == third == (str(fake_python), "system")
+        assert calls == [["cache-test-python"]]
+    finally:
+        app_config._SYSTEM_PYTHON_CACHE.clear()
+
+
 def test_frozen_exe_missing_python_shows_clear_hint(service, monkeypatch, tmp_path: Path) -> None:
     monkeypatch.delenv("LAH_PYTHON", raising=False)
     monkeypatch.setattr(app_config.sys, "frozen", True, raising=False)

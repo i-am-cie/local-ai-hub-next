@@ -117,7 +117,12 @@ class ProcessManager:
         if not stopped:
             try:
                 if os.name == "nt":
-                    subprocess.run(["taskkill", "/PID", str(int(pid)), "/T", "/F"], capture_output=True, timeout=10)
+                    subprocess.run(
+                        ["taskkill", "/PID", str(int(pid)), "/T", "/F"],
+                        capture_output=True,
+                        timeout=10,
+                        creationflags=CREATE_NO_WINDOW,
+                    )
                 else:
                     os.kill(int(pid), 15)
                 stopped = True

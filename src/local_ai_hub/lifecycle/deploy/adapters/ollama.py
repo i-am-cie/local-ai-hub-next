@@ -23,6 +23,7 @@ from local_ai_hub.lifecycle.deploy.runner import (
 
 OLLAMA_DOWNLOAD_URL = "https://ollama.com/download/OllamaSetup.exe"
 OLLAMA_API_TAGS = "/api/tags"
+CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 
 def _normalize_model_name(name: str) -> str:
@@ -303,6 +304,7 @@ class OllamaAdapter(RuntimeAdapter):
                     encoding="utf-8",
                     errors="replace",
                     timeout=60,
+                    creationflags=CREATE_NO_WINDOW,
                 )
                 if proc.returncode != 0:
                     tail = (proc.stderr or proc.stdout or "").strip()[-200:]
