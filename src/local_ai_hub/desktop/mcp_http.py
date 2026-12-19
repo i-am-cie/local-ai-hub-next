@@ -40,12 +40,15 @@ class McpHttpServer:
             try:
                 import uvicorn
                 from fastapi import FastAPI
+
                 from ..lifecycle.api.routes_mcp import router as mcp_router
                 from ..lifecycle.config import APP_NAME, APP_VERSION
             except Exception as exc:  # noqa: BLE001
                 raise RuntimeError(f"MCP HTTP 依赖不可用：{exc}") from exc
 
-            app = FastAPI(title=f"{APP_NAME} MCP HTTP", version=APP_VERSION, docs_url=None, redoc_url=None, openapi_url=None)
+            app = FastAPI(
+                title=f"{APP_NAME} MCP HTTP", version=APP_VERSION, docs_url=None, redoc_url=None, openapi_url=None
+            )
             app.state.container = self.container
             app.include_router(mcp_router, prefix="/api")
 
@@ -53,7 +56,19 @@ class McpHttpServer:
             def _health() -> dict[str, Any]:
                 return {"status": "ok", "name": APP_NAME, "version": APP_VERSION, "transport": "mcp-http"}
 
-            config = uvicorn.Config(app, host=self.host, port=target_port, log_level="error", access_log=False, lifespan="off")
+            # log_config=None: in the frozen single-file EXE uvicorn's default logging
+            # dictConfig cannot import uvicorn.logging formatters dynamically and raises
+            # "Unable to configure formatter 'default'". The desktop app already configures
+            # logging, so skip uvicorn's dictConfig entirely.
+            config = uvicorn.Config(
+                app,
+                host=self.host,
+                port=target_port,
+                log_level="error",
+                access_log=False,
+                lifespan="off",
+                log_config=None,
+            )
             server = uvicorn.Server(config)
             errors: list[BaseException] = []
 
