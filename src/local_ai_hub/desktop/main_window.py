@@ -35,6 +35,7 @@ from .widgets import (
     BrandMark,
     Card,
     badge,
+    clear_layout,
     fmt_gb,
     label,
     make_button,
@@ -44,24 +45,63 @@ from .widgets import (
 )
 from .workers import run_task
 
-NAV_ITEMS = [
-    ("dashboard", "总览", "overview"),
-    ("tiers", "四档位方案", "layers"),
-    ("performance", "性能中心", "bolt"),
-    ("catalog", "模型目录", "catalog"),
-    ("model_plaza", "模型广场", "box"),
-    ("deploy", "部署中心", "deploy"),
-    ("models", "模型库", "database"),
-    ("workbench", "工作台", "terminal"),
-    ("coding_tools", "编程接入", "terminal"),
-    ("assistant", "智能管家", "bot"),
-    ("skills", "技能管理", "book"),
-    ("mcp", "MCP 集成", "plug"),
-    ("scan", "本机扫描", "scan"),
-    ("sync", "在线更新", "sync"),
-    ("runtime_settings", "模式与开关", "sliders"),
-    ("settings", "设置", "settings"),
+# Sidebar shows a small set of top-level groups; related pages live together
+# behind an in-group sub-navigation bar (e.g. 模型目录 / 模型广场 / 在线更新).
+NAV_GROUPS: list[tuple[str, str, str, list[tuple[str, str, str]]]] = [
+    ("dashboard", "总览", "overview", [("dashboard", "总览", "overview")]),
+    (
+        "planning",
+        "方案与性能",
+        "layers",
+        [("tiers", "四档位方案", "layers"), ("performance", "性能中心", "bolt")],
+    ),
+    (
+        "model_hub",
+        "模型中心",
+        "catalog",
+        [
+            ("catalog", "模型目录", "catalog"),
+            ("model_plaza", "模型广场", "box"),
+            ("sync", "在线更新", "sync"),
+        ],
+    ),
+    (
+        "deploy_assets",
+        "部署与资产",
+        "deploy",
+        [
+            ("deploy", "部署中心", "deploy"),
+            ("models", "模型库", "database"),
+            ("scan", "本机扫描", "scan"),
+        ],
+    ),
+    (
+        "workspace",
+        "工作台",
+        "terminal",
+        [("workbench", "工作台", "terminal"), ("coding_tools", "编程接入", "terminal")],
+    ),
+    (
+        "control",
+        "智能管控",
+        "bot",
+        [("assistant", "智能管家", "bot"), ("mcp", "MCP 集成", "plug"), ("skills", "技能管理", "book")],
+    ),
+    (
+        "preferences",
+        "系统设置",
+        "settings",
+        [("settings", "设置", "settings"), ("runtime_settings", "模式与开关", "sliders")],
+    ),
 ]
+
+NAV_ITEMS = [child for _group, _label, _icon, children in NAV_GROUPS for child in children]
+NAV_CHILD_TO_GROUP: dict[str, str] = {
+    key: group_key for group_key, _label, _icon, children in NAV_GROUPS for key, _t, _i in children
+}
+NAV_GROUP_DEFAULT: dict[str, str] = {
+    group_key: children[0][0] for group_key, _label, _icon, children in NAV_GROUPS if children
+}
 
 PAGE_MODULES = {
     "dashboard": ("local_ai_hub.desktop.pages.dashboard", "DashboardPage"),
@@ -128,6 +168,8 @@ class MainWindow(QMainWindow):
         self.nav_buttons: dict[str, QPushButton] = {}
         self.nav_icons: dict[str, str] = {}
         self.nav_labels: dict[str, str] = {}
+        self.subnav_buttons: dict[str, QPushButton] = {}
+        self.subnav_icons: dict[str, str] = {}
         self.current_key = ""
         self._toast_timer = QTimer(self)
         self._toast_timer.setSingleShot(True)
@@ -157,6 +199,7 @@ class MainWindow(QMainWindow):
         ml.setContentsMargins(0, 0, 0, 0)
         ml.setSpacing(0)
         ml.addWidget(self._build_topbar())
+        ml.addWidget(self._build_subnav())
         self.stack = QStackedWidget()
         ml.addWidget(self.stack, 1)
         outer.addWidget(main, 1)
@@ -203,16 +246,16 @@ class MainWindow(QMainWindow):
         nl.setSpacing(2)
         self._nav_group = QButtonGroup(self)
         self._nav_group.setExclusive(True)
-        for key, text, icon_name in NAV_ITEMS:
-            btn = make_button(f"  {text}", "ghost", icon_name=icon_name)
+        for group_key, group_text, icon_name, _children in NAV_GROUPS:
+            btn = make_button(f"  {group_text}", "ghost", icon_name=icon_name)
             btn.setProperty("nav", "true")
             btn.setCheckable(True)
             btn.setFixedHeight(36)
-            btn.clicked.connect(lambda _=False, k=key: self.navigate(k))
+            btn.clicked.connect(lambda _=False, g=group_key: self._open_group(g))
             self._nav_group.addButton(btn)
-            self.nav_buttons[key] = btn
-            self.nav_icons[key] = icon_name
-            self.nav_labels[key] = text
+            self.nav_buttons[group_key] = btn
+            self.nav_icons[group_key] = icon_name
+            self.nav_labels[group_key] = group_text
             nl.addWidget(btn)
         nl.addStretch(1)
 
@@ -306,6 +349,58 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.refresh_btn)
         return bar
 
+    def _build_subnav(self) -> QFrame:
+        bar = QFrame()
+        bar.setObjectName("subnavBar")
+        bar.setFixedHeight(42)
+        bar.setStyleSheet(
+            f"QFrame#subnavBar {{ background: {COLORS['bg']}; border-bottom: 1px solid {COLORS['border']}; }}"
+        )
+        lay = QHBoxLayout(bar)
+        lay.setContentsMargins(22, 4, 22, 4)
+        lay.setSpacing(8)
+        self._subnav_layout = lay
+        self.subnav_bar = bar
+        bar.hide()
+        return bar
+
+    def _render_subnav(self, active_key: str) -> None:
+        clear_layout(self._subnav_layout)
+        self.subnav_buttons.clear()
+        self.subnav_icons.clear()
+        group_key = NAV_CHILD_TO_GROUP.get(active_key, active_key)
+        group = next((g for g in NAV_GROUPS if g[0] == group_key), None)
+        if group is None or len(group[3]) <= 1:
+            self.subnav_bar.hide()
+            return
+        _key, _label, _icon, children = group
+        self._subnav_layout.addWidget(label(f"{group[1]} ·", "small"))
+        for child_key, child_text, child_icon in children:
+            btn = make_button(f"  {child_text}", "ghost", size="sm", icon_name=child_icon, checkable=True)
+            btn.setProperty("pill", "true")
+            btn.setChecked(child_key == active_key)
+            active = child_key == active_key
+            btn.setIcon(make_icon(child_icon, COLORS["accent"] if active else COLORS["muted_fg"]))
+            btn.clicked.connect(lambda _=False, k=child_key: self.navigate(k))
+            self._subnav_layout.addWidget(btn)
+            self.subnav_buttons[child_key] = btn
+            self.subnav_icons[child_key] = child_icon
+        self._subnav_layout.addStretch(1)
+        self.subnav_bar.show()
+
+    def _open_group(self, group_key: str) -> None:
+        """Open a sidebar group, keeping the current child when already inside it."""
+
+        group = next((g for g in NAV_GROUPS if g[0] == group_key), None)
+        if group is None:
+            return
+        children = [child[0] for child in group[3]]
+        if self.current_key in children:
+            # Re-clicking the active group just re-syncs the checked highlight.
+            self.navigate(self.current_key)
+            return
+        self.navigate(NAV_GROUP_DEFAULT.get(group_key, children[0]))
+
     # ------------------------------------------------------------------ navigation
     def _load_page(self, key: str) -> QWidget:
         module_name, class_name = PAGE_MODULES[key]
@@ -318,6 +413,8 @@ class MainWindow(QMainWindow):
         return page_cls(self.service, self)
 
     def navigate(self, key: str, params: dict[str, Any] | None = None) -> None:
+        if key in NAV_GROUP_DEFAULT and key not in PAGE_MODULES:
+            key = NAV_GROUP_DEFAULT[key]
         if key not in PAGE_MODULES:
             return
         if self.current_key and self.current_key in self.pages and self.current_key != key:
@@ -332,10 +429,12 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(page)
         self.current_key = key
         self.stack.setCurrentWidget(page)
+        active_group = NAV_CHILD_TO_GROUP.get(key, key)
         for k, btn in self.nav_buttons.items():
-            active = k == key
+            active = k == active_group
             btn.setChecked(active)
             btn.setIcon(make_icon(self.nav_icons[k], COLORS["accent"] if active else COLORS["muted_fg"]))
+        self._render_subnav(key)
         title, subtitle = PAGE_META.get(key, (key, ""))
         self.top_title.setText(title)
         self.top_sub.setText(subtitle)
@@ -497,10 +596,11 @@ class MainWindow(QMainWindow):
         self.mode_badge.set_state("简单模式" if simple else "复杂模式", "lime" if simple else "cyan")
 
     def _update_deploy_nav(self) -> None:
-        btn = self.nav_buttons.get("deploy")
+        group_key = NAV_CHILD_TO_GROUP.get("deploy", "deploy")
+        btn = self.nav_buttons.get(group_key)
         if btn is None:
             return
-        base = self.nav_labels.get("deploy", "部署中心")
+        base = self.nav_labels.get(group_key, "部署与资产")
         btn.setText(f"  {base}（{self._active_deploys}）" if self._active_deploys else f"  {base}")
 
     def _quick_mode(self, mode: str) -> None:
