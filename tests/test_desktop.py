@@ -21,7 +21,7 @@ os.environ.setdefault("LAH_DISABLE_NETWORK", "1")
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QPoint, Qt  # noqa: E402
-from PySide6.QtWidgets import QApplication, QFileDialog, QVBoxLayout, QWidget  # noqa: E402
+from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QVBoxLayout, QWidget  # noqa: E402
 
 from local_ai_hub.desktop.main_window import NAV_ITEMS, MainWindow  # noqa: E402
 from local_ai_hub.desktop.theme import COLORS, apply_theme  # noqa: E402
@@ -223,6 +223,22 @@ def test_dashboard_live_poll_updates_rings_and_stops_when_hidden(qapp: QApplicat
 
         window.navigate("settings")
         assert not dashboard._live_timer.isActive()
+    finally:
+        window.close()
+        qapp.processEvents()
+
+
+def test_tiers_page_hides_risk_labels(qapp: QApplication, service) -> None:
+    window = make_window(qapp, service)
+    try:
+        dashboard = window.pages["dashboard"]
+        wait_until(qapp, lambda: dashboard.loaded)
+        assert not any("风险" in w.text() for w in dashboard.findChildren(QLabel))
+        window.navigate("tiers")
+        tiers_page = window.pages["tiers"]
+        wait_until(qapp, lambda: tiers_page.loaded)
+        texts = [w.text() for w in tiers_page.findChildren(QLabel)]
+        assert not any("风险" in text or "RISK" in text for text in texts)
     finally:
         window.close()
         qapp.processEvents()
