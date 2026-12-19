@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.8] - 2026-12-19
+
+### Added
+
+- 国内外 AI 社区实地调研并落地应用：模型目录扩至 **47 个模型**（官方 35 + 社区无审查 12；文本 32 / 图像 6 / 视频 5 / 3D 4），新增 Qwen3.5 2B 与 Qwen3.5 0.8B 超轻量档；`research_sources` 增至 29 条。
+- 为全部 35 个官方模型补充 **73 条已校验的国内社区直达链接**（魔搭 ModelScope / AtomGit HF 镜像 / OpenCSG，字段 `community_links`）；模型广场支持按「魔搭」「AtomGit」「OpenCSG」等社区名搜索。
+- 新增 `community_platforms` 社区资料目录（11 个入口：Hugging Face、GitHub、魔搭、魔乐社区、AtomGit、国家超算互联网 AI 社区、OpenCSG、OpenI、OpenBMB、模力方舟 MoArk、HF-Mirror），记录定位、优势、注意事项、选型建议与已校验精选链接；模型广场新增「社区资源」弹窗，模型详情新增「社区与镜像 · 国内直达」卡片。
+- 部署设置新增 Hugging Face 下载源切换（官方 `huggingface.co` ↔ 国内镜像 `hf-mirror.com`，配置项 `deploy.hf_endpoint`）；ComfyUI 文件下载与 Python 运行时 `snapshot_download` 均支持主源失败后自动回退备用源，Ollama 模型继续走 Ollama 拉取。
+- MCP `list_catalog_models`、`/api/catalog/models` 与推荐计划输出同步暴露 `community_links` / `community_platforms`；版本号升至 0.4.8，桌面 EXE 与快捷方式同步更新。
+
 ## [0.4.7] - 2026-12-19
 
 ### Added

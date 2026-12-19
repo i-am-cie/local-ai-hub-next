@@ -281,21 +281,22 @@ def test_fit_map_and_catalog_payload(engine_factory):
     overview = container.overview(refresh=True)
     assert overview["hardware"]["tier"] == "mainstream"
     assert len(overview["plan_summary"]["primaries"]) == 4
-    assert overview["catalog_stats"]["total"] == 45
+    assert overview["catalog_stats"]["total"] == 47
     payload = container.catalog_payload(category="text")
-    assert payload["total"] == 30
+    assert payload["total"] == 32
     assert payload["selection_summary"]
     assert payload["research_checked_at"] == "2026-12-19"
     assert payload["research_sources"]
+    assert len(payload["community_platforms"]) == 11
     assert all("fit" in m for m in payload["models"])
     assert [s["id"] for s in payload["source_types"]] == ["official", "community"]
     community = container.catalog_payload(source_type="community")
     assert community["total"] == 12
     assert all(m["source_type"] == "community" and m["uncensored"] is True for m in community["models"])
     official = container.catalog_payload(source_type="official")
-    assert official["total"] == 33
+    assert official["total"] == 35
     assert container.catalog_payload(category="text", source_type="community")["total"] == 12
     container.settings.update({"features": {"show_infeasible_models": False}})
     payload = container.catalog_payload()
     assert all(m["fit"]["usable"] for m in payload["models"])
-    assert payload["total"] < 45
+    assert payload["total"] < 47

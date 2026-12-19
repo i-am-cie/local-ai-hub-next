@@ -56,9 +56,10 @@
 
 ### 3.2 模型目录与推荐（`app/core/catalog.py`, `recommender.py`, `app/data/model_catalog.json`）
 
-- 目录共 **45 个模型 / 4 大品类**：文本生成 30（官方 18 + 社区无审查 12）、图像生成/编辑 6、视频生成/处理 5、3D 生成/渲染 4。
-- 每个模型声明：`id`、`name`、`category`、`source_type`（`official` 官方模型 / `community` 社区无审查）、`runtime`（`ollama` / `comfyui` / `python`）、`params`、`quantization`、`size_gb`、显存 / 内存 / 磁盘需求、许可证、支持级别（稳定可用 / 实验性）、亮点、`deploy` 运行时配置与 `workbench` 默认参数；`ModelCatalog.models(source_type=...)` 与 `/api/catalog/models?source_type=` 可按来源过滤，默认选型仍优先官方模型。
-- 2026-12-19 社区口碑校准：目录顶层增加 `research_checked_at`、`selection_summary`、`research_sources`；口碑精选条目带 `community_pick: true` 与 `community_note`（引用 Apidog、Locul、InsiderLLM、Pinggy、PromptQuorum、TechieHub、TechVerdict、WebCraft 等来源及 Ollama 标签实测）。选型顺序：8GB 显存 + 16GB 内存 → Qwen3.5 9B（备选 Gemma 4 E4B / Qwen3.5 4B / Qwen3 8B）；12GB → Gemma 4 12B；16GB → gpt-oss 20B；24GB → Qwen3.6 35B-A3B；32GB+ → Qwen4 35B-A3B。
+- 目录共 **47 个模型 / 4 大品类**：文本生成 32（官方 20 + 社区无审查 12）、图像生成/编辑 6、视频生成/处理 5、3D 生成/渲染 4；官方模型 35 + 社区无审查模型 12。
+- 每个模型声明：`id`、`name`、`category`、`source_type`（`official` 官方模型 / `community` 社区无审查）、`runtime`（`ollama` / `comfyui` / `python`）、`params`、`quantization`、`size_gb`、显存 / 内存 / 磁盘需求、许可证、支持级别（稳定可用 / 实验性）、亮点、`deploy` 运行时配置与 `workbench` 默认参数；官方模型还带 `community_links`（35 个模型共 73 条已校验的魔搭 / AtomGit / OpenCSG 直达链接）；`ModelCatalog.models(source_type=...)` 与 `/api/catalog/models?source_type=` 可按来源过滤，默认选型仍优先官方模型。
+- 2026-12-19 国内外社区联合校准：目录顶层增加 `research_checked_at`、`selection_summary`、`research_sources`（29 条）、`community_platforms`（11 个已校验社区 / 镜像入口）；口碑精选条目带 `community_pick: true` 与 `community_note`。选型顺序：8GB 显存 + 16GB 内存 → Qwen3.5 9B（备选 Gemma 4 E4B / Qwen3.5 4B / Qwen3 8B；新增 Qwen3.5 2B / 0.8B 超轻量档）；12GB → Gemma 4 12B；16GB → gpt-oss 20B；24GB → Qwen3.6 35B-A3B；32GB+ → Qwen4 35B-A3B。
+- Hugging Face 权重下载支持 `deploy.hf_endpoint` 在 `https://huggingface.co` 与 `https://hf-mirror.com` 之间切换；ComfyUI 下载器与 Python 运行时 `snapshot_download` 均按「首选源 → 备用源」自动回退并复用断点。
 - `Recommender.build_plan(hw, toolchain)` 按品类给出：
   - `primary`：最高分可用模型（评分、适配标签、理由）；
   - `alternatives`：其余可用候选；

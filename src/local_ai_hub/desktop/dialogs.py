@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 from typing import Any, Callable
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
@@ -141,6 +142,29 @@ class ModelDetailDialog(QDialog):
         sc.layout.addWidget(info_grid(specs, columns=2))
         body.addWidget(sc)
 
+        community_links = [link for link in (model.get("community_links") or []) if isinstance(link, dict) and link.get("url")]
+        if community_links:
+            cc = Card()
+            cc.layout.addWidget(card_title("社区与镜像 · 国内直达"))
+            cc.layout.addWidget(label("以下页面已逐一校验可访问；可点击打开，或复制链接到浏览器下载。", "small", wrap=True))
+            for link in community_links:
+                row = QHBoxLayout()
+                row.setSpacing(8)
+                row.addWidget(badge(str(link.get("label") or link.get("platform") or "社区"), "blue"))
+                col = QVBoxLayout()
+                col.setSpacing(1)
+                col.addWidget(label(str(link.get("url") or ""), "monoMuted", wrap=True, selectable=True))
+                note = str(link.get("note") or "")
+                if note:
+                    col.addWidget(label(note, "small"))
+                row.addLayout(col, 1)
+                open_btn = make_button("打开", "secondary", size="sm", icon_name="external")
+                url = str(link.get("url") or "")
+                open_btn.clicked.connect(lambda _=False, u=url: QDesktopServices.openUrl(QUrl(u)))
+                row.addWidget(open_btn)
+                cc.layout.addLayout(row)
+            body.addWidget(cc)
+
         highlights = model.get("highlights") or []
         if isinstance(highlights, str):
             highlights = [highlights]
@@ -220,6 +244,122 @@ class ModelDetailDialog(QDialog):
         self.accept()
         if self._on_deploy and model_id:
             self._on_deploy(str(model_id))
+
+
+class CommunityHubDialog(QDialog):
+    """In-app directory of verified AI communities and domestic mirrors (2026-12 research)."""
+
+    REGION_ORDER = ("国内", "国际", "国内镜像")
+    REGION_TONE = {"国内": "green", "国际": "blue", "国内镜像": "amber"}
+
+    def __init__(self, platforms: list[dict[str, Any]], parent: QWidget | None = None):
+        super().__init__(parent)
+        self.platforms = [p for p in (platforms or []) if isinstance(p, dict)]
+        self.setWindowTitle("AI 社区资源 · 2026-12 实地调研")
+        self.resize(840, 720)
+        self.setMinimumSize(680, 560)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        inner = QWidget()
+        inner.setObjectName("scrollBody")
+        body = QVBoxLayout(inner)
+        body.setContentsMargins(22, 18, 22, 18)
+        body.setSpacing(12)
+        scroll.setWidget(inner)
+        outer.addWidget(scroll, 1)
+
+        head_row = QHBoxLayout()
+        head_row.setSpacing(8)
+        head_row.addWidget(label("AI 社区资源", "h1"))
+        head_row.addWidget(badge(f"{len(self.platforms)} 个入口", "blue"))
+        head_row.addWidget(badge("2026-12 实地校验", "green"))
+        head_row.addStretch(1)
+        body.addLayout(head_row)
+        body.addWidget(
+            label(
+                "按用户清单实地检索 Hugging Face、GitHub、魔搭、魔乐、AtomGit、国家超算互联网、OpenCSG、OpenI、OpenBMB 与模力方舟，并补充 hf-mirror 下载镜像。",
+                "muted",
+                wrap=True,
+            )
+        )
+        body.addWidget(
+            label(
+                "应用内模型详情中的「社区与镜像」只收录 HTTP 200 且页面标题匹配的直达链接；未收录仓库不硬编造地址。",
+                "small",
+                wrap=True,
+            )
+        )
+
+        if not self.platforms:
+            body.addWidget(label("暂无社区资料，请刷新模型广场后重试。", "muted", wrap=True))
+            body.addStretch(1)
+        else:
+            grouped: dict[str, list[dict[str, Any]]] = {}
+            for region in self.REGION_ORDER:
+                rows = [p for p in self.platforms if str(p.get("region") or "") == region]
+                if rows:
+                    grouped[region] = rows
+            for region, rows in grouped.items():
+                body.addWidget(label(f"{region} · {len(rows)} 个入口", "h3"))
+                for platform in rows:
+                    body.addWidget(self._platform_card(platform))
+            body.addStretch(1)
+
+        footer = QFrame()
+        footer.setObjectName("topbar")
+        fl = QHBoxLayout(footer)
+        fl.setContentsMargins(20, 12, 20, 12)
+        fl.addStretch(1)
+        close_btn = make_button("关闭", "secondary")
+        close_btn.clicked.connect(self.accept)
+        fl.addWidget(close_btn)
+        outer.addWidget(footer)
+
+    def _platform_card(self, platform: dict[str, Any]) -> Card:
+        card = Card(margins=(16, 13, 16, 13), spacing=7)
+        top = QHBoxLayout()
+        top.setSpacing(6)
+        top.addWidget(label(str(platform.get("name") or platform.get("id") or "社区"), "h3"))
+        region = str(platform.get("region") or "")
+        top.addWidget(badge(region or "社区", self.REGION_TONE.get(region, "gray")))
+        if platform.get("kind"):
+            top.addWidget(badge(str(platform["kind"]), "gray"))
+        top.addStretch(1)
+        url = str(platform.get("url") or "")
+        if url:
+            open_btn = make_button("打开社区", "secondary", size="sm", icon_name="external")
+            open_btn.clicked.connect(lambda _=False, u=url: QDesktopServices.openUrl(QUrl(u)))
+            top.addWidget(open_btn)
+        card.layout.addLayout(top)
+
+        tagline = str(platform.get("tagline") or "")
+        if tagline:
+            card.layout.addWidget(label(tagline, "muted", wrap=True))
+        for item in platform.get("strengths") or []:
+            card.layout.addWidget(label(f"· {item}", "small", wrap=True))
+        if platform.get("caveats"):
+            card.layout.addWidget(label(f"注意：{platform['caveats']}", "warn", wrap=True))
+        if platform.get("best_for"):
+            card.layout.addWidget(label(f"适合：{platform['best_for']}", "small", wrap=True))
+        if url:
+            card.layout.addWidget(label(url, "monoMuted", wrap=True, selectable=True))
+        featured = [f for f in (platform.get("featured_links") or []) if isinstance(f, dict) and f.get("url")]
+        if featured:
+            links_row = QHBoxLayout()
+            links_row.setSpacing(6)
+            for link in featured[:4]:
+                btn = make_button(str(link.get("label") or link.get("url")), "ghost", size="xs", icon_name="external")
+                link_url = str(link.get("url") or "")
+                btn.clicked.connect(lambda _=False, u=link_url: QDesktopServices.openUrl(QUrl(u)))
+                links_row.addWidget(btn)
+            links_row.addStretch(1)
+            card.layout.addLayout(links_row)
+        return card
 
 
 class DeploymentDetailDialog(QDialog):

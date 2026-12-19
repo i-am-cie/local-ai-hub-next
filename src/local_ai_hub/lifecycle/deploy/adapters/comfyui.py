@@ -16,6 +16,8 @@ from local_ai_hub.lifecycle.deploy.envpython import system_python
 from local_ai_hub.lifecycle.deploy.context import DeployContext, DeployError, safe_model_dirname
 from local_ai_hub.lifecycle.deploy.runner import (
     find_free_port,
+    hf_endpoint_from_settings,
+    hf_url_candidates,
     http_json,
     http_ok,
     port_in_use,
@@ -203,17 +205,26 @@ class ComfyUIAdapter(RuntimeAdapter):
             base_gb = completed_gb
 
             def on_progress(pct: int, msg: str, _base: float = base_gb, _size: float = float(item.get("size_gb") or 0)) -> None:
-                overall = 8 + int((( _base + _size * pct / 100.0) / total_gb) * 84)
+                overall = 8 + int(((_base + _size * pct / 100.0) / total_gb) * 84)
                 ctx.progress(min(overall, 92), f"下载 {target_rel} · {pct}%")
 
-            streaming_download(
-                str(item["url"]),
-                dest,
-                on_progress=on_progress,
-                cancel_event=ctx.cancel_event,
-                timeout=120.0,
-                log=ctx.log,
-            )
+            endpoint = hf_endpoint_from_settings(ctx.settings)
+            candidates = hf_url_candidates(str(item["url"]), endpoint)
+            for candidate_index, candidate_url in enumerate(candidates):
+                try:
+                    streaming_download(
+                        candidate_url,
+                        dest,
+                        on_progress=on_progress,
+                        cancel_event=ctx.cancel_event,
+                        timeout=120.0,
+                        log=ctx.log,
+                    )
+                    break
+                except DeployError as exc:
+                    if ctx.cancel_event.is_set() or candidate_index >= len(candidates) - 1:
+                        raise
+                    ctx.log(f"下载源失败（{exc}），自动切换备用源重试：{candidates[candidate_index + 1]}")
             installed.append(target_rel)
             completed_gb += float(item.get("size_gb") or 0)
         ctx.result["installed_files"] = installed

@@ -95,7 +95,27 @@
       },
       "source_type": "official",
       "community_pick": true,
-      "community_note": "Apidog 2026-12-16 8GB 显存编程首选（Q4_K_M 5.68GB，LiveCodeBench v6 65.6%）；Locul 2026-12-15 列为 16GB 内存笔记本首选（Ollama 7.6GB，文本+图像，256K 上下文）。"
+      "community_note": "Apidog 2026-12-16 8GB 显存编程首选（Q4_K_M 5.68GB，LiveCodeBench v6 65.6%）；Locul 2026-12-15 列为 16GB 内存笔记本首选（Ollama 7.6GB，文本+图像，256K 上下文）。",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/Qwen/Qwen3.5-9B",
+          "note": "魔搭社区 · 国内直连"
+        },
+        {
+          "platform": "atomgit",
+          "label": "AtomGit AI",
+          "url": "https://ai.atomgit.com/hf_mirrors/Qwen/Qwen3.5-9B",
+          "note": "AtomGit · Hugging Face 国内镜像"
+        },
+        {
+          "platform": "opencsg",
+          "label": "OpenCSG 传神",
+          "url": "https://opencsg.com/models/Qwen/Qwen3.5-9B",
+          "note": "OpenCSG · HF 兼容镜像"
+        }
+      ]
     },
     {
       "id": "qwen3.5-4b",
@@ -159,7 +179,192 @@
       },
       "source_type": "official",
       "community_pick": true,
-      "community_note": "Locul 2026-12-15 8GB 显存档首选（Ollama 4.0GB，文本+图像，256K 上下文）；WebCraft 2026-10 8GB 内存实测列入「舒适」档（Ollama 约 3.4GB）。"
+      "community_note": "Locul 2026-12-15 8GB 显存档首选（Ollama 4.0GB，文本+图像，256K 上下文）；WebCraft 2026-10 8GB 内存实测列入「舒适」档（Ollama 约 3.4GB）。",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/Qwen/Qwen3.5-4B",
+          "note": "魔搭社区 · 国内直连"
+        },
+        {
+          "platform": "atomgit",
+          "label": "AtomGit AI",
+          "url": "https://ai.atomgit.com/hf_mirrors/Qwen/Qwen3.5-4B",
+          "note": "AtomGit · Hugging Face 国内镜像"
+        },
+        {
+          "platform": "opencsg",
+          "label": "OpenCSG 传神",
+          "url": "https://opencsg.com/models/Qwen/Qwen3.5-4B",
+          "note": "OpenCSG · HF 兼容镜像"
+        }
+      ]
+    },
+    {
+      "id": "qwen3.5-2b",
+      "name": "Qwen3.5 2B",
+      "category": "text",
+      "vendor": "Alibaba Qwen",
+      "params_b": 2.0,
+      "quant": "Q4_K_M",
+      "size_gb": 2.7,
+      "min_vram_gb": 2,
+      "recommended_vram_gb": 4,
+      "min_ram_gb": 4,
+      "recommended_ram_gb": 8,
+      "min_disk_gb": 6,
+      "license": "Apache-2.0",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "coding",
+        "vision",
+        "tool-calling",
+        "multilingual",
+        "long-context"
+      ],
+      "tags": [
+        "2026 社区资料补充",
+        "8GB 轻量备选",
+        "文本+图像",
+        "256K 上下文"
+      ],
+      "description": "Qwen3.5 家族 2B 轻量多模态模型：Ollama 体积约 2.7–3.1GB，256K 上下文，支持文本+图像、推理与工具调用，适合 8GB 显存下与 ComfyUI/浏览器共存的低占用备选。",
+      "highlights": [
+        "Ollama 官方 tags：2.7–3.1GB，256K 上下文，文本+图像输入",
+        "魔搭 ModelScope 同步提供 Qwen/Qwen3.5-2B 国内直达下载页",
+        "适合轻量常驻助手、代码补全草稿与显存受限场景"
+      ],
+      "quality_score": 8.1,
+      "speed_score": 9.6,
+      "release": "2026-02",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/library/qwen3.5",
+      "deploy": {
+        "ollama": {
+          "model": "qwen3.5:2b",
+          "pull": "qwen3.5:2b",
+          "default_port": 11434,
+          "context_length": 65536
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.7,
+          "max_tokens": 1024,
+          "system_prompt": "你是一个运行在本地的中文 AI 助手。"
+        }
+      },
+      "source_type": "official",
+      "community_pick": true,
+      "community_note": "Ollama 官方 tags 显示 2.7–3.1GB 与 256K 上下文（文本+图像）；魔搭与 AtomGit/OpenCSG 国内直达页均已校验，定位为 8GB 显存档低占用备选而非主力。",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/Qwen/Qwen3.5-2B",
+          "note": "魔搭社区 · 国内直连"
+        },
+        {
+          "platform": "atomgit",
+          "label": "AtomGit AI",
+          "url": "https://ai.atomgit.com/hf_mirrors/Qwen/Qwen3.5-2B",
+          "note": "AtomGit · Hugging Face 国内镜像"
+        },
+        {
+          "platform": "opencsg",
+          "label": "OpenCSG 传神",
+          "url": "https://opencsg.com/models/Qwen/Qwen3.5-2B",
+          "note": "OpenCSG · HF 兼容镜像"
+        }
+      ]
+    },
+    {
+      "id": "qwen3.5-0.8b",
+      "name": "Qwen3.5 0.8B",
+      "category": "text",
+      "vendor": "Alibaba Qwen",
+      "params_b": 0.8,
+      "quant": "Q4_K_M",
+      "size_gb": 1.2,
+      "min_vram_gb": 1,
+      "recommended_vram_gb": 2,
+      "min_ram_gb": 2,
+      "recommended_ram_gb": 4,
+      "min_disk_gb": 3,
+      "license": "Apache-2.0",
+      "runtime": "ollama",
+      "runtimes": [
+        "ollama"
+      ],
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "vision",
+        "tool-calling",
+        "multilingual",
+        "long-context"
+      ],
+      "tags": [
+        "超轻量",
+        "2GB 档",
+        "常驻路由",
+        "256K 上下文"
+      ],
+      "description": "Qwen3.5 家族最小档位：Ollama 体积约 1.2–1.3GB，256K 上下文，支持文本+图像输入，适合超低显存常驻助手、草稿模型或首次部署链路冒烟验证。",
+      "highlights": [
+        "Ollama 官方 tags：1.2–1.3GB，256K 上下文，文本+图像输入",
+        "魔搭 / AtomGit / OpenCSG 国内直达页均已校验",
+        "几乎不占显存，可与图像/视频工作流共存或作轻量路由模型"
+      ],
+      "quality_score": 7.9,
+      "speed_score": 10.0,
+      "release": "2026-02",
+      "support_level": "ready",
+      "source_url": "https://ollama.com/library/qwen3.5",
+      "deploy": {
+        "ollama": {
+          "model": "qwen3.5:0.8b",
+          "pull": "qwen3.5:0.8b",
+          "default_port": 11434,
+          "context_length": 32768
+        }
+      },
+      "workbench": {
+        "type": "chat",
+        "defaults": {
+          "temperature": 0.7,
+          "max_tokens": 768,
+          "system_prompt": "你是一个运行在本地的中文 AI 助手。"
+        }
+      },
+      "source_type": "official",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/Qwen/Qwen3.5-0.8B",
+          "note": "魔搭社区 · 国内直连"
+        },
+        {
+          "platform": "atomgit",
+          "label": "AtomGit AI",
+          "url": "https://ai.atomgit.com/hf_mirrors/Qwen/Qwen3.5-0.8B",
+          "note": "AtomGit · Hugging Face 国内镜像"
+        },
+        {
+          "platform": "opencsg",
+          "label": "OpenCSG 传神",
+          "url": "https://opencsg.com/models/Qwen/Qwen3.5-0.8B",
+          "note": "OpenCSG · HF 兼容镜像"
+        }
+      ]
     },
     {
       "id": "gemma4-12b",
@@ -223,7 +428,15 @@
       },
       "source_type": "official",
       "community_pick": true,
-      "community_note": "Apidog 2026-12-16 12GB 显存编程首选（官方 QAT Q4_0 6.98GB，LiveCodeBench v6 72.0%）；Locul 2026-12-15 16GB 内存笔记本备选（Ollama 8.0GB）；Apache-2.0。"
+      "community_note": "Apidog 2026-12-16 12GB 显存编程首选（官方 QAT Q4_0 6.98GB，LiveCodeBench v6 72.0%）；Locul 2026-12-15 16GB 内存笔记本备选（Ollama 8.0GB）；Apache-2.0。",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/google/gemma-4-12b-it",
+          "note": "魔搭社区 · 国内直连"
+        }
+      ]
     },
     {
       "id": "gemma4-e4b",
@@ -286,7 +499,15 @@
       },
       "source_type": "official",
       "community_pick": true,
-      "community_note": "Apidog 2026-12-16 8GB 显存编程备选（Ollama Q4_K_M 6.6GB，LiveCodeBench v6 52.0%）；InsiderLLM Gemma 4 指南：E4B 是 8GB 显卡玩法（约 6GB Q4，128K 上下文，图像/视频/音频输入）。"
+      "community_note": "Apidog 2026-12-16 8GB 显存编程备选（Ollama Q4_K_M 6.6GB，LiveCodeBench v6 52.0%）；InsiderLLM Gemma 4 指南：E4B 是 8GB 显卡玩法（约 6GB Q4，128K 上下文，图像/视频/音频输入）。",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/google/gemma-4-e4b-it",
+          "note": "魔搭社区 · 国内直连"
+        }
+      ]
     },
     {
       "id": "gpt-oss-20b",
@@ -349,7 +570,15 @@
       },
       "source_type": "official",
       "community_pick": true,
-      "community_note": "TechieHub 2026-12-14 / TechVerdict 2026-11-23 将 gpt-oss 20B 列为 16GB 显存档推理与工具调用首选（MXFP4 约 14GB，128K 上下文，Apache-2.0；OpenAI 卡称 SWE-bench Verified 60.7%）。"
+      "community_note": "TechieHub 2026-12-14 / TechVerdict 2026-11-23 将 gpt-oss 20B 列为 16GB 显存档推理与工具调用首选（MXFP4 约 14GB，128K 上下文，Apache-2.0；OpenAI 卡称 SWE-bench Verified 60.7%）。",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/openai/gpt-oss-20b",
+          "note": "魔搭社区 · 国内直连"
+        }
+      ]
     },
     {
       "id": "qwen3.8-27b",
@@ -414,7 +643,27 @@
       },
       "source_type": "official",
       "community_pick": true,
-      "community_note": "PromptQuorum 2026-12-12 / Pinggy 2026-12-12 综合最佳本地模型（GPQA Diamond 89.2%，SWE-bench Pro 61.7%，262K 上下文）；Apidog 2026-12-16 16GB 显存（UD-IQ3_S）/ 24GB 显存（Q4_K_M）编程首选；Ollama 官方 27b 约 18GB。"
+      "community_note": "PromptQuorum 2026-12-12 / Pinggy 2026-12-12 综合最佳本地模型（GPQA Diamond 89.2%，SWE-bench Pro 61.7%，262K 上下文）；Apidog 2026-12-16 16GB 显存（UD-IQ3_S）/ 24GB 显存（Q4_K_M）编程首选；Ollama 官方 27b 约 18GB。",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/Qwen/Qwen3.8-27B",
+          "note": "魔搭社区 · 国内直连"
+        },
+        {
+          "platform": "atomgit",
+          "label": "AtomGit AI",
+          "url": "https://ai.atomgit.com/hf_mirrors/Qwen/Qwen3.8-27B",
+          "note": "AtomGit · Hugging Face 国内镜像"
+        },
+        {
+          "platform": "opencsg",
+          "label": "OpenCSG 传神",
+          "url": "https://opencsg.com/models/Qwen/Qwen3.8-27B",
+          "note": "OpenCSG · HF 兼容镜像"
+        }
+      ]
     },
     {
       "id": "qwen3.6-35b-a3b",
@@ -479,7 +728,27 @@
       },
       "source_type": "official",
       "community_pick": true,
-      "community_note": "Apidog 2026-12-16 24GB 显存编程备选（UD-Q4_K_M 17.73GB，SWE-bench Verified 73.4%）；InsiderLLM PI Agent 指南称 35B-A3B 是 24GB 显卡 Agent 编程首选（RTX 3090 约 101 tok/s）；Ollama 官方 23GB。"
+      "community_note": "Apidog 2026-12-16 24GB 显存编程备选（UD-Q4_K_M 17.73GB，SWE-bench Verified 73.4%）；InsiderLLM PI Agent 指南称 35B-A3B 是 24GB 显卡 Agent 编程首选（RTX 3090 约 101 tok/s）；Ollama 官方 23GB。",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/Qwen/Qwen3.6-35B-A3B",
+          "note": "魔搭社区 · 国内直连"
+        },
+        {
+          "platform": "atomgit",
+          "label": "AtomGit AI",
+          "url": "https://ai.atomgit.com/hf_mirrors/Qwen/Qwen3.6-35B-A3B",
+          "note": "AtomGit · Hugging Face 国内镜像"
+        },
+        {
+          "platform": "opencsg",
+          "label": "OpenCSG 传神",
+          "url": "https://opencsg.com/models/Qwen/Qwen3.6-35B-A3B",
+          "note": "OpenCSG · HF 兼容镜像"
+        }
+      ]
     },
     {
       "id": "qwen4-35b-a3b",
@@ -544,7 +813,27 @@
       },
       "source_type": "official",
       "community_pick": true,
-      "community_note": "Pinggy 2026-12-13 评为「最适合多数人的本地模型」（AA Intelligence Index 24.7，4-bit 约 21–25GB 内存）；Ollama 官方 35b-a3b 为 37GB Q4、1M 上下文；24GB 级显卡建议配合 CPU 卸载或更低比特量化。"
+      "community_note": "Pinggy 2026-12-13 评为「最适合多数人的本地模型」（AA Intelligence Index 24.7，4-bit 约 21–25GB 内存）；Ollama 官方 35b-a3b 为 37GB Q4、1M 上下文；24GB 级显卡建议配合 CPU 卸载或更低比特量化。",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/Qwen/Qwen4-35B-A3B",
+          "note": "魔搭社区 · 国内直连"
+        },
+        {
+          "platform": "atomgit",
+          "label": "AtomGit AI",
+          "url": "https://ai.atomgit.com/hf_mirrors/Qwen/Qwen4-35B-A3B",
+          "note": "AtomGit · Hugging Face 国内镜像"
+        },
+        {
+          "platform": "opencsg",
+          "label": "OpenCSG 传神",
+          "url": "https://opencsg.com/models/Qwen/Qwen4-35B-A3B",
+          "note": "OpenCSG · HF 兼容镜像"
+        }
+      ]
     },
     {
       "id": "qwen3-8b",
@@ -602,7 +891,15 @@
           "system_prompt": "你是一个运行在本地的中文 AI 助手。"
         }
       },
-      "source_type": "official"
+      "source_type": "official",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/Qwen/Qwen3-8B",
+          "note": "魔搭社区 · 国内直连"
+        }
+      ]
     },
     {
       "id": "qwen3-4b",
@@ -659,7 +956,15 @@
           "system_prompt": "你是一个运行在本地的中文 AI 助手。"
         }
       },
-      "source_type": "official"
+      "source_type": "official",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/Qwen/Qwen3-4B",
+          "note": "魔搭社区 · 国内直连"
+        }
+      ]
     },
     {
       "id": "qwen3-14b",
@@ -716,7 +1021,15 @@
           "system_prompt": "你是一个运行在本地的中文 AI 助手。"
         }
       },
-      "source_type": "official"
+      "source_type": "official",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/Qwen/Qwen3-14B",
+          "note": "魔搭社区 · 国内直连"
+        }
+      ]
     },
     {
       "id": "qwen3-0.6b",
@@ -772,7 +1085,15 @@
           "system_prompt": "你是一个运行在本地的中文 AI 助手。"
         }
       },
-      "source_type": "official"
+      "source_type": "official",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/Qwen/Qwen3-0.6B",
+          "note": "魔搭社区 · 国内直连"
+        }
+      ]
     },
     {
       "id": "deepseek-r1-7b",
@@ -829,7 +1150,15 @@
           "system_prompt": "你是一个严谨的推理助手，先思考再作答。"
         }
       },
-      "source_type": "official"
+      "source_type": "official",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/deepseek-ai/DeepSeek-R1-Distill-Qwen-7B",
+          "note": "魔搭社区 · 国内直连"
+        }
+      ]
     },
     {
       "id": "deepseek-r1-14b",
@@ -886,7 +1215,15 @@
           "system_prompt": "你是一个严谨的推理助手，先思考再作答。"
         }
       },
-      "source_type": "official"
+      "source_type": "official",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/deepseek-ai/DeepSeek-R1-Distill-Qwen-14B",
+          "note": "魔搭社区 · 国内直连"
+        }
+      ]
     },
     {
       "id": "llama3.1-8b",
@@ -942,7 +1279,15 @@
           "system_prompt": "You are a helpful local AI assistant."
         }
       },
-      "source_type": "official"
+      "source_type": "official",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/LLM-Research/Meta-Llama-3.1-8B-Instruct",
+          "note": "魔搭社区 · 国内直连"
+        }
+      ]
     },
     {
       "id": "gemma3-4b",
@@ -998,7 +1343,15 @@
           "system_prompt": "You are a helpful local AI assistant."
         }
       },
-      "source_type": "official"
+      "source_type": "official",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/google/gemma-3-4b-it",
+          "note": "魔搭社区 · 国内直连"
+        }
+      ]
     },
     {
       "id": "qwen2.5-coder-7b",
@@ -1054,7 +1407,15 @@
           "system_prompt": "你是一个资深编程助手，回答简洁并给出可运行代码。"
         }
       },
-      "source_type": "official"
+      "source_type": "official",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/Qwen/Qwen2.5-Coder-7B-Instruct",
+          "note": "魔搭社区 · 国内直连"
+        }
+      ]
     },
     {
       "id": "phi4-mini",
@@ -1110,7 +1471,15 @@
           "system_prompt": "You are a helpful local AI assistant."
         }
       },
-      "source_type": "official"
+      "source_type": "official",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/microsoft/Phi-4-mini-instruct",
+          "note": "魔搭社区 · 国内直连"
+        }
+      ]
     },
     {
       "id": "sdxl-base-1.0",
@@ -1174,7 +1543,21 @@
           "seed": -1
         }
       },
-      "source_type": "official"
+      "source_type": "official",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/stabilityai/stable-diffusion-xl-base-1.0",
+          "note": "魔搭社区 · 国内直连"
+        },
+        {
+          "platform": "atomgit",
+          "label": "AtomGit AI",
+          "url": "https://ai.atomgit.com/hf_mirrors/stabilityai/stable-diffusion-xl-base-1.0",
+          "note": "AtomGit · Hugging Face 国内镜像"
+        }
+      ]
     },
     {
       "id": "sd15",
@@ -1238,7 +1621,21 @@
           "seed": -1
         }
       },
-      "source_type": "official"
+      "source_type": "official",
+      "community_links": [
+        {
+          "platform": "atomgit",
+          "label": "AtomGit AI",
+          "url": "https://ai.atomgit.com/hf_mirrors/Comfy-Org/stable-diffusion-v1-5-archive",
+          "note": "AtomGit · Hugging Face 国内镜像"
+        },
+        {
+          "platform": "opencsg",
+          "label": "OpenCSG 传神",
+          "url": "https://opencsg.com/models/Comfy-Org/stable-diffusion-v1-5-archive",
+          "note": "OpenCSG · HF 兼容镜像"
+        }
+      ]
     },
     {
       "id": "flux1-schnell",
@@ -1321,7 +1718,27 @@
           "seed": -1
         }
       },
-      "source_type": "official"
+      "source_type": "official",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/black-forest-labs/FLUX.1-schnell",
+          "note": "魔搭社区 · 国内直连"
+        },
+        {
+          "platform": "atomgit",
+          "label": "AtomGit AI",
+          "url": "https://ai.atomgit.com/hf_mirrors/black-forest-labs/FLUX.1-schnell",
+          "note": "AtomGit · Hugging Face 国内镜像"
+        },
+        {
+          "platform": "opencsg",
+          "label": "OpenCSG 传神",
+          "url": "https://opencsg.com/models/black-forest-labs/FLUX.1-schnell",
+          "note": "OpenCSG · HF 兼容镜像"
+        }
+      ]
     },
     {
       "id": "flux1-dev",
@@ -1384,7 +1801,27 @@
           "seed": -1
         }
       },
-      "source_type": "official"
+      "source_type": "official",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/black-forest-labs/FLUX.1-dev",
+          "note": "魔搭社区 · 国内直连"
+        },
+        {
+          "platform": "atomgit",
+          "label": "AtomGit AI",
+          "url": "https://ai.atomgit.com/hf_mirrors/black-forest-labs/FLUX.1-dev",
+          "note": "AtomGit · Hugging Face 国内镜像"
+        },
+        {
+          "platform": "opencsg",
+          "label": "OpenCSG 传神",
+          "url": "https://opencsg.com/models/black-forest-labs/FLUX.1-dev",
+          "note": "OpenCSG · HF 兼容镜像"
+        }
+      ]
     },
     {
       "id": "sd3.5-medium",
@@ -1447,7 +1884,27 @@
           "seed": -1
         }
       },
-      "source_type": "official"
+      "source_type": "official",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/stabilityai/stable-diffusion-3.5-medium",
+          "note": "魔搭社区 · 国内直连"
+        },
+        {
+          "platform": "atomgit",
+          "label": "AtomGit AI",
+          "url": "https://ai.atomgit.com/hf_mirrors/stabilityai/stable-diffusion-3.5-medium",
+          "note": "AtomGit · Hugging Face 国内镜像"
+        },
+        {
+          "platform": "opencsg",
+          "label": "OpenCSG 传神",
+          "url": "https://opencsg.com/models/stabilityai/stable-diffusion-3.5-medium",
+          "note": "OpenCSG · HF 兼容镜像"
+        }
+      ]
     },
     {
       "id": "qwen-image",
@@ -1510,7 +1967,27 @@
           "seed": -1
         }
       },
-      "source_type": "official"
+      "source_type": "official",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/Qwen/Qwen-Image",
+          "note": "魔搭社区 · 国内直连"
+        },
+        {
+          "platform": "atomgit",
+          "label": "AtomGit AI",
+          "url": "https://ai.atomgit.com/hf_mirrors/Qwen/Qwen-Image",
+          "note": "AtomGit · Hugging Face 国内镜像"
+        },
+        {
+          "platform": "opencsg",
+          "label": "OpenCSG 传神",
+          "url": "https://opencsg.com/models/Qwen/Qwen-Image",
+          "note": "OpenCSG · HF 兼容镜像"
+        }
+      ]
     },
     {
       "id": "wan2.1-t2v-1.3b",
@@ -1583,7 +2060,27 @@
           "seed": -1
         }
       },
-      "source_type": "official"
+      "source_type": "official",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/Wan-AI/Wan2.1-T2V-1.3B",
+          "note": "魔搭社区 · 国内直连"
+        },
+        {
+          "platform": "atomgit",
+          "label": "AtomGit AI",
+          "url": "https://ai.atomgit.com/hf_mirrors/Wan-AI/Wan2.1-T2V-1.3B",
+          "note": "AtomGit · Hugging Face 国内镜像"
+        },
+        {
+          "platform": "opencsg",
+          "label": "OpenCSG 传神",
+          "url": "https://opencsg.com/models/Wan-AI/Wan2.1-T2V-1.3B",
+          "note": "OpenCSG · HF 兼容镜像"
+        }
+      ]
     },
     {
       "id": "ltx-video-2b",
@@ -1647,7 +2144,27 @@
           "seed": -1
         }
       },
-      "source_type": "official"
+      "source_type": "official",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/Lightricks/LTX-Video",
+          "note": "魔搭社区 · 国内直连"
+        },
+        {
+          "platform": "atomgit",
+          "label": "AtomGit AI",
+          "url": "https://ai.atomgit.com/hf_mirrors/Lightricks/LTX-Video",
+          "note": "AtomGit · Hugging Face 国内镜像"
+        },
+        {
+          "platform": "opencsg",
+          "label": "OpenCSG 传神",
+          "url": "https://opencsg.com/models/Lightricks/LTX-Video",
+          "note": "OpenCSG · HF 兼容镜像"
+        }
+      ]
     },
     {
       "id": "wan2.2-ti2v-5b",
@@ -1721,7 +2238,27 @@
           "seed": -1
         }
       },
-      "source_type": "official"
+      "source_type": "official",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/Wan-AI/Wan2.2-TI2V-5B",
+          "note": "魔搭社区 · 国内直连"
+        },
+        {
+          "platform": "atomgit",
+          "label": "AtomGit AI",
+          "url": "https://ai.atomgit.com/hf_mirrors/Wan-AI/Wan2.2-TI2V-5B",
+          "note": "AtomGit · Hugging Face 国内镜像"
+        },
+        {
+          "platform": "opencsg",
+          "label": "OpenCSG 传神",
+          "url": "https://opencsg.com/models/Wan-AI/Wan2.2-TI2V-5B",
+          "note": "OpenCSG · HF 兼容镜像"
+        }
+      ]
     },
     {
       "id": "hunyuanvideo",
@@ -1785,7 +2322,21 @@
           "seed": -1
         }
       },
-      "source_type": "official"
+      "source_type": "official",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/tencent/HunyuanVideo",
+          "note": "魔搭社区 · 国内直连"
+        },
+        {
+          "platform": "opencsg",
+          "label": "OpenCSG 传神",
+          "url": "https://opencsg.com/models/tencent/HunyuanVideo",
+          "note": "OpenCSG · HF 兼容镜像"
+        }
+      ]
     },
     {
       "id": "animatediff-lightning",
@@ -1860,7 +2411,27 @@
           "seed": -1
         }
       },
-      "source_type": "official"
+      "source_type": "official",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/ByteDance/AnimateDiff-Lightning",
+          "note": "魔搭社区 · 国内直连"
+        },
+        {
+          "platform": "atomgit",
+          "label": "AtomGit AI",
+          "url": "https://ai.atomgit.com/hf_mirrors/ByteDance/AnimateDiff-Lightning",
+          "note": "AtomGit · Hugging Face 国内镜像"
+        },
+        {
+          "platform": "opencsg",
+          "label": "OpenCSG 传神",
+          "url": "https://opencsg.com/models/ByteDance/AnimateDiff-Lightning",
+          "note": "OpenCSG · HF 兼容镜像"
+        }
+      ]
     },
     {
       "id": "triposg",
@@ -1921,7 +2492,27 @@
           "seed": -1
         }
       },
-      "source_type": "official"
+      "source_type": "official",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/VAST-AI/TripoSG",
+          "note": "魔搭社区 · 国内直连"
+        },
+        {
+          "platform": "atomgit",
+          "label": "AtomGit AI",
+          "url": "https://ai.atomgit.com/hf_mirrors/VAST-AI/TripoSG",
+          "note": "AtomGit · Hugging Face 国内镜像"
+        },
+        {
+          "platform": "opencsg",
+          "label": "OpenCSG 传神",
+          "url": "https://opencsg.com/models/VAST-AI/TripoSG",
+          "note": "OpenCSG · HF 兼容镜像"
+        }
+      ]
     },
     {
       "id": "hunyuan3d-2",
@@ -1984,7 +2575,27 @@
           "seed": -1
         }
       },
-      "source_type": "official"
+      "source_type": "official",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/tencent/Hunyuan3D-2",
+          "note": "魔搭社区 · 国内直连"
+        },
+        {
+          "platform": "atomgit",
+          "label": "AtomGit AI",
+          "url": "https://ai.atomgit.com/hf_mirrors/tencent/Hunyuan3D-2",
+          "note": "AtomGit · Hugging Face 国内镜像"
+        },
+        {
+          "platform": "opencsg",
+          "label": "OpenCSG 传神",
+          "url": "https://opencsg.com/models/tencent/Hunyuan3D-2",
+          "note": "OpenCSG · HF 兼容镜像"
+        }
+      ]
     },
     {
       "id": "shap-e",
@@ -2045,7 +2656,21 @@
           "seed": -1
         }
       },
-      "source_type": "official"
+      "source_type": "official",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/openai/shap-e",
+          "note": "魔搭社区 · 国内直连"
+        },
+        {
+          "platform": "atomgit",
+          "label": "AtomGit AI",
+          "url": "https://ai.atomgit.com/hf_mirrors/openai/shap-e",
+          "note": "AtomGit · Hugging Face 国内镜像"
+        }
+      ]
     },
     {
       "id": "trellis",
@@ -2106,7 +2731,15 @@
           "seed": -1
         }
       },
-      "source_type": "official"
+      "source_type": "official",
+      "community_links": [
+        {
+          "platform": "modelscope",
+          "label": "魔搭 ModelScope",
+          "url": "https://modelscope.cn/models/microsoft/TRELLIS",
+          "note": "魔搭社区 · 国内直连"
+        }
+      ]
     },
     {
       "id": "qwen3.5-9b-abliterated",
@@ -2870,7 +3503,7 @@
     }
   ],
   "research_checked_at": "2026-12-19",
-  "selection_summary": "2026-12 社区实测校准：8GB 显存 + 16GB 内存优先 Qwen3.5 9B（均衡）或 Qwen3.5 4B（轻量），备选 Gemma 4 E4B；12GB 显存选 Gemma 4 12B；16GB 显存选 gpt-oss 20B；24GB+ 选 Qwen3.6 35B-A3B / Qwen3.8 27B，32GB+ 可上 Qwen4 35B-A3B。社区无审查模型同步更新至 Qwen3.5、Gemma 4、Qwen3.8、Qwen3.6 的 abliterated 版本。",
+  "selection_summary": "2026-12 国内外社区联合校准：8GB 显存 + 16GB 内存主力仍为 Qwen3.5 9B（均衡）或 Qwen3.5 4B（轻量），新增 Qwen3.5 2B / 0.8B 超轻量档；12GB+ 选 Gemma 4 12B，16GB+ 选 gpt-oss 20B，24GB+ 选 Qwen3.6 35B-A3B / Qwen3.8 27B。图像 / 视频 / 3D 多模型已补魔搭、AtomGit、OpenCSG 国内直达页，Hugging Face 大文件可在设置中切换 hf-mirror.com。",
   "research_sources": [
     {
       "name": "Apidog · Best Local LLM for Coding: 8GB to 32GB VRAM（2026-12-16）",
@@ -2919,6 +3552,326 @@
     {
       "name": "Ollama huihui_ai · qwen3.5 / gemma-4 / qwen3.6 / Qwen3.8 abliterated tags",
       "url": "https://ollama.com/huihui_ai"
+    },
+    {
+      "name": "36氪 · 阿里开源 Qwen3.5 0.8B/2B/4B/9B 小尺寸系列（2026-03-03）",
+      "url": "https://36kr.com/p/3706848726643078"
+    },
+    {
+      "name": "魔搭 ModelScope · Qwen3.5 官方合集",
+      "url": "https://modelscope.cn/collections/Qwen/Qwen35"
+    },
+    {
+      "name": "魔搭 ModelScope · Qwen3.5-9B 模型页（2026-07 更新）",
+      "url": "https://modelscope.cn/models/Qwen/Qwen3.5-9B"
+    },
+    {
+      "name": "魔搭 ModelScope · Qwen3.5-2B 模型页",
+      "url": "https://modelscope.cn/models/Qwen/Qwen3.5-2B"
+    },
+    {
+      "name": "魔搭 ModelScope · Wan2.2-TI2V-5B 模型页",
+      "url": "https://modelscope.cn/models/Wan-AI/Wan2.2-TI2V-5B"
+    },
+    {
+      "name": "魔乐社区 · Qwen3.5 全家桶上线与昇腾部署教程（2026-02-27）",
+      "url": "https://ascendai.csdn.net/69a16d0a0a2f6a37c593fcb7.html"
+    },
+    {
+      "name": "AtomGit AI · Qwen3.5 中型模型上线与昇腾适配（2026-02-27）",
+      "url": "https://ascendai.csdn.net/69a1046c0a2f6a37c593ed0e.html"
+    },
+    {
+      "name": "AtomGit AI · Qwen3.5-9B Hugging Face 镜像页",
+      "url": "https://ai.atomgit.com/hf_mirrors/Qwen/Qwen3.5-9B"
+    },
+    {
+      "name": "国家超算互联网 AI 社区 · 模型库（2026-12 更新）",
+      "url": "https://www.scnet.cn/ui/aihub/models"
+    },
+    {
+      "name": "天津滨海高新区 · 超算互联网上线 DeepSeek V4.1 Flash 与 1800+ 开源模型（2026-09-10）",
+      "url": "https://www.tht.gov.cn/sitefiles/services/cms/page.aspx?c=614164&n=16930&s=16921"
+    },
+    {
+      "name": "传神社区 OpenCSG · 模型库",
+      "url": "https://opencsg.com/models"
+    },
+    {
+      "name": "启智社区 OpenI · 官网",
+      "url": "https://openi.pcl.ac.cn"
+    },
+    {
+      "name": "OpenBMB · BMTrain 官网",
+      "url": "https://openbmb.cn/model/bmtrain"
+    },
+    {
+      "name": "模力方舟 MoArk · 模型库（公开模型 21,837）",
+      "url": "https://moark.com/models"
+    },
+    {
+      "name": "HF-Mirror · 国内公益镜像（HF_ENDPOINT）",
+      "url": "https://hf-mirror.com"
+    },
+    {
+      "name": "Ollama Library · qwen3.5 tags（0.8b / 2b / 4b / 9b）",
+      "url": "https://ollama.com/library/qwen3.5/tags"
+    },
+    {
+      "name": "OpenCSG · Qwen3.5-9B 镜像页",
+      "url": "https://opencsg.com/models/Qwen/Qwen3.5-9B"
+    }
+  ],
+  "community_platforms": [
+    {
+      "id": "modelscope",
+      "name": "魔搭社区（ModelScope）",
+      "region": "国内",
+      "kind": "模型社区",
+      "url": "https://modelscope.cn",
+      "tagline": "国内下载快、中文模型齐全，Qwen / Wan 官方同步",
+      "strengths": [
+        "Qwen3.5 家族与 Wan2.2、Qwen-Image 等官方模型页已接入应用内直达",
+        "文本 / 图像 / 视频 / 3D 目录中的主流官方模型均已补齐魔搭直达页",
+        "提供 Notebook、在线推理 Demo 与免费算力体验"
+      ],
+      "caveats": "海外冷门权重覆盖不如 Hugging Face；社区无审查变体较少。",
+      "best_for": "8GB/16GB 本机优先加速下载中文与国产模型",
+      "featured_links": [
+        {
+          "label": "Qwen3.5 官方合集",
+          "url": "https://modelscope.cn/collections/Qwen/Qwen35"
+        },
+        {
+          "label": "Qwen3.5-9B",
+          "url": "https://modelscope.cn/models/Qwen/Qwen3.5-9B"
+        },
+        {
+          "label": "Wan2.2-TI2V-5B",
+          "url": "https://modelscope.cn/models/Wan-AI/Wan2.2-TI2V-5B"
+        }
+      ]
+    },
+    {
+      "id": "modelers",
+      "name": "魔乐社区（ModelHub）",
+      "region": "国内",
+      "kind": "国产算力社区",
+      "url": "https://modelers.cn",
+      "tagline": "昇腾等国产算力适配优先，权重与部署教程同步",
+      "strengths": [
+        "Qwen3.5 全尺寸、GLM-5 等权重上线并配套 vLLM Ascend / MindSpeed 教程",
+        "适合查国产 NPU 量化版、训练推理指南与昇腾生态实践"
+      ],
+      "caveats": "主要面向国产算力与集群；NVIDIA 8GB 笔记本仍以 Ollama / ComfyUI 本地路径为主。",
+      "best_for": "国产芯片适配与昇腾部署参考",
+      "featured_links": [
+        {
+          "label": "Qwen3.5-27B · 昇腾",
+          "url": "https://modelers.cn/models/Qwen-AI/Qwen3.5-27B"
+        },
+        {
+          "label": "Qwen3.5-35B-A3B · 昇腾",
+          "url": "https://modelers.cn/models/Qwen-AI/Qwen3.5-35B-A3B"
+        },
+        {
+          "label": "GLM-5 · 昇腾",
+          "url": "https://modelers.cn/models/zhipuai/GLM-5"
+        }
+      ]
+    },
+    {
+      "id": "atomgit",
+      "name": "AtomGit AI 社区",
+      "region": "国内",
+      "kind": "代码 + 模型 + 算力",
+      "url": "https://ai.atomgit.com",
+      "tagline": "Hugging Face 国内镜像 + CANN 全栈开源",
+      "strengths": [
+        "hf_mirrors 提供常用 Hugging Face 仓库镜像，应用已为非 Ollama 模型补充直达链接",
+        "CANN 全栈、DeepSeek-V4 与 Qwen3.5 国产算力适配实践集中"
+      ],
+      "caveats": "少数冷门仓库未镜像会回落到平台首页；应用内只收录校验通过的链接。",
+      "best_for": "Hugging Face 权重国内加速与昇腾生态",
+      "featured_links": [
+        {
+          "label": "Qwen3.5-35B-A3B 镜像",
+          "url": "https://ai.atomgit.com/hf_mirrors/Qwen/Qwen3.5-35B-A3B"
+        },
+        {
+          "label": "Qwen3.5-9B 镜像",
+          "url": "https://ai.atomgit.com/hf_mirrors/Qwen/Qwen3.5-9B"
+        }
+      ]
+    },
+    {
+      "id": "scnet",
+      "name": "国家超算互联网 AI 社区",
+      "region": "国内",
+      "kind": "算力 + 模型一体化",
+      "url": "https://www.scnet.cn/ui/aihub/models",
+      "tagline": "国家级算力底座，模型库已汇集 1800+ 开源模型",
+      "strengths": [
+        "覆盖 DeepSeek-V4 / V4.1、Qwen3.5、GLM-5.2、Kimi K3、MiniMax H3 等主流大模型",
+        "权重下载 + Notebook + API 一站式，API 兼容 OpenAI / Anthropic 规范"
+      ],
+      "caveats": "主力是云端/超算大模型，远超 8GB 显存本机承载；本机优先考虑 2B–9B 小模型。",
+      "best_for": "云端微调、大模型推理与国产超算开发",
+      "featured_links": [
+        {
+          "label": "Qwen3.5-397B-A17B",
+          "url": "https://www.scnet.cn/ui/aihub/models/sugon_scnet/Qwen3.5-397B-A17B"
+        },
+        {
+          "label": "DeepSeek-V4-Pro-0813",
+          "url": "https://www.scnet.cn/ui/aihub/models/sugon_scnet/DeepSeek-V4-Pro-0813"
+        }
+      ]
+    },
+    {
+      "id": "opencsg",
+      "name": "传神社区（OpenCSG）",
+      "region": "国内",
+      "kind": "模型与 AI 资产社区",
+      "url": "https://opencsg.com",
+      "tagline": "模型 / 数据集 / 代码 / 应用齐全，HF 兼容镜像",
+      "strengths": [
+        "可直接访问 Qwen3.5、FLUX、Wan、Hunyuan 系列、TripoSG 等大量 Hugging Face 仓库镜像",
+        "CSGHub 支持企业私有化与多源同步，并内置评测能力"
+      ],
+      "caveats": "未收录仓库的页面会回落到平台首页；应用仅展示已校验直达页。",
+      "best_for": "国内查模型卡、HF 兼容托管与企业私有资产管理",
+      "featured_links": [
+        {
+          "label": "模型库首页",
+          "url": "https://opencsg.com/models"
+        },
+        {
+          "label": "Qwen3.5-9B 镜像",
+          "url": "https://opencsg.com/models/Qwen/Qwen3.5-9B"
+        }
+      ]
+    },
+    {
+      "id": "openi",
+      "name": "启智社区（OpenI）",
+      "region": "国内",
+      "kind": "科研算力与代码托管",
+      "url": "https://openi.pcl.ac.cn",
+      "tagline": "科研教学向开源社区，代码 + 数据集 + 异构算力",
+      "strengths": [
+        "中国算力网试验场，接入 GPU / NPU / GCU 等异构算力",
+        "支持 JupyterLab、模型调试 / 训练 / 推理与论文复现活动"
+      ],
+      "caveats": "定位是开发与算力平台，不是本机模型直下主源。",
+      "best_for": "复现实验、课程项目与申请普惠算力",
+      "featured_links": [
+        {
+          "label": "社区首页",
+          "url": "https://openi.pcl.ac.cn"
+        }
+      ]
+    },
+    {
+      "id": "openbmb",
+      "name": "OpenBMB",
+      "region": "国内",
+      "kind": "工具链与开源模型",
+      "url": "https://openbmb.cn",
+      "tagline": "清华 / 面壁背景，MiniCPM 与训练压缩工具链",
+      "strengths": [
+        "BMTrain 分布式训练、BMCook 量化 / 剪枝 / 蒸馏、BMInf 低成本推理",
+        "MiniCPM 端侧小模型生态可作为 8GB 本机轻量备选参考"
+      ],
+      "caveats": "偏底层工具链与科研，不提供面向消费级本机的一键运行时。",
+      "best_for": "查量化压缩方法与端侧小模型",
+      "featured_links": [
+        {
+          "label": "BMTrain 工具链",
+          "url": "https://openbmb.cn/model/bmtrain"
+        }
+      ]
+    },
+    {
+      "id": "moark",
+      "name": "模力方舟（MoArk / Gitee AI）",
+      "region": "国内",
+      "kind": "模型聚合与 API",
+      "url": "https://moark.com/models",
+      "tagline": "聚合 21,837 个公开模型，兼容 HF 权重与 Serverless API",
+      "strengths": [
+        "已上架 Qwen3.6-Flash / Qwen3.5-Flash、Wan2.2-T2V-A14B、GLM-5.3-Flash、DeepSeek-V4 等",
+        "可查国产商业模型 API 与 HF 权重聚合，支持企业级 Token 工厂"
+      ],
+      "caveats": "很多条目是 API / Serverless 形态，不等于可在 8GB 本机一键拉取。",
+      "best_for": "看国产模型 API 与 Hugging Face 权重聚合",
+      "featured_links": [
+        {
+          "label": "模型库",
+          "url": "https://moark.com/models"
+        }
+      ]
+    },
+    {
+      "id": "huggingface",
+      "name": "Hugging Face",
+      "region": "国际",
+      "kind": "模型托管平台",
+      "url": "https://huggingface.co",
+      "tagline": "全球最大开源 AI 社区，前沿权重与生态最全",
+      "strengths": [
+        "Transformers / Diffusers / Datasets 工具链与二次量化生态最成熟",
+        "Qwen、Wan、FLUX、Stable Diffusion、Hunyuan 等官方仓库首选",
+        "本应用 ComfyUI / Python 模型的默认权重来源"
+      ],
+      "caveats": "大陆直连大文件速度不稳；可在设置中切换 hf-mirror.com 并自动回退备用源。",
+      "best_for": "追最新国际前沿权重与论文配套仓库",
+      "featured_links": [
+        {
+          "label": "模型广场",
+          "url": "https://huggingface.co/models"
+        }
+      ]
+    },
+    {
+      "id": "github",
+      "name": "GitHub",
+      "region": "国际",
+      "kind": "代码托管",
+      "url": "https://github.com",
+      "tagline": "官方代码、训练脚本与开源工具链源头",
+      "strengths": [
+        "模型官方仓库、ComfyUI 自定义节点与推理脚本入口",
+        "本应用 Local AI Hub 自身代码仓库所在平台"
+      ],
+      "caveats": "缺少统一模型推理接口与权重分发，需配合 Hugging Face / 魔搭。",
+      "best_for": "查官方实现、工作流与版本更新",
+      "featured_links": [
+        {
+          "label": "Local AI Hub 仓库",
+          "url": "https://github.com/i-am-cie/local-ai-hub-next"
+        }
+      ]
+    },
+    {
+      "id": "hf-mirror",
+      "name": "HF-Mirror",
+      "region": "国内镜像",
+      "kind": "公益下载镜像",
+      "url": "https://hf-mirror.com",
+      "tagline": "Hugging Face 国内公益镜像，支持 HF_ENDPOINT",
+      "strengths": [
+        "在「模式与开关 → 部署与存储配置」可切换为国内下载源",
+        "下载失败自动回退另一个源（官方 ↔ 镜像），并复用已下载断点"
+      ],
+      "caveats": "第三方公益镜像，非 Hugging Face 官方；模型许可与完整性仍以官方仓库为准。",
+      "best_for": "国内网络下载 Hugging Face 大权重",
+      "featured_links": [
+        {
+          "label": "镜像首页",
+          "url": "https://hf-mirror.com"
+        }
+      ]
     }
   ]
 }

@@ -65,6 +65,7 @@ def _model_brief(model: dict[str, Any]) -> dict[str, Any]:
         "uncensored",
         "community_pick",
         "community_note",
+        "community_links",
         "workbench",
     )
     return {k: model.get(k) for k in keys if k in model}

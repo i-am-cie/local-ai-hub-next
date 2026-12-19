@@ -86,11 +86,16 @@ def test_catalog_tools_and_api_support_model_source_filter(container):
     assert len(picks) == 6
     assert all(m["community_note"] for m in picks)
     official = container.tools.execute("list_catalog_models", {"source_type": "official"})
-    assert official["total"] == 33
+    assert official["total"] == 35
     assert all(m["source_type"] == "official" for m in official["models"])
+    qwen9 = next(m for m in official["models"] if m["id"] == "qwen3.5-9b")
+    assert {link["platform"] for link in qwen9["community_links"]} == {"modelscope", "atomgit", "opencsg"}
     official_picks = container.tools.execute("list_catalog_models", {"source_type": "official", "query": "2026 社区首选"})
     assert official_picks["total"] == 7
     assert all(m["community_pick"] is True for m in official_picks["models"])
+    mirror_search = container.tools.execute("list_catalog_models", {"source_type": "official", "query": "魔搭"})
+    assert mirror_search["total"] == 34
+    assert any(m["id"] == "wan2.2-ti2v-5b" for m in mirror_search["models"])
 
     app = create_app(container)
     with TestClient(app) as client:
@@ -99,10 +104,15 @@ def test_catalog_tools_and_api_support_model_source_filter(container):
         payload = response.json()
         assert payload["total"] == 12
         assert payload["selection_summary"]
+        assert len(payload["community_platforms"]) == 11
         assert [item["id"] for item in payload["source_types"]] == ["official", "community"]
         assert all(m["source_type"] == "community" for m in payload["models"])
         combined = client.get("/api/catalog/models", params={"category": "text", "source_type": "community"}).json()
         assert combined["total"] == 12
+        official_api = client.get("/api/catalog/models", params={"source_type": "official"}).json()
+        assert official_api["total"] == 35
+        api_qwen9 = next(m for m in official_api["models"] if m["id"] == "qwen3.5-9b")
+        assert len(api_qwen9["community_links"]) == 3
 
 
 def test_mcp_jsonrpc_protocol(container):

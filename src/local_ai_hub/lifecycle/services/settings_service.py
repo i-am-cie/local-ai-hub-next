@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 MODES = ("simple", "complex")
+HF_ENDPOINTS = ("https://huggingface.co", "https://hf-mirror.com")
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "mode": "simple",
@@ -44,6 +45,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "models_dir": "",
         "port_start": 18000,
         "allow_cpu_fallback": True,
+        "hf_endpoint": "https://huggingface.co",
     },
     "workbench": {
         "save_outputs": True,
@@ -238,6 +240,10 @@ class SettingsService:
                 raise SettingsError("deploy.models_dir must be a string")
             if "allow_cpu_fallback" in section and not isinstance(section["allow_cpu_fallback"], bool):
                 raise SettingsError("deploy.allow_cpu_fallback must be boolean")
+            if "hf_endpoint" in section:
+                if not isinstance(section["hf_endpoint"], str) or section["hf_endpoint"].strip() not in HF_ENDPOINTS:
+                    raise SettingsError("deploy.hf_endpoint must be one of " + ", ".join(HF_ENDPOINTS))
+                section["hf_endpoint"] = section["hf_endpoint"].strip()
         if "workbench" in patch:
             section = patch["workbench"]
             if "save_outputs" in section and not isinstance(section["save_outputs"], bool):
