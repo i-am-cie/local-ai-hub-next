@@ -8,14 +8,16 @@ argument allow-list derived from the manifest.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
-import os
 import re
-import subprocess
+import runpy
 import sys
 import threading
 import time
+import traceback
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +25,7 @@ from local_ai_hub.lifecycle.config import AppPaths
 
 _ALLOWED_QUERY_RE = re.compile(r"^[\w\s\u4e00-\u9fff\-.,/&()+:'\"#]{1,200}$", re.UNICODE)
 SKILL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+_SEARCH_LOCK = threading.Lock()
 
 
 class SkillError(Exception):
@@ -244,44 +247,26 @@ class SkillRegistryService:
         except (TypeError, ValueError):
             n = 5
 
-        if getattr(sys, "frozen", False):
-            cmd = [sys.executable, "--skill-search-run", str(script), query]
-        else:
-            cmd = [sys.executable, str(script), query]
+        args: list[str] = [query]
         if design_system:
-            cmd.append("--design-system")
+            args.append("--design-system")
         if domain:
-            cmd.extend(["--domain", domain])
+            args.extend(["--domain", domain])
         if stack:
-            cmd.extend(["--stack", stack])
-        cmd.extend(["-n", str(n)])
+            args.extend(["--stack", stack])
+        args.extend(["-n", str(n)])
 
         started = time.perf_counter()
-        env = dict(os.environ)
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
-        env["PYTHONIOENCODING"] = "utf-8"
-        try:
-            proc = subprocess.run(
-                cmd,
-                cwd=str(script.parent),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=self.timeout_seconds,
-                env=env,
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise SkillError(f"Skill search timed out after {self.timeout_seconds}s") from exc
+        code, stdout_text, stderr_text = self._run_search_script(script, args)
         elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
-        output = (proc.stdout or "").strip()
-        error = (proc.stderr or "").strip()
-        if proc.returncode != 0 and not output:
-            raise SkillError(f"Skill search failed (exit {proc.returncode}): {error[:400]}")
+        output = stdout_text.strip()
+        error = stderr_text.strip()
+        if code != 0 and not output:
+            raise SkillError(f"Skill search failed (exit {code}): {error[:400]}")
         max_chars = 20000
         truncated = len(output) > max_chars
         return {
-            "ok": proc.returncode == 0,
+            "ok": code == 0,
             "skill_id": skill_id,
             "query": query,
             "domain": "design-system" if design_system else domain,
@@ -292,6 +277,55 @@ class SkillRegistryService:
             "truncated": truncated,
             "elapsed_ms": elapsed_ms,
         }
+
+    def _run_search_script(self, script: Path, args: list[str]) -> tuple[int, str, str]:
+        """Run the bundled search script in-process.
+
+        Frozen PyInstaller one-file builds cannot spawn ``sys.executable`` as a
+        helper without unpacking a second ``_MEI`` temp directory.  That short-
+        lived child could fail bootloader cleanup when a newly extracted ``.pyd``
+        was still held by antivirus/indexing, popping a scary "Failed to remove
+        temporary directory" dialog.  Executing the trusted script in-process
+        removes that whole failure mode.
+        """
+
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        outcome = {"code": 0}
+
+        def _invoke() -> None:
+            old_argv = sys.argv
+            old_path = list(sys.path)
+            sys.argv = [str(script), *args]
+            parent = str(script.parent)
+            if parent not in sys.path:
+                sys.path.insert(0, parent)
+            try:
+                with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                    runpy.run_path(str(script), run_name="__main__")
+            except SystemExit as exc:
+                code = exc.code
+                if code is None:
+                    outcome["code"] = 0
+                elif isinstance(code, int):
+                    outcome["code"] = code
+                else:
+                    stderr.write(str(code) + "\n")
+                    outcome["code"] = 1
+            except Exception:  # noqa: BLE001 - report any skill script failure as tool error
+                outcome["code"] = 1
+                stderr.write(traceback.format_exc())
+            finally:
+                sys.argv = old_argv
+                sys.path[:] = old_path
+
+        with _SEARCH_LOCK:
+            worker = threading.Thread(target=_invoke, name="lah-skill-search", daemon=True)
+            worker.start()
+            worker.join(self.timeout_seconds)
+            if worker.is_alive():
+                raise SkillError(f"Skill search timed out after {self.timeout_seconds:g}s")
+        return int(outcome["code"]), stdout.getvalue(), stderr.getvalue()
 
     # --------------------------------------------------------------- verify
     def verify(self, skill_id: str) -> dict[str, Any]:

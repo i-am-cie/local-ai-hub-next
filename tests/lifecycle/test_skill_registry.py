@@ -56,6 +56,21 @@ def test_search_runs_skill_script(app_paths):
     assert len(ds["output"]) > 100
 
 
+def test_search_never_spawns_frozen_exe_helper(app_paths, monkeypatch):
+    import subprocess
+    import sys
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+
+    def _boom(*args, **kwargs):
+        raise AssertionError("frozen skill search must run in-process, not spawn LocalAIHub.exe")
+
+    monkeypatch.setattr(subprocess, "run", _boom)
+    result = SkillRegistryService(app_paths).search("ui-ux-pro-max", "modal keyboard focus", domain="ux", max_results=2)
+    assert result["ok"] is True
+    assert len(result["output"]) > 100
+
+
 def test_search_validates_arguments(app_paths):
     svc = SkillRegistryService(app_paths)
     with pytest.raises(SkillValidationError, match="empty"):

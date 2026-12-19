@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.9] - 2026-12-19
+
+### Fixed
+
+- 修复退出时偶发 PyInstaller 单文件弹窗「Failed to remove temporary directory: `..._MEI...`」：技能搜索在冻结版中不再通过 `sys.executable` 二次启动 `LocalAIHub.exe --skill-search-run`（短生命周期子进程会额外解包一份 `_MEI` 目录，退出清理时其中的 `_psutil_windows.pyd` 若正被杀毒/索引短暂占用就会触发清理失败弹窗），改为在当前进程内用 `runpy` 执行内置搜索脚本，并保留超时保护与参数白名单校验。
+- 版本号升至 0.4.9，桌面 EXE 与快捷方式同步更新。
+
 ## [0.4.8] - 2026-12-19
 
 ### Added
