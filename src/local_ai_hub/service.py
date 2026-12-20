@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from . import benchmark as bench
+from . import model_dir_catalog as catalog
 from .catalog import ModelCatalog, is_local_only, model_family
 from .config import (
     APP_NAME,
@@ -907,10 +908,17 @@ class HubService:
             model = self.catalog.get(model_id) or {}
             family = model_family(model) if model else model_id
             deduped_installed.setdefault(family, item)
+        items = scan.get("items") or []
+        # Count once from the item list via the shared catalog helper so the
+        # inventory ``count`` and ``by_category`` breakdown can never drift
+        # apart (e.g. after a stale cache is merged in).
+        by_category = catalog.build_category_stats(items)
         return {
-            **{k: v for k, v in scan.items() if k not in {"items"}},
-            "count": scan.get("count", len(scan.get("items") or [])),
-            "items": scan.get("items") or [],
+            **{k: v for k, v in scan.items() if k not in {"items", "by_category", "asset_stats"}},
+            "count": scan.get("count", len(items)),
+            "by_category": by_category,
+            "asset_stats": catalog.asset_stats(items),
+            "items": items,
             "installed_models": list(deduped_installed.values()),
             "installed_families": sorted(deduped_installed),
             "unmatched_count": len(matched["unmatched"]),
@@ -967,6 +975,7 @@ class HubService:
             "count": 0,
             "total_size_gb": 0.0,
             "by_category": {},
+            "asset_stats": {"total": 0, "by_category": {}},
             "items": [],
             "errors": [],
             "never_scanned": True,

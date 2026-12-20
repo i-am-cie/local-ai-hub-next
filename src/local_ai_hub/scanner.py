@@ -19,11 +19,12 @@ from fnmatch import translate
 from pathlib import Path
 from typing import Any
 
+from . import model_dir_catalog as catalog
 from .config import env_list
 from .fsutil import atomic_write_text
 from .hardware import disk_usage_for_path
 
-WEIGHT_EXT = {".gguf", ".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".onnx"}
+WEIGHT_EXT = catalog.WEIGHT_EXT
 logger = logging.getLogger("local_ai_hub.scanner")
 CONFIG_NAMES = {"config.json", "model_index.json", "cosyvoice3.yaml", "configuration.json"}
 SKIP_DIRS = {
@@ -43,19 +44,8 @@ SKIP_DIRS = {
     ".pytest_cache",
     "blobs",  # HF cache blobs are symlinked from snapshots; avoid double counting
 }
-COMFY_SUBDIRS = (
-    "checkpoints",
-    "diffusion_models",
-    "unet",
-    "text_encoders",
-    "vae",
-    "loras",
-    "clip_vision",
-    "upscale_models",
-    "audio_encoders",
-    "frame_interpolation",
-)
-COMPONENT_DIRS = {"text_encoders", "vae", "loras", "clip_vision", "audio_encoders"}
+COMFY_SUBDIRS = catalog.comfy_subfolders()
+COMPONENT_DIRS = catalog.component_dirs()
 MIN_WEIGHT_BYTES = 10 * 1024 * 1024
 MIN_GENERIC_GB = 0.005
 MAX_FILES_PER_DIR = 300
@@ -70,77 +60,13 @@ def _now() -> str:
 
 
 def classify_path(text: str) -> str:
-    low = text.lower().replace("\\", "/")
+    """Classify a file / directory name (delegates to the shared catalog)."""
 
-    def has(*keys: str) -> bool:
-        return any(k in low for k in keys)
-
-    if has("seedvr", "relayvsr", "upscale", "esrgan", "swinir"):
-        return "upscale"
-    if has("hunyuan_3d", "hunyuan3d", "hunyuan-3d", "trellis", "triposr", "triposg", "shap-e", "shap_e", "instantmesh"):
-        return "3d"
-    if has("cosyvoice", "indextts", "whisper", "wav2vec", "w2v-bert", "asr", "tts", "qwen0.6bemo"):
-        return "audio"
-    video_keys = (
-        "minimax_h3",
-        "minimax-h3",
-        "wan2",
-        "wan_",
-        "wan-",
-        "ltx",
-        "hunyuanvideo",
-        "animatediff",
-        "cogvideo",
-        "t2v",
-        "i2v",
-    )
-    if has(*video_keys):
-        return "video"
-    image_keys = (
-        "qwen_image",
-        "qwen-image",
-        "flux",
-        "sdxl",
-        "sd_xl",
-        "sd-xl",
-        "stable-diffusion",
-        "stable_diffusion",
-        "sd15",
-        "sd_1",
-        "sd3",
-        "diffusion",
-        "kolors",
-    )
-    if has(*image_keys):
-        return "image"
-    text_keys = (
-        "qwen4",
-        "qwen3",
-        "qwen2",
-        "deepseek",
-        "llama",
-        "gemma",
-        "mistral",
-        "phi-",
-        "gguf",
-        "causallm",
-        "chatglm",
-        "yi-",
-    )
-    if has(*text_keys):
-        return "text"
-    return "other"
+    return catalog.classify_path(text)
 
 
 def _folder_category(folder: str, name: str) -> str:
-    if folder in COMPONENT_DIRS:
-        return "component"
-    if folder in {"upscale_models", "frame_interpolation"}:
-        return "upscale"
-    category = classify_path(name)
-    if category == "other" and folder == "diffusion_models":
-        return "image"
-    return category
+    return catalog.classify_comfy_folder(folder, name)
 
 
 def _is_dir(path: Path) -> bool:
@@ -173,20 +99,7 @@ def classify_root(path: Path) -> str:
     return "generic"
 
 
-AUTO_MODEL_SUBDIRS: tuple[str, ...] = (
-    "llm/models",
-    "llm-models",
-    "models",
-    "hf_models",
-    "hf-cache/hub",
-    "hf-cache",
-    "AItools/models",
-    "AItools/HY3D2",
-    "asr_models",
-    "ComfyUI/ComfyUI_windows_portable/ComfyUI/models",
-    "ComfyUI/models",
-    "ComfyUI_windows_portable/ComfyUI/models",
-)
+AUTO_MODEL_SUBDIRS = catalog.AUTO_MODEL_SUBDIRS
 
 
 def _filesystem_drives() -> list[Path]:
@@ -223,7 +136,7 @@ def discover_model_roots() -> list[Path]:
         for rel in AUTO_MODEL_SUBDIRS:
             candidates.append(drive / rel)
     if os.name != "nt":
-        candidates.extend([Path("/models"), Path("/opt/models"), Path("/data/models")])
+        candidates.extend(Path(rel) for rel in catalog.POSIX_FALLBACK_ROOTS)
     home = Path.home()
     candidates.extend([home / "llm" / "models", home / "llm-models"])
     found: list[Path] = []
@@ -267,17 +180,9 @@ def default_model_roots(overrides: dict[str, Any] | None = None, *, auto_discove
         candidates.append((comfy / "models" if (comfy / "models").is_dir() else comfy, "comfyui"))
 
     home = Path.home()
-    candidates.extend(
-        [
-            (home / ".cache" / "huggingface" / "hub", "huggingface"),
-            (home / ".ollama" / "models", "ollama"),
-            (home / ".cache" / "lm-studio" / "models", "lmstudio"),
-            (home / ".lmstudio" / "models", "lmstudio"),
-            (home / "models", "models"),
-        ]
-    )
+    candidates.extend((home / rel, origin) for rel, origin, _ in catalog.HOME_MODEL_ROOTS)
     if os.name != "nt":
-        candidates.extend([(Path("/opt/models"), "models"), (Path("/models"), "models")])
+        candidates.extend((Path(rel), "models") for rel in catalog.POSIX_FALLBACK_ROOTS)
     if auto_discover and not os.environ.get("LAH_DISABLE_AUTO_DISCOVERY"):
         for path in discover_model_roots():
             candidates.append((path, "auto"))
@@ -711,9 +616,8 @@ def scan_local(
     elif item_limit_exceeded:
         truncated_reason = "item_limit"
 
-    by_category: dict[str, int] = {}
-    for item in items:
-        by_category[item["category"]] = by_category.get(item["category"], 0) + 1
+    by_category = catalog.build_category_stats(items)
+    asset_stats = catalog.asset_stats(items)
     duration_ms = round((time.perf_counter() - started) * 1000, 1)
     if timed_out:
         logger.warning(
@@ -743,6 +647,7 @@ def scan_local(
         "timed_out": timed_out,
         "total_size_gb": round(sum(i["size_gb"] for i in items), 2),
         "by_category": by_category,
+        "asset_stats": asset_stats,
         "items": items,
         "errors": errors,
     }

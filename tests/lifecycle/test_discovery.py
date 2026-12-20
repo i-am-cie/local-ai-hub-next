@@ -75,6 +75,11 @@ def test_scan_discovers_ollama_comfyui_and_model_dirs(app_paths, tmp_path, fake_
         )
         monkeypatch.setattr(disc_mod, "http_ok", lambda url, timeout=1.2: False)
 
+        def _no_llamacpp(*args, **kwargs):
+            raise OSError("connection refused")
+
+        monkeypatch.setattr(disc_mod, "http_request", _no_llamacpp)
+
         comfy_root = _setup_comfy_root(tmp_path)
         monkeypatch.setattr(disc_mod, "find_comfyui_roots", lambda paths, extra_roots=None: [comfy_root])
 
@@ -143,6 +148,54 @@ def test_classifiers():
     assert classify_name("CosyVoice3-0.5B") == "audio"
     assert classify_name("faster-whisper-medium") == "audio"
     assert classify_name("random-blob.bin") is None
+
+
+def test_scan_registers_running_llamacpp_server(app_paths, fake_home, monkeypatch):
+    """A running OpenAI-compatible llama-server shows up as a runnable text model (P0-3)."""
+
+    home = fake_home
+    monkeypatch.setattr(disc_mod, "find_comfyui_roots", lambda paths, extra_roots=None: [])
+    monkeypatch.setattr(disc_mod, "http_json", lambda url, timeout=1.2: {"models": []})
+    monkeypatch.setattr(disc_mod, "http_ok", lambda url, timeout=1.2: False)
+    probed: list[str] = []
+
+    def fake_request(url, method="GET", json_body=None, timeout=10.0, headers=None):
+        probed.append(url)
+        if url == "http://127.0.0.1:8081/v1/models":
+            return 200, b'{"data":[{"id":"qwen4-35b-a3b","owned_by":"llamacpp"}]}'
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(disc_mod, "http_request", fake_request)
+    container = AppContainer(app_paths, hardware=StubHardwareDetector())
+    try:
+        container.settings.update({"scan": {"probe_network": True}})
+        summary = container.discovery.scan()
+        assert summary["errors"] == []
+        assert "http://127.0.0.1:8081/v1/models" in probed
+        found = {m["uid"]: m for m in container.store.list_models(source="discovered")}
+        record = next(m for m in found.values() if m["runtime"] == "llamacpp")
+        assert record["name"] == "qwen4-35b-a3b"
+        assert record["category"] == "text"
+        assert record["status"] == "running"
+        assert record["endpoint"] == "http://127.0.0.1:8081"
+        assert record["port"] == 8081
+        assert record["runtime_model"] == "qwen4-35b-a3b"
+        # The discovered llamacpp record is chattable in the workbench.
+        models = {m["uid"]: m for m in container.workbench.list_models()}
+        assert models[record["uid"]]["supported"] is True
+        assert models[record["uid"]]["workbench_type"] == "chat"
+
+        # When the server is down it is not registered.
+        monkeypatch.setattr(
+            disc_mod,
+            "http_request",
+            lambda *a, **k: (_ for _ in ()).throw(OSError("connection refused")),
+        )
+        summary2 = container.discovery.scan()
+        assert summary2["errors"] == []
+        assert not [m for m in container.store.list_models(source="discovered") if m["runtime"] == "llamacpp"]
+    finally:
+        container.close()
 
 
 def test_auto_discovered_roots_and_startup_scan(app_paths, tmp_path, monkeypatch):

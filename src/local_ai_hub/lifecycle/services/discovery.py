@@ -17,17 +17,32 @@ import hashlib
 import json
 import os
 import time
-from datetime import datetime, timezone
+import urllib.parse
+from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from local_ai_hub.lifecycle.config import AppPaths
 from local_ai_hub.lifecycle.core.store import ModelStore
 from local_ai_hub.lifecycle.core.toolchain import find_comfyui_roots
-from local_ai_hub.lifecycle.deploy.runner import http_json, http_ok
+from local_ai_hub.lifecycle.deploy.runner import http_json, http_ok, http_request
 from local_ai_hub.lifecycle.services.settings_service import SettingsService
+from local_ai_hub.model_dir_catalog import (
+    AUDIO_HINTS,
+    AUTO_MODEL_SUBDIRS,
+    COMFY_AUX_SUBFOLDERS,
+    HOME_MODEL_ROOTS,
+    IMAGE_HINTS,
+    TEXT_ARCH_HINTS,
+    THREE_D_HINTS,
+    VIDEO_HINTS,
+    WEIGHT_EXT,
+    asset_stats,
+    build_category_stats,
+    classify_name,
+)
 
-WEIGHT_EXT = {".gguf", ".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".onnx"}
 SKIP_DIRS = {
     ".git",
     "node_modules",
@@ -41,92 +56,35 @@ SKIP_DIRS = {
     "temp",
     "tmp",
 }
-VIDEO_HINTS = ("wan2", "wan_", "wan-", "ltx", "hunyuanvideo", "animatediff", "cogvideo", "mochi", "svd", "t2v", "i2v")
-AUDIO_HINTS = (
-    "whisper",
-    "cosyvoice",
-    "w2v-bert",
-    "wav2vec",
-    "sensevoice",
-    "paraformer",
-    "funasr",
-    "faster-whisper",
-    "tts",
-    "audio",
-)
-IMAGE_HINTS = (
-    "flux",
-    "sdxl",
-    "sd15",
-    "sd_1",
-    "sd-v1",
-    "sd3",
-    "stable-diffusion",
-    "stable_diffusion",
-    "diffusion",
-    "dreamshaper",
-    "realistic",
-    "anything",
-    "juggernaut",
-    "pixart",
-    "kolors",
-    "qwen-image",
-    "qwen_image",
-    "controlnet",
-    "dreamshaper",
-)
-THREE_D_HINTS = ("triposg", "hunyuan3d", "hunyuan-3d", "trellis", "shap-e", "shap_e", "instantmesh", "3d")
-TEXT_ARCH_HINTS = (
-    "forcausallm",
-    "forconditionalgeneration",
-    "lmhead",
-    "causallm",
-    "seq2seq",
-    "qwen",
-    "llama",
-    "deepseek",
-    "gemma",
-    "phi",
-    "mistral",
-    "chatglm",
-    "gpt",
-    "baichuan",
-    "internlm",
-    "falcon",
-    "bloom",
-    "yi",
-    "mixtral",
-)
-DEFAULT_MODEL_ROOTS = [
-    ("D:/hf_models", "default"),
-    ("D:/hf-cache", "default"),
-    ("D:/AItools/models", "default"),
-    ("D:/AItools/HY3D2", "default"),
-    ("D:/llm/models", "default"),
-    ("D:/models", "default"),
+#: Tiny placeholder files below this size are ignored when scanning ComfyUI
+#: folders. Kept as a module constant so tests can relax it offline.
+COMFY_MIN_BYTES = 1_000_000
+#: Weight extensions recognised in ComfyUI folders (onnx excluded upstream).
+COMFY_WEIGHT_EXTS = {".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".gguf"}
+# Auxiliary ComfyUI weight folders: LoRA / VAE / text encoders are support
+# components (``component``), upscale + frame interpolation folders are the
+# super-resolution category. They are scanned per file so the onboarding wizard
+# can explain and count them. Re-exported from the shared catalog for backwards
+# compatibility with callers that import the historical module name.
+AUX_COMFY_SUBFOLDERS: dict[str, str] = dict(COMFY_AUX_SUBFOLDERS)
+
+#: Author-independent default scan roots. Derived from the shared auto-discovery
+#: layout; keep the historical ``(path, origin)`` tuple shape for callers/tests.
+DEFAULT_MODEL_ROOTS: list[tuple[str, str]] = [
+    (f"{drive}/{rel}", "default")
+    for drive in ("D:",)
+    for rel in AUTO_MODEL_SUBDIRS
+    if not rel.startswith("ComfyUI")
 ]
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def _uid(kind: str, key: str) -> str:
     digest = hashlib.sha1(key.lower().encode("utf-8", errors="replace")).hexdigest()[:10]
     return f"local:{kind}:{digest}"
-
-
-def classify_name(name: str) -> str | None:
-    low = name.lower()
-    if any(k in low for k in AUDIO_HINTS):
-        return "audio"
-    if any(k in low for k in THREE_D_HINTS):
-        return "3d"
-    if any(k in low for k in VIDEO_HINTS):
-        return "video"
-    if any(k in low for k in IMAGE_HINTS):
-        return "image"
-    return None
 
 
 def classify_hf_config(dir_path: Path) -> str | None:
@@ -212,10 +170,7 @@ class DiscoveryService:
         custom = set(self.effective_extra_roots())
         home = Path.home()
         candidates: list[tuple[Path, str, str]] = [
-            (home / ".cache" / "huggingface" / "hub", "default", "HuggingFace 模型缓存"),
-            (home / ".cache" / "lm-studio" / "models", "default", "LM Studio 模型目录"),
-            (home / ".lmstudio" / "models", "default", "LM Studio 模型目录"),
-            (home / ".ollama" / "models", "default", "Ollama 本地模型仓库"),
+            (home / rel, "default", note) for rel, _origin, note in HOME_MODEL_ROOTS
         ]
         env_ollama = os.environ.get("OLLAMA_MODELS")
         if env_ollama:
@@ -347,6 +302,77 @@ class DiscoveryService:
                     )
         return records
 
+    def _llamacpp_endpoints(self) -> list[str]:
+        """OpenAI-compatible text service URLs to probe (coding-tools server URL, default 8081)."""
+
+        try:
+            cfg = self.settings.get().get("coding_tools") or {}
+            raw = str(cfg.get("server_url") or "").strip().rstrip("/")
+        except Exception:  # noqa: BLE001
+            raw = ""
+        if not raw:
+            raw = "http://127.0.0.1:8081"
+        if not raw.startswith(("http://", "https://")):
+            raw = "http://127.0.0.1:8081"
+        return [raw]
+
+    def _scan_llamacpp(self, probe_network: bool) -> list[dict[str, Any]]:
+        """Register text models served by a running OpenAI-compatible llama-server (``/v1/models``)."""
+
+        records: list[dict[str, Any]] = []
+        if not probe_network:
+            return records
+        try:
+            cfg = self.settings.get().get("coding_tools") or {}
+            api_key = str(cfg.get("api_key") or "").strip()
+        except Exception:  # noqa: BLE001
+            api_key = ""
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else None
+        for endpoint in self._llamacpp_endpoints():
+            try:
+                status, body = http_request(endpoint + "/v1/models", timeout=1.0, headers=headers)
+                if status >= 400:
+                    continue
+                data = json.loads(body.decode("utf-8", errors="replace"))
+            except Exception:  # noqa: BLE001
+                continue
+            items = data.get("data") if isinstance(data, dict) else None
+            if not isinstance(items, list):
+                continue
+            parsed = urllib.parse.urlparse(endpoint)
+            try:
+                port: int | None = parsed.port or (443 if parsed.scheme == "https" else 80)
+            except ValueError:
+                port = None
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                model_id = str(item.get("id") or "").strip()
+                if not model_id:
+                    continue
+                records.append(
+                    {
+                        "uid": _uid("llamacpp", model_id),
+                        "model_id": model_id,
+                        "name": model_id,
+                        "category": "text",
+                        "runtime": "llamacpp",
+                        "runtime_model": model_id,
+                        "status": "running",
+                        "endpoint": endpoint,
+                        "port": port,
+                        "install_path": None,
+                        "size_gb": None,
+                        "metadata": {
+                            "scanner": "llamacpp",
+                            "endpoint": endpoint,
+                            "owned_by": item.get("owned_by"),
+                            "protocol": "openai-chat-completions",
+                        },
+                    }
+                )
+        return records
+
     def _scan_comfyui(self, probe_network: bool, extra_roots: list[str]) -> list[dict[str, Any]]:
         records: list[dict[str, Any]] = []
         endpoint = "http://127.0.0.1:8188"
@@ -355,7 +381,9 @@ class DiscoveryService:
             running = http_ok(endpoint + "/system_stats", timeout=1.2)
         for root in find_comfyui_roots(self.paths, extra_roots):
             models_dir = root / "models"
-            for sub in ("checkpoints", "diffusion_models", "unet"):
+            subfolders: list[tuple[str, str | None]] = [("checkpoints", None), ("diffusion_models", None), ("unet", None)]
+            subfolders.extend(AUX_COMFY_SUBFOLDERS.items())
+            for sub, folder_category in subfolders:
                 folder = models_dir / sub
                 if not folder.is_dir():
                     continue
@@ -364,18 +392,18 @@ class DiscoveryService:
                     dirs[:] = [d for d in dirs if not d.startswith(".") and d not in {"put_here", "__pycache__"}]
                     for fname in files:
                         path = Path(current, fname)
-                        if path.suffix.lower() not in {".safetensors", ".ckpt", ".pt", ".pth", ".bin"}:
+                        if path.suffix.lower() not in COMFY_WEIGHT_EXTS:
                             continue
                         try:
                             size = path.stat().st_size
                         except OSError:
                             continue
-                        if size < 1_000_000:  # ignore tiny placeholder files
+                        if size < COMFY_MIN_BYTES:  # ignore tiny placeholder files
                             continue
                         count += 1
                         if count > 400:
                             break
-                        category = classify_name(fname) or "image"
+                        category = folder_category or classify_name(fname) or "image"
                         if sub == "checkpoints":
                             rel = path.relative_to(folder).as_posix()
                             runtime_model = rel
@@ -485,12 +513,7 @@ class DiscoveryService:
             seen_paths.add(resolved_root)
             per_root = 0
             if root.name.lower() in {"hub", "hf-cache", "huggingface"} or any(root.glob("models--*")):
-                # HuggingFace cache style: models--org--name dirs at first level.
-                try:
-                    children = [Path(e.path) for e in os.scandir(root) if e.is_dir() and e.name.startswith("models--")]
-                except OSError:
-                    children = []
-                # HuggingFace cache style: models--org--name dirs at first level.
+                # HuggingFace cache layout: models--org--name folders at the first level.
                 try:
                     children = [Path(e.path) for e in os.scandir(root) if e.is_dir() and e.name.startswith("models--")]
                 except OSError:
@@ -507,6 +530,14 @@ class DiscoveryService:
             for directory in self._iter_dirs(root, max_depth):
                 if per_root > 150:
                     break
+                # A custom root may contain a whole ComfyUI tree: its model folders
+                # are scanned per file by ``_scan_comfyui``, never as one folder record.
+                try:
+                    dir_lower = str(directory.resolve()).lower()
+                except OSError:
+                    continue
+                if any(dir_lower == c or dir_lower.startswith(c + os.sep) for c in comfy_roots):
+                    continue
                 try:
                     names = {e.name for e in os.scandir(directory)}
                 except OSError:
@@ -588,6 +619,7 @@ class DiscoveryService:
 
         for name, fn in (
             ("ollama", lambda: self._scan_ollama(probe_network)),
+            ("llamacpp", lambda: self._scan_llamacpp(probe_network)),
             ("comfyui", lambda: self._scan_comfyui(probe_network, extra)),
             ("model_roots", lambda: self._scan_model_roots(extra)),
         ):
@@ -638,10 +670,9 @@ class DiscoveryService:
             self.store.delete_model(uid)
             removed += 1
 
-        by_category: dict[str, int] = {}
+        by_category = build_category_stats(deduped.values())
         by_runtime: dict[str, int] = {}
         for rec in deduped.values():
-            by_category[rec["category"]] = by_category.get(rec["category"], 0) + 1
             by_runtime[rec["runtime"]] = by_runtime.get(rec["runtime"], 0) + 1
         duration_ms = round((time.perf_counter() - started) * 1000, 1)
         summary = {
@@ -653,6 +684,7 @@ class DiscoveryService:
             "removed": removed,
             "by_category": by_category,
             "by_runtime": by_runtime,
+            "asset_stats": asset_stats(deduped.values()),
             "errors": errors,
             "roots": self.roots(),
             "items": sorted(deduped.values(), key=lambda r: (r["category"] or "", r["name"] or "")),
