@@ -172,6 +172,8 @@ class DeploymentEngine:
             stages[0]["started_at"] = _now()
             stages[0]["finished_at"] = _now()
             self._append_log(dep_id, f"✗ {STAGE_DEFS[0][1]} 失败：{preflight_error}")
+            with self._lock:
+                self._active.pop(dep_id, None)
             persist(
                 status="failed",
                 stages=stages,
@@ -180,8 +182,6 @@ class DeploymentEngine:
                 current_stage=None,
                 progress=0,
             )
-            with self._lock:
-                self._active.pop(dep_id, None)
             return
 
         failed = False
@@ -189,6 +189,12 @@ class DeploymentEngine:
         for index, (stage_id, stage_title) in enumerate(STAGE_DEFS):
             stage = stages[index]
             if ctx.cancel_event.is_set():
+                # The cancel arrived between two stages: mark the stage we were
+                # about to start as cancelled so the final snapshot is accurate.
+                stage["status"] = "cancelled"
+                stage["detail"] = "已取消"
+                stage["finished_at"] = _now()
+                self._append_log(dep_id, f"■ {stage_title}：已取消")
                 cancelled = True
                 break
             stage["status"] = "running"
@@ -227,7 +233,13 @@ class DeploymentEngine:
                 break
 
         finished = _now()
-        paused = bool((self._active.get(dep_id) or {}).get("paused"))
+        with self._lock:
+            info = self._active.get(dep_id) or {}
+        paused = bool(info.get("paused"))
+        # Leave the active map *before* writing the terminal status so a reader
+        # that observes the final state can no longer cancel a finished job.
+        with self._lock:
+            self._active.pop(dep_id, None)
         if cancelled and paused:
             self._append_log(dep_id, "部署已暂停，已下载的临时文件（.part）保留，可点击继续从断点恢复")
             persist(status="paused", stages=stages, finished_at=finished, current_stage=None)
@@ -236,19 +248,18 @@ class DeploymentEngine:
             persist(status="cancelled", stages=stages, finished_at=finished, current_stage=None)
         elif failed:
             error = next((s["detail"] for s in stages if s["status"] == "failed"), "部署失败")
-            persist(status="failed", stages=stages, finished_at=finished, error=error, current_stage=None)
+            # Log before flipping the status so readers that wait for the final
+            # status always find the closing log line already written.
             self._append_log(dep_id, f"部署失败：{error}")
+            persist(status="failed", stages=stages, finished_at=finished, error=error, current_stage=None)
         else:
             try:
                 result = self._register_success(dep_id, ctx, model, runtime)
-                persist(status="succeeded", progress=100, stages=stages, finished_at=finished, result=result, current_stage=None)
                 self._append_log(dep_id, f"部署成功：{model['name']} 已加入统一模型库（{result.get('model_uid')}）")
+                persist(status="succeeded", progress=100, stages=stages, finished_at=finished, result=result, current_stage=None)
             except Exception as exc:  # noqa: BLE001
                 self._append_log(dep_id, f"部署收尾登记失败：{exc}")
                 persist(status="failed", stages=stages, finished_at=finished, error=str(exc), current_stage=None)
-
-        with self._lock:
-            self._active.pop(dep_id, None)
 
     def _current_progress(self, dep_id: str) -> int:
         dep = self.store.get_deployment(dep_id)

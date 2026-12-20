@@ -178,7 +178,7 @@ def test_conflicts_concurrency_and_redeploy_with_force(engine_factory):
     wait_for(lambda: engine.get_deployment(forced["id"])["status"] == "succeeded")
     uids = [m["uid"] for m in engine.list_models()]
     assert sorted(uids) == ["managed:qwen3-0.6b", "managed:qwen3-4b"]
-    record = engine.list_models()[0]
+    record = {m["uid"]: m for m in engine.list_models()}["managed:qwen3-0.6b"]
     assert record["metadata"]["deployment_id"] in {dep1["id"], forced["id"]}
 
 
