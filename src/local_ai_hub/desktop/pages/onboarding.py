@@ -872,7 +872,12 @@ class OnboardingPage(ScrollPage):
         top = QHBoxLayout()
         top.setSpacing(6)
         top.addWidget(label(str(opt.get("label") or opt.get("name") or ""), "h3"))
-        if opt.get("kind") == "local":
+        kind = str(opt.get("kind") or "")
+        if kind == "tool":
+            top.addWidget(badge("本机已安装 · 无需下载", "green"))
+            if opt.get("version"):
+                top.addWidget(badge(f"版本 {opt.get('version')}", "cyan"))
+        elif kind == "local":
             top.addWidget(badge("零下载 · 复用本机", "green"))
             if opt.get("role"):
                 top.addWidget(badge(str(opt.get("role")), "cyan"))
@@ -888,7 +893,14 @@ class OnboardingPage(ScrollPage):
         top.addStretch(1)
         col.addLayout(top)
 
-        if opt.get("kind") == "local":
+        if kind == "tool":
+            sub = str(opt.get("path") or "")
+            if sub:
+                col.addWidget(label(sub, "small", wrap=True, selectable=True))
+            desc = str(opt.get("description") or "")
+            if desc:
+                col.addWidget(label(desc, "muted", wrap=True))
+        elif kind == "local":
             sub = f"{fmt_gb(opt.get('size_gb'), 2)} · {opt.get('runtime') or '—'}"
             if opt.get("path"):
                 sub += f" · {opt.get('path')}"
