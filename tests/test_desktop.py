@@ -57,6 +57,16 @@ def qapp() -> QApplication:
     return app
 
 
+@pytest.fixture(autouse=True)
+def _skip_onboarding_autostart(monkeypatch) -> None:
+    """Existing page tests assume the dashboard is the landing page.
+
+    First-launch auto-entry into the onboarding wizard has its own test below.
+    """
+
+    monkeypatch.setenv("LAH_SKIP_ONBOARDING", "1")
+
+
 def wait_until(qapp: QApplication, predicate, timeout: float = 20.0) -> None:
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -128,10 +138,12 @@ def test_main_window_navigates_all_pages(qapp: QApplication, service) -> None:
 def test_sidebar_groups_consolidate_related_pages(qapp: QApplication, service) -> None:
     window = make_window(qapp, service)
     try:
-        # Seven top-level groups instead of sixteen flat items.
-        assert len(NAV_GROUPS) == 7
+        # Eight top-level groups (dashboard, onboarding wizard, ...) instead of sixteen flat items.
+        assert len(NAV_GROUPS) == 8
         assert list(window.nav_buttons) == [group[0] for group in NAV_GROUPS]
-        assert len(NAV_ITEMS) == 16
+        assert len(NAV_ITEMS) == 18
+        control_keys = [key for key, _t, _i in next(g for g in NAV_GROUPS if g[0] == "control")[3]]
+        assert control_keys == ["assistant", "external_mcp", "mcp", "skills"]
 
         window.navigate("performance")
         assert window.current_key == "performance"
@@ -153,7 +165,14 @@ def test_sidebar_groups_consolidate_related_pages(qapp: QApplication, service) -
 
         window.navigate("mcp")
         assert window.nav_buttons["control"].isChecked()
-        assert set(window.subnav_buttons) == {"assistant", "mcp", "skills"}
+        assert set(window.subnav_buttons) == {"assistant", "external_mcp", "mcp", "skills"}
+        window.navigate("external_mcp")
+        assert window.nav_buttons["control"].isChecked()
+        assert window.subnav_buttons["external_mcp"].isChecked()
+        assert window.top_title.text() == "外部工具"
+        window.navigate("mcp")
+        assert window.nav_buttons["control"].isChecked()
+        assert window.subnav_buttons["mcp"].isChecked()
 
         window.navigate("runtime_settings")
         assert window.nav_buttons["preferences"].isChecked()

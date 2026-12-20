@@ -19,7 +19,9 @@ from local_ai_hub.lifecycle.deploy.runner import CommandRunner
 from local_ai_hub.lifecycle.services.assistant import AssistantService
 from local_ai_hub.lifecycle.services.coding_tools import CodingToolsService
 from local_ai_hub.lifecycle.services.discovery import DiscoveryService
+from local_ai_hub.lifecycle.services.external_mcp import ExternalMcpService
 from local_ai_hub.lifecycle.services.mcp import McpServer
+from local_ai_hub.lifecycle.services.onboarding import OnboardingService
 from local_ai_hub.lifecycle.services.settings_service import SettingsService
 from local_ai_hub.lifecycle.services.skill_registry import SkillRegistryService
 from local_ai_hub.lifecycle.services.tools import ToolRegistry
@@ -66,9 +68,11 @@ class AppContainer:
         self.discovery = DiscoveryService(self.paths, self.store, self.settings)
         self.workbench = WorkbenchService(self.paths, self.store, self.settings, self.catalog)
         self.coding_tools = CodingToolsService(self.paths, self.store, self.settings)
+        self.external_mcp = ExternalMcpService(self.paths, self.settings)
         self.tools = ToolRegistry(self)
         self.mcp = McpServer(self, registry=self.tools)
         self.assistant = AssistantService(self)
+        self.onboarding = OnboardingService(self)
 
     # ----------------------------------------------------------- hardware
     def snapshot(self, refresh: bool = False) -> HardwareSnapshot:

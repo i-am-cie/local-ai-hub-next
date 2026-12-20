@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import importlib
 import inspect
+import os
 from typing import Any
 
 from PySide6.QtCore import Qt, QTimer
@@ -49,6 +50,7 @@ from .workers import run_task
 # behind an in-group sub-navigation bar (e.g. 模型目录 / 模型广场 / 在线更新).
 NAV_GROUPS: list[tuple[str, str, str, list[tuple[str, str, str]]]] = [
     ("dashboard", "总览", "overview", [("dashboard", "总览", "overview")]),
+    ("onboarding", "环境引导", "rocket", [("onboarding", "环境引导", "rocket")]),
     (
         "planning",
         "方案与性能",
@@ -85,7 +87,12 @@ NAV_GROUPS: list[tuple[str, str, str, list[tuple[str, str, str]]]] = [
         "control",
         "智能管控",
         "bot",
-        [("assistant", "智能管家", "bot"), ("mcp", "MCP 集成", "plug"), ("skills", "技能管理", "book")],
+        [
+            ("assistant", "智能管家", "bot"),
+            ("external_mcp", "外部工具", "plug"),
+            ("mcp", "MCP 集成", "plug"),
+            ("skills", "技能管理", "book"),
+        ],
     ),
     (
         "preferences",
@@ -105,6 +112,7 @@ NAV_GROUP_DEFAULT: dict[str, str] = {
 
 PAGE_MODULES = {
     "dashboard": ("local_ai_hub.desktop.pages.dashboard", "DashboardPage"),
+    "onboarding": ("local_ai_hub.desktop.pages.onboarding", "OnboardingPage"),
     "tiers": ("local_ai_hub.desktop.pages.tiers", "TiersPage"),
     "performance": ("local_ai_hub.desktop.pages.performance", "PerformancePage"),
     "catalog": ("local_ai_hub.desktop.pages.catalog", "CatalogPage"),
@@ -116,6 +124,7 @@ PAGE_MODULES = {
     "assistant": ("local_ai_hub.desktop.pages.assistant", "AssistantPage"),
     "skills": ("local_ai_hub.desktop.pages.skills", "SkillsPage"),
     "mcp": ("local_ai_hub.desktop.pages.mcp", "McpPage"),
+    "external_mcp": ("local_ai_hub.desktop.pages.external_mcp", "ExternalMcpPage"),
     "scan": ("local_ai_hub.desktop.pages.scan", "ScanPage"),
     "sync": ("local_ai_hub.desktop.pages.sync", "SyncPage"),
     "runtime_settings": ("local_ai_hub.desktop.pages.runtime_settings", "SettingsPage"),
@@ -124,6 +133,7 @@ PAGE_MODULES = {
 
 # Restored lifecycle pages use the legacy ``(container, main_window)`` signature.
 LEGACY_PAGE_KEYS = {
+    "onboarding",
     "model_plaza",
     "deploy",
     "models",
@@ -132,11 +142,13 @@ LEGACY_PAGE_KEYS = {
     "assistant",
     "skills",
     "mcp",
+    "external_mcp",
     "runtime_settings",
 }
 
 PAGE_META = {
     "dashboard": ("总览", "本机硬件画像、四档位适配、模型资产与目录状态一览"),
+    "onboarding": ("环境引导", "首次启动向导：硬件体检 → 检测本机模型与工具 → 选路线 → 挑组件 → 安装部署 → 完成接入"),
     "tiers": ("四档位方案", "从轻松到榨干，逐品类给出模型清单、规划依据与可复制启动命令"),
     "performance": ("性能中心", "本机 AI 跑分、显存计算器、运行时间预测、硬件升级模拟器与推荐策略解释"),
     "catalog": ("模型目录", "搜索与筛选目录模型，查看硬件适配、本机状态与下载/启动说明"),
@@ -148,6 +160,7 @@ PAGE_META = {
     "assistant": ("智能管家", "用本地文本模型以自然语言管控平台：部署、启停、扫描、工作台生成与设置"),
     "skills": ("技能管理", "注册、校验、阅读与检索项目技能（含 UI/UX Pro Max 设计规范与检索）"),
     "mcp": ("MCP 集成", "向外部 AI 代理开放本地模型全生命周期管理能力"),
+    "external_mcp": ("外部工具", "登记外部（上游）MCP 服务器如 blender-mcp，把其工具接到智能管家与 MCP 客户端"),
     "scan": ("本机扫描", "只读扫描本机模型资产，配置模型根目录并查看目录匹配结果"),
     "sync": ("在线更新", "通过 Supabase 拉取最新模型目录快照，或恢复内置目录"),
     "runtime_settings": ("模式与开关", "简单/复杂双模式、独立功能开关、智能管家/扫描/部署/工作台配置"),
@@ -210,7 +223,19 @@ class MainWindow(QMainWindow):
         self._toast.hide()
 
         self.navigate("dashboard")
+        if self._should_auto_start_onboarding():
+            self.navigate("onboarding")
         self.refresh_chrome()
+
+    def _should_auto_start_onboarding(self) -> bool:
+        """First launch opens the guided setup wizard; later launches go to dashboard."""
+
+        if os.environ.get("LAH_SKIP_ONBOARDING") or self.lifecycle is None:
+            return False
+        try:
+            return bool(self.lifecycle.onboarding.should_auto_start())
+        except Exception:  # noqa: BLE001
+            return False
 
     def _apply_window_icon(self) -> None:
         icon_path = package_root() / "assets" / "app.ico"

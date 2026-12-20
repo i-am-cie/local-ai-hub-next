@@ -242,6 +242,45 @@ def test_assistant_tool_loop_and_final_answer(container, monkeypatch):
     assert status["enabled"] is True and status["model"]["uid"] == uid
 
 
+def test_assistant_chats_with_llamacpp_openai_endpoint(container, monkeypatch):
+    """A discovered llama-server (OpenAI-compatible, /v1/chat/completions) can drive the assistant (P0-1)."""
+
+    from local_ai_hub.lifecycle.services import workbench as wb_mod
+
+    uid = "local:llamacpp:qwen4-35b-a3b"
+    container.store.upsert_model(
+        {
+            "uid": uid,
+            "model_id": "qwen4-35b-a3b",
+            "name": "qwen4-35b-a3b",
+            "category": "text",
+            "source": "discovered",
+            "runtime": "llamacpp",
+            "runtime_model": "qwen4-35b-a3b",
+            "status": "running",
+            "endpoint": "http://127.0.0.1:8081",
+            "port": 8081,
+            "metadata": {"scanner": "llamacpp"},
+        }
+    )
+    calls: list[dict] = []
+
+    def fake_http_json(url, method="GET", json_body=None, timeout=10.0):
+        calls.append({"url": url, "body": json_body})
+        return {"choices": [{"message": {"role": "assistant", "content": "你好，我是 llama-server 上的本地模型。"}}], "usage": {"prompt_tokens": 12, "completion_tokens": 9}}
+
+    monkeypatch.setattr(wb_mod, "http_json", fake_http_json)
+    result = container.assistant.chat({"prompt": "你好"})
+    assert "llama-server" in result["reply"]
+    assert len(calls) == 1
+    assert calls[0]["url"] == "http://127.0.0.1:8081/v1/chat/completions"
+    body = calls[0]["body"]
+    assert body["model"] == "qwen4-35b-a3b"
+    assert body["stream"] is False
+    assert body["temperature"] == 0.1 and body["max_tokens"] == 1024
+    assert body["messages"][0]["role"] == "system"
+
+
 def test_assistant_write_tool_and_failures(container, monkeypatch):
     _add_chat_model(container)
     container.store.upsert_model(

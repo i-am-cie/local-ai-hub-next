@@ -243,6 +243,329 @@ def cmd_export(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_onboard(args: argparse.Namespace) -> int:
+    """Terminal interface to the first-run environment onboarding wizard."""
+
+    from .lifecycle_bridge import build_lifecycle_container
+
+    svc = HubService(paths=AppPaths.resolve(data_dir=args.data_dir) if args.data_dir else None)
+    container = build_lifecycle_container(svc.paths)
+    try:
+        ob = container.onboarding
+        action = args.onboard_command or "report"
+        if action == "state":
+            state = ob.state()
+            if args.json:
+                _print_json(state)
+                return 0
+            print(
+                f"引导状态: {state['status']} · 路线: {state['route_id'] or '-'} · "
+                f"步骤: {state['step']}/{state['total_steps']}"
+            )
+            for title in state.get("steps") or []:
+                print(f"  - {title}")
+            return 0
+        if action == "reset":
+            state = ob.reset()
+            if args.json:
+                _print_json(state)
+            else:
+                print("已重置环境引导记录（不会卸载任何模型）。")
+            return 0
+        if action == "routes":
+            routes = ob.routes()
+            if args.json:
+                _print_json(routes)
+                return 0
+            for route in routes:
+                cov = route.get("coverage") or {}
+                star = "★" if route.get("recommended") else " "
+                print(
+                    f"{star} {route.get('id'):<12} {route.get('name'):<16} "
+                    f"本机覆盖 {cov.get('ready')}/{cov.get('total')}"
+                    f"（必需 {cov.get('required_ready')}/{cov.get('required_total')}）  {route.get('tagline') or ''}"
+                )
+            return 0
+        if action == "plan":
+            if not args.route:
+                raise ValueError("plan 需要 --route <路线 id>；可选：drama / text-coding / media / light / custom")
+            plan = ob.plan(args.route)
+            if args.json:
+                _print_json(plan)
+                return 0
+            print(f"路线：{(plan.get('route') or {}).get('name')}（{args.route}）")
+            for comp in plan.get("components") or []:
+                req = "必需" if comp.get("required") else "可选"
+                selected = (comp.get("selected") or {}).get("label") or "—"
+                print(f"  [{comp.get('status'):<11}] {comp.get('title'):<10} {req}  → {selected}")
+                if comp.get("note"):
+                    print(f"                {comp.get('note')}")
+            totals = plan.get("totals") or {}
+            print(
+                f"合计：已就绪 {totals.get('ready')} · 需部署 {totals.get('deploy')} · "
+                f"需下载约 {totals.get('download_gb')} GB"
+                f" · 预计 {totals.get('eta_minutes')} 分钟 · 目标盘剩余 {totals.get('disk_free_gb')} GB"
+            )
+            for warning in plan.get("warnings") or []:
+                print(f"  ! {warning}")
+            return 0
+        if action == "deploy":
+            if not args.route:
+                raise ValueError("deploy 需要 --route <路线 id>；可选：drama / text-coding / media / light / custom")
+            ob.set_route(args.route)
+            result = ob.deploy(args.route)
+            if args.json:
+                _print_json(result)
+                return 0
+            created = result.get("created") or []
+            print(f"已创建 {len(created)} 个部署任务：")
+            for item in created:
+                print(
+                    f"  + {item.get('component_title')}：{item.get('model_name')}"
+                    f"（任务 {item.get('deployment_id')}）"
+                )
+            for item in result.get("skipped") or []:
+                print(f"  = 跳过 {item.get('name')}：{item.get('reason')}")
+            for item in result.get("errors") or []:
+                print(f"  ! 失败 {item.get('name')}：{item.get('error')}")
+            return 0
+
+        # default: report — hardware + tools + annotated local assets
+        detected = ob.detect(refresh=args.refresh)
+        if args.json:
+            _print_json(detected)
+            return 0
+        hw = detected.get("hardware") or {}
+        print("=== 硬件 ===")
+        print(
+            f"显卡: {hw.get('gpu_name') or '未检测到'} · 显存 {hw.get('vram_total_gb')} GB"
+            f"（空闲 {hw.get('vram_free_gb')} GB）"
+            f" · 内存 {hw.get('ram_total_gb')} GB · 档位 {hw.get('tier_label')}"
+        )
+        print("\n=== 工具链 ===")
+        for tool in detected.get("tools") or []:
+            mark = "✓" if tool.get("status") == "ready" else "✗"
+            tool_name = tool.get("name") or tool.get("id")
+            tool_place = tool.get("path") or tool.get("detail") or ""
+            print(f"  {mark} {str(tool_name):<20} {tool.get('role') or ''}  {tool_place}")
+        print("\n=== 已发现的本机模型与组件 ===")
+        for model in detected.get("models") or []:
+            print(
+                f"  [{model.get('category'):<9}] {model.get('name'):<44} "
+                f"{model.get('size_gb')} GB  {model.get('role')}"
+            )
+            if model.get("description"):
+                print(f"              {model.get('description')}")
+        totals = detected.get("totals") or {}
+        print(
+            f"\n共 {totals.get('models')} 项（可独立运行 {totals.get('standalone_models')} 项）· "
+            f"合计 {totals.get('size_gb')} GB · 工具就绪 {totals.get('tools_ready')}/{totals.get('tools_total')}"
+        )
+        return 0
+    finally:
+        container.close()
+
+
+def _parse_kv_list(items: list[str] | None) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for raw in items or []:
+        if "=" not in raw:
+            raise ValueError(f"环境变量需写成 KEY=VALUE：{raw}")
+        key, value = raw.split("=", 1)
+        if not key.strip():
+            raise ValueError(f"环境变量名为空：{raw}")
+        out[key.strip()] = value
+    return out
+
+
+def _fmt_probe(result: dict[str, Any]) -> str:
+    if result.get("ok"):
+        return (
+            f"✓ {result.get('server_id')}：{result.get('server_name') or ''} {result.get('server_version') or ''}"
+            f" · {result.get('transport')} {result.get('url') or result.get('command') or ''}"
+            f" · {result.get('tools_count')} 个工具 · {result.get('elapsed_ms')} ms"
+        )
+    return f"✗ {result.get('server_id')}：{result.get('error') or '连接失败'}"
+
+
+def cmd_external_mcp(args: argparse.Namespace) -> int:
+    """Terminal interface for the external (upstream) MCP server bridge, e.g. blender-mcp."""
+
+    from .lifecycle_bridge import build_lifecycle_container
+
+    svc = HubService(paths=AppPaths.resolve(data_dir=args.data_dir) if args.data_dir else None)
+    container = build_lifecycle_container(svc.paths)
+    try:
+        ext = container.external_mcp
+        action = args.ext_command or "list"
+        if action == "list":
+            ov = ext.overview()
+            if args.json:
+                _print_json(ov)
+                return 0
+            counts = ov.get("counts") or {}
+            ports = ov.get("ports") or {}
+            print(
+                f"外部 MCP 服务器 {counts.get('servers', 0)} 个"
+                f"（启用 {counts.get('enabled', 0)} · 在线 {counts.get('online', 0)}）"
+                f" · 已暴露工具 {counts.get('tools', 0)} 个 · 工具名前缀 {ov.get('tool_prefix')}"
+            )
+            print(
+                f"本机端口：blender-mcp HTTP 桥 8765 {'✓ 监听中' if ports.get('http_bridge') else '✗ 未监听'}"
+                f" · Blender addon 9876 {'✓ 监听中' if ports.get('blender_socket') else '✗ 未监听'}"
+            )
+            for server in ov.get("servers") or []:
+                probe = server.get("last_probe") or {}
+                print(
+                    f"  [{server.get('status')}] {server.get('id')} · {server.get('name')} · "
+                    f"transport={server.get('transport')} · 工具 {server.get('tools_count')}"
+                )
+                print(f"      {server.get('url') or server.get('command') or '-'}")
+                if probe.get("error"):
+                    print(f"      上次探测失败：{probe.get('error')}")
+            if not ov.get("servers"):
+                print("  暂无登记。运行 `local-ai-hub external-mcp discover` 自动发现本机 blender-mcp。")
+            return 0
+        if action == "discover":
+            result = ext.discover()
+            probed: list[dict[str, Any]] = []
+            if not args.no_probe:
+                targets = [str(a.get("id")) for a in result.get("added") or []] + list(result.get("updated") or [])
+                for sid in targets:
+                    probed.append(ext.probe(sid))
+            if args.json:
+                _print_json({"discover": result, "probed": probed})
+                return 0
+            added = result.get("added") or []
+            updated = result.get("updated") or []
+            print(f"发现 {len(added)} 个新服务器，刷新 {len(updated)} 个已有预设。")
+            for item in added:
+                print(f"  + 新增 {item.get('id')} · {item.get('name')}（transport={item.get('transport')}）")
+            for sid in updated:
+                print(f"  ~ 刷新 {sid}")
+            for probe in probed:
+                print("  " + _fmt_probe(probe))
+            if not added and not updated:
+                print("  未发现本机 blender-mcp（可用 external-mcp add 手动登记 HTTP / SSE / stdio 服务器）。")
+            return 0
+        if action == "ports":
+            ports = ext.ports()
+            candidates = ext.local_candidates()
+            if args.json:
+                _print_json({"ports": ports, "local_candidates": candidates})
+                return 0
+            print(f"blender-mcp HTTP 桥 8765：{'监听中' if ports.get('http_bridge') else '未监听'}")
+            print(f"Blender addon socket 9876：{'监听中' if ports.get('blender_socket') else '未监听'}")
+            for cand in candidates:
+                print(f"本机预设：{cand.get('id')} · {cand.get('name')} · {cand.get('url') or cand.get('command')}")
+            return 0
+        if action == "probe":
+            if args.server:
+                single = ext.probe(args.server)
+                if args.json:
+                    _print_json(single)
+                    return 0
+                print(_fmt_probe(single))
+                if single.get("ok"):
+                    for tool in ext.list_tools(args.server):
+                        print(f"  - {tool.get('qualified_name')}：{(tool.get('description') or '')[:90]}")
+                return 0 if single.get("ok") else 1
+            results = ext.probe_all()
+            if args.json:
+                _print_json(results)
+                return 0
+            for item in results:
+                print(_fmt_probe(item))
+            return 0 if all(r.get("ok") for r in results) else 1
+        if action == "tools":
+            tools = ext.list_tools(args.server or None)
+            if args.json:
+                _print_json(tools)
+                return 0
+            if not tools:
+                print("没有缓存的工具。先运行 `local-ai-hub external-mcp probe --server <id>` 或 discover。")
+            for tool in tools:
+                flag = " [已屏蔽]" if tool.get("blocked") else ""
+                print(f"  {tool.get('qualified_name')}{flag}")
+                if tool.get("description"):
+                    print(f"      {tool.get('description')[:110]}")
+            return 0
+        if action == "add":
+            payload = {
+                "id": args.id or "",
+                "name": args.name,
+                "transport": args.transport,
+                "url": args.url or "",
+                "command": args.command or "",
+                "args": args.arg or [],
+                "env": _parse_kv_list(args.env),
+                "cwd": args.cwd or "",
+            }
+            entry = ext.add_server(payload)
+            result = ext.probe(str(entry["id"])) if not args.no_probe else None
+            if args.json:
+                _print_json({"server": entry, "probe": result})
+                return 0
+            print(
+                f"已登记外部 MCP 服务器：{entry.get('id')} · {entry.get('name')}"
+                f"（transport={entry.get('transport')}）"
+            )
+            if result is not None:
+                print("  " + _fmt_probe(result))
+            return 0
+        if action == "remove":
+            if not args.server:
+                raise ValueError("remove 需要 --server <id>")
+            removed = ext.remove_server(args.server)
+            if args.json:
+                _print_json(removed)
+            else:
+                print(f"已移除外部 MCP 服务器登记：{removed.get('removed')}（不影响外部程序本身）")
+            return 0
+        if action in {"enable", "disable"}:
+            if not args.server:
+                raise ValueError(f"{action} 需要 --server <id>")
+            entry = ext.set_enabled(args.server, action == "enable")
+            if args.json:
+                _print_json(entry)
+            else:
+                print(f"外部 MCP 服务器 {entry.get('id')} 已{'启用' if action == 'enable' else '停用'}")
+            return 0
+        if action == "block":
+            if not args.server:
+                raise ValueError("block 需要 --server <id>")
+            entry = ext.set_blocked_tools(args.server, args.tools or [])
+            if args.json:
+                _print_json(entry)
+            else:
+                blocked = entry.get("blocked_tools") or []
+                print(
+                    f"外部 MCP 服务器 {entry.get('id')} 屏蔽工具："
+                    f"{', '.join(blocked) if blocked else '（无，全部放行）'}"
+                )
+            return 0
+        if action == "call":
+            if not args.server or not args.tool:
+                raise ValueError("call 需要 --server <id> 与 --tool <工具名>")
+            arguments: dict[str, Any] = {}
+            if args.arguments:
+                parsed = json.loads(args.arguments)
+                if not isinstance(parsed, dict):
+                    raise ValueError("--arguments 必须是 JSON 对象，例如 '{\"code\":\"print(1)\"}'")
+                arguments = parsed
+            result = ext.call_tool(args.server, args.tool, arguments)
+            if args.json:
+                _print_json(result)
+            else:
+                print(result.get("text") or json.dumps(result, ensure_ascii=False, default=str)[:2000])
+                if result.get("is_error"):
+                    return 1
+            return 0
+        raise ValueError(f"未知的 external-mcp 子命令：{action}")
+    finally:
+        container.close()
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="local-ai-hub", description=f"{APP_NAME} — 本地 AI 模型四档位配置管家")
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {APP_VERSION}")
@@ -314,6 +637,60 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--scan", action="store_true")
     p.add_argument("--raw", action="store_true", help="导出未脱敏的完整内容（含主机名与绝对路径）")
     p.set_defaults(func=cmd_export)
+
+    p = sub.add_parser("onboard", help="环境引导向导：本机 AI 资产体检、路线、组件计划与部署")
+    p.add_argument(
+        "onboard_command",
+        nargs="?",
+        choices=["report", "routes", "plan", "deploy", "state", "reset"],
+        default="report",
+        help="report（默认）=硬件+工具+模型用途说明；routes=可选路线；plan=路线组件计划；deploy=部署缺失组件；state=当前引导状态；reset=重置引导",
+    )
+    p.add_argument("--route", default=None, help="路线 id（drama / text-coding / media / light / custom）")
+    p.add_argument("--refresh", action="store_true", help="忽略缓存，重新扫描本机")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_onboard)
+
+    p = sub.add_parser("external-mcp", help="外部 MCP 服务器（上游工具桥接，如 blender-mcp）：发现、探测、登记与调用")
+    p.add_argument(
+        "ext_command",
+        nargs="?",
+        choices=["list", "discover", "ports", "probe", "tools", "add", "remove", "enable", "disable", "block", "call"],
+        default="list",
+        help=(
+            "list（默认）=查看登记与端口；discover=自动发现本机 blender-mcp 并探测；probe=重新探测；"
+            "tools=列出工具；add/remove/enable/disable/block=管理登记；call=调用外部工具"
+        ),
+    )
+    p.add_argument("--server", default=None, help="服务器 id（如 blender）")
+    p.add_argument("--tool", default=None, help="外部工具原始名称（如 get_scene_info）")
+    p.add_argument(
+        "--arguments",
+        default=None,
+        help="调用参数 JSON 对象，如 '{\"code\":\"import bpy; print(len(bpy.data.objects))\"}'",
+    )
+    p.add_argument("--id", default=None, help="add 时指定服务器 id（默认按名称生成）")
+    p.add_argument("--name", default=None, help="add 时服务器显示名")
+    p.add_argument(
+        "--transport",
+        choices=["http", "sse", "stdio", "auto"],
+        default="http",
+        help="add 时传输方式（默认 http）",
+    )
+    p.add_argument("--url", default=None, help="add 时 HTTP/SSE 服务地址（如 http://127.0.0.1:8765/mcp）")
+    p.add_argument("--command", default=None, help="add 时 stdio 启动命令（如 python）")
+    p.add_argument(
+        "--arg",
+        action="append",
+        default=[],
+        help="add 时 stdio 命令参数（可重复，如 --arg -m --arg blender_mcp）",
+    )
+    p.add_argument("--env", action="append", default=[], help="add 时 stdio 环境变量 KEY=VALUE（可重复）")
+    p.add_argument("--cwd", default=None, help="add 时 stdio 工作目录")
+    p.add_argument("--tools", nargs="*", default=None, help="block 时要屏蔽的外部工具名列表（留空表示解除全部屏蔽）")
+    p.add_argument("--no-probe", action="store_true", help="discover / add 后不立即连接探测")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_external_mcp)
     # Accept --data-dir either before or after the subcommand without letting
     # a subparser default overwrite an explicit top-level value.
     for p in sub.choices.values():

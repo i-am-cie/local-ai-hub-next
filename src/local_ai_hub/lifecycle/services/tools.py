@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from local_ai_hub.lifecycle.deploy.context import DeployError
+from local_ai_hub.lifecycle.services.external_mcp import TOOL_PREFIX
 
 ToolHandler = Callable[[dict[str, Any]], Any]
 
@@ -103,17 +104,64 @@ class ToolRegistry:
         }
 
     def list_tools(self) -> list[dict[str, Any]]:
-        return [
+        tools = [
             {"name": t["name"], "description": t["description"], "inputSchema": t["inputSchema"], "write": t["write"]}
             for t in self._tools.values()
         ]
+        for ext in self._external_tools():
+            tools.append(
+                {
+                    "name": ext["name"],
+                    "description": ext["description"],
+                    "inputSchema": ext["inputSchema"],
+                    "write": ext["write"],
+                    "external": True,
+                    "server_id": ext.get("server_id"),
+                }
+            )
+        return tools
 
     def has_tool(self, name: str) -> bool:
-        return name in self._tools
+        if name in self._tools:
+            return True
+        return any(t["name"] == name for t in self._external_tools())
+
+    def _external_tools(self) -> list[dict[str, Any]]:
+        svc = getattr(self.c, "external_mcp", None)
+        if svc is None:
+            return []
+        try:
+            return list(svc.registry_tools())
+        except Exception:  # noqa: BLE001 - the external bridge must never break the core tool list
+            return []
+
+    def _execute_external(self, name: str, arguments: Any, allow_write: bool) -> Any:
+        if not allow_write:
+            raise ToolError(
+                "写操作已被禁用：外部 MCP 工具会操作 Blender 等外部应用，需要开启「MCP 写访问权限」（mcp_write_access）。"
+            )
+        svc = getattr(self.c, "external_mcp", None)
+        if svc is None:
+            raise ToolError("外部 MCP 桥接不可用")
+        if name not in {t["name"] for t in self._external_tools()}:
+            raise ToolError(f"外部 MCP 工具不可用：{name}（对应服务器可能已停用、被屏蔽或尚未探测）")
+        args = arguments or {}
+        if not isinstance(args, dict):
+            raise ToolError("arguments 必须是对象")
+        try:
+            return svc.call_qualified(name, args)
+        except ToolError:
+            raise
+        except DeployError as exc:
+            raise ToolError(str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001
+            raise ToolError(f"外部 MCP 工具执行失败：{exc.__class__.__name__}: {exc}") from exc
 
     def execute(self, name: str, arguments: dict[str, Any] | None = None, allow_write: bool = True) -> Any:
         tool = self._tools.get(name)
         if not tool:
+            if str(name).startswith(TOOL_PREFIX):
+                return self._execute_external(name, arguments, allow_write)
             raise ToolError(f"未知工具：{name}")
         if tool["write"] and not allow_write:
             raise ToolError("写操作已被禁用：请在设置的 MCP 功能开关中开启「MCP 写访问权限」（mcp_write_access）。")
@@ -246,9 +294,18 @@ class ToolRegistry:
                 ],
             }
 
+        try:
+            _cat_stats = c.catalog.stats()
+            _by_source = _cat_stats.get("by_source") or {}
+            _cat_count_text = (
+                f"（共 {int(_cat_stats.get('total') or 0)} 个可选模型：官方 {int(_by_source.get('official') or 0)}"
+                f" + 社区 {int(_by_source.get('community') or 0)}）"
+            )
+        except Exception:  # noqa: BLE001
+            _cat_count_text = ""
         self._add(
             "list_catalog_models",
-            "列出平台模型库（47 个可选模型：官方模型 35 + 社区无审查 12）及当前硬件适配评级，可按品类/关键词/运行时/模型来源过滤，返回结果含 2026-12 社区口碑标记 community_pick、调研说明 community_note 以及已校验的国内社区直达链接 community_links（魔搭 / AtomGit / OpenCSG）。",
+            f"列出平台模型库{_cat_count_text}及当前硬件适配评级，可按品类/关键词/运行时/模型来源过滤，返回结果含 2026-12 社区口碑标记 community_pick、调研说明 community_note 以及已校验的国内社区直达链接 community_links（魔搭 / AtomGit / OpenCSG）。",
             {
                 "category": {"type": "string", "enum": ["text", "image", "video", "3d"]},
                 "query": {"type": "string"},
@@ -541,7 +598,7 @@ class ToolRegistry:
 
         self._add(
             "chat_with_model",
-            "用指定的本地文本模型（Ollama 运行时）完成一次对话。",
+            "用指定的本地文本模型完成一次对话（支持 Ollama 运行时与 llama-server / LM Studio 等 OpenAI 兼容端点）。",
             {
                 "model_uid": {"type": "string"},
                 "prompt": {"type": "string"},
@@ -571,5 +628,385 @@ class ToolRegistry:
             },
             connect_coding_tool,
             required=["tool_id"],
+            write=True,
+        )
+
+        # ------------------------------------------------------ onboarding wizard
+        def get_onboarding_state(args: dict[str, Any]) -> dict[str, Any]:
+            state = c.onboarding.state()
+            return {
+                "status": state.get("status"),
+                "route_id": state.get("route_id"),
+                "step": state.get("step"),
+                "steps": [s.get("title") for s in state.get("steps") or []],
+                "choices": state.get("choices") or {},
+                "should_auto_start": state.get("should_auto_start"),
+            }
+
+        self._add(
+            "get_onboarding_state",
+            "查看首次启动环境引导向导的进度（未开始 / 进行中 / 已完成 / 已跳过）、已选路线与各组件选择。",
+            {},
+            get_onboarding_state,
+        )
+
+        def get_environment_report(args: dict[str, Any]) -> dict[str, Any]:
+            detected = c.onboarding.detect(refresh=_bool(args.get("refresh"), False))
+            return {
+                "detected_at": detected.get("detected_at"),
+                "hardware": detected.get("hardware"),
+                "tools": [
+                    {
+                        "id": t.get("id"),
+                        "name": t.get("name"),
+                        "status": t.get("status"),
+                        "role": t.get("role"),
+                        "description": t.get("description"),
+                        "path": t.get("path"),
+                        "detail": t.get("detail"),
+                    }
+                    for t in detected.get("tools") or []
+                ],
+                "categories": detected.get("categories"),
+                "totals": detected.get("totals"),
+                "models": [
+                    {
+                        "name": m.get("name"),
+                        "category": m.get("category"),
+                        "role": m.get("role"),
+                        "role_id": m.get("role_id"),
+                        "description": m.get("description"),
+                        "usage": m.get("usage"),
+                        "size_gb": m.get("size_gb"),
+                        "runtime": m.get("runtime"),
+                        "status": m.get("status"),
+                        "install_path": m.get("install_path"),
+                        "standalone": m.get("standalone"),
+                    }
+                    for m in detected.get("models") or []
+                ],
+                "errors": detected.get("errors") or [],
+            }
+
+        self._add(
+            "get_environment_report",
+            "本机 AI 环境体检报告：硬件摘要、工具链就绪状态、已安装模型与配套组件清单，以及每个模型「是干什么用的」中文说明（role / description / usage）。",
+            {"refresh": {"type": "boolean", "description": "true 表示重新扫描本机（忽略 20 秒缓存）"}},
+            get_environment_report,
+        )
+
+        def list_onboarding_routes(args: dict[str, Any]) -> dict[str, Any]:
+            detected = c.onboarding.detect(refresh=_bool(args.get("refresh"), False))
+            routes = c.onboarding.routes(detected)
+            result: dict[str, Any] = {
+                "recommended": next((r.get("id") for r in routes if r.get("recommended")), None),
+                "routes": [
+                    {
+                        "id": r.get("id"),
+                        "name": r.get("name"),
+                        "tagline": r.get("tagline"),
+                        "description": r.get("description"),
+                        "recommended": bool(r.get("recommended")),
+                        "coverage": r.get("coverage"),
+                        "components": [
+                            {
+                                "id": comp.get("id"),
+                                "title": comp.get("title"),
+                                "category": comp.get("category"),
+                                "required": comp.get("required"),
+                                "covered": comp.get("covered"),
+                                "purpose": comp.get("purpose"),
+                            }
+                            for comp in r.get("components") or []
+                        ],
+                    }
+                    for r in routes
+                ],
+            }
+            route_id = args.get("route_id")
+            if route_id:
+                plan = c.onboarding.plan(str(route_id), detected=detected)
+                result["plan"] = {
+                    "route": plan.get("route"),
+                    "totals": plan.get("totals"),
+                    "warnings": plan.get("warnings") or [],
+                    "components": [
+                        {
+                            "id": comp.get("id"),
+                            "title": comp.get("title"),
+                            "required": comp.get("required"),
+                            "status": comp.get("status"),
+                            "selected": (comp.get("selected") or {}).get("label"),
+                            "note": comp.get("note"),
+                            "options": [
+                                {
+                                    "key": opt.get("key"),
+                                    "label": opt.get("label"),
+                                    "kind": opt.get("kind"),
+                                    "size_gb": opt.get("size_gb"),
+                                    "usable": opt.get("usable"),
+                                }
+                                for opt in comp.get("options") or []
+                            ],
+                        }
+                        for comp in plan.get("components") or []
+                    ],
+                }
+            return result
+
+        self._add(
+            "list_onboarding_routes",
+            "列出环境引导向导可选的路线（如 AI 漫剧全套 drama、文本与编程 text-coding、多媒体 media、轻量入门 light）及本机覆盖度；带 route_id 时同时返回该路线的组件挑选计划（本机已有的直接用，缺什么下载什么）。",
+            {
+                "route_id": {"type": "string", "description": "可选：同时返回该路线的组件计划"},
+                "refresh": {"type": "boolean", "description": "true 表示重新扫描本机"},
+            },
+            list_onboarding_routes,
+        )
+
+        def deploy_onboarding_route(args: dict[str, Any]) -> dict[str, Any]:
+            route_id = str(args["route_id"])
+            c.onboarding.set_route(route_id)
+            choices: dict[str, str] = {}
+            for item in args.get("choices") or []:
+                if isinstance(item, dict) and item.get("component") and item.get("option_key"):
+                    comp = str(item["component"])
+                    key = str(item["option_key"])
+                    c.onboarding.set_choice(comp, key)
+                    choices[comp] = key
+            result = c.onboarding.deploy(route_id)
+            return {
+                "route_id": route_id,
+                "choices": choices,
+                "created": [
+                    {
+                        "model_id": d.get("model_id"),
+                        "deployment_id": d.get("deployment_id"),
+                        "component": d.get("component_id"),
+                        "title": d.get("component_title"),
+                    }
+                    for d in result.get("created") or []
+                ],
+                "skipped": result.get("skipped") or [],
+                "errors": result.get("errors") or [],
+            }
+
+        self._add(
+            "deploy_onboarding_route",
+            "按环境引导路线提交缺失组件的部署任务（本机已有的组件会自动跳过；可用 choices 指定某组件选用哪个选项 key，如 local:<uid>、catalog:<model_id> 或 skip）。会写入引导状态并提交后台部署任务。",
+            {
+                "route_id": {"type": "string"},
+                "choices": {
+                    "type": "array",
+                    "description": "可选的组件选择列表：[{component, option_key}]",
+                    "items": {
+                        "type": "object",
+                        "properties": {"component": {"type": "string"}, "option_key": {"type": "string"}},
+                        "required": ["component", "option_key"],
+                    },
+                },
+            },
+            deploy_onboarding_route,
+            required=["route_id"],
+            write=True,
+        )
+
+        # ------------------------------------------------- external MCP servers
+        def _short(text: Any, limit: int = 160) -> str:
+            value = " ".join(str(text or "").split())
+            return value if len(value) <= limit else value[:limit] + "…"
+
+        def _compact_server(server: dict[str, Any], with_tools: bool = True) -> dict[str, Any]:
+            probe = server.get("last_probe") or {}
+            out: dict[str, Any] = {
+                "id": server.get("id"),
+                "name": server.get("name"),
+                "status": server.get("status"),
+                "enabled": server.get("enabled"),
+                "transport": server.get("transport"),
+                "url": server.get("url") or "",
+                "command": server.get("command") or "",
+                "tools_count": server.get("tools_count"),
+                "last_probe": (
+                    {k: probe.get(k) for k in ("ok", "at", "error", "server_name", "server_version", "transport", "url", "elapsed_ms")}
+                    if probe
+                    else None
+                ),
+            }
+            if with_tools:
+                out["tools"] = [
+                    {
+                        "name": tool.get("name"),
+                        "qualified_name": tool.get("qualified_name"),
+                        "description": _short(tool.get("description")),
+                        "blocked": bool(tool.get("blocked")),
+                    }
+                    for tool in server.get("tools") or []
+                ]
+            return out
+
+        def list_external_mcp_servers(args: dict[str, Any]) -> dict[str, Any]:
+            overview = c.external_mcp.overview()
+            with_tools = _bool(args.get("include_tools"), True)
+            return {
+                "counts": overview.get("counts"),
+                "servers": [_compact_server(s, with_tools) for s in overview.get("servers") or []],
+                "ports": overview.get("ports"),
+                "local_candidates": [
+                    {"id": x.get("id"), "name": x.get("name"), "url": x.get("url"), "command": x.get("command"), "args": x.get("args")}
+                    for x in overview.get("local_candidates") or []
+                ],
+                "tool_prefix": overview.get("tool_prefix"),
+            }
+
+        self._add(
+            "list_external_mcp_servers",
+            "列出已登记的外部（上游）MCP 服务器（如 blender-mcp）的状态、端口、已探测到的工具清单与可发现的本机预设。",
+            {"include_tools": {"type": "boolean", "description": "是否包含每个服务器的工具列表（默认 true）"}},
+            list_external_mcp_servers,
+        )
+
+        def discover_external_mcp_servers(args: dict[str, Any]) -> dict[str, Any]:
+            result = c.external_mcp.discover()
+            probed: list[dict[str, Any]] = []
+            if _bool(args.get("probe"), True):
+                targets = [str(a.get("id")) for a in result.get("added") or []] + list(result.get("updated") or [])
+                for sid in targets:
+                    p = c.external_mcp.probe(sid)
+                    probed.append(
+                        {
+                            "server_id": p.get("server_id"),
+                            "ok": p.get("ok"),
+                            "tools_count": p.get("tools_count"),
+                            "transport": p.get("transport"),
+                            "error": p.get("error"),
+                        }
+                    )
+            return {"added": result.get("added"), "updated": result.get("updated"), "probed": probed}
+
+        self._add(
+            "discover_external_mcp_servers",
+            "自动发现本机已安装的外部 MCP 服务器（目前识别 D:\\AItools\\mcp\\blender-mcp：HTTP 桥 127.0.0.1:8765/mcp，失败自动回退 stdio python -m blender_mcp），登记并探测可用工具。",
+            {"probe": {"type": "boolean", "description": "发现后是否立即连接探测工具（默认 true）"}},
+            discover_external_mcp_servers,
+            write=True,
+        )
+
+        def probe_external_mcp_server(args: dict[str, Any]) -> dict[str, Any]:
+            sid = str(args.get("server_id") or "").strip()
+            if sid:
+                p = c.external_mcp.probe(sid)
+                return {
+                    "server_id": p.get("server_id"),
+                    "ok": p.get("ok"),
+                    "transport": p.get("transport"),
+                    "url": p.get("url"),
+                    "server_name": p.get("server_name"),
+                    "server_version": p.get("server_version"),
+                    "protocol_version": p.get("protocol_version"),
+                    "tools_count": p.get("tools_count"),
+                    "tools_preview": p.get("tools_preview"),
+                    "error": p.get("error"),
+                    "elapsed_ms": p.get("elapsed_ms"),
+                }
+            results = c.external_mcp.probe_all()
+            return {
+                "results": [
+                    {
+                        "server_id": p.get("server_id"),
+                        "ok": p.get("ok"),
+                        "transport": p.get("transport"),
+                        "tools_count": p.get("tools_count"),
+                        "error": p.get("error"),
+                    }
+                    for p in results
+                ]
+            }
+
+        self._add(
+            "probe_external_mcp_server",
+            "探测外部 MCP 服务器：建立连接（http / sse / stdio；auto 模式按 HTTP 桥 → stdio 顺序尝试）、initialize、tools/list 并缓存工具列表；省略 server_id 时探测全部已启用服务器。",
+            {"server_id": {"type": "string", "description": "可选：只探测指定服务器"}},
+            probe_external_mcp_server,
+        )
+
+        def add_external_mcp_server(args: dict[str, Any]) -> dict[str, Any]:
+            payload = {
+                "name": args.get("name"),
+                "transport": args.get("transport") or "http",
+                "url": args.get("url") or "",
+                "command": args.get("command") or "",
+                "args": args.get("args") or [],
+                "env": args.get("env") or {},
+                "cwd": args.get("cwd") or "",
+                "enabled": True,
+            }
+            entry = c.external_mcp.add_server(payload)
+            probed = None
+            if _bool(args.get("probe"), True):
+                p = c.external_mcp.probe(str(entry["id"]))
+                probed = {
+                    "ok": p.get("ok"),
+                    "tools_count": p.get("tools_count"),
+                    "transport": p.get("transport"),
+                    "error": p.get("error"),
+                }
+            return {"server": _compact_server(entry, True), "probe": probed}
+
+        self._add(
+            "add_external_mcp_server",
+            "登记一个外部 MCP 服务器：transport 可选 http（Streamable HTTP，如 http://127.0.0.1:8765/mcp）、sse（旧版 HTTP+SSE，如 http://127.0.0.1:8765/sse）、stdio（command + args，如 python -m blender_mcp）。",
+            {
+                "name": {"type": "string"},
+                "transport": {"type": "string", "enum": ["http", "sse", "stdio", "auto"]},
+                "url": {"type": "string"},
+                "command": {"type": "string"},
+                "args": {"type": "array", "items": {"type": "string"}},
+                "env": {"type": "object"},
+                "cwd": {"type": "string"},
+                "probe": {"type": "boolean", "description": "登记后是否立即探测工具（默认 true）"},
+            },
+            add_external_mcp_server,
+            required=["name"],
+            write=True,
+        )
+
+        def remove_external_mcp_server(args: dict[str, Any]) -> dict[str, Any]:
+            return dict(c.external_mcp.remove_server(str(args["server_id"])))
+
+        self._add(
+            "remove_external_mcp_server",
+            "移除登记的外部 MCP 服务器（只删除登记记录，不会卸载或停止该外部程序）。",
+            {"server_id": {"type": "string"}},
+            remove_external_mcp_server,
+            required=["server_id"],
+            write=True,
+        )
+
+        def set_external_mcp_enabled(args: dict[str, Any]) -> dict[str, Any]:
+            entry = c.external_mcp.set_enabled(str(args["server_id"]), _bool(args.get("enabled"), True))
+            return _compact_server(entry, True)
+
+        self._add(
+            "set_external_mcp_enabled",
+            "启用或停用已登记的外部 MCP 服务器（停用后其 ext__ 工具不再出现在工具列表与智能管家提示词中）。",
+            {"server_id": {"type": "string"}, "enabled": {"type": "boolean"}},
+            set_external_mcp_enabled,
+            required=["server_id", "enabled"],
+            write=True,
+        )
+
+        def call_external_mcp_tool(args: dict[str, Any]) -> dict[str, Any]:
+            raw = args.get("arguments")
+            if raw is not None and not isinstance(raw, dict):
+                raise ToolError("arguments 必须是对象")
+            return dict(c.external_mcp.call_tool(str(args["server_id"]), str(args["tool"]), raw or {}))
+
+        self._add(
+            "call_external_mcp_tool",
+            "调用某个外部 MCP 服务器上的工具（例如 blender 的 get_scene_info / execute_blender_code / look）；也可以直接调用已暴露的 ext__<服务器>__<工具> 名称。",
+            {"server_id": {"type": "string"}, "tool": {"type": "string"}, "arguments": {"type": "object"}},
+            call_external_mcp_tool,
+            required=["server_id", "tool"],
             write=True,
         )

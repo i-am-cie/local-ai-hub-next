@@ -35,6 +35,8 @@ CATEGORY_LABEL = {
     "upscale": "超分 / 修复",
     "audio": "语音 / 音频",
     "3d": "3D 生成",
+    "component": "配套组件（VAE / LoRA / 编码器）",
+    "tool": "工具软件（Blender 等）",
 }
 CATEGORY_SHORT = {
     "text": "文本",
@@ -43,6 +45,8 @@ CATEGORY_SHORT = {
     "upscale": "超分",
     "audio": "音频",
     "3d": "3D",
+    "component": "组件",
+    "tool": "工具",
 }
 CATEGORY_TONE = {
     "text": "blue",
@@ -51,6 +55,8 @@ CATEGORY_TONE = {
     "upscale": "purple",
     "audio": "cyan",
     "3d": "green",
+    "component": "gray",
+    "tool": "blue",
 }
 RUNTIME_LABEL = {
     "ollama": "Ollama",
