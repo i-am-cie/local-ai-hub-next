@@ -26,7 +26,7 @@ EXE 支持三个命令行参数：
 | 参数 | 说明 |
 | --- | --- |
 | `--data-dir <目录>` | 覆盖数据目录（优先级高于 `LAH_DATA_DIR`） |
-| `--mcp-stdio` | 不打开窗口，作为 MCP stdio 服务运行（26 个工具），供 Claude Desktop / Cursor 配置 |
+| `--mcp-stdio` | 不打开窗口，作为 MCP stdio 服务运行（37 个内置工具，另有外部 MCP 服务器动态暴露的工具），供 Claude Desktop / Cursor 配置 |
 | `--version` | 打印版本号后退出 |
 
 > 正常退出不会留下进程；若发生未捕获异常，崩溃日志位于 `<数据目录>\logs\desktop-crash.log`。
@@ -56,6 +56,34 @@ EXE 支持三个命令行参数：
 5. **最近部署**：最近部署任务状态与进度。
 
 > 若显存占用接近 100%，推荐方案会给出警告。首次部署前建议关闭正在占用显存的游戏、ComfyUI 或其他推理进程（在页面右上角点击「刷新」重新检测硬件）。桌面原生版总览页的「显存」「内存」仪表每 2 秒自动刷新，并显示「实时监测 · HH:MM:SS 更新」时间戳。
+
+### 首次启动：环境引导向导（v0.7.0）
+
+全新数据目录第一次启动时会自动进入左侧「环境引导」页，按 6 步把整套本地 AI 环境配好：
+
+1. **硬件体检**：显示显卡 / 显存 / 内存 / 数据盘与档位结论，提示磁盘空间是否够用。
+2. **本机检测**：扫描电脑里以前装过的模型、配套组件（LoRA / VAE / 文本编码器 / 超分 / 帧插值等）与工具链（CUDA、llama.cpp、ComfyUI、Blender、ffmpeg、Node 等），并逐项用中文说明「这是干什么用的、什么时候用」。
+3. **选择路线**：从 5 条路线里挑一条——`AI 漫剧创作全套 drama`、`文本与编程 text-coding`、`多媒体 media`、`轻量入门 light`、`自定义 custom`；向导会按本机已有资产算出覆盖度并标出「推荐」。
+4. **挑选组件**：每个品类（文本 / 图像 / 视频 / 超分 / 配音与语音 / 3D / 工具软件）给出选项：优先「复用本机已有」，其次目录里适配当前硬件的模型（标注下载大小与预计耗时），也可以跳过。
+5. **安装部署**：点「开始安装」只为缺失的组件提交 7 阶段后台部署任务，本机已有的自动跳过，冲突或失败逐项说明原因。
+6. **完成接入**：一键跳到工作台 / 编程接入 / MCP 集成 / 模型库。
+
+- 引导进度保存在 `<lifecycle 数据目录>\onboarding.json`，中途关闭下次会从上次的步骤继续；完成后首启直接进「总览」，随时可点左侧「环境引导」重新打开或「重新开始引导」。
+- 设环境变量 `LAH_SKIP_ONBOARDING=1` 可跳过首启自动进入。
+- 终端也能用：`local-ai-hub onboard report`（硬件 + 工具 + 模型用途报告）、`onboard routes`（路线与覆盖度）、`onboard plan --route drama`（组件计划）、`onboard deploy --route drama`（部署缺失组件）、`onboard state` / `onboard reset`，均支持 `--json`。
+- 同样的能力有 REST 接口：`/api/onboarding/*`（`state`、`status`、`summary`、`guide`、`report`、`routes`、`plan`、`deployments` 与 `start`、`step`、`route`、`choice`、`skip`、`complete`、`reset`、`deploy`），供脚本与前端调用。
+- **Blender 与 blender-mcp（v0.8.0）**：`drama` 与 `custom` 路线的组件清单末尾新增两个可选项——「Blender」（检测 `D:\AItools\Blender\blender.exe` 与系统 PATH）与「blender-mcp」（检测 `D:\AItools\mcp\blender-mcp`）。本机已装时显示「复用本机 · Blender」等选项，未装时给出中文安装提示与说明（开启网络探测时还会标注 HTTP 桥 127.0.0.1:8765 / Blender addon 9876 是否监听）。它们都是可选项，不影响必选组件与部署任务；路线推荐只按模型类组件覆盖度判定，仅装了 Blender 但没有任何模型的电脑仍然推荐「文本与编程」。
+
+### 外部工具（外部 MCP 服务器，v0.8.0）
+
+左侧「智能管控 → 外部工具」页把外部应用的 MCP 工具接进 Local AI Hub：
+
+1. 点「**自动发现本机**」，自动登记本机的 `blender-mcp`（优先连 HTTP 桥 `http://127.0.0.1:8765/mcp`，不通就回退 stdio `python -m blender_mcp`），并立即探测出可用工具（如 `get_scene_info`、`execute_blender_code`、`look` 等）。
+2. 也可以手动登记任意 MCP 服务器：传输选 `http`（Streamable HTTP）、`sse`（旧版 HTTP+SSE）、`stdio`（命令 + 参数）或 `auto`。
+3. 探测成功后，该服务器的工具会以 `ext__<服务器>__<工具>` 的名字出现在 MCP 工具列表与智能管家的系统提示词里；在「智能管家」里用中文说「看一下 Blender 里现在有什么」即可走「本地文本模型 → 智能管家 → blender-mcp → Blender」链路。
+4. 每张服务器卡片可「探测 / 停用启用 / 移除」，每个工具可「填入测试」或「屏蔽 / 放行」；底部测试调用区填参数 JSON（必须为对象）点「调用」即可看到耗时与返回内容。
+5. 外部工具一律按**写操作**对待：在「MCP 集成」或设置里关掉 `mcp_write_access` 后所有 `ext__*` 调用会被拒绝并说明原因。
+6. 终端：`local-ai-hub external-mcp discover | list | ports | probe | tools | call | add | remove | enable | disable | block`（均支持 `--json`）；REST：`/api/external-mcp/*`。状态保存在 `<lifecycle 数据目录>\external_mcp.json`。
 
 ## 2. 双模式：简单模式 vs 复杂模式
 

@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "Local AI Hub"
-APP_VERSION = "0.6.0"
+APP_VERSION = "0.8.0"
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 SCHEMA_VERSION = 1
 DEFAULT_HOST = "127.0.0.1"

@@ -158,6 +158,16 @@ v0.5.0 的原生 Windows 桌面客户端同时保留 v0.3.x 的规划/目录/扫
   - **智能管控**：智能管家、MCP 集成、技能管理
   - **系统设置**：设置、模式与开关
   - 总览保持单独入口；点击左侧分组进入该组默认页面，组内用顶部胶囊标签切换；只有单个页面的分组自动隐藏子导航
+- **环境引导向导与本地模型打磨（v0.7.0）**：
+  - **首启「环境引导」向导**：全新数据目录首次启动自动进入 6 步向导（硬件体检 → 本机检测 → 选择路线 → 挑选组件 → 安装部署 → 完成接入），检测电脑里以前装过的模型、LoRA / VAE / 编码器等配套组件与工具链，并逐项解释「这个模型是干什么用的」；按本机已有资产推荐路线（AI 漫剧创作全套 / 文本与编程 / 多媒体 / 轻量入门 / 自定义），本机已有的直接复用，缺的从目录推荐并一键部署；完成后可随时从左侧「环境引导」重新打开（`LAH_SKIP_ONBOARDING=1` 可跳过自动进入）
+  - **模型库显示用途**：模型卡片新增「用途 · 角色：说明（何时使用）」一行；第三方扫描接入的模型只读登记，不再显示不可用的「启动」按钮
+  - **llama-server（GGUF）接入打通**：工作台对话、智能管家与 `chat_with_model` 支持 OpenAI 兼容的 `/v1/chat/completions` 端点；本机扫描会探测运行中的 llama-server（默认 `http://127.0.0.1:8081`，用「编程接入」里的服务地址）并登记为可对话模型；Codex 接入改用 `wire_api = "chat"`，Claude Code 明确标注需要 Anthropic→OpenAI 翻译代理
+  - **终端与 MCP 可用的引导能力**：`local-ai-hub onboard [report|routes|plan|deploy|state|reset] [--route drama] [--json]`；MCP 新增 `get_onboarding_state` / `get_environment_report` / `list_onboarding_routes` / `deploy_onboarding_route`
+  - **审计文档**：`docs/local-assets-audit.md`（本机约 199.9 GB 模型资产分类盘点与作用说明）、`docs/polish-audit.md`（打磨点审查报告）
+- **外部 MCP 工具桥接、统一扫描口径与向导 REST API（v0.8.0）**：
+  - **外部（上游）MCP 服务器接入**：左栏「智能管控」新增「**外部工具**」页（桌面端共 18 个页面），可自动发现本机 `D:\AItools\mcp\blender-mcp`（HTTP 桥 `127.0.0.1:8765/mcp` 优先、自动回退 stdio `python -m blender_mcp`，Blender addon `9876`），也可手动登记 `http`（Streamable HTTP）/ `sse`（旧版 HTTP+SSE）/ `stdio` / `auto` 四种传输的任意 MCP 服务器；探测后每台服务器的工具以 `ext__<服务器>__<工具>` 的形式进入 MCP 服务端与智能管家（系统提示词自动列出），因此可以用本地文本模型说一句话让 Blender 干活（「本地文本模型 → 智能管家 → blender-mcp → Blender」）。支持按服务器启用 / 停用、按工具屏蔽 / 放行、在线测试调用（带参数 JSON 校验与输出面板）；外部工具一律按写操作处理，受 `mcp_write_access` 门控。REST：`/api/external-mcp/*`（含 `/ports`、`/discover`、`/servers`、`/call`）；CLI：`local-ai-hub external-mcp [list|discover|ports|probe|tools|add|remove|enable|disable|block|call]`；MCP 管理工具新增 7 个（内置工具共 **37** 个：21 只读 + 16 写）
+  - **扫描与品类口径统一**：新增 `model_dir_catalog.py` 作为单一事实来源，核心 `scanner.py` / `service.py` 与生命周期 `discovery.py` 的 ComfyUI 目录表、自动发现布局、品类关键词与统计函数全部从它派生；两边扫描结果新增 `asset_stats` 附加块，`by_category` 一律重算，旧字段与旧公开名全部保留
+  - **环境引导 REST API 与 Blender 组件**：新增 `/api/onboarding/*` 16 个端点（state / status / summary / guide / report / routes / plan / deployments 与 start / step / route / choice / skip / complete / reset / deploy）；`drama` 与 `custom` 路线新增可选组件「Blender」与「blender-mcp」（已安装时显示「复用本机」，未安装给出手动安装提示与端口检测详情）；路线推荐改为只按模型类组件覆盖度判定，不再被已装工具带偏
 - **启动终端弹窗修复（v0.5.3）**：修复打开软件时弹出多个黑色终端窗口的问题——冻结版探测系统 Python 解释器（`py -3` / `python` / `python3` / 常见安装目录）时补上 `CREATE_NO_WINDOW` 并缓存探测结果，同一候选列表只探测一次；同时为虚拟环境探测、Ollama 删除模型与进程结束命令补全隐藏窗口标志
 - **MCP HTTP 服务冻结版修复（v0.5.2）**：修复打包 EXE 中开启 MCP HTTP 服务时出现 `Unable to configure formatter 'default'` 的问题——启动 uvicorn 时传入 `log_config=None`，不再执行其默认 logging 字典配置（冻结环境无法动态导入 `uvicorn.logging` 格式化器），交由桌面应用自身的日志配置处理
 - **部署可信度与体验修复（v0.5.1）**：
@@ -188,7 +198,7 @@ v0.5.0 的原生 Windows 桌面客户端同时保留 v0.3.x 的规划/目录/扫
 # 直接从源码启动原生桌面端
 .\.venv\Scripts\python.exe -m local_ai_hub.desktop_app
 
-# 打包单文件 Windows EXE → dist\LocalAIHub.exe（内嵌 0.6.0 版本信息、品牌图标、技能与设计文档）
+# 打包单文件 Windows EXE → dist\LocalAIHub.exe（内嵌 0.8.0 版本信息、品牌图标、技能与设计文档）
 powershell -ExecutionPolicy Bypass -File scripts\build_desktop.ps1
 
 # 打包后离屏冒烟测试（依次打开全部页面并退出）

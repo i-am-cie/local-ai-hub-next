@@ -38,6 +38,7 @@ logs/
 
 # ---- 运行时数据（本机扫描缓存、设置、远程目录快照） ----
 .local-ai-hub/
+/data/
 data_runtime/
 .tmpdata/
 *.tmp

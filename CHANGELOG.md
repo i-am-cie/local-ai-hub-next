@@ -4,6 +4,50 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.8.0] - 2026-12-20
+
+### Added
+
+- **外部（上游）MCP 服务器接入：把 Blender 等外部应用的工具接到智能管家、MCP 客户端与 CLI**：新增 `lifecycle/services/external_mcp.py`（仅标准库实现 `ExternalMcpService`），支持三种传输——**Streamable HTTP**（POST JSON-RPC，解析 `Mcp-Session-Id` / `MCP-Protocol-Version` 头、`notifications/initialized` 的 202 应答、SSE 格式回复体与分页 `tools/list`）、**旧版 HTTP+SSE**（`GET` event-stream + `endpoint` 事件 + `POST /messages`，原始 socket 读取，可随时关闭）、**stdio**（子进程 JSON-RPC）；`transport` 可选 `http` / `sse` / `stdio` / `auto`，`auto` 依次尝试 HTTP 桥地址及其 `url` / `/mcp` 变体，再回退 stdio。自动发现本机预设 **blender-mcp**（`D:\AItools\mcp\blender-mcp` 或环境变量 `LAH_BLENDER_MCP_DIR`：HTTP 桥 `http://127.0.0.1:8765/mcp` 优先，回退 `python -m blender_mcp` 并带 `BLENDER_HOST` / `BLENDER_PORT=9876`），并探测 8765 / 9876 端口是否在监听（`ports()`）。外部工具以 `ext__<服务器>__<工具>` 的限定名暴露给 `ToolRegistry`、MCP 服务端与智能管家（每台服务器可单独启用 / 停用、可按工具屏蔽），调用属性与参数 JSON 校验失败均给出可读原因。新增 7 个内置管理工具（内置工具总数 30 → **37**：21 只读 + 16 写）：只读 `list_external_mcp_servers`、`probe_external_mcp_server`；写（受 `mcp_write_access` 门控）`discover_external_mcp_servers`、`add_external_mcp_server`、`remove_external_mcp_server`、`set_external_mcp_enabled`、`call_external_mcp_tool`。外部工具在执行层一律按写操作对待，未开启 `mcp_write_access` 时返回明确拒绝原因。完整链路「本地文本模型 → 智能管家 → blender-mcp → Blender」已在本机真机验证（探测 12 个工具，`ext__blender__get_scene_info` 返回真实场景）。
+- **外部 MCP 的 REST API、桌面页与 CLI**：新增 `lifecycle/api/routes_external_mcp.py`（`GET /api/external-mcp`、`/status`、`/ports`、`/tools`；`POST /discover`、`/servers`、`/servers/{id}/probe`、`/servers/{id}/enabled`、`/servers/{id}/blocked`、`/call`；`DELETE /servers/{id}`）`lifecycle/api/__init__.py` 的 `ALL_ROUTERS` 现共 9 个路由模块。桌面端新增第十八个页面「**外部工具**」（左栏「智能管控」组，`desktop/pages/external_mcp.py`）：服务器计数徽章、8765 / 9876 端口实时状态、本机预设候选一键「登记并探测」、手动登记表单（pill 切 `http/sse/stdio/auto`）、服务器卡片（探测 / 停用启用 / 移除，逐工具「填入测试」与「屏蔽 / 放行」）与测试调用区（参数 JSON 校验 + 输出面板）。CLI 新增 `local-ai-hub external-mcp [list|discover|ports|probe|tools|add|remove|enable|disable|block|call]`（`--server --tool --arguments --id --name --transport --url --command --arg --env --cwd --tools --no-probe --json`）。智能管家系统提示词新增外部工具说明与「外部应用操作属写操作，调用 `ext__blender__*` 前先探测」规则。
+- **环境引导 REST API（`/api/onboarding/*`，16 个端点）**：新增 `lifecycle/api/routes_onboarding.py`——`GET state / status / summary / guide / report / routes / plan / deployments`，`POST start / step / route / choice / skip / complete / reset / deploy`；`plan` 支持 `route_id` 与 `refresh`，业务错误统一返回 HTTP 400 及中文 `detail`。桌面端、MCP 与 REST 三条入口共用同一 `OnboardingService` 状态文件。
+- **环境引导路线纳入 Blender 与 blender-mcp 组件**：`onboarding_guide.json` 新增 `tool` 品类（「工具软件（Blender 等）」），`drama` 与 `custom` 路线末尾各加入两项可选组件 `blender`（检测 `D:\AItools\Blender\blender.exe` 与 PATH 中的 `blender`）与 `blender_mcp`（检测 `D:\AItools\mcp\blender-mcp` / `LAH_BLENDER_MCP_DIR`，开启网络探测时附带「HTTP 桥 127.0.0.1:8765 监听中 / Blender addon 9876 监听中」提示）。`OnboardingService` 支持 `tool_id` 组件：路线覆盖度、组件挑选计划（本机就绪时给出「复用本机 · <工具名>」选项，未安装时给出手动安装提示与说明，选择「跳过」会如实标注）与部署提交均正确处理工具组件；工具组件为可选项，不改变各路线的必选组件总数，也不参与部署任务提交。桌面组件卡片新增 `tool` 品类标签与色调。
+- **扫描目录与品类口径统一（单一事实来源）**：新增 `model_dir_catalog.py`，集中维护 ComfyUI 子目录表（主目录 `checkpoints / diffusion_models / unet`，配套组件 `loras / vae / text_encoders / clip / clip_vision / controlnet / embeddings / style_models / model_patches / audio_encoders`，超分 `upscale_models / frame_interpolation`）、自动发现布局、品类关键词、`classify_path` / `classify_name` / `classify_comfy_folder` / `normalize_category` 与共享统计 `build_category_stats` / `asset_stats`。核心 `scanner.py`、`service.py` 与生命周期 `lifecycle/services/discovery.py` 全部改为从该模块派生并保留全部历史公开名（`COMFY_SUBDIRS`、`COMPONENT_DIRS`、`WEIGHT_EXT`、`AUTO_MODEL_SUBDIRS`、`classify_path`、`_folder_category`、`AUX_COMFY_SUBFOLDERS`、`DEFAULT_MODEL_ROOTS`、`classify_name`、`find_comfyui_roots`）；`default_model_roots` 不再硬编码作者机器盘符。两边扫描结果新增附加字段 `asset_stats`（`total` 与分品类计数），`by_category` 一律由同一函数重算，`service._inventory_from_scan` 不再信任缓存中的旧分类统计。同一合成文件树实测两边 `total = 16`、`by_category` 完全一致（`text 2 / image 3 / video 2 / audio 2 / upscale 2 / 3d 1 / component 4`）。
+
+### Fixed
+
+- **环境引导路线推荐不再被已装工具带偏**：路线覆盖度新增 `model_ready / model_total / model_percent`（只统计模型类组件），「空机器推荐 `text-coding`」与「按本机资产选最匹配路线」改为基于模型类覆盖度判定；仅装了 Blender 等工具但没有任何模型的机器不再被推荐为 `drama`。
+- **部署引擎收尾竞态的确定性修复**：阶段间收到取消请求时把即将开始的阶段标记为 `cancelled`（此前会停留在 `pending`）；终态日志（部署成功 / 部署失败）改为先写日志再写入终态；结束前先从活动任务表移除任务，避免「看到终态后再取消」竞态。修复 `tests/lifecycle/test_deploy_engine.py` 中两个既有偶发抖动用例（`test_cancel_running_deployment`、`test_successful_deployment_registers_model_and_writes_logs`），并按 uid 取记录消除 `list_models()` 顺序依赖。
+
+### Tests
+
+- 新增 `tests/lifecycle/test_external_mcp.py`（14 个用例 + 1 个需 `LAH_TEST_REAL_BLENDER_MCP=1` 的真机用例：假 HTTP/SSE/stdio MCP 服务器、`auto` 回退、发现预设、管理工具、下游 MCP 暴露与只读拦截、智能管家调用链路、REST 与 CLI）、`tests/test_external_mcp_desktop.py`（2 个用例：登记 → 探测 → 填入测试 → 调用 → 非法 JSON → 屏蔽 / 放行 → 移除；本机候选登记）、`tests/test_scan_unification.py`（8 个用例：两套目录表一致、同一文件树两边 total 与分品类一致、默认根一致、旧字段向后兼容、品类归一化）、`tests/lifecycle/test_onboarding_api.py`（3 个用例覆盖 `/api/onboarding/*` 全部 16 个端点与错误路径）；`tests/lifecycle/test_onboarding.py` 增至 22 个用例（路线与计划包含 Blender / blender-mcp 组件、缺失时回退手动提示、仅装工具的空机器仍推荐 `text-coding`）；`tests/test_desktop.py` 导航断言更新为 18 个页面（含「外部工具」）。全量测试 512 passed, 1 skipped（真机 opt-in）；ruff `check src tests` 与 mypy 干净。
+- 版本号升至 0.8.0（`pyproject.toml`、`config.APP_VERSION`、`LocalAIHub.version.txt` 三处一致，`scripts/check_version.py` 校验通过），桌面 EXE 与快捷方式同步更新。
+
+## [0.7.0] - 2026-12-20
+
+### Added
+
+- **首次启动「环境引导」向导（Onboarding）**：新增 `lifecycle/services/onboarding.py`（`OnboardingService`）与知识库 `lifecycle/data/onboarding_guide.json`（14 类资产角色的关键词表 + 中文用途说明、工具说明、5 条路线 `drama` AI 漫剧创作全套 / `text-coding` 文本与编程 / `media` 多媒体 / `light` 轻量入门 / `custom` 自定义）。向导共 6 步：硬件体检 → 本机检测（旧模型、LoRA/VAE/编码器等配套组件、工具链，并逐项解释「是干什么用的」）→ 选择路线（按本机覆盖度自动推荐）→ 挑选组件（本机已有的优先复用，缺的从目录推荐可一键部署的模型）→ 安装部署（提交 7 阶段后台任务并对冲突/异常逐项汇报）→ 完成接入（直达工作台 / 编程接入 / MCP / 模型库）。状态保存在 `<lifecycle 数据目录>/onboarding.json`，可随时从左侧「环境引导」恢复；全新数据目录首启自动进入（环境变量 `LAH_SKIP_ONBOARDING=1` 可跳过）。
+- **桌面「环境引导」页**：新增 `desktop/pages/onboarding.py`（6 步视图 + 顶部步骤条 + 上一步/跳过/主按钮 + 设备部署轮询），并在 `main_window.py` 接入导航与首启自动进入。
+- **深度扫描增强**：`discovery.py` 现在逐文件扫描 ComfyUI 的 LoRA / VAE / text_encoders / clip / clip_vision / controlnet / embeddings / style_models / model_patches（归类 `component` 配套组件）以及 upscale_models / frame_interpolation（归类 `upscale` 超分），支持 `.gguf` 权重；用 `name + path` 匹配用途，避免 `mmproj-*.gguf` 之类附属文件被误判为主模型。本机实测可发现约 40 项 / 165 GB 本地资产且无「待归类」条目。
+- **模型用途说明进入常规页面**：新增共享函数 `describe_asset()`，模型库卡片展示「用途 · 角色：说明（何时使用）」；第三方扫描接入（discovered）的模型标注「由外部工具加载与管理，本平台只读登记」，不再显示点了也没用的「启动」按钮。
+- **MCP 暴露环境引导（4 个新工具，共 30 个：19 只读 + 11 写）**：`get_onboarding_state`、`get_environment_report`、`list_onboarding_routes`、`deploy_onboarding_route`（写操作，受 `mcp_write_access` 门控）。
+- **CLI 新增 `onboard` 子命令**：`local-ai-hub onboard [report|routes|plan|deploy|state|reset] [--route ROUTE] [--refresh] [--json]`，可在终端查看硬件 / 工具链 / 模型用途报告、可选路线、组件计划并部署缺失组件。
+- **审计报告**：新增 `docs/local-assets-audit.md`（本机约 199.9 GB 模型权重的分类清单、作用说明与扫描漏收 / 重复副本清单）与 `docs/polish-audit.md`（P0/P1/P2 打磨点及证据行号）。
+
+### Fixed
+
+- **本地 GGUF 文本模型（llama-server）在应用内可用**：工作台对话、智能管家与 MCP `chat_with_model` 不再只认 Ollama——`llamacpp` / `llama.cpp` / `lmstudio` 等带 `endpoint` 的 OpenAI 兼容运行时改走 `POST {endpoint}/v1/chat/completions`（请求体 `messages / temperature / max_tokens`，解析 `choices[0].message.content` 与 `usage`），Ollama 分支保持不变；纯 GGUF 权重文件的提示文案补充 llama-server / LM Studio 路径。
+- **本机扫描登记运行中的 llama-server**：`discovery.scan()` 新增 `_scan_llamacpp()`，探测 `coding_tools.server_url`（默认 `http://127.0.0.1:8081`）的 `/v1/models`，把在线模型登记为 `runtime="llamacpp"`、`endpoint`、`port`、`runtime_model`，状态 `running`，可直接在工作台对话或被编程工具接入。
+- **编程接入协议修正**：Codex 的 provider 配置由 `wire_api = "responses"` 改为 `wire_api = "chat"`（llama.cpp 不实现 Responses API）；工具清单新增 `protocol` 与 `needs_proxy` 字段，Claude Code 明确标注「Anthropic Messages 协议，需搭配 Anthropic→OpenAI 翻译代理」，不再把它与 OpenAI 兼容链路混为一谈。
+- **自定义扫描根包含整个 ComfyUI 目录时**，不再把 `models/diffusion_models` 等子目录误当成一条名为 `diffusion_models` 的模型记录；同时清理了 HuggingFace 缓存分支里重复的 `os.scandir` 死代码，并把 `list_catalog_models` 工具说明中的目录数量改为从目录实时计算（不再写死 47/35/12）。
+
+### Tests
+
+- 新增 `tests/lifecycle/test_onboarding.py`（17 个用例：向导数据一致性、状态持久化与生命周期、路线切换清理、检测注解、深度扫描、路线推荐、本地优先与目录回退计划、部署冲突/异常、MCP 工具暴露）、`tests/test_onboarding_desktop.py`（3 个离屏用例：6 步走查、跳过引导、首启自动进入与完成后回到总览）、`tests/test_cli_onboard.py`（2 个用例）；`test_workbench.py` / `test_mcp_assistant.py` / `test_discovery.py` / `test_coding_tools.py` 补充 OpenAI 兼容对话、llama-server 发现、Codex `wire_api=chat`、Claude `needs_proxy` 用例。全量测试 479 passed。
+- 版本号升至 0.7.0，桌面 EXE 与快捷方式同步更新。
+
 ## [0.4.9] - 2026-12-19
 
 ### Fixed
