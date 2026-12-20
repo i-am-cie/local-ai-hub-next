@@ -31,6 +31,14 @@ from ..widgets import (
 )
 from ..workers import run_task
 
+try:  # Shared asset knowledge base (same wording as the onboarding wizard).
+    from local_ai_hub.lifecycle.services.onboarding import describe_asset
+except Exception:  # pragma: no cover - lifecycle is optional for the desktop shell
+
+    def describe_asset(*parts: Any) -> dict[str, Any]:  # type: ignore[misc]
+        return {"role": "", "description": "", "usage": ""}
+
+
 SOURCE_LABEL = {"managed": "平台部署", "discovered": "扫描接入"}
 
 
@@ -354,6 +362,14 @@ class ModelsPage(ScrollPage):
         top.addWidget(label(fmt_time(m.get("updated_at") or m.get("created_at")), "small"))
         card.layout.addLayout(top)
 
+        path = m.get("install_path") or m.get("path") or ""
+        info = describe_asset(m.get("name"), m.get("model_id"), path)
+        if info.get("role"):
+            purpose = f"{info['role']}：{info.get('description') or ''}".rstrip("：")
+            if info.get("usage"):
+                purpose += f"（{info['usage']}）"
+            card.layout.addWidget(label(f"用途 · {purpose}", "small", wrap=True, selectable=True))
+
         meta_bits = [f"UID: {uid}"]
         if m.get("model_id"):
             meta_bits.append(f"模型 ID: {m.get('model_id')}")
@@ -361,7 +377,6 @@ class ModelsPage(ScrollPage):
             meta_bits.append(f"运行时模型: {m.get('runtime_model')}")
         card.layout.addWidget(label("  ·  ".join(meta_bits), "small", wrap=True, selectable=True))
 
-        path = m.get("install_path") or m.get("path") or ""
         if path:
             card.layout.addWidget(label(f"路径：{path}", "small", wrap=True, selectable=True))
         endpoint = m.get("endpoint")
@@ -373,24 +388,27 @@ class ModelsPage(ScrollPage):
 
         actions = QHBoxLayout()
         actions.setSpacing(6)
+        if not managed:
+            actions.addWidget(label("由外部工具加载与管理，本平台只读登记", "small"))
         actions.addStretch(1)
-        if status == "running":
-            stop_btn = make_button("停止", "secondary", size="sm")
-            stop_btn.setEnabled(not busy)
-            stop_btn.clicked.connect(lambda _=False, m=m: self._stop(m))
-            actions.addWidget(stop_btn)
-            restart_btn = make_button("重启", "secondary", size="sm")
-            restart_btn.setEnabled(not busy)
-            restart_btn.clicked.connect(lambda _=False, m=m: self._restart(m))
-            actions.addWidget(restart_btn)
-        else:
-            start_btn = make_button("启动", "primary", size="sm")
-            start_btn.setEnabled(not busy)
-            start_btn.clicked.connect(lambda _=False, m=m: self._start(m))
-            actions.addWidget(start_btn)
-        logs_btn = make_button("日志", "ghost", size="sm")
-        logs_btn.clicked.connect(lambda _=False, m=m: self._open_logs(m))
-        actions.addWidget(logs_btn)
+        if managed:
+            if status == "running":
+                stop_btn = make_button("停止", "secondary", size="sm")
+                stop_btn.setEnabled(not busy)
+                stop_btn.clicked.connect(lambda _=False, m=m: self._stop(m))
+                actions.addWidget(stop_btn)
+                restart_btn = make_button("重启", "secondary", size="sm")
+                restart_btn.setEnabled(not busy)
+                restart_btn.clicked.connect(lambda _=False, m=m: self._restart(m))
+                actions.addWidget(restart_btn)
+            else:
+                start_btn = make_button("启动", "primary", size="sm")
+                start_btn.setEnabled(not busy)
+                start_btn.clicked.connect(lambda _=False, m=m: self._start(m))
+                actions.addWidget(start_btn)
+            logs_btn = make_button("日志", "ghost", size="sm")
+            logs_btn.clicked.connect(lambda _=False, m=m: self._open_logs(m))
+            actions.addWidget(logs_btn)
         uninstall_btn = make_button("卸载" if managed else "移除接入", "danger", size="sm")
         uninstall_btn.setEnabled(not busy)
         uninstall_btn.clicked.connect(lambda _=False, m=m: self._uninstall(m))

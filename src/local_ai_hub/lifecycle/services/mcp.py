@@ -85,7 +85,9 @@ class McpServer:
                         "serverInfo": {"name": "local-ai-hub", "version": APP_VERSION},
                         "instructions": (
                             "Local AI Hub 本地模型管理平台。可用工具查看硬件、推荐与部署模型、启停/卸载模型、"
-                            "扫描接入第三方模型、运行工作台生成以及修改设置。写操作受 mcp_write_access 开关控制。"
+                            "扫描接入第三方模型（含运行中的 llama-server OpenAI 兼容服务）、运行工作台生成、"
+                            "环境引导向导（本机资产体检与用途说明 get_environment_report、可选路线 list_onboarding_routes、按路线部署缺失组件 deploy_onboarding_route）"
+                            "以及修改设置。写操作受 mcp_write_access 开关控制。"
                         ),
                     }
                 )

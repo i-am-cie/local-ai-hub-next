@@ -90,6 +90,67 @@ def test_workbench_chat_failure_is_recorded(wb_container, monkeypatch):
         wb_container.workbench.run(uid, {"prompt": "  "})
 
 
+def test_workbench_chat_supports_llamacpp_openai_endpoint(wb_container, monkeypatch):
+    uid = "local:llamacpp:qwen4-35b-a3b"
+    wb_container.store.upsert_model(
+        {
+            "uid": uid,
+            "model_id": "qwen4-35b-a3b",
+            "name": "qwen4-35b-a3b",
+            "category": "text",
+            "source": "discovered",
+            "runtime": "llamacpp",
+            "runtime_model": "qwen4-35b-a3b",
+            "status": "running",
+            "endpoint": "http://127.0.0.1:8081",
+            "port": 8081,
+            "metadata": {"scanner": "llamacpp"},
+        }
+    )
+    captured: dict = {}
+
+    def fake_http_json(url, method="GET", json_body=None, timeout=10.0):
+        captured.update(url=url, method=method, body=json_body)
+        return {
+            "choices": [{"message": {"role": "assistant", "content": "你好，来自 llama.cpp。"}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 6},
+        }
+
+    monkeypatch.setattr(wb_mod, "http_json", fake_http_json)
+    models = {m["uid"]: m for m in wb_container.workbench.list_models()}
+    assert models[uid]["supported"] is True and models[uid]["workbench_type"] == "chat"
+
+    result = wb_container.workbench.run(uid, {"prompt": "你好", "temperature": 0.3, "max_tokens": 64})
+    assert result["text"] == "你好，来自 llama.cpp。" and result["status"] == "succeeded"
+    assert captured["url"] == "http://127.0.0.1:8081/v1/chat/completions"
+    assert captured["method"] == "POST"
+    body = captured["body"]
+    assert body["model"] == "qwen4-35b-a3b" and body["stream"] is False
+    assert body["temperature"] == 0.3 and body["max_tokens"] == 64
+    assert "options" not in body  # no Ollama-style options on the OpenAI-compatible path
+    assert body["messages"][0]["role"] == "system"
+    assert body["messages"][-1] == {"role": "user", "content": "你好"}
+    assert result["metrics"]["prompt_eval_count"] == 10 and result["metrics"]["eval_count"] == 6
+
+    # Bare GGUF weights without a serving endpoint stay unsupported but explain the llama-server path.
+    wb_container.store.upsert_model(
+        {
+            "uid": "local:gguf:demo",
+            "model_id": "demo",
+            "name": "demo",
+            "category": "text",
+            "source": "discovered",
+            "runtime": "gguf",
+            "runtime_model": "demo.gguf",
+            "status": "available",
+            "endpoint": None,
+            "metadata": {"scanner": "gguf-scan"},
+        }
+    )
+    bare = {m["uid"]: m for m in wb_container.workbench.list_models()}["local:gguf:demo"]
+    assert bare["supported"] is False and "llama-server" in bare["reason"]
+
+
 def test_workbench_image_builds_graph_and_saves_output(wb_container, monkeypatch):
     uid = "local:comfyui:test"
     wb_container.store.upsert_model(

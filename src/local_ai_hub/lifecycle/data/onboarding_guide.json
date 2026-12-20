@@ -1,0 +1,245 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-20",
+  "category_names": {
+    "text": "文本大模型",
+    "image": "图像生成 / 编辑",
+    "video": "视频生成",
+    "upscale": "超分与补帧",
+    "audio": "语音（配音 / 字幕）",
+    "3d": "3D 生成",
+    "component": "配套组件（VAE / LoRA / 编码器）",
+    "tool": "工具软件（Blender 等）"
+  },
+  "roles": [
+    {
+      "id": "audio-aux",
+      "role": "语音辅助组件",
+      "category": "component",
+      "subtype": "aux",
+      "keywords": ["w2v-bert", "wav2vec", "qwen0.6bemo", "cosyvoice-blank", "campplus", "speaker_encoder", "semantic_encoder", "bigvgan", "semantic_codec"],
+      "description": "TTS / ASR 的声学特征、情感、声码器或说话人编码器，随主模型一起加载，不单独运行。",
+      "usage": "无需单独操作，IndexTTS / CosyVoice 推理时会自动读取。"
+    },
+    {
+      "id": "text-encoder",
+      "role": "文本 / 视觉编码器",
+      "category": "component",
+      "subtype": "aux",
+      "keywords": ["mmproj", "qwen2.5-vl", "qwen_2.5_vl", "qwen2.5vl", "qwen3-vl", "qwen3_vl", "qwen3vl", "t5xxl", "t5_xxl", "umt5", "clip_l", "clip_g", "clip_vision", "text_encoders", "text_encoder", "dino_v", "dinov2", "dinov3"],
+      "description": "把提示词或参考图编码成模型可用的特征（如 Qwen3-VL、T5、CLIP、DINOv3、mmproj），供图像 / 视频 / 3D 模型调用。",
+      "usage": "随主模型在 ComfyUI 或 llama.cpp 中自动加载，无需单独启动。"
+    },
+    {
+      "id": "matting",
+      "role": "抠图 / 背景移除模型",
+      "category": "component",
+      "subtype": "aux",
+      "keywords": ["u2net", "rembg", "birefnet", "isnet"],
+      "description": "把主体从背景里分离出来（如 U2Net），常用于 3D 生成或合成前的前景提取。",
+      "usage": "由 Hunyuan3D 等管线或抠图节点自动调用。"
+    },
+    {
+      "id": "vae",
+      "role": "VAE 解码器",
+      "category": "component",
+      "subtype": "aux",
+      "keywords": ["vae", "taesd", "taef1", "vae_approx"],
+      "description": "负责把潜空间特征解码成图片 / 视频 / 音频，是生成模型的配套组件。",
+      "usage": "在 ComfyUI 工作流里选择对应 VAE 即可，无需单独启动。"
+    },
+    {
+      "id": "interp",
+      "role": "视频补帧模型",
+      "category": "upscale",
+      "subtype": "interp",
+      "keywords": ["rife", "film_net", "flownet", "interpolation", "frame_interpolation", "svfi"],
+      "description": "在两帧之间生成中间帧，把 24fps 素材补到 60fps 更顺滑（如 RIFE 4.7）。",
+      "usage": "在 ComfyUI 的补帧节点或对应脚本里选择该权重使用。"
+    },
+    {
+      "id": "upscale",
+      "role": "超分模型",
+      "category": "upscale",
+      "subtype": "upscale",
+      "keywords": ["seedvr2", "seedvr", "relayvsr", "realesrgan", "esrgan", "ultrasharp", "4x-", "4x_", "_4x", "upscale", "swinir", "hatgan"],
+      "description": "把低分辨率图片 / 视频放大并重建细节（如 SeedVR2 7B、RelayVSR、RealESRGAN），是 960×540 → 1080p 出片的关键一步。",
+      "usage": "在 ComfyUI 加载超分工作流，或按 SeedVR2 / RelayVSR 的脚本运行。"
+    },
+    {
+      "id": "lora",
+      "role": "LoRA 微调权重",
+      "category": "component",
+      "subtype": "aux",
+      "keywords": ["lora", "loras"],
+      "description": "叠加在底模上的轻量微调权重：改变画风、动作、一致性或加速（如 Lightning / Turbo 加速 LoRA）。",
+      "usage": "在 ComfyUI 的 LoRA Loader 节点中加载，与底模配合使用。"
+    },
+    {
+      "id": "controlnet",
+      "role": "ControlNet 控制模型",
+      "category": "component",
+      "subtype": "aux",
+      "keywords": ["controlnet", "t2i-adapter", "ip-adapter"],
+      "description": "用姿态、线稿或参考图约束生成结果，常与底模搭配使用。",
+      "usage": "在 ComfyUI 工作流里接入 ControlNet 节点。"
+    },
+    {
+      "id": "video-gen",
+      "role": "视频生成模型",
+      "category": "video",
+      "subtype": "gen",
+      "keywords": ["minimax", "ref2va", "h3_", "h3-", "wan2", "wan_2", "ltx", "hunyuanvideo", "hunyuan_video", "animatediff", "animate", "cogvideo", "mochi", "svd", "i2v", "t2v", "fl2v", "framepack", "seedance"],
+      "description": "把文字或参考图变成视频片段（如 MiniMax H3 Ref2VA、Wan 2.x、LTX-Video）。",
+      "usage": "在 ComfyUI 中加载对应的视频工作流；8GB 显存建议低分辨率 + 低帧数 + 大页面文件。"
+    },
+    {
+      "id": "3d-gen",
+      "role": "3D 生成模型",
+      "category": "3d",
+      "subtype": "gen",
+      "keywords": ["trellis", "hunyuan_3d", "hunyuan3d", "hy3d", "tripo", "shap-e", "shap_e", "instantmesh"],
+      "description": "从图片或文字生成带纹理的 3D 网格 / 模型（如 TRELLIS 2、Hunyuan3D 2.1、TripoSG）。",
+      "usage": "通过 TRELLIS2 / Hunyuan3D 便携版或 ComfyUI 的 3D 工作流运行。"
+    },
+    {
+      "id": "tts",
+      "role": "语音合成（TTS）模型",
+      "category": "audio",
+      "subtype": "tts",
+      "keywords": ["indextts", "index-tts", "cosyvoice", "gpt-sovits", "f5-tts", "fish-speech", "kokoro", "xtts", "vits"],
+      "description": "把台词变成人声配音，支持音色克隆与情感控制（如 IndexTTS 2.5、CosyVoice3）。",
+      "usage": "在 IndexTTS / CosyVoice 自带的脚本或界面中运行。"
+    },
+    {
+      "id": "asr",
+      "role": "语音识别（ASR）模型",
+      "category": "audio",
+      "subtype": "asr",
+      "keywords": ["whisper", "sensevoice", "paraformer", "funasr", "asr_models"],
+      "description": "把音频转成带时间轴的字幕文本，也用于视频字幕生成（如 faster-whisper）。",
+      "usage": "用 faster-whisper 或对应脚本调用，模型目录指向本机缓存即可。"
+    },
+    {
+      "id": "image-gen",
+      "role": "图像生成 / 编辑模型",
+      "category": "image",
+      "subtype": "gen",
+      "keywords": ["qwen_image", "qwen-image", "qwen_image_edit", "qwen-image-edit", "image-edit", "image_edit", "flux", "sdxl", "sd_xl", "sd15", "sd_1.5", "sd-v1", "sd3", "stable-diffusion", "stable_diffusion", "dreamshaper", "kolors", "pixart", "juggernaut", "realistic", "anything", "checkpoint"],
+      "description": "文生图、图生图与局部编辑（如 Qwen-Image 2.1 / Edit 2511、SDXL、FLUX）。",
+      "usage": "在 ComfyUI 里用 checkpoint 或 diffusion_models 工作流加载。"
+    },
+    {
+      "id": "text-llm",
+      "role": "本地大语言模型",
+      "category": "text",
+      "subtype": "llm",
+      "keywords": ["qwen", "deepseek", "llama", "gemma", "mistral", "phi", "chatglm", "glm", "gpt", "coder", "gguf"],
+      "description": "对话、写作、推理与代码生成；可以作为 MCP 的下游、编程工具与智能管家的大脑。",
+      "usage": "GGUF 用 llama-server（llama.cpp）加载，Ollama 模型用 ollama serve / run 加载，对外均提供 OpenAI 兼容接口。"
+    }
+  ],
+  "tools": {
+    "llama_cpp": {
+      "name": "llama.cpp（llama-server）",
+      "role": "本地文本模型服务",
+      "description": "把 GGUF 文本模型以 OpenAI 兼容接口跑起来（常见 127.0.0.1:8081），是编程工具与 MCP 调用本地大模型的入口。"
+    },
+    "blender": {
+      "name": "Blender",
+      "role": "3D 建模与渲染",
+      "description": "开源 3D 创作软件，可用 Python / MCP 脚本化驱动场景、角色与渲染。"
+    },
+    "blender_mcp": {
+      "name": "blender-mcp",
+      "role": "Blender MCP 桥接",
+      "description": "通过 MCP 让 AI 代理直接操作 Blender：建场景、摆相机、加材质、渲染出图。"
+    },
+    "ffmpeg": {
+      "name": "FFmpeg",
+      "role": "音视频处理",
+      "description": "视频拼接、转码、抽帧与音频处理的基础工具。"
+    },
+    "node": {
+      "name": "Node.js",
+      "role": "前端 / 工具运行时",
+      "description": "运行 MCP 服务端与前端构建工具的 JavaScript 运行时。"
+    },
+    "comfyui_nodes": {
+      "name": "ComfyUI 自定义节点",
+      "role": "工作流扩展节点",
+      "description": "扩展 ComfyUI 的能力，例如 H3 运动上下文、漫剧三视图、GGUF 加载与节点管理器。"
+    }
+  },
+  "routes": [
+    {
+      "id": "drama",
+      "name": "AI 漫剧创作全套",
+      "icon": "play",
+      "tagline": "文本 + 图像 + 视频 + 超分 + 配音 + 3D 一条龙",
+      "description": "适合做 AI 漫剧 / 短视频：每类创作能力都先确认一个可用模型——本机已有的直接复用，没有的按硬件推荐下载。",
+      "components": [
+        {"id": "text", "category": "text", "title": "文本大模型", "required": true, "purpose": "写剧本、分镜与提示词，也是智能管家和编程接入的大脑"},
+        {"id": "image", "category": "image", "title": "图像生成 / 编辑", "required": true, "purpose": "角色设定图、场景图与局部改图"},
+        {"id": "video", "category": "video", "title": "视频生成", "required": true, "purpose": "把分镜图变成镜头视频（图生视频 / 参考生视频）"},
+        {"id": "upscale", "category": "upscale", "title": "超分与补帧", "required": false, "purpose": "把低分辨率成片放大到 1080p 并补帧", "manual_hint": "超分 / 补帧模型请从 HF 或魔搭下载 SeedVR2、RealESRGAN、RIFE 等权重放到 ComfyUI 模型目录，本平台会自动扫描识别。"},
+        {"id": "audio", "category": "audio", "title": "配音与字幕", "required": false, "purpose": "语音合成配音与语音转字幕", "manual_hint": "语音模型请按 IndexTTS / CosyVoice / faster-whisper 的官方说明安装，本平台会自动扫描识别。"},
+        {"id": "3d", "category": "3d", "title": "3D 生成", "required": false, "purpose": "生成角色与道具的 3D 资产"},
+        {"id": "blender", "category": "tool", "tool_id": "blender", "title": "Blender", "required": false, "purpose": "3D 建模、摆场景、渲染出图与动画；可由 blender-mcp 脚本化驱动", "manual_hint": "到 blender.org 下载 Blender 便携版（或安装到 D:\\AItools\\Blender），加入 PATH 后重新检测即可自动识别。"},
+        {"id": "blender_mcp", "category": "tool", "tool_id": "blender_mcp", "title": "blender-mcp", "required": false, "purpose": "把 Blender 暴露为 MCP 工具，让本地智能管家用自然语言驱动 Blender（HTTP 桥 8765 / addon 9876）", "manual_hint": "安装 blender-mcp（默认识别 D:\\AItools\\mcp\\blender-mcp）并启动 start_blender_mcp.ps1；之后在「外部工具」页自动发现并探测即可。"}
+      ]
+    },
+    {
+      "id": "text-coding",
+      "name": "文本助手与编程接入",
+      "icon": "bot",
+      "tagline": "先让本地大模型能对话、能写代码、能被 MCP 调用",
+      "description": "适合以文本模型为核心的用法：安装 Ollama 文本模型（或复用本机 GGUF），再接入 DSH / Claude Code / Codex 等编程工具与 MCP。",
+      "components": [
+        {"id": "text", "category": "text", "title": "文本大模型", "required": true, "purpose": "对话 / 写作 / 代码生成；作为 MCP 下游与编程工具上游"}
+      ]
+    },
+    {
+      "id": "media",
+      "name": "图像与视频创作",
+      "icon": "box",
+      "tagline": "文生图 + 图生视频，做图做视频",
+      "description": "适合以图像 / 视频出片为主的用法：图像与视频模型必需，文本模型可选（用来改写提示词）。",
+      "components": [
+        {"id": "image", "category": "image", "title": "图像生成 / 编辑", "required": true, "purpose": "文生图、图生图与局部重绘"},
+        {"id": "video", "category": "video", "title": "视频生成", "required": true, "purpose": "文生视频 / 图生视频"},
+        {"id": "upscale", "category": "upscale", "title": "超分与补帧", "required": false, "purpose": "放大分辨率与补帧", "manual_hint": "超分 / 补帧模型请从 HF 或魔搭下载后放入 ComfyUI 模型目录，本平台会自动扫描识别。"},
+        {"id": "text", "category": "text", "title": "文本大模型（可选）", "required": false, "purpose": "改写提示词与生成分镜脚本"}
+      ]
+    },
+    {
+      "id": "light",
+      "name": "轻量入门（低配友好）",
+      "icon": "bolt",
+      "tagline": "先用最轻的一套把流程跑通",
+      "description": "适合 8GB 显存或第一次接触本地 AI：优先选体积小、速度快、能稳定跑起来的模型。",
+      "components": [
+        {"id": "text", "category": "text", "title": "文本大模型", "required": true, "purpose": "本地对话与写作，轻量首选"},
+        {"id": "image", "category": "image", "title": "图像生成（可选）", "required": false, "purpose": "轻量文生图"},
+        {"id": "video", "category": "video", "title": "视频生成（可选）", "required": false, "purpose": "轻量图生视频"}
+      ]
+    },
+    {
+      "id": "custom",
+      "name": "自定义组合",
+      "icon": "sliders",
+      "tagline": "自己勾选要安装的品类",
+      "description": "不预设路线：在下一步里逐个品类挑选复用本机模型、下载推荐模型或暂时跳过。",
+      "components": [
+        {"id": "text", "category": "text", "title": "文本大模型", "required": false, "purpose": "对话 / 写作 / 代码生成"},
+        {"id": "image", "category": "image", "title": "图像生成 / 编辑", "required": false, "purpose": "文生图与改图"},
+        {"id": "video", "category": "video", "title": "视频生成", "required": false, "purpose": "文生视频 / 图生视频"},
+        {"id": "upscale", "category": "upscale", "title": "超分与补帧", "required": false, "purpose": "放大分辨率与补帧", "manual_hint": "超分 / 补帧模型请从 HF 或魔搭下载后放入 ComfyUI 模型目录，本平台会自动扫描识别。"},
+        {"id": "audio", "category": "audio", "title": "配音与字幕", "required": false, "purpose": "语音合成配音与语音转字幕", "manual_hint": "语音模型请按 IndexTTS / CosyVoice / faster-whisper 的官方说明安装，本平台会自动扫描识别。"},
+        {"id": "3d", "category": "3d", "title": "3D 生成", "required": false, "purpose": "生成 3D 网格与纹理"},
+        {"id": "blender", "category": "tool", "tool_id": "blender", "title": "Blender", "required": false, "purpose": "3D 建模、摆场景与渲染", "manual_hint": "到 blender.org 下载 Blender 便携版（或安装到 D:\\AItools\\Blender），加入 PATH 后重新检测即可自动识别。"},
+        {"id": "blender_mcp", "category": "tool", "tool_id": "blender_mcp", "title": "blender-mcp", "required": false, "purpose": "让智能管家通过 MCP 用自然语言驱动 Blender", "manual_hint": "安装 blender-mcp（默认识别 D:\\AItools\\mcp\\blender-mcp）并启动 start_blender_mcp.ps1；之后在「外部工具」页自动发现并探测即可。"}
+      ]
+    }
+  ]
+}

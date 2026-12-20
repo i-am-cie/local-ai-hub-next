@@ -163,6 +163,8 @@ def test_apply_each_tool_writes_configs_backups_and_launchers(svc: CodingToolsSe
     assert parsed["history"]["persistence"] == "save-all"
     assert parsed["model_providers"]["local_ai_hub"]["base_url"] == "http://127.0.0.1:8081/v1"
     assert parsed["model_providers"]["local_ai_hub"]["requires_openai_auth"] is False
+    # Codex must use the chat-completions wire API: llama-server does not implement Responses API.
+    assert parsed["model_providers"]["local_ai_hub"]["wire_api"] == "chat"
     assert (home / ".codex" / "config.toml.local-ai-hub.bak").is_file()
 
     opencode = json.loads((home / ".config" / "opencode" / "opencode.json").read_text(encoding="utf-8"))
@@ -182,6 +184,9 @@ def test_apply_each_tool_writes_configs_backups_and_launchers(svc: CodingToolsSe
     # Overview reflects the applied state for all tools.
     tools = {t["id"]: t for t in svc.overview()["tools"]}
     assert all(tools[tool_id]["applied"] is True for tool_id in coding_tools.TOOL_IDS)
+    # Protocol metadata is honest: Claude Code speaks Anthropic Messages and needs a translation proxy.
+    assert tools["claude_code"]["needs_proxy"] is True and tools["claude_code"]["protocol"] == "anthropic-messages"
+    assert tools["codex"]["needs_proxy"] is False and tools["codex"]["protocol"] == "openai-chat-completions"
 
 
 def test_apply_is_idempotent_and_keeps_original_backup(svc: CodingToolsService, home: Path) -> None:

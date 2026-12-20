@@ -29,9 +29,62 @@ WORKBENCH_TYPES = {
     "3d": "3d",
 }
 
+# Runtimes that expose an OpenAI-compatible ``/v1/chat/completions`` endpoint
+# (llama.cpp llama-server, LM Studio server, vLLM...).  They can be chatted with
+# directly once they carry an endpoint.
+OPENAI_COMPATIBLE_RUNTIMES = {"llamacpp", "llama.cpp", "lmstudio", "vllm", "openai-compatible", "openai_compatible"}
+
 
 class WorkbenchError(DeployError):
     """User-facing workbench failure."""
+
+
+def openai_chat(
+    endpoint: str,
+    model_name: str,
+    messages: list[dict[str, str]],
+    *,
+    temperature: float = 0.7,
+    max_tokens: int = 1024,
+    top_p: float | None = None,
+    timeout: float = 180.0,
+) -> dict[str, Any]:
+    """POST to an OpenAI-compatible ``/v1/chat/completions`` endpoint.
+
+    Returns ``{"content", "thinking", "usage", "raw"}``.  Raises on transport or
+    protocol errors (caller wraps them into a user-facing message).
+    """
+
+    base = str(endpoint or "").rstrip("/")
+    if not base.endswith("/v1"):
+        base += "/v1"
+    body: dict[str, Any] = {
+        "model": model_name,
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "stream": False,
+    }
+    if top_p is not None:
+        body["top_p"] = top_p
+    response = http_json(base + "/chat/completions", method="POST", json_body=body, timeout=timeout)
+    if not isinstance(response, dict):
+        raise WorkbenchError("OpenAI 兼容服务返回了无法解析的响应")
+    choices = response.get("choices") or []
+    message = (choices[0].get("message") if choices and isinstance(choices[0], dict) else None) or {}
+    content = message.get("content") or ""
+    if isinstance(content, list):
+        content = "".join(str(part.get("text") or "") for part in content if isinstance(part, dict))
+    if not content:
+        # Some llama.cpp builds put reasoning in reasoning_content and keep content empty.
+        content = message.get("reasoning_content") or ""
+    usage = response.get("usage") or {}
+    return {
+        "content": str(content or ""),
+        "thinking": message.get("reasoning_content") or None,
+        "usage": usage,
+        "raw": response,
+    }
 
 
 def _fill_template(node: Any, mapping: dict[str, Any]) -> Any:
@@ -267,8 +320,15 @@ class WorkbenchService:
         if wtype == "chat":
             if runtime == "ollama":
                 return True, None
-            if runtime in {"lmstudio", "gguf", "local-file", "huggingface"}:
-                return False, "该模型是本地权重文件：请先通过 Ollama / LM Studio 等服务加载（或让本平台自动部署它），再在工作台对话。"
+            endpoint = str(record.get("endpoint") or "").strip()
+            if runtime in OPENAI_COMPATIBLE_RUNTIMES:
+                if endpoint:
+                    return True, None
+                return False, "该模型使用 OpenAI 兼容运行时（llama.cpp / LM Studio 等），但还没有服务地址：请先启动 llama-server 并重新扫描本机。"
+            if runtime in {"gguf", "local-file", "huggingface"}:
+                if endpoint:
+                    return True, None
+                return False, "该模型是本地权重文件：请先通过 Ollama / llama-server / LM Studio 等服务加载（或让本平台自动部署它），再在工作台对话。"
             return False, "当前运行时未提供文本对话接口。"
         if wtype == "image":
             if runtime == "comfyui":
@@ -390,18 +450,47 @@ class WorkbenchService:
             except (TypeError, ValueError):
                 pass
 
-        body = {"model": model_name, "messages": clean_messages, "stream": False, "options": options}
-        try:
-            response = http_json(endpoint + "/api/chat", method="POST", json_body=body, timeout=float(payload.get("timeout") or 180))
-        except Exception as exc:  # noqa: BLE001
-            raise WorkbenchError(f"调用本地文本模型失败：{exc}。请确认 Ollama 服务正在运行且模型已就绪（可在「模型库」中启动模型）。") from exc
-        message = response.get("message") or {}
-        content = message.get("content") or response.get("response") or ""
-        if not content:
-            raise WorkbenchError("模型返回了空内容，请重试或调整参数")
+        runtime = record.get("runtime")
+        timeout = float(payload.get("timeout") or 180)
+        if runtime in OPENAI_COMPATIBLE_RUNTIMES:
+            try:
+                result = openai_chat(
+                    endpoint,
+                    str(model_name or ""),
+                    clean_messages,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    top_p=options.get("top_p"),
+                    timeout=timeout,
+                )
+            except Exception as exc:  # noqa: BLE001
+                raise WorkbenchError(
+                    f"调用本地文本模型失败：{exc}。请确认 llama-server / LM Studio 等 OpenAI 兼容服务正在运行（{endpoint}），"
+                    "且已加载该模型（可重新「本机扫描」刷新端点）。"
+                ) from exc
+            content = str(result.get("content") or "").strip()
+            if not content:
+                raise WorkbenchError("模型返回了空内容，请重试或调整参数")
+            message: dict[str, Any] = {"thinking": result.get("thinking")}
+            usage = result.get("usage") or {}
+            response = {
+                "prompt_eval_count": usage.get("prompt_tokens"),
+                "eval_count": usage.get("completion_tokens"),
+            }
+        else:
+            body = {"model": model_name, "messages": clean_messages, "stream": False, "options": options}
+            try:
+                response = http_json(endpoint + "/api/chat", method="POST", json_body=body, timeout=timeout)
+            except Exception as exc:  # noqa: BLE001
+                raise WorkbenchError(f"调用本地文本模型失败：{exc}。请确认 Ollama 服务正在运行且模型已就绪（可在「模型库」中启动模型）。") from exc
+            message = response.get("message") or {}
+            content = message.get("content") or response.get("response") or ""
+            if not content:
+                raise WorkbenchError("模型返回了空内容，请重试或调整参数")
         params = {
             "model": model_name,
             "endpoint": endpoint,
+            "runtime": runtime,
             "temperature": temperature,
             "max_tokens": max_tokens,
         }

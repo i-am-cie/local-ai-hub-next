@@ -34,11 +34,11 @@ BACKUP_SUFFIX = ".local-ai-hub.bak"
 CLAUDE_SETTINGS_NAME = "settings-local-ai-hub.json"
 
 TOOL_DESCRIPTIONS = {
-    "dsh": "DeepSeek Harness 桌面端 / dsh CLI，写入 profile 的 cordis.patch.yml。",
-    "claude_code": "Claude Code CLI，通过独立 --settings 配置接入 Anthropic 兼容端点。",
-    "codex": "OpenAI Codex CLI / 桌面端，写入 ~/.codex/config.toml 自定义模型提供方。",
-    "openclaw": "OpenClaw 网关，写入 ~/.openclaw/openclaw.json 默认模型。",
-    "opencode": "OpenCode CLI，写入 ~/.config/opencode/opencode.json 自定义 provider。",
+    "dsh": "DeepSeek Harness 桌面端 / dsh CLI，写入 profile 的 cordis.patch.yml（openai-completions，llama-server 可直接用）。",
+    "claude_code": "Claude Code CLI，通过独立 --settings 配置接入（Anthropic Messages 协议）；llama-server 只提供 OpenAI 兼容接口，需额外搭配 Anthropic→OpenAI 翻译代理（如 claude-code-router / LiteLLM）才能对话。",
+    "codex": "OpenAI Codex CLI / 桌面端，写入 ~/.codex/config.toml 自定义模型提供方（wire_api=chat，llama-server 可直接用）。",
+    "openclaw": "OpenClaw 网关，写入 ~/.openclaw/openclaw.json 默认模型（openai-completions，llama-server 可直接用）。",
+    "opencode": "OpenCode CLI，写入 ~/.config/opencode/opencode.json 自定义 provider（openai-compatible，llama-server 可直接用）。",
 }
 
 INSTALL_HINTS = {
@@ -555,7 +555,13 @@ class CodingToolsService:
         root = text.split("\n[", 1)[0]
         has_model = bool(re.search(rf'(?m)^model\s*=\s*["\']{re.escape(alias)}["\']', root))
         has_provider = bool(re.search(r'(?m)^model_provider\s*=\s*["\']local_ai_hub["\']', root))
-        return has_model and has_provider and self.openai_base_url() in text and "requires_openai_auth = false" in text
+        return (
+            has_model
+            and has_provider
+            and self.openai_base_url() in text
+            and 'wire_api = "chat"' in text
+            and "requires_openai_auth = false" in text
+        )
 
     def _opencode_applied(self, alias: str) -> bool:
         path = self._opencode_config_path()
@@ -663,6 +669,8 @@ class CodingToolsService:
             "description": TOOL_DESCRIPTIONS[tool_id],
             "installed": installed,
             "applied": applied,
+            "protocol": "anthropic-messages" if tool_id == "claude_code" else "openai-chat-completions",
+            "needs_proxy": tool_id == "claude_code",
             "config_path": str(config),
             "backup_path": str(config.with_name(config.name + BACKUP_SUFFIX))
             if config.with_name(config.name + BACKUP_SUFFIX).exists()
@@ -815,7 +823,7 @@ class CodingToolsService:
             [
                 'name = "Local AI Hub"',
                 f"base_url = {_toml_string(self.openai_base_url())}",
-                'wire_api = "responses"',
+                'wire_api = "chat"',
                 "requires_openai_auth = false",
                 "supports_websockets = false",
             ]
