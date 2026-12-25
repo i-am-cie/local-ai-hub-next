@@ -646,7 +646,7 @@ class DiscoveryService:
         except (TypeError, ValueError):
             deadline_seconds = DEFAULT_SCAN_DEADLINE_SECONDS
         deadline = time.monotonic() + max(0.0, deadline_seconds)
-        self._scan_truncated = False
+        self._scan_truncated = self._hit_deadline(deadline)
         errors: list[str] = []
         records: list[dict[str, Any]] = []
 
