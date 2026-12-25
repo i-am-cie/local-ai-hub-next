@@ -305,7 +305,10 @@ def test_dashboard_live_poll_updates_rings_and_stops_when_hidden(qapp: QApplicat
         qapp.processEvents()
 
 
-def test_tier_deploy_buttons_and_bulk_deploy(qapp: QApplication, service, monkeypatch) -> None:
+def test_tier_deploy_buttons_and_bulk_deploy(qapp: QApplication, service, monkeypatch, reference_hardware) -> None:
+    # Tier recommendations depend on the detected GPU/RAM. Pin the reference
+    # machine so this test asserts the same catalog models on CI runners too.
+    monkeypatch.setattr(service, "hardware", lambda refresh=False: reference_hardware)
     window = make_window(qapp, service)
     try:
         window.navigate("dashboard")

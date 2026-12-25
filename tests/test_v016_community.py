@@ -39,7 +39,7 @@ from local_ai_hub.lifecycle.services.community import (  # noqa: E402
 )
 from local_ai_hub.lifecycle.services.settings_service import SettingsError, SettingsService  # noqa: E402
 
-NOW = datetime(2026, 12, 23, 0, 0, tzinfo=UTC)
+NOW = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
 
 
 @pytest.fixture(scope="session")
@@ -95,8 +95,8 @@ HF_PAYLOAD = [
         "trendingScore": 99,
         "pipeline_tag": "text-generation",
         "tags": ["llm", "en", "license:mit"],
-        "createdAt": "2026-12-22T17:00:00.000Z",
-        "lastModified": "2026-12-22T18:00:00.000Z",
+        "createdAt": "2026-12-23T12:00:00.000Z",
+        "lastModified": "2026-12-23T12:00:00.000Z",
     },
     {
         "id": "acme/old-model",
@@ -274,7 +274,7 @@ def test_parse_hf_github_hn_reddit_payloads() -> None:
     assert first["heat"] == 321
     assert "321 赞" in first["heat_label"] and "4,200 下载" in first["heat_label"]
     assert first["content_type"] == "model"
-    assert first["published_at"] == "2026-12-22T17:00:00Z"
+    assert first["published_at"] == "2026-12-23T12:00:00Z"
 
     gh_source = {"id": "gh", "name": "GH", "kind": "github"}
     gh_items = parse_github_repos(GITHUB_PAYLOAD, gh_source)
@@ -392,7 +392,7 @@ def test_refresh_parses_sources_caches_and_filters(tmp_path: Path, monkeypatch: 
     # GitHub latest URL resolves the {since} placeholder at fetch time (30 days before NOW).
     assert any("created:%3E2026-11-23" in url for url in requested)
     assert all("{since}" not in url for url in requested)
-    assert feed["last_updated"] == "2026-12-23T00:00:00Z"
+    assert feed["last_updated"] == "2026-12-23T12:00:00Z"
     assert feed["cache"]["has_cache"] is True
     assert feed["needs_refresh"] is False
     titles = {item["title"] for item in feed["items"]}
@@ -402,7 +402,7 @@ def test_refresh_parses_sources_caches_and_filters(tmp_path: Path, monkeypatch: 
     monkeypatch.setattr(service, "_http_get", lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("no network")))
     cached = service.get_feed(limit=50)
     assert cached["total"] == feed["total"]
-    assert cached["last_updated"] == "2026-12-23T00:00:00Z"
+    assert cached["last_updated"] == "2026-12-23T12:00:00Z"
     assert cached["offline"] is False
 
     # Source filter, keyword search, and today / week / latest sorting.

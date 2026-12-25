@@ -4,3 +4,7 @@ src/local_ai_hub/static/vendor/*.css text eol=lf
 src/local_ai_hub/static/vendor/*.txt text eol=lf
 src/local_ai_hub/static/vendor/*.md text eol=lf
 src/local_ai_hub/static/vendor/*.png binary
+
+# Bundled skills are integrity-checked by SHA-256 prefix; keep checkout bytes
+# identical on Windows runners where core.autocrlf may convert line endings.
+skills/** text eol=lf

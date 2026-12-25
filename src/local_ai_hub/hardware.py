@@ -39,7 +39,12 @@ logger = logging.getLogger("local_ai_hub.hardware")
 
 
 def _is_windows() -> bool:
-    """Checked at call time so tests can monkeypatch ``os.name``."""
+    """Checked at call time so tests can monkeypatch platform without global state.
+
+    Tests override this function instead of mutating ``os.name``; mutating
+    ``os.name`` breaks ``pathlib.Path`` on Python 3.11 because its platform
+    support flags are frozen at import time.
+    """
 
     return os.name == "nt"
 
@@ -569,7 +574,7 @@ def _detect_cpu() -> dict[str, Any]:
             rc, out, _ = _run(["sysctl", "-n", "hw.model"], timeout=3.0)
             if rc == 0 and out.strip():
                 model = out.strip()
-    elif os.name == "nt":
+    elif _is_windows():
         try:
             winreg: Any = importlib.import_module("winreg")
 
@@ -621,7 +626,7 @@ def _detect_memory() -> dict[str, Any]:
         if rc == 0 and out.strip().isdigit():
             total = int(out.strip()) / 1024**3
             available = total
-    elif os.name == "nt":
+    elif _is_windows():
         try:
             import ctypes
 
@@ -749,7 +754,7 @@ def _detect_disks() -> list[dict[str, Any]]:
             partitions = []
         for part in partitions:
             try:
-                if os.name == "nt" and ("cdrom" in (part.opts or "").lower() or not part.fstype):
+                if _is_windows() and ("cdrom" in (part.opts or "").lower() or not part.fstype):
                     continue
                 usage = psutil.disk_usage(part.mountpoint)
             except Exception:  # noqa: BLE001

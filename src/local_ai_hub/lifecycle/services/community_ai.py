@@ -140,6 +140,12 @@ def content_hash(item: dict[str, Any]) -> str:
     return hashlib.sha256(blob.encode("utf-8", errors="replace")).hexdigest()
 
 
+def _is_windows() -> bool:
+    """Platform check isolated so tests do not mutate global ``os.name``."""
+
+    return os.name == "nt"
+
+
 def _restrict_file_acl(path: Path) -> None:
     """Best-effort owner-only permissions for files that may hold an API key.
 
@@ -150,7 +156,7 @@ def _restrict_file_acl(path: Path) -> None:
 
     with contextlib.suppress(OSError):
         os.chmod(path, 0o600)
-    if os.name != "nt":
+    if not _is_windows():
         return
     user = str(os.environ.get("USERNAME") or "").strip()
     if not user:

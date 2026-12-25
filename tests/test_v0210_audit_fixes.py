@@ -106,7 +106,7 @@ def test_community_ai_acl_is_tightened_and_backups_removed(tmp_path: Path, monke
         return _Completed()
 
     monkeypatch.setattr(community_ai.subprocess, "run", fake_run)
-    monkeypatch.setattr(community_ai.os, "name", "nt")
+    monkeypatch.setattr(community_ai, "_is_windows", lambda: True)
     monkeypatch.setenv("USERNAME", "demo-user")
     secret_file = tmp_path / "community_ai.json"
     secret_file.write_text('{"api_key":"sk-demo"}', encoding="utf-8")

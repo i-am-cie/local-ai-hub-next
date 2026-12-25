@@ -92,7 +92,7 @@ def test_detect_nvidia_falls_back_to_csv_query(monkeypatch) -> None:
             return 0, block_without_util, ""
         return 0, "616.92, 21", ""
 
-    monkeypatch.setattr(hw.shutil, "which", lambda name: "nvidia-smi")
+    monkeypatch.setattr(hw, "_nvidia_smi_path", lambda: "nvidia-smi")
     monkeypatch.setattr(hw, "_run", fake_run)
     gpus, cuda_version = hw._detect_nvidia()
     assert cuda_version == "13.x"
@@ -124,7 +124,7 @@ def test_cuda_fallback_maps_driver_families() -> None:
 
 def test_detect_nvidia_without_command_returns_empty(monkeypatch) -> None:
     monkeypatch.setattr(hw.shutil, "which", lambda name: None)
-    monkeypatch.setattr(hw.os, "name", "posix")
+    monkeypatch.setattr(hw, "_is_windows", lambda: False)
     assert hw._detect_nvidia() == ([], None)
 
 
@@ -186,7 +186,7 @@ def test_detect_environment_uses_supplied_accelerator(monkeypatch) -> None:
 def test_other_gpus_registry_and_capped_adapter_ram(monkeypatch) -> None:
     import json as _json
 
-    monkeypatch.setattr(hw.os, "name", "nt")
+    monkeypatch.setattr(hw, "_is_windows", lambda: True)
     monkeypatch.setattr(hw.sys, "platform", "win32")
     monkeypatch.setattr(hw.shutil, "which", lambda name: "powershell" if name == "powershell" else None)
     payload = _json.dumps(
@@ -362,7 +362,7 @@ def test_linux_gpu_detection_from_drm_sysfs(tmp_path: Path, monkeypatch) -> None
 
 def test_detect_cpu_and_memory_linux_proc_fallbacks(monkeypatch) -> None:
     monkeypatch.setattr(hw, "psutil", None)
-    monkeypatch.setattr(hw.os, "name", "posix")
+    monkeypatch.setattr(hw, "_is_windows", lambda: False)
     monkeypatch.setattr(hw.sys, "platform", "linux")
     monkeypatch.setattr(hw.platform, "processor", lambda: "")
 
@@ -408,7 +408,7 @@ def test_detect_memory_windows_ctypes_fallback(monkeypatch) -> None:
         windll=SimpleNamespace(kernel32=FakeKernel32()),
     )
     monkeypatch.setattr(hw, "psutil", None)
-    monkeypatch.setattr(hw.os, "name", "nt")
+    monkeypatch.setattr(hw, "_is_windows", lambda: True)
     monkeypatch.setattr(hw.sys, "platform", "win32")
     monkeypatch.setitem(hw.sys.modules, "ctypes", fake_ctypes)
     mem = hw._detect_memory()
@@ -424,7 +424,7 @@ def test_other_gpus_uses_linux_probe(monkeypatch) -> None:
     monkeypatch.setattr(hw.sys, "platform", "linux")
     calls = []
     monkeypatch.setattr(hw, "_detect_linux_gpus", lambda: calls.append(1) or [{"name": "AMD", "vendor": "amd"}])
-    monkeypatch.setattr(hw.os, "name", "posix")
+    monkeypatch.setattr(hw, "_is_windows", lambda: False)
     assert hw._detect_other_gpus()[0]["vendor"] == "amd"
     assert calls == [1]
 
@@ -488,7 +488,7 @@ def test_darwin_cpu_memory_and_apple_silicon_gpu(monkeypatch) -> None:
     import local_ai_hub.hardware as hw
 
     monkeypatch.setattr(hw.sys, "platform", "darwin")
-    monkeypatch.setattr(hw.os, "name", "posix")
+    monkeypatch.setattr(hw, "_is_windows", lambda: False)
     monkeypatch.setattr(hw.platform, "processor", lambda: "arm")
     monkeypatch.setattr(hw.platform, "machine", lambda: "arm64")
     state = {"brand": True, "display": "apple"}

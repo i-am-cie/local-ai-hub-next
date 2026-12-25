@@ -67,7 +67,7 @@ def test_nvidia_smi_path_prefers_path_hit(monkeypatch, tmp_path: Path) -> None:
 # Windows adapter enumeration (mocked CIM/PowerShell snapshot)
 # --------------------------------------------------------------------------- #
 def _windows_env(monkeypatch) -> None:
-    monkeypatch.setattr(hw.os, "name", "nt")
+    monkeypatch.setattr(hw, "_is_windows", lambda: True)
     monkeypatch.setattr(hw.sys, "platform", "win32")
 
 
@@ -236,7 +236,7 @@ def test_nvidia_supported_snapshot_keeps_legacy_fields(monkeypatch) -> None:
 # --------------------------------------------------------------------------- #
 def test_cpu_probe_survives_missing_psutil(monkeypatch) -> None:
     monkeypatch.setattr(hw, "psutil", None)
-    monkeypatch.setattr(hw.os, "name", "nt")
+    monkeypatch.setattr(hw, "_is_windows", lambda: True)
     monkeypatch.setattr(hw.sys, "platform", "win32")
     monkeypatch.setattr(hw.platform, "processor", lambda: "Test CPU")
     cpu = hw._detect_cpu()

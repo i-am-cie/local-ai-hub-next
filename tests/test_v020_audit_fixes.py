@@ -174,9 +174,12 @@ def test_migrate_fresh_directory_without_db_or_settings_succeeds(tmp_path: Path)
 
 
 # ---------------------------------------------------------------- motion / UI
-def test_toast_disable_animations_removes_running_opacity_effect(qapp: QApplication) -> None:
+def test_toast_disable_animations_removes_running_opacity_effect(qapp: QApplication, monkeypatch) -> None:
     from PySide6.QtWidgets import QWidget
 
+    # Headless Windows runners report OS animations disabled; pin motion on so
+    # the toast effect path is exercised regardless of host accessibility settings.
+    monkeypatch.setattr(motion, "_REDUCED_OVERRIDE", False)
     motion.configure(True, simple=False)
     widget = QWidget()
     widget.show()
