@@ -27,7 +27,7 @@ from local_ai_hub.lifecycle.config import AppPaths
 from local_ai_hub.lifecycle.core.store import ModelStore
 from local_ai_hub.lifecycle.core.toolchain import find_comfyui_roots
 from local_ai_hub.lifecycle.deploy.runner import http_json, http_ok, http_request
-from local_ai_hub.lifecycle.services.settings_service import SettingsService
+from local_ai_hub.lifecycle.services.settings_service import SettingsService, configured_comfyui_endpoint
 from local_ai_hub.model_dir_catalog import (
     AUDIO_HINTS,
     AUTO_MODEL_SUBDIRS,
@@ -56,6 +56,8 @@ SKIP_DIRS = {
     "temp",
     "tmp",
 }
+#: 单次磁盘扫描的墙钟上限（秒）；到期即停止遍历并返回截断标记，避免超大目录卡死。
+DEFAULT_SCAN_DEADLINE_SECONDS = 20.0
 #: Tiny placeholder files below this size are ignored when scanning ComfyUI
 #: folders. Kept as a module constant so tests can relax it offline.
 COMFY_MIN_BYTES = 1_000_000
@@ -152,6 +154,16 @@ class DiscoveryService:
         self.paths = paths
         self.store = store
         self.settings = settings
+        #: 最近一次扫描是否因墙钟到期而截断（由 scan() 重置）。
+        self._scan_truncated = False
+
+    def _hit_deadline(self, deadline: float | None) -> bool:
+        """True when the wall-clock deadline has passed; flags the scan truncated."""
+
+        if deadline is not None and time.monotonic() >= deadline:
+            self._scan_truncated = True
+            return True
+        return False
 
     # ------------------------------------------------------------------ roots
     def _extra_roots_enabled(self) -> bool:
@@ -373,22 +385,30 @@ class DiscoveryService:
                 )
         return records
 
-    def _scan_comfyui(self, probe_network: bool, extra_roots: list[str]) -> list[dict[str, Any]]:
+    def _scan_comfyui(
+        self, probe_network: bool, extra_roots: list[str], deadline: float | None = None
+    ) -> list[dict[str, Any]]:
         records: list[dict[str, Any]] = []
-        endpoint = "http://127.0.0.1:8188"
+        port, endpoint = configured_comfyui_endpoint(self.settings.get())
         running = False
         if probe_network:
             running = http_ok(endpoint + "/system_stats", timeout=1.2)
         for root in find_comfyui_roots(self.paths, extra_roots):
+            if self._hit_deadline(deadline):
+                break
             models_dir = root / "models"
             subfolders: list[tuple[str, str | None]] = [("checkpoints", None), ("diffusion_models", None), ("unet", None)]
             subfolders.extend(AUX_COMFY_SUBFOLDERS.items())
             for sub, folder_category in subfolders:
+                if self._hit_deadline(deadline):
+                    break
                 folder = models_dir / sub
                 if not folder.is_dir():
                     continue
                 count = 0
                 for current, dirs, files in os.walk(folder):
+                    if self._hit_deadline(deadline):
+                        break
                     dirs[:] = [d for d in dirs if not d.startswith(".") and d not in {"put_here", "__pycache__"}]
                     for fname in files:
                         path = Path(current, fname)
@@ -419,7 +439,7 @@ class DiscoveryService:
                                 "runtime_model": runtime_model,
                                 "status": "running" if running else "stopped",
                                 "endpoint": endpoint,
-                                "port": 8188,
+                                "port": port,
                                 "install_path": str(path),
                                 "size_gb": round(size / 1e9, 2),
                                 "metadata": {
@@ -433,9 +453,11 @@ class DiscoveryService:
                         )
         return records
 
-    def _iter_dirs(self, root: Path, max_depth: int) -> Iterator[Path]:
+    def _iter_dirs(self, root: Path, max_depth: int, deadline: float | None = None) -> Iterator[Path]:
         stack: list[tuple[Path, int]] = [(root, 0)]
         while stack:
+            if self._hit_deadline(deadline):
+                break
             current, depth = stack.pop()
             try:
                 entries = list(os.scandir(current))
@@ -491,12 +513,14 @@ class DiscoveryService:
             "metadata": meta,
         }
 
-    def _scan_model_roots(self, extra_roots: list[str]) -> list[dict[str, Any]]:
+    def _scan_model_roots(self, extra_roots: list[str], deadline: float | None = None) -> list[dict[str, Any]]:
         records: list[dict[str, Any]] = []
         seen_paths: set[str] = set()
         max_depth = int((self.settings.get().get("scan") or {}).get("max_depth") or 3)
         comfy_roots = {str(p.resolve()).lower() for p in find_comfyui_roots(self.paths, extra_roots)}
         for root_info in self.roots():
+            if self._hit_deadline(deadline):
+                break
             if not root_info["active"]:
                 continue
             origin = root_info["origin"]
@@ -519,6 +543,8 @@ class DiscoveryService:
                 except OSError:
                     children = []
                 for child in children:
+                    if self._hit_deadline(deadline):
+                        break
                     per_root += 1
                     if per_root > 200:
                         break
@@ -527,7 +553,7 @@ class DiscoveryService:
                     # Dedicated cache roots only hold models--* entries.
                     continue
             is_lm_studio = any(tag in resolved_root for tag in ("lm-studio", "lmstudio", ".lmstudio"))
-            for directory in self._iter_dirs(root, max_depth):
+            for directory in self._iter_dirs(root, max_depth, deadline):
                 if per_root > 150:
                     break
                 # A custom root may contain a whole ComfyUI tree: its model folders
@@ -614,14 +640,21 @@ class DiscoveryService:
         scan_settings = self.settings.get().get("scan") or {}
         probe_network = bool(scan_settings.get("probe_network", True))
         extra = self.effective_extra_roots()
+        try:
+            env_deadline = os.environ.get("LAH_SCAN_DEADLINE_SECONDS")
+            deadline_seconds = float(env_deadline) if env_deadline else DEFAULT_SCAN_DEADLINE_SECONDS
+        except (TypeError, ValueError):
+            deadline_seconds = DEFAULT_SCAN_DEADLINE_SECONDS
+        deadline = time.monotonic() + max(0.0, deadline_seconds)
+        self._scan_truncated = False
         errors: list[str] = []
         records: list[dict[str, Any]] = []
 
         for name, fn in (
             ("ollama", lambda: self._scan_ollama(probe_network)),
             ("llamacpp", lambda: self._scan_llamacpp(probe_network)),
-            ("comfyui", lambda: self._scan_comfyui(probe_network, extra)),
-            ("model_roots", lambda: self._scan_model_roots(extra)),
+            ("comfyui", lambda: self._scan_comfyui(probe_network, extra, deadline)),
+            ("model_roots", lambda: self._scan_model_roots(extra, deadline)),
         ):
             try:
                 records.extend(fn())
@@ -635,17 +668,22 @@ class DiscoveryService:
         existing = {m["uid"]: m for m in self.store.list_models(source="discovered")}
         now = _now()
         added = updated = 0
+        # Per-record flags computed in earlier scans survive a rescan unless the
+        # fresh record overrides them; scanner-owned keys are rebuilt every pass.
+        preserved_meta_keys = ("workflow_template_ok", "workflow_template_path")
         for uid, rec in deduped.items():
             meta = dict(rec.get("metadata") or {})
             old = existing.get(uid)
             if old:
                 old_meta = old.get("metadata") or {}
                 meta.setdefault("first_seen", old_meta.get("first_seen") or now)
-                if meta.get("scanner") == "comfyui" and old_meta.get("workflow_template_ok") is not None:
-                    pass
+                for key in preserved_meta_keys:
+                    if key not in meta and old_meta.get(key) is not None:
+                        meta[key] = old_meta[key]
                 updated += 1
             else:
                 meta["first_seen"] = now
+                added += 1
             meta["last_seen"] = now
             self.store.upsert_model(
                 {
@@ -686,6 +724,7 @@ class DiscoveryService:
             "by_runtime": by_runtime,
             "asset_stats": asset_stats(deduped.values()),
             "errors": errors,
+            "truncated": self._scan_truncated,
             "roots": self.roots(),
             "items": sorted(deduped.values(), key=lambda r: (r["category"] or "", r["name"] or "")),
         }

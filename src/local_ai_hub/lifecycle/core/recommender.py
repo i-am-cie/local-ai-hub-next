@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
-import math
 import uuid
-from datetime import datetime, timezone
-from pathlib import Path
+from datetime import UTC, datetime
 from typing import Any
 
 from local_ai_hub.lifecycle.config import AppPaths
@@ -22,6 +21,15 @@ FIT_LABELS = {
 }
 FIT_WEIGHTS = {"ideal": 1.0, "good": 0.88, "tight": 0.62, "insufficient": 0.0}
 
+# Compatibility levels layered on top of fit (additive, old fields unchanged):
+# supported = 真支持，可直接走加速路线；degraded = 可降级运行（CPU/部分卸载）；
+# unsupported = 当前硬件不满足该品类，不应推荐一键部署。
+COMPATIBILITY_LABELS = {
+    "supported": "可直接运行",
+    "degraded": "可降级运行",
+    "unsupported": "当前硬件不满足",
+}
+
 # Hardware figures are marketed-class values (16 GB RAM shows as 15.7 GB,
 # 8 GB VRAM as 7.96 GB); allow a small tolerance when comparing against spec.
 VRAM_TOLERANCE_GB = 0.25
@@ -33,7 +41,7 @@ PER_MODEL_OVERHEAD_MINUTES = 2.0
 
 
 def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def _model_brief(model: dict[str, Any]) -> dict[str, Any]:
@@ -87,6 +95,10 @@ class Recommender:
         vram_free = float(hardware.accelerator.get("vram_free_gb") or 0.0)
         has_cuda = bool(hardware.accelerator.get("has_cuda"))
         ram = float(hardware.memory.get("total_gb") or 0.0)
+        # When neither GPU nor memory could be probed, any "ideal/good" badge
+        # would be a fabricated promise.  Keep the fit key for compatibility
+        # but downgrade the human label so the UI never overstates suitability.
+        hardware_known = bool((has_cuda and vram > 0) or ram > 0)
         vram_eff = vram + VRAM_TOLERANCE_GB if vram > 0 else 0.0
         ram_eff = ram + RAM_TOLERANCE_GB
         if disk_free_gb is None:
@@ -137,12 +149,12 @@ class Recommender:
             fit = "tight"
             reasons.append(f"显存 {vram:.1f} GB 不足，可依赖 {ram:.1f} GB 内存做部分卸载，速度受限")
         else:
-            reasons.append(f"显存 {vram:.1f} GB / 内存 {ram:.1f} GB 低于最低需求（显存 {min_vram:g} GB / 内存 {min_ram:g} GB）")
+            reasons.append(
+                f"显存 {vram:.1f} GB / 内存 {ram:.1f} GB 低于最低需求（显存 {min_vram:g} GB / 内存 {min_ram:g} GB）"
+            )
 
         if fit not in {"insufficient"} and has_cuda and vram_free and vram_free < min_vram:
-            warnings.append(
-                f"当前空闲显存仅 {vram_free:.1f} GB（低于最低需求 {min_vram:g} GB），请先释放显存占用"
-            )
+            warnings.append(f"当前空闲显存仅 {vram_free:.1f} GB（低于最低需求 {min_vram:g} GB），请先释放显存占用")
         if fit != "insufficient" and disk_free_gb < float(model.get("size_gb") or 0) * 1.5:
             warnings.append(f"磁盘余量偏紧：剩余 {disk_free_gb:.1f} GB，模型约 {model.get('size_gb', 0)} GB")
         if fit != "insufficient" and needs_custom_nodes:
@@ -153,14 +165,35 @@ class Recommender:
         base = quality * 0.72 + speed * 0.18 + (0.1 if model.get("support_level") == "ready" else 0.0)
         score = round(base * FIT_WEIGHTS.get(fit, 0.0), 2)
 
+        # Map fit onto the supported / degraded / unsupported compatibility level.
+        # A CUDA card with a workable fit is "supported"; CPU-only or partial
+        # offload fits are "degraded"; anything below the minimum is "unsupported".
+        if fit == "insufficient":
+            compatibility = "unsupported"
+            degrade_note = reasons[0] if reasons else "当前硬件不满足最低需求"
+        elif fit == "tight" or not has_cuda:
+            compatibility = "degraded"
+            if not has_cuda:
+                degrade_note = "无可用 GPU 加速，按 CPU + 内存推理，速度慢于 GPU"
+            else:
+                degrade_note = "显存/内存吃紧，依赖部分卸载运行，速度受限"
+        else:
+            compatibility = "supported"
+            degrade_note = ""
+
         return {
             "fit": fit,
-            "fit_label": FIT_LABELS[fit],
+            "fit_label": FIT_LABELS[fit] if hardware_known else "适配未确认（未检测到硬件）",
             "score": score,
+            "hardware_known": hardware_known,
             "reasons": reasons,
             "warnings": warnings,
             "usable": fit != "insufficient",
             "needs_custom_nodes": needs_custom_nodes,
+            # Additive compatibility mapping; existing callers keep the keys above.
+            "compatibility": compatibility,
+            "compatibility_label": COMPATIBILITY_LABELS[compatibility],
+            "degrade_note": degrade_note,
         }
 
     def evaluate_all(self, hardware: HardwareSnapshot, disk_free_gb: float | None = None) -> list[dict[str, Any]]:
@@ -183,7 +216,9 @@ class Recommender:
         persist: bool = True,
     ) -> dict[str, Any]:
         disks = hardware.disks or []
-        chosen_disk = pick_data_disk(disks, self.paths.data_dir) if self.paths is not None else (disks[0] if disks else None)
+        chosen_disk = (
+            pick_data_disk(disks, self.paths.data_dir) if self.paths is not None else (disks[0] if disks else None)
+        )
         disk_free = float((chosen_disk or {}).get("free_gb") or 0.0)
 
         evaluations = self.evaluate_all(hardware, disk_free)
@@ -234,9 +269,8 @@ class Recommender:
 
         warnings: list[str] = list(hardware.recommendations_hint)
         if hardware.accelerator.get("has_cuda") and (hardware.accelerator.get("vram_utilization_percent") or 0) > 60:
-            warnings.append(
-                f"检测到显存已占用 {hardware.accelerator.get('vram_utilization_percent')}%，部署与推理前建议关闭占用显存的程序"
-            )
+            util = hardware.accelerator.get("vram_utilization_percent")
+            warnings.append(f"检测到显存已占用 {util}%，部署与推理前建议关闭占用显存的程序")
         if disk_free and disk_free < 30:
             warnings.append(f"数据盘剩余空间 {disk_free:.1f} GB，部署多个模型前建议清理磁盘")
 
@@ -256,7 +290,11 @@ class Recommender:
             ),
             "categories": category_plans,
             "toolchain": toolchain or [],
-            "toolchain_advice": [f"缺少 {t['name']}：{t['install_hint'] or t['detail']}" for t in (toolchain or []) if t.get("status") == "missing"],
+            "toolchain_advice": [
+                f"缺少 {t['name']}：{t['install_hint'] or t['detail']}"
+                for t in (toolchain or [])
+                if t.get("status") == "missing"
+            ],
             "warnings": list(dict.fromkeys(warnings)),
             "estimated_total_download_gb": round(total_download, 2),
             "estimated_minutes": round(est_minutes, 1),
@@ -268,10 +306,8 @@ class Recommender:
             "data_disk": chosen_disk,
         }
         if persist and self.paths is not None:
-            try:
+            with contextlib.suppress(OSError):
                 self.paths.last_plan_file.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
-            except OSError:
-                pass
         return plan
 
     # ---------------------------------------------------------- helper: fit map
@@ -284,10 +320,14 @@ class Recommender:
             result[mid] = {
                 "fit": item["fit"],
                 "fit_label": item["fit_label"],
+                "hardware_known": item.get("hardware_known", True),
                 "score": item["score"],
                 "usable": item["usable"],
                 "reasons": item["reasons"],
                 "warnings": item["warnings"],
                 "needs_custom_nodes": item.get("needs_custom_nodes", False),
+                "compatibility": item["compatibility"],
+                "compatibility_label": item["compatibility_label"],
+                "degrade_note": item["degrade_note"],
             }
         return result

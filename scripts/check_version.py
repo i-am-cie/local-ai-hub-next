@@ -18,10 +18,27 @@ def main(argv: list[str] | None = None) -> int:
     config_text = (ROOT / "src" / "local_ai_hub" / "config.py").read_text(encoding="utf-8")
     match = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', config_text)
     app_version = match.group(1) if match else None
-    versions = {"pyproject": py_version, "config.APP_VERSION": app_version}
+    version_text = (ROOT / "LocalAIHub.version.txt").read_text(encoding="utf-8")
+    file_match = re.search(r"StringStruct\(\s*'FileVersion'\s*,\s*'([^']+)'\s*\)", version_text)
+    file_version = file_match.group(1) if file_match else None
+    uv_lock_path = ROOT / "uv.lock"
+    lock_version = None
+    if uv_lock_path.is_file():
+        uv_data = tomllib.loads(uv_lock_path.read_text(encoding="utf-8"))
+        lock_version = next(
+            (str(pkg.get("version") or "") for pkg in uv_data.get("package", []) if pkg.get("name") == "local-ai-hub"),
+            None,
+        )
+    versions = {
+        "pyproject": py_version,
+        "config.APP_VERSION": app_version,
+        "version.txt": file_version,
+    }
+    if lock_version is not None:
+        versions["uv.lock"] = lock_version
     if tag:
         versions["tag"] = tag
-    if len(set(versions.values())) != 1 or app_version is None:
+    if len(set(versions.values())) != 1 or app_version is None or file_version is None or not lock_version:
         print("版本不一致: " + ", ".join(f"{k}={v}" for k, v in versions.items()), file=sys.stderr)
         return 1
     suffix = f"（tag v{tag}）" if tag else ""

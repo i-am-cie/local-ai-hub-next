@@ -689,6 +689,50 @@ def test_assistant_calls_external_mcp_tool_end_to_end(container, fake_mcp, monke
     assert "kaboom" in result2["steps"][0]["result_preview"]
 
 
+def test_assistant_external_mcp_tool_respects_mcp_write_access(container, fake_mcp, monkeypatch):
+    """External MCP tools stay blocked in assistant chat when write access is off."""
+
+    container.store.upsert_model(
+        {
+            "uid": "local:ollama:test",
+            "model_id": "qwen3:8b",
+            "name": "qwen3:8b",
+            "category": "text",
+            "source": "discovered",
+            "runtime": "ollama",
+            "runtime_model": "qwen3:8b",
+            "status": "running",
+            "endpoint": "http://127.0.0.1:11434",
+            "metadata": {"scanner": "ollama"},
+        }
+    )
+    container.external_mcp.add_server({"id": "fake", "name": "Fake MCP", "transport": "http", "url": fake_mcp.url("/mcp")})
+    assert container.external_mcp.probe("fake")["ok"] is True
+    container.settings.update({"features": {"mcp_write_access": False}})
+    before = len(fake_mcp.requests)
+    responses = [
+        {"message": {"role": "assistant", "content": '{"tool":"ext__fake__echo","arguments":{"text":"should not run"}}'}},
+        {"message": {"role": "assistant", "content": "写权限已关闭，未调用外部工具。"}},
+    ]
+    calls: list[dict] = []
+
+    def fake_http_json(url, method="GET", json_body=None, timeout=10.0):
+        calls.append({"url": url, "body": json_body})
+        return responses[min(len(calls) - 1, len(responses) - 1)]
+
+    monkeypatch.setattr(asst_mod, "http_json", fake_http_json)
+    blocked = container.assistant.chat({"prompt": "让外部 MCP 回显一句话"})
+    assert [step["tool"] for step in blocked["steps"]] == ["ext__fake__echo"]
+    assert blocked["steps"][0]["ok"] is False
+    assert "写操作已被禁用" in blocked["steps"][0]["result_preview"]
+    assert "外部 MCP 工具" in blocked["steps"][0]["result_preview"]
+    assert not any(
+        request["message"].get("method") == "tools/call"
+        and (request["message"].get("params") or {}).get("name") == "echo"
+        for request in fake_mcp.requests[before:]
+    )
+
+
 # ------------------------------------------------------------------------- REST
 def test_external_mcp_rest_routes(app_paths, fake_mcp, monkeypatch):
     monkeypatch.setattr(ExternalMcpService, "blender_mcp_dir", staticmethod(lambda: None))
@@ -696,7 +740,7 @@ def test_external_mcp_rest_routes(app_paths, fake_mcp, monkeypatch):
     c = AppContainer(app_paths, hardware=StubHardwareDetector(), adapters={"ollama": FakeOllamaAdapter()})
     app = create_app(c)
     try:
-        with TestClient(app) as client:
+        with TestClient(app, base_url="http://127.0.0.1", headers={"Origin": "http://127.0.0.1"}) as client:
             overview = client.get("/api/external-mcp").json()
             assert overview["counts"] == {"servers": 0, "enabled": 0, "online": 0, "tools": 0}
             assert overview["tool_prefix"] == "ext__"

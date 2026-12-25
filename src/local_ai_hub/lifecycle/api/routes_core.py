@@ -13,6 +13,7 @@ from local_ai_hub.lifecycle.core.hardware import pick_data_disk
 from local_ai_hub.lifecycle.services.settings_service import SettingsError
 
 router = APIRouter()
+health_router = APIRouter()
 
 
 class ModeRequest(BaseModel):
@@ -32,7 +33,7 @@ class SkillToggleRequest(BaseModel):
 
 
 # ------------------------------------------------------------------ system
-@router.get("/health", tags=["system"])
+@health_router.get("/health", tags=["system"])
 def health(request: Request) -> dict[str, Any]:
     c = container_of(request)
     return {"status": "ok", "name": APP_NAME, "version": APP_VERSION, "mode": c.settings.get().get("mode")}

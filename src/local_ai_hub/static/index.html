@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Local AI Hub · 本地 AI 四档位配置管家</title>
   <meta name="description" content="面向 8GB 显存 / 16GB 内存笔记本的本地 AI 模型目录、四档位配置推荐与 Supabase 在线更新控制台。" />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23070b12'/%3E%3Cpath d='M16 42V22l16 20V22' stroke='%23d9ff5b' stroke-width='6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='46' cy='24' r='5' fill='%235eeaff'/%3E%3C/svg%3E" />
+  <link rel="icon" type="image/png" href="/static/logo.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -15,7 +15,7 @@
     <aside class="sidebar">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 64 64" width="34" height="34"><rect width="64" height="64" rx="16" fill="#0c121d"/><path d="M15 44V20l17 21V20" stroke="#d9ff5b" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="46" cy="23" r="5" fill="#5eeaff"/></svg>
+          <img src="/static/logo.png" width="34" height="34" alt="" />
         </div>
         <div>
           <div class="brand-name">LOCAL AI HUB</div>
@@ -156,18 +156,18 @@
           <p class="muted small">保存后写入 <code>local_overrides.json</code>，立即热重载并触发一次全量扫描；所列目录必须已存在，模型根目录最多 16 个（每行一个）；ComfyUI / llama.cpp / 工具目录可留空。扫描默认最长 20 秒，超时会返回已发现结果并提示缩小范围。</p>
           <form id="roots-form" class="form">
             <label>模型根目录（每行一个）
-              <textarea class="input" id="roots-model" rows="3" placeholder="D:\models&#10;E:\ComfyUI\models"></textarea>
+              <textarea class="input" id="roots-model" rows="3" placeholder="例如：&lt;模型目录&gt;/models&#10;&lt;用户目录&gt;/ComfyUI/models"></textarea>
             </label>
             <div class="two-col">
               <label>ComfyUI 目录
-                <input class="input" id="roots-comfy" placeholder="例如 D:\ComfyUI" autocomplete="off" />
+                <input class="input" id="roots-comfy" placeholder="例如：&lt;用户目录&gt;/ComfyUI" autocomplete="off" />
               </label>
               <label>llama.cpp 目录
-                <input class="input" id="roots-llama" placeholder="例如 D:\Tools\llama.cpp" autocomplete="off" />
+                <input class="input" id="roots-llama" placeholder="例如：&lt;用户目录&gt;/llama.cpp" autocomplete="off" />
               </label>
             </div>
-            <label>工具根目录（{TOOLS_ROOT}，可选）
-              <input class="input" id="roots-tools" placeholder="例如 D:\Tools" autocomplete="off" />
+            <label>工具根目录（可选）
+              <input class="input" id="roots-tools" placeholder="例如：&lt;用户目录&gt;/AI 工具" autocomplete="off" />
             </label>
             <div class="form-actions">
               <button type="submit" class="btn primary" id="btn-save-roots">保存并重扫</button>

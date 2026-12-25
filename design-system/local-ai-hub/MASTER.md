@@ -1,3 +1,5 @@
+> **已被取代（v0.18.0+）**：当前界面设计系统以 `src/local_ai_hub/desktop/theme.py` 的暖纸浅色 / 暖炭深色双主题 token 为唯一事实来源。本文件仅作为早期 OLED 深绿方案的历史存档，不再用于新页面或样式实现；请勿按以下配色新增界面。
+
 # Design System Master File
 
 > **LOGIC:** When building a specific page, first check `design-system/pages/[page-name].md`.

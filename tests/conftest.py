@@ -144,9 +144,9 @@ def fake_installed_map() -> dict[str, dict]:
             "Qwen-Image 2.1 INT8",
             16.2,
             [
-                "D:/ComfyUI/models/diffusion_models/qwen_image_2.1_int8_convrot.safetensors",
-                "D:/ComfyUI/models/text_encoders/qwen3.5_9b_qwen_image_2.1_pe_i2i.int8_convrot.safetensors",
-                "D:/ComfyUI/models/vae/qwen_image_2.1_vae_bf16.safetensors",
+                "C:/AI/ComfyUI/models/diffusion_models/qwen_image_2.1_int8_convrot.safetensors",
+                "C:/AI/ComfyUI/models/text_encoders/qwen3.5_9b_qwen_image_2.1_pe_i2i.int8_convrot.safetensors",
+                "C:/AI/ComfyUI/models/vae/qwen_image_2.1_vae_bf16.safetensors",
             ],
         ),
         "minimax-h3-ref2va-local": entry(
@@ -154,9 +154,9 @@ def fake_installed_map() -> dict[str, dict]:
             "MiniMax H3 Ref2VA 33B INT8",
             39.5,
             [
-                "D:/ComfyUI/models/diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors",
-                "D:/ComfyUI/models/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
-                "D:/ComfyUI/models/vae/minimax_h3_video_vae_int8_convrot.safetensors",
+                "C:/AI/ComfyUI/models/diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+                "C:/AI/ComfyUI/models/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+                "C:/AI/ComfyUI/models/vae/minimax_h3_video_vae_int8_convrot.safetensors",
             ],
         ),
         "seedvr2-7b-int8-local": entry(
@@ -164,8 +164,8 @@ def fake_installed_map() -> dict[str, dict]:
             "SeedVR2 7B INT8",
             8.4,
             [
-                "D:/ComfyUI/models/upscale_models/seedvr2_7b_int8_convrot.safetensors",
-                "D:/ComfyUI/models/upscale_models/seedvr2_ema_vae_fp16.safetensors",
+                "C:/AI/ComfyUI/models/upscale_models/seedvr2_7b_int8_convrot.safetensors",
+                "C:/AI/ComfyUI/models/upscale_models/seedvr2_ema_vae_fp16.safetensors",
             ],
         ),
         "trellis-2-int8-local": entry(
@@ -173,10 +173,10 @@ def fake_installed_map() -> dict[str, dict]:
             "TRELLIS 2 INT8",
             8.4,
             [
-                "D:/ComfyUI/models/upscale_models/trellis_2_int8_convrot.safetensors",
-                "D:/ComfyUI/models/upscale_models/trellis_2_shape_vae_bf16.safetensors",
-                "D:/ComfyUI/models/upscale_models/trellis_2_texture_vae_bf16.safetensors",
-                "D:/ComfyUI/models/upscale_models/dino_v3_vit_l.safetensors",
+                "C:/AI/ComfyUI/models/upscale_models/trellis_2_int8_convrot.safetensors",
+                "C:/AI/ComfyUI/models/upscale_models/trellis_2_shape_vae_bf16.safetensors",
+                "C:/AI/ComfyUI/models/upscale_models/trellis_2_texture_vae_bf16.safetensors",
+                "C:/AI/ComfyUI/models/upscale_models/dino_v3_vit_l.safetensors",
             ],
         ),
         "indextts-2.5-local": entry(
@@ -206,7 +206,28 @@ def _isolate_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "LLAMA_CPP_DIR",
         "LAH_DISABLE_NETWORK",
         "LAH_ALLOW_CUSTOM_SUPABASE",
+        "LAH_ALLOW_CUSTOM_GITHUB",
+        "LAH_ALLOW_CUSTOM_UPDATE_HOST",
         "LAH_API_TOKEN",
+        "LAH_CATALOG_PRIORITY",
+        "LAH_CATALOG_FALLBACK",
+        "LAH_CATALOG_POLL_MINUTES",
+        "LAH_CATALOG_AUTO_SYNC",
+        "LAH_GITHUB_CATALOG_ENABLED",
+        "LAH_GITHUB_REPO",
+        "LAH_GITHUB_BRANCH",
+        "LAH_GITHUB_CATALOG_PATH",
+        "LAH_GITHUB_CATALOG_URL",
+        "LAH_GITHUB_RELEASE_ASSET",
+        "LAH_APP_UPDATE_USE_SUPABASE",
+        "LAH_APP_UPDATE_USE_GITHUB",
+        "LAH_APP_UPDATE_REPO",
+        "LAH_APP_UPDATE_TABLE",
+        "LAH_APP_UPDATE_CHANNEL",
+        "LAH_APP_UPDATE_AUTO_CHECK",
+        "SUPABASE_SECRET_KEY",
+        "SUPABASE_SERVICE_ROLE_KEY",
+        "SERVICE_ROLE_KEY",
     )
     for var in env_vars:
         monkeypatch.delenv(var, raising=False)

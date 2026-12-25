@@ -8,12 +8,14 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 
 from ..base import BasePage
-from ..theme import COLORS
+from ..hardware_advice import PersonalizedAdviceCard
+from ..theme import COLORS, tier_color
 from ..widgets import (
     Card,
     ProgressBar,
     StatCard,
     badge,
+    category_label,
     copy_to_clipboard,
     fit_meta,
     fmt_gb,
@@ -24,6 +26,16 @@ from ..widgets import (
 )
 
 TIER_TONES = {"easy": "cyan", "balanced": "lime", "hard": "amber", "extreme": "rose"}
+
+#: Human wording for the machine ``pressure_basis`` key (never show "tier_budget" on screen).
+PRESSURE_BASIS_LABELS = {
+    "tier_budget": "按当前档位的显存 / 内存预算上限估算",
+}
+
+
+def pressure_basis_text(value: Any) -> str:
+    key = str(value or "tier_budget").strip()
+    return PRESSURE_BASIS_LABELS.get(key, PRESSURE_BASIS_LABELS["tier_budget"])
 
 
 class TiersPage(BasePage):
@@ -76,6 +88,10 @@ class TiersPage(BasePage):
             ids = [str(p.get("tier", {}).get("id")) for p in tiers]
             if self._pending_tier and self._pending_tier in ids:
                 self.active_tier = self._pending_tier
+            elif not getattr(self, "_user_selected_tier", False):
+                recommended = str(data.get("recommended_tier") or "")
+                if recommended in ids:
+                    self.active_tier = recommended
             self._pending_tier = None
             if ids and self.active_tier not in ids:
                 self.active_tier = "balanced" if "balanced" in ids else ids[0]
@@ -103,6 +119,7 @@ class TiersPage(BasePage):
         if tier_id not in ids:
             return
         self.active_tier = tier_id
+        self._user_selected_tier = True
         self.rebuild()
 
     def current_plan(self) -> dict[str, Any] | None:
@@ -120,6 +137,15 @@ class TiersPage(BasePage):
             self.empty("暂无档位方案", "请刷新或检查模型目录与 tiers.json 配置。")
             return
         self._build_tabs(plans)
+        advice = (self.data or {}).get("personalized") or {}
+        if isinstance(advice, dict) and advice:
+            self.body.addWidget(
+                section_header(
+                    "为你的硬件推荐",
+                    "先看按你的实际显卡/显存/内存/CPU 生成的个性化建议；下方四档位模板继续保留用于对比与一键部署",
+                )
+            )
+            self.body.addWidget(PersonalizedAdviceCard(advice, simple=False, compact=True))
         plan = self.current_plan()
         if plan is None:
             return
@@ -131,13 +157,19 @@ class TiersPage(BasePage):
         if roster:
             self._build_roster(roster, float(plan.get("all_local_total_gb") or 0))
 
+    def on_theme_changed(self) -> None:
+        """Re-render tier content (inline tier accents are theme dependent)."""
+
+        if getattr(self, "data", None):
+            self.rebuild()
+
     def _build_tabs(self, plans: list[dict[str, Any]]) -> None:
         row = QHBoxLayout()
         row.setSpacing(8)
         for plan in plans:
             tier = plan.get("tier") or {}
             tid = str(tier.get("id") or "")
-            color = str(tier.get("color") or COLORS["accent"])
+            color = tier_color(str(tier.get("color") or COLORS["accent"]))
             btn = _tier_tab_button(f"● {tier.get('name', tid)}", tid == self.active_tier, color)
             btn.clicked.connect(lambda _=False, t=tid: self.set_active_tier(t))
             row.addWidget(btn)
@@ -175,7 +207,7 @@ class TiersPage(BasePage):
     def _build_banner(self, plan: dict[str, Any]) -> None:
         tier = plan.get("tier") or {}
         summary = plan.get("summary") or {}
-        color = str(tier.get("color") or COLORS["accent"])
+        color = tier_color(str(tier.get("color") or COLORS["accent"]))
         card = Card(margins=(20, 16, 20, 16), spacing=8)
         top = QHBoxLayout()
         top.setSpacing(16)
@@ -185,7 +217,7 @@ class TiersPage(BasePage):
         eyebrow = f"{english} · {tier.get('latency') or '—'}"
         left.addWidget(label(eyebrow, "eyebrow"))
         title_row = QHBoxLayout()
-        title_row.setSpacing(10)
+        title_row.setSpacing(12)
         name = label(str(tier.get("name") or ""), "h1")
         name.setStyleSheet(f"color: {color};")
         title_row.addWidget(name)
@@ -251,12 +283,12 @@ class TiersPage(BasePage):
     def _build_summary(self, plan: dict[str, Any]) -> None:
         tier = plan.get("tier") or {}
         summary = plan.get("summary") or {}
-        color = str(tier.get("color") or COLORS["accent"])
+        color = tier_color(str(tier.get("color") or COLORS["accent"]))
         covered = int(summary.get("covered_categories") or 0)
         total_cats = int(summary.get("category_count") or 0)
         cover_foot = "全部品类均已覆盖" if covered >= total_cats else "以当前硬件预算为准的设计取舍"
         row = QHBoxLayout()
-        row.setSpacing(10)
+        row.setSpacing(12)
         cards = [
             StatCard("品类覆盖", f"{covered}/{total_cats}", cover_foot, accent=color),
             StatCard("本机就绪", str(summary.get("local_ready_count") or 0), "直接复用已扫描命中的本机模型"),
@@ -276,7 +308,7 @@ class TiersPage(BasePage):
             StatCard(
                 "档位固有压力",
                 f"{summary.get('pressure_percent', 0)}%",
-                str(summary.get("pressure_basis") or "tier_budget"),
+                pressure_basis_text(summary.get("pressure_basis")),
             ),
         ]
         for c in cards:
@@ -337,14 +369,25 @@ class TiersPage(BasePage):
                 wrap=True,
             )
         )
-        basis_card.box.addWidget(
-            label(
-                f"参考机 {ref.get('vram_gb', '—')} GB 显存 / {ref.get('ram_gb', '—')} GB 内存 · "
-                f"本机 {profile.get('label') or '—'}",
-                "small",
-                wrap=True,
+        advice = plan.get("personalized") or (self.data or {}).get("personalized") or {}
+        if isinstance(advice, dict) and advice.get("detected_line"):
+            basis_card.box.addWidget(
+                label(
+                    f"{advice.get('detected_line')} · 四档模板参考机 {ref.get('vram_gb', '—')} GB / "
+                    f"{ref.get('ram_gb', '—')} GB（仅兼容旧入口，个性化建议以上方卡片为准）",
+                    "small",
+                    wrap=True,
+                )
             )
-        )
+        else:
+            basis_card.box.addWidget(
+                label(
+                    f"参考机 {ref.get('vram_gb', '—')} GB 显存 / {ref.get('ram_gb', '—')} GB 内存 · "
+                    f"本机 {profile.get('label') or '—'}",
+                    "small",
+                    wrap=True,
+                )
+            )
         note = "；".join(str(x) for x in (basis.get("ram_note"), basis.get("disk_note")) if x)
         if note:
             basis_card.box.addWidget(label(note, "small", wrap=True))
@@ -449,8 +492,8 @@ def _tier_tab_button(text: str, active: bool, color: str) -> Any:
     btn.setChecked(active)
     if active:
         btn.setStyleSheet(
-            f"QPushButton {{ background: {color}; border: 1px solid {color}; color: #070b12; "
-            f"border-radius: 16px; padding: 6px 14px; font-weight: 800; }}"
+            f"QPushButton {{ background: {color}; border: 1px solid {color}; color: {COLORS['on_tier']}; "
+            f"border-radius: 15px; padding: 6px 14px; font-weight: 700; }}"
         )
     return btn
 
@@ -465,7 +508,7 @@ class CategoryPlanCard(Card):
         deployable_ids: set[str] | None = None,
         parent: QWidget | None = None,
     ):
-        super().__init__(parent, margins=(16, 14, 16, 14), spacing=8)
+        super().__init__(parent, margins=(16, 16, 16, 16), spacing=8)
         self._deploy_model = deploy_model
         self._deployable_ids = set(deployable_ids or ())
         head = QHBoxLayout()
@@ -474,8 +517,10 @@ class CategoryPlanCard(Card):
         name_en = str(cat.get("name_en") or "")
         title = f"{name}  ·  {name_en}" if name_en else name
         head.addWidget(label(title, "h2"), 1)
-        cat_badge_text = str(cat.get("category") or "")
-        head.addWidget(badge(cat_badge_text, "gray"))
+        # Chinese category name instead of the raw key (text / image / …).
+        cat_key = str(cat.get("category") or "").strip()
+        if cat_key:
+            head.addWidget(badge(category_label(cat_key, short=True), "gray"))
         self.box.addLayout(head)
         if cat.get("description"):
             self.box.addWidget(label(str(cat["description"]), "small", wrap=True))

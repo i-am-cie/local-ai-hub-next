@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 
 from ..benchmark import credibility_for_model, hardware_fingerprint, latest_benchmark, load_benchmarks, model_specs
 
+from . import motion
 from .widgets import (
     Badge,
     Card,
@@ -44,7 +45,15 @@ from .theme import COLORS
 
 
 class ModelDetailDialog(QDialog):
-    def __init__(self, container: Any, model: dict[str, Any], fit: dict[str, Any] | None = None, deployed: dict[str, Any] | None = None, on_deploy: Callable[[str], None] | None = None, parent: QWidget | None = None):
+    def __init__(
+        self,
+        container: Any,
+        model: dict[str, Any],
+        fit: dict[str, Any] | None = None,
+        deployed: dict[str, Any] | None = None,
+        on_deploy: Callable[[str], None] | None = None,
+        parent: QWidget | None = None,
+    ):
         super().__init__(parent)
         self._model = model
         self._on_deploy = on_deploy
@@ -81,8 +90,15 @@ class ModelDetailDialog(QDialog):
         meta_row.setSpacing(6)
         meta_row.addWidget(badge(str(model.get("id") or ""), "gray"))
         cat = model.get("category") or ""
-        meta_row.addWidget(badge({"text": "文本生成", "image": "图像生成", "video": "视频生成", "3d": "3D 生成"}.get(cat, cat), {"text": "blue", "image": "green", "video": "amber", "3d": "gray"}.get(cat, "gray")))
-        meta_row.addWidget(badge(RUNTIME_LABEL.get(str(model.get("runtime") or ""), str(model.get("runtime") or "—")), "gray"))
+        meta_row.addWidget(
+            badge(
+                {"text": "文本生成", "image": "图像生成", "video": "视频生成", "3d": "3D 生成"}.get(cat, cat),
+                {"text": "blue", "image": "green", "video": "amber", "3d": "gray"}.get(cat, "gray"),
+            )
+        )
+        meta_row.addWidget(
+            badge(RUNTIME_LABEL.get(str(model.get("runtime") or ""), str(model.get("runtime") or "—")), "gray")
+        )
         src_label, src_tone = model_source_meta(model)
         meta_row.addWidget(badge(src_label, src_tone))
         if deployed:
@@ -152,7 +168,9 @@ class ModelDetailDialog(QDialog):
             row.addWidget(label(value, "monoMuted", wrap=True), 1)
             cred_card.layout.addLayout(row)
         if credibility.get("estimated"):
-            cred_card.layout.addWidget(label("理论估算，未在本机验证；官方最低配置来自模型目录，运行时间为项目估算。", "small", wrap=True))
+            cred_card.layout.addWidget(
+                label("理论估算，未在本机验证；官方最低配置来自模型目录，运行时间为项目估算。", "small", wrap=True)
+            )
         else:
             cred_card.layout.addWidget(label(str(credibility.get("note") or ""), "small", wrap=True))
         body.addWidget(cred_card)
@@ -185,11 +203,15 @@ class ModelDetailDialog(QDialog):
         sc.layout.addWidget(info_grid(specs, columns=2))
         body.addWidget(sc)
 
-        community_links = [link for link in (model.get("community_links") or []) if isinstance(link, dict) and link.get("url")]
+        community_links = [
+            link for link in (model.get("community_links") or []) if isinstance(link, dict) and link.get("url")
+        ]
         if community_links:
             cc = Card()
             cc.layout.addWidget(card_title("社区与镜像 · 国内直达"))
-            cc.layout.addWidget(label("以下页面已逐一校验可访问；可点击打开，或复制链接到浏览器下载。", "small", wrap=True))
+            cc.layout.addWidget(
+                label("以下页面已逐一校验可访问；可点击打开，或复制链接到浏览器下载。", "small", wrap=True)
+            )
             for link in community_links:
                 row = QHBoxLayout()
                 row.setSpacing(8)
@@ -489,7 +511,10 @@ class DeploymentDetailDialog(QDialog):
         name_col = QVBoxLayout()
         name_col.setSpacing(4)
         name_col.addWidget(label(f"部署 {dep.get('model_name') or dep.get('model_id')}", "h1"))
-        sub = label(f"{dep.get('id')} · {RUNTIME_LABEL.get(str(dep.get('runtime') or ''), dep.get('runtime') or '—')} · 创建于 {fmt_time(dep.get('created_at'))}", "muted")
+        sub = label(
+            f"{dep.get('id')} · {RUNTIME_LABEL.get(str(dep.get('runtime') or ''), dep.get('runtime') or '—')} · 创建于 {fmt_time(dep.get('created_at'))}",
+            "muted",
+        )
         name_col.addWidget(sub)
         head.addLayout(name_col, 1)
         head.addWidget(badge(st_label, st_tone), 0, Qt.AlignmentFlag.AlignTop)
@@ -504,7 +529,9 @@ class DeploymentDetailDialog(QDialog):
         top.addStretch(1)
         top.addWidget(label(f"{int(dep.get('progress') or 0)}%", "mono"))
         pc.layout.addLayout(top)
-        bar = ProgressBar(dep.get("progress") or 0, "red" if status == "failed" else ("blue" if status == "running" else "green"))
+        bar = ProgressBar(
+            dep.get("progress") or 0, "red" if status == "failed" else ("blue" if status == "running" else "green")
+        )
         pc.layout.addWidget(bar)
         if dep.get("error"):
             pc.layout.addWidget(label(f"错误：{dep.get('error')}", "error", wrap=True, selectable=True))
@@ -537,7 +564,13 @@ class DeploymentDetailDialog(QDialog):
 
         # Logs
         lc = Card()
-        lc.layout.addWidget(card_title("部署日志"))
+        log_holder = QWidget()
+        log_holder_layout = QVBoxLayout(log_holder)
+        log_holder_layout.setContentsMargins(0, 0, 0, 0)
+        log_holder_layout.setSpacing(0)
+        self._log_expanded = True
+        log_toggle = make_button("收起日志", "ghost", size="sm")
+        lc.layout.addWidget(card_title("部署日志", log_toggle))
         feature_on = bool(self.container.settings.effective_features().get("deployment_logs"))
         if feature_on:
             log_box = QPlainTextEdit()
@@ -552,9 +585,18 @@ class DeploymentDetailDialog(QDialog):
             log_box.setPlainText(content or "（暂无日志输出）")
             sb = log_box.verticalScrollBar()
             sb.setValue(sb.maximum())
-            lc.layout.addWidget(log_box)
+            log_holder_layout.addWidget(log_box)
+            log_toggle.clicked.connect(lambda: self._toggle_logs(log_holder, log_toggle))
         else:
-            lc.layout.addWidget(label("实时日志属于高级功能：切换到复杂模式并在设置中开启「部署实时日志」后，可在此查看完整日志尾部。", "muted", wrap=True))
+            log_holder_layout.addWidget(
+                label(
+                    "实时日志属于高级功能：切换到专业模式并在设置中开启「部署实时日志」后，可在此查看完整日志尾部。",
+                    "muted",
+                    wrap=True,
+                )
+            )
+            log_toggle.setVisible(False)
+        lc.layout.addWidget(log_holder)
         self.body.addWidget(lc)
         self.body.addStretch(1)
 
@@ -562,10 +604,17 @@ class DeploymentDetailDialog(QDialog):
         self.cancel_btn.setVisible(active)
         self.cancel_btn.setEnabled(active)
 
+    def _toggle_logs(self, holder: QWidget, button: Any) -> None:
+        self._log_expanded = not bool(getattr(self, "_log_expanded", True))
+        motion.reveal_widget(holder, self._log_expanded)
+        button.setText("收起日志" if self._log_expanded else "展开日志")
+
     def _cancel(self) -> None:
         if not self._dep or self._dep.get("status") not in {"queued", "running"}:
             return
-        if not self.ctx.confirm("取消部署", f"确定取消部署任务 {self.dep_id} 吗？当前安装/下载子进程会被终止。", "取消部署", danger=True):
+        if not self.ctx.confirm(
+            "取消部署", f"确定取消部署任务 {self.dep_id} 吗？当前安装/下载子进程会被终止。", "取消部署", danger=True
+        ):
             return
         try:
             self.container.engine.cancel(self.dep_id)

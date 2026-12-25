@@ -35,7 +35,7 @@ def test_onboarding_read_routes(container, monkeypatch):
     monkeypatch.setattr(OnboardingService, "_detect_extra_tools", _fake_extra_tools("ready", "missing"))
     c = container
     app = create_app(c)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1", headers={"Origin": "http://127.0.0.1"}) as client:
         state = client.get("/api/onboarding/state").json()
         assert state["status"] == "not_started" and state["total_steps"] == 6
         assert state["should_auto_start"] is True and len(state["steps"]) == 6
@@ -80,7 +80,7 @@ def test_onboarding_read_routes(container, monkeypatch):
 
 def test_onboarding_mutation_and_deploy_routes(container):
     app = create_app(container)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1", headers={"Origin": "http://127.0.0.1"}) as client:
         started = client.post("/api/onboarding/start", json={"route_id": "text-coding"})
         assert started.status_code == 200
         assert started.json()["status"] == "in_progress" and started.json()["route_id"] == "text-coding"
@@ -110,7 +110,8 @@ def test_onboarding_mutation_and_deploy_routes(container):
         deployed = client.post("/api/onboarding/deploy", json={"route_id": "drama"})
         assert deployed.status_code == 200
         payload = deployed.json()
-        assert set(payload) == {"created", "skipped", "errors"}
+        # v0.11: deploy 响应追加 plan_id / steps / deployment_status 等编排字段。
+        assert {"created", "skipped", "errors"} <= set(payload)
         created_components = {item["component_id"] for item in payload["created"]}
         assert "text" in created_components
         assert "blender" not in created_components and "blender_mcp" not in created_components
@@ -126,7 +127,8 @@ def test_onboarding_mutation_and_deploy_routes(container):
         assert state["status"] == "in_progress" and state["route_id"] == "drama"
         assert len(state["deployments"]) == len(payload["created"])
 
-        completed = client.post("/api/onboarding/complete", json={"route_id": "drama"})
+        # v0.11: complete 默认校验未就绪项；此处任务尚未成功，按旧行为用 force 放行。
+        completed = client.post("/api/onboarding/complete", json={"route_id": "drama", "force": True})
         assert completed.status_code == 200
         assert completed.json()["status"] == "completed" and completed.json()["step"] == 5
         assert completed.json()["completed_at"]

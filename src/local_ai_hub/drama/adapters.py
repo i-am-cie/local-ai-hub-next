@@ -1,0 +1,720 @@
+"""Real provider adapters for AI comic-drama stages.
+
+Every adapter exposes ``execute(request: dict) -> dict`` matching the stage
+provider protocol.  All network / subprocess calls go through small module-level
+helper functions so tests can monkeypatch them offline; failures are wrapped in
+:class:`~local_ai_hub.drama.providers.ProviderError` with a Chinese message.
+
+Adapters currently shipped:
+
+* :class:`OpenAICompatibleTextProvider` — OpenAI-compatible ``/v1/chat/completions`` (llm).
+* :class:`ComfyUIWorkflowProvider` — submit a ComfyUI API workflow, poll history,
+  download images / videos / audio (image / whitebox / video / voice / upscale).
+* :class:`OpenAITTSProvider` — OpenAI-compatible ``/audio/speech`` TTS (voice).
+* :class:`FFmpegComposeProvider` — concat real shot videos into a final mp4 (compose).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, TypeAlias
+
+from ..winproc import hidden_subprocess_kwargs
+from . import workflow_graph
+from .providers import ProviderError
+
+DEFAULT_COMFY_TIMEOUT = 240.0
+DEFAULT_HTTP_TIMEOUT = 30.0
+TTS_TIMEOUT = 60.0
+FFMPEG_TIMEOUT = 300.0
+
+Headers: TypeAlias = dict[str, str] | None
+
+# --------------------------------------------------------------------------- HTTP seams
+# Tests monkeypatch these module-level functions; production calls urllib directly.
+
+
+def _http_open(
+    url: str,
+    *,
+    method: str = "GET",
+    body: bytes | None = None,
+    headers: Headers = None,
+    timeout: float = DEFAULT_HTTP_TIMEOUT,
+) -> bytes:
+    req = urllib.request.Request(url, data=body, method=method, headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read()
+    except urllib.error.URLError as exc:
+        raise ProviderError(f"网络请求失败：{exc}") from exc
+
+
+def http_post_json(
+    url: str,
+    payload: dict[str, Any],
+    *,
+    headers: Headers = None,
+    timeout: float = DEFAULT_HTTP_TIMEOUT,
+) -> dict[str, Any]:
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    hdrs = {"Content-Type": "application/json", **(headers or {})}
+    raw = _http_open(url, method="POST", body=body, headers=hdrs)
+    try:
+        parsed = json.loads(raw.decode("utf-8", errors="replace"))
+    except json.JSONDecodeError as exc:
+        raise ProviderError(f"服务端返回了无法解析的 JSON：{exc}") from exc
+    return parsed if isinstance(parsed, dict) else {"data": parsed}
+
+
+def http_get_json(url: str, *, headers: Headers = None, timeout: float = DEFAULT_HTTP_TIMEOUT) -> dict[str, Any]:
+    raw = _http_open(url, headers=headers, timeout=timeout)
+    try:
+        parsed = json.loads(raw.decode("utf-8", errors="replace"))
+    except json.JSONDecodeError as exc:
+        raise ProviderError(f"服务端返回了无法解析的 JSON：{exc}") from exc
+    return parsed if isinstance(parsed, dict) else {"data": parsed}
+
+
+def http_get_bytes(url: str, *, headers: Headers = None, timeout: float = DEFAULT_HTTP_TIMEOUT) -> bytes:
+    return _http_open(url, headers=headers, timeout=timeout)
+
+
+def http_post_bytes(
+    url: str,
+    payload: dict[str, Any],
+    *,
+    headers: Headers = None,
+    timeout: float = TTS_TIMEOUT,
+) -> bytes:
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    hdrs = {"Content-Type": "application/json", **(headers or {})}
+    return _http_open(url, method="POST", body=body, headers=hdrs)
+
+
+def http_post_multipart(
+    url: str,
+    *,
+    files: dict[str, tuple[str, bytes, str]],
+    fields: dict[str, str] | None = None,
+    timeout: float = DEFAULT_HTTP_TIMEOUT,
+) -> dict[str, Any]:
+    boundary = f"lah-drama-{os.urandom(8).hex()}"
+    lines: list[bytes] = []
+    for name, value in (fields or {}).items():
+        lines.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
+    for name, (filename, data, content_type) in files.items():
+        lines.append(
+            (
+                f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; filename="{filename}"\r\n'
+                f"Content-Type: {content_type}\r\n\r\n"
+            ).encode()
+        )
+        lines.append(data)
+        lines.append(b"\r\n")
+    lines.append(f"--{boundary}--\r\n".encode())
+    body = b"".join(lines)
+    hdrs = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
+    raw = _http_open(url, method="POST", body=body, headers=hdrs)
+    try:
+        parsed = json.loads(raw.decode("utf-8", errors="replace"))
+    except json.JSONDecodeError:
+        return {"uploaded": True}
+    return parsed if isinstance(parsed, dict) else {"data": parsed}
+
+
+# ------------------------------------------------------------------ workflow fill
+def _fill_template(node: Any, mapping: dict[str, Any]) -> Any:
+    """Deep-copy a workflow JSON template, replacing ``{{key}}`` placeholders."""
+
+    if isinstance(node, dict):
+        return {key: _fill_template(value, mapping) for key, value in node.items()}
+    if isinstance(node, list):
+        return [_fill_template(value, mapping) for value in node]
+    if isinstance(node, str):
+        value = node
+        for key, replacement in mapping.items():
+            value = value.replace("{{" + key + "}}", str(replacement))
+        return value
+    return json.loads(json.dumps(node))
+
+
+def _as_list(value: Any, fallback: list[Any]) -> list[Any]:
+    return list(value) if isinstance(value, list | tuple) and len(value) == 2 else list(fallback)
+
+
+# --------------------------------------------------------------------- adapters
+class OpenAICompatibleTextProvider:
+    """Calls an OpenAI-compatible chat endpoint to produce a JSON storyboard."""
+
+    kind = "llm"
+
+    def __init__(
+        self,
+        registry: Any,
+        record: dict[str, Any],
+        *,
+        chat_fn: Callable[..., Any] | None = None,
+    ) -> None:
+        self._registry = registry
+        self._record = dict(record)
+        self._chat_fn = chat_fn
+        self._api_key: str | None = None
+
+    @property
+    def provider_id(self) -> str:
+        return f"llm:{self._record.get('id') or 'endpoint'}"
+
+    # ----------------------------------------------------------------- protocol
+    def execute(self, request: dict[str, Any]) -> dict[str, Any]:
+        if request.get("task") != "storyboard":
+            raise ProviderError("文本模型仅支持分镜（storyboard）任务")
+        self._load_secret()
+        base_url = str(self._record.get("base_url") or "").rstrip("/")
+        project = request.get("project") or {}
+        settings = project.get("settings") or {}
+        model = self._record.get("model") or (self._record.get("models") or [None])[0]
+        if not model:
+            model = (settings.get("llm") or {}).get("model") or ""
+        if not base_url:
+            raise ProviderError("未配置文本模型端点地址")
+        messages = [
+            {
+                "role": "system",
+                "content": "你是短剧分镜编剧。只输出 JSON 对象，不要解释、不要 Markdown 代码围栏；"
+                "结构为 episodes → scenes → shots，每个镜头写清画面、动作、对白与心理活动。",
+            },
+            {"role": "user", "content": str(request.get("prompt") or "")},
+        ]
+        chat = self._chat_fn or self._default_chat
+        try:
+            response = chat(base_url, str(model), messages, timeout=180.0)
+        except Exception as exc:  # noqa: BLE001 - transport/protocol errors wrapped below
+            raise ProviderError(f"文本模型调用失败：{exc}") from exc
+        content = str(response.get("content") or "")
+        storyboard = self._parse_storyboard(content)
+        return {
+            "status": "done",
+            "simulated": False,
+            "provider": self.provider_id,
+            "storyboard": storyboard,
+            "data": {"usage": response.get("usage") or {}},
+        }
+
+    # ----------------------------------------------------------------- helpers
+    def _resolve_paths(self) -> Any:
+        service = getattr(self._registry, "service", self._registry)
+        container = getattr(service, "container", None)
+        return getattr(container, "paths", None) or getattr(service, "paths", None)
+
+    def _load_secret(self) -> None:
+        """Read the endpoint key via the sealed endpoint record (never logged/returned)."""
+
+        record = self._record
+        secret = str(record.get("api_key") or record.get("secret") or "")
+        endpoint_id = record.get("id")
+        if not secret and endpoint_id:
+            paths = self._resolve_paths()
+            if paths is not None:
+                with contextlib.suppress(Exception):
+                    from local_ai_hub.lifecycle.services.endpoints import EndpointService
+
+                    detail = EndpointService(paths).get_endpoint(str(endpoint_id), reveal_secret=True)
+                    secret = str(detail.get("api_key") or detail.get("secret") or "")
+                    record.setdefault("base_url", detail.get("base_url"))
+                    record.setdefault("model", detail.get("model") or (detail.get("models") or [None])[0])
+        self._api_key = secret or None
+
+    def _default_chat(
+        self,
+        endpoint: str,
+        model: str,
+        messages: list[dict[str, str]],
+        *,
+        timeout: float,
+    ) -> dict[str, Any]:
+        key = self._api_key
+        if not key:
+            from local_ai_hub.lifecycle.services import workbench as workbench_service
+
+            return workbench_service.openai_chat(endpoint, model, messages, timeout=timeout)
+        base = str(endpoint or "").rstrip("/")
+        if not base.endswith("/v1"):
+            base += "/v1"
+        payload: dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+            "temperature": 0.7,
+            "max_tokens": 1024,
+            "stream": False,
+        }
+        raw = http_post_json(
+            base + "/chat/completions",
+            payload,
+            headers={"Authorization": f"Bearer {key}"},
+            timeout=timeout,
+        )
+        choices = raw.get("choices") or []
+        first = choices[0] if choices else None
+        raw_message = first.get("message") if isinstance(first, dict) else None
+        message: dict[str, Any] = raw_message if isinstance(raw_message, dict) else {}
+        content = message.get("content") or message.get("reasoning_content") or ""
+        return {"content": str(content), "usage": raw.get("usage") or {}, "raw": raw}
+
+    @staticmethod
+    def _parse_storyboard(text: str) -> dict[str, Any]:
+        if not text or not text.strip():
+            raise ProviderError("文本模型返回为空")
+        cleaned = text.strip()
+        if cleaned.startswith("```"):
+            cleaned = cleaned.strip("`")
+            newline = cleaned.find("\n")
+            cleaned = cleaned[newline + 1 :] if newline >= 0 else cleaned
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start < 0 or end <= start:
+            raise ProviderError("分镜响应中没有 JSON 对象")
+        try:
+            obj = json.loads(cleaned[start : end + 1])
+        except json.JSONDecodeError as exc:
+            raise ProviderError(f"分镜响应不是合法 JSON：{exc}") from exc
+        if not isinstance(obj, dict):
+            raise ProviderError("分镜响应必须是 JSON 对象")
+        episodes = obj.get("episodes")
+        if not isinstance(episodes, list) or not episodes:
+            raise ProviderError("分镜缺少非空 episodes 列表")
+        for episode in episodes:
+            if not isinstance(episode, dict):
+                raise ProviderError("剧集条目格式错误")
+            scenes = episode.get("scenes")
+            if not isinstance(scenes, list) or not scenes:
+                raise ProviderError("剧集缺少 scenes 列表")
+            for scene in scenes:
+                if not isinstance(scene, dict):
+                    raise ProviderError("场次条目格式错误")
+                shots = scene.get("shots")
+                if not isinstance(shots, list) or not shots:
+                    raise ProviderError("场次缺少 shots 列表")
+        return obj
+
+
+class OpenAITTSProvider:
+    """OpenAI-compatible ``/audio/speech`` TTS adapter for voice lines."""
+
+    kind = "voice"
+
+    def __init__(
+        self,
+        registry: Any,
+        config: dict[str, Any],
+        *,
+        post_bytes: Callable[..., bytes] | None = None,
+    ) -> None:
+        self._registry = registry
+        self._service = getattr(registry, "service", registry)
+        self._cfg = dict(config)
+        self._post_bytes = post_bytes or http_post_bytes
+
+    @property
+    def provider_id(self) -> str:
+        return f"tts:{self._cfg.get('name') or 'openai'}"
+
+    def execute(self, request: dict[str, Any]) -> dict[str, Any]:
+        lines = request.get("lines") or []
+        if not lines:
+            return {
+                "status": "skipped",
+                "artifact": None,
+                "simulated": False,
+                "provider": self.provider_id,
+                "note": "无对白行",
+            }
+        base = str(self._cfg.get("base_url") or "").rstrip("/")
+        if not base:
+            raise ProviderError("TTS 适配器未配置 base_url")
+        if not base.endswith("/v1"):
+            base += "/v1"
+        model = self._cfg.get("model") or request.get("model") or ""
+        default_voice = self._cfg.get("voice") or ""
+        fmt = self._cfg.get("response_format") or "mp3"
+        ext_map = {"mp3": "mp3", "wav": "wav", "opus": "opus", "aac": "m4a"}
+        mime_map = {"mp3": "audio/mpeg", "wav": "audio/wav", "opus": "audio/opus", "aac": "audio/mp4"}
+        ext = ext_map.get(fmt, "mp3")
+        mime = mime_map.get(fmt, "audio/mpeg")
+        shot = request.get("shot") or {}
+        shot_id = str(shot.get("id") or request.get("project_id") or "shot")
+        headers: dict[str, str] = {}
+        api_key = self._cfg.get("api_key")
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+
+        files: list[dict[str, Any]] = []
+        for index, line in enumerate(lines, start=1):
+            text = str(line.get("text") or "").strip()
+            if not text:
+                continue
+            voice = default_voice or line.get("voice_id") or line.get("speaker") or "default"
+            body: dict[str, Any] = {"model": model, "input": text, "voice": voice, "response_format": fmt}
+            try:
+                raw = self._post_bytes(base + "/audio/speech", body, headers=headers, timeout=TTS_TIMEOUT)
+            except Exception as exc:  # noqa: BLE001
+                raise ProviderError(f"TTS 合成失败：{exc}") from exc
+            rel = f"assets/shots/{shot_id}/voice_{index}.{ext}"
+            path = self._service.store.write_asset(request["project_id"], rel, raw)
+            files.append({"path": path, "mime": mime, "voice": voice, "text": text})
+
+        if not files:
+            return {
+                "status": "skipped",
+                "artifact": None,
+                "simulated": False,
+                "provider": self.provider_id,
+                "note": "没有可合成的语音行",
+            }
+        first = files[0]
+        artifact = {
+            "kind": "audio",
+            "path": first["path"],
+            "mime": first["mime"],
+            "simulated": False,
+            "provider": self.provider_id,
+        }
+        return {
+            "status": "done",
+            "artifact": artifact,
+            "simulated": False,
+            "provider": self.provider_id,
+            "data": {"files": files, "lines": lines},
+        }
+
+
+class ComfyUIWorkflowProvider:
+    """Submit a ComfyUI API workflow, poll history and download produced files."""
+
+    kind = "image"
+
+    def __init__(
+        self,
+        registry: Any,
+        pack: dict[str, Any],
+        *,
+        kind: str | None = None,
+        post_json: Callable[..., dict[str, Any]] | None = None,
+        get_json: Callable[..., dict[str, Any]] | None = None,
+        get_bytes: Callable[..., bytes] | None = None,
+        upload: Callable[..., dict[str, Any]] | None = None,
+        timeout: float | None = None,
+        endpoint: str | None = None,
+    ) -> None:
+        self._registry = registry
+        self._service = getattr(registry, "service", registry)
+        self._pack = dict(pack)
+        self._endpoint = endpoint
+        self._kind = kind or str(self._pack.get("stage") or "keyframe")
+        self._post = post_json or http_post_json
+        self._get = get_json or http_get_json
+        self._bytes = get_bytes or http_get_bytes
+        self._upload = upload or http_post_multipart
+        self._timeout = float(timeout or os.environ.get("LAH_DRAMA_COMFY_TIMEOUT") or DEFAULT_COMFY_TIMEOUT)
+        self._poll = float(os.environ.get("LAH_DRAMA_COMFY_POLL") or 1.0)
+
+    @property
+    def provider_id(self) -> str:
+        return f"comfyui:{self._pack.get('id') or 'pack'}"
+
+    # ----------------------------------------------------------------- protocol
+    def execute(self, request: dict[str, Any]) -> dict[str, Any]:
+        root, models_dir = self._comfy_root()
+        graph, report = workflow_graph.resolve_pack_graph(self._pack, root, models_dir=models_dir)
+        if not graph:
+            raise ProviderError("；".join(report.get("errors") or ["工作流未绑定可执行的 API 工作流"]))
+        endpoint = self._comfy_endpoint()
+        if not endpoint:
+            raise ProviderError("未检测到运行中的 ComfyUI 服务")
+        mapping = self._mapping(request)
+        self._fill_model_placeholders(graph)
+        filled = _fill_template(graph, mapping)
+        image_ref = mapping.get("image")
+        if image_ref:
+            uploaded = self._upload_image(endpoint, request, str(image_ref))
+            if uploaded:
+                mapping["image"] = uploaded
+                filled = _fill_template(graph, mapping)
+        try:
+            submitted = self._post(endpoint.rstrip("/") + "/prompt", {"prompt": filled}, timeout=DEFAULT_HTTP_TIMEOUT)
+        except Exception as exc:  # noqa: BLE001
+            raise ProviderError(f"提交 ComfyUI 工作流失败：{exc}") from exc
+        prompt_id = str(submitted.get("prompt_id") or "")
+        if not prompt_id:
+            node_errors = submitted.get("node_errors") or submitted.get("error") or submitted
+            raise ProviderError(f"ComfyUI 拒绝了工作流：{json.dumps(node_errors, ensure_ascii=False)[:400]}")
+        outputs = self._wait_history(endpoint, prompt_id)
+        files = self._download_outputs(endpoint, outputs, request)
+        if not files:
+            raise ProviderError("ComfyUI 未产出可用文件")
+        first = files[0]
+        artifact = {
+            "kind": first["kind"],
+            "path": first["path"],
+            "mime": first["mime"],
+            "simulated": False,
+            "provider": self.provider_id,
+        }
+        return {
+            "status": "done",
+            "artifact": artifact,
+            "simulated": False,
+            "provider": self.provider_id,
+            "data": {
+                "files": files,
+                "prompt_id": prompt_id,
+                "meta": first.get("meta", {}),
+                "dry_run": report,
+            },
+        }
+
+    def _fill_model_placeholders(self, graph: dict[str, Any]) -> None:
+        """Best-effort: replace __CHECKPOINT__ with the first discovered stage model."""
+
+        try:
+            registry = getattr(self._registry, "service", None)
+            caps: dict[str, Any] = getattr(registry, "capabilities", lambda: {})()
+            stage_cap = caps.get(self._kind) or {}
+            models = stage_cap.get("models_found") or []
+        except Exception:  # noqa: BLE001
+            models = []
+        if not models:
+            return
+        for node in graph.values():
+            if not isinstance(node, dict):
+                continue
+            inputs = node.get("inputs")
+            if not isinstance(inputs, dict):
+                continue
+            for key, value in inputs.items():
+                if isinstance(value, str) and value == "__CHECKPOINT__":
+                    inputs[key] = models[0]
+
+    # ----------------------------------------------------------------- mapping
+    def _mapping(self, request: dict[str, Any]) -> dict[str, Any]:
+        shot = request.get("shot") or {}
+        whitebox_raw = shot.get("whitebox")
+        whitebox: dict[str, Any] = whitebox_raw if isinstance(whitebox_raw, dict) else {}
+        project = request.get("project") or {}
+        style = project.get("style") or {}
+        resolution = _as_list(style.get("resolution"), [960, 540])
+        target = _as_list(request.get("to"), [1920, 1080])
+        return {
+            "prompt": str(request.get("prompt") or ""),
+            "negative_prompt": str(request.get("negative_prompt") or ""),
+            "width": request.get("width") or resolution[0],
+            "height": request.get("height") or resolution[1],
+            "seed": request.get("seed") or 0,
+            "image": request.get("image"),
+            "frames": request.get("frames") or whitebox.get("frames") or 0,
+            "fps": request.get("fps") or 24,
+            "target_width": target[0],
+            "target_height": target[1],
+        }
+
+    def _comfy_status(self) -> dict[str, Any]:
+        workbench = getattr(self._service, "container", None)
+        workbench = getattr(workbench, "workbench", None) if workbench is not None else None
+        if workbench is None:
+            return {}
+        try:
+            return dict(workbench.comfyui_status())
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def _comfy_root(self) -> tuple[Path | None, Path | None]:
+        status = self._comfy_status()
+        root = Path(str(status.get("root") or "")) if status.get("root") else None
+        models_dir = root / "models" if root else None
+        return root, models_dir
+
+    def _comfy_endpoint(self) -> str:
+        if self._endpoint:
+            return self._endpoint
+        status = self._comfy_status()
+        return str(status.get("url") or status.get("endpoint") or "")
+
+    # ----------------------------------------------------------------- history
+    def _wait_history(self, endpoint: str, prompt_id: str) -> dict[str, Any]:
+        deadline = time.monotonic() + self._timeout
+        url = endpoint.rstrip("/") + f"/history/{prompt_id}"
+        while time.monotonic() < deadline:
+            history: dict[str, Any] = {}
+            try:
+                history = self._get(url, timeout=10.0)
+            except Exception:  # noqa: BLE001
+                history = {}
+            entry = history.get(prompt_id) if isinstance(history, dict) else None
+            if isinstance(entry, dict):
+                outputs = entry.get("outputs")
+                if isinstance(outputs, dict) and outputs:
+                    return outputs
+            time.sleep(self._poll)
+        raise ProviderError("等待 ComfyUI 产出超时")
+
+    def _download_outputs(
+        self,
+        endpoint: str,
+        outputs: dict[str, Any],
+        request: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        store = self._service.store
+        project_id = str(request.get("project_id") or "")
+        shot_id = str((request.get("shot") or {}).get("id") or "shot")
+        buckets = (
+            ("images", "image", "image/png"),
+            ("gifs", "video", "image/gif"),
+            ("videos", "video", "video/mp4"),
+            ("audio", "audio", "audio/mpeg"),
+        )
+        files: list[dict[str, Any]] = []
+        for node_out in outputs.values():
+            if not isinstance(node_out, dict):
+                continue
+            for bucket, kind, mime in buckets:
+                for item in node_out.get(bucket) or []:
+                    if not isinstance(item, dict):
+                        continue
+                    filename = str(item.get("filename") or "")
+                    if not filename:
+                        continue
+                    subfolder = str(item.get("subfolder") or "")
+                    file_type = str(item.get("type") or "output")
+                    query = urllib.parse.urlencode({"filename": filename, "subfolder": subfolder, "type": file_type})
+                    try:
+                        raw = self._bytes(endpoint.rstrip("/") + f"/view?{query}", timeout=120.0)
+                    except Exception as exc:  # noqa: BLE001
+                        raise ProviderError(f"下载 ComfyUI 输出失败：{filename}：{exc}") from exc
+                    ext = Path(filename).suffix.lstrip(".") or "bin"
+                    rel = f"assets/shots/{shot_id}/{kind}_{len(files) + 1}.{ext}"
+                    path = store.write_asset(project_id, rel, raw)
+                    files.append(
+                        {"kind": kind, "path": path, "mime": mime, "meta": {"filename": filename, "bucket": bucket}}
+                    )
+        return files
+
+    def _upload_image(self, endpoint: str, request: dict[str, Any], image_ref: str) -> str | None:
+        store = self._service.store
+        project_id = str(request.get("project_id") or "")
+        try:
+            local = store.resolve_asset(project_id, image_ref)
+            if not local.is_file():
+                return None
+            uploaded = self._upload(
+                endpoint.rstrip("/") + "/upload/image",
+                files={"image": (local.name, local.read_bytes(), "image/png")},
+                timeout=DEFAULT_HTTP_TIMEOUT,
+            )
+            if not isinstance(uploaded, dict):
+                return None
+            return str(uploaded.get("name") or uploaded.get("filename") or "") or None
+        except Exception:  # noqa: BLE001 - reference upload is best-effort
+            return None
+
+
+class FFmpegComposeProvider:
+    """Concat finished real shot videos into a final mp4 via ffmpeg."""
+
+    kind = "compose"
+
+    def __init__(self, registry: Any, *, runner: Callable[..., None] | None = None) -> None:
+        self._registry = registry
+        self._service = getattr(registry, "service", registry)
+        self._runner = runner
+
+    @property
+    def provider_id(self) -> str:
+        return "ffmpeg"
+
+    def execute(self, request: dict[str, Any]) -> dict[str, Any]:
+        project = request.get("project")
+        if not isinstance(project, dict):
+            raise ProviderError("合成阶段缺少项目数据")
+        store = self._service.store
+        clips: list[Path] = []
+        for _episode, _scene, shot in self._iter_shots(project):
+            artifact = ((shot.get("stages") or {}).get("video") or {}).get("artifact") or {}
+            if not isinstance(artifact, dict) or artifact.get("simulated") or not artifact.get("path"):
+                return self._preview("尚缺真实镜头视频，仅生成成片清单预览")
+            local = store.resolve_asset(project["id"], str(artifact["path"]))
+            if not local.is_file():
+                return self._preview("存在缺失的镜头视频文件，仅生成成片清单预览")
+            clips.append(local)
+        if not clips:
+            return self._preview("没有可合成的镜头视频，仅生成成片清单预览")
+
+        out_rel = f"exports/{project['id']}_final.mp4"
+        out_path = store.resolve_asset(project["id"], out_rel)
+        try:
+            self._concat(clips, out_path)
+        except Exception as exc:  # noqa: BLE001
+            raise ProviderError(f"ffmpeg 合成失败：{exc}") from exc
+        rel = store.write_asset(project["id"], out_rel, out_path.read_bytes())
+        artifact = {"kind": "video", "path": rel, "mime": "video/mp4", "simulated": False, "provider": self.provider_id}
+        return {
+            "status": "done",
+            "artifact": artifact,
+            "simulated": False,
+            "provider": self.provider_id,
+            "data": {"clips": len(clips)},
+        }
+
+    @staticmethod
+    def _iter_shots(project: dict[str, Any]) -> Any:
+        from . import models
+
+        yield from models.iter_shots(project)
+
+    def _concat(self, clips: list[Path], out_path: Path) -> None:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        if self._runner is not None:
+            self._runner(clips, out_path)
+            return
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as fh:
+            list_path = Path(fh.name)
+            for clip in clips:
+                fh.write(f"file '{clip.as_posix()}'\n")
+        try:
+            subprocess.run(
+                ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(list_path), "-c", "copy", str(out_path)],
+                stdin=subprocess.DEVNULL,
+                check=True,
+                capture_output=True,
+                timeout=FFMPEG_TIMEOUT,
+                **hidden_subprocess_kwargs(),
+            )
+        finally:
+            with contextlib.suppress(OSError):
+                list_path.unlink()
+
+    @staticmethod
+    def _preview(note: str) -> dict[str, Any]:
+        return {"status": "preview", "artifact": None, "simulated": True, "provider": "ffmpeg", "note": note}
+
+
+__all__ = [
+    "ComfyUIWorkflowProvider",
+    "FFmpegComposeProvider",
+    "OpenAICompatibleTextProvider",
+    "OpenAITTSProvider",
+    "http_get_bytes",
+    "http_get_json",
+    "http_post_bytes",
+    "http_post_json",
+    "http_post_multipart",
+]

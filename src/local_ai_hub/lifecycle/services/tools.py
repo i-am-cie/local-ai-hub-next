@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, Callable
 
 from local_ai_hub.lifecycle.deploy.context import DeployError
+from local_ai_hub.lifecycle.services.endpoints import EndpointError, EndpointService
 from local_ai_hub.lifecycle.services.external_mcp import TOOL_PREFIX
+from local_ai_hub.lifecycle.services.onboarding import OnboardingError
 
 ToolHandler = Callable[[dict[str, Any]], Any]
 
@@ -98,7 +101,12 @@ class ToolRegistry:
         self._tools[name] = {
             "name": name,
             "description": description,
-            "inputSchema": {"type": "object", "properties": properties, "required": required or [], "additionalProperties": False},
+            "inputSchema": {
+                "type": "object",
+                "properties": properties,
+                "required": required or [],
+                "additionalProperties": False,
+            },
             "write": write,
             "handler": handler,
         }
@@ -212,7 +220,14 @@ class ToolRegistry:
                 },
                 "data_disk": bundle.get("data_disk"),
                 "toolchain": [
-                    {"id": t["id"], "name": t["name"], "status": t["status"], "version": t.get("version"), "path": t.get("path"), "detail": t.get("detail")}
+                    {
+                        "id": t["id"],
+                        "name": t["name"],
+                        "status": t["status"],
+                        "version": t.get("version"),
+                        "path": t.get("path"),
+                        "detail": t.get("detail"),
+                    }
                     for t in bundle["toolchain"]
                 ],
                 "advice": bundle.get("toolchain_advice"),
@@ -432,7 +447,7 @@ class ToolRegistry:
         def get_settings(args: dict[str, Any]) -> dict[str, Any]:
             return c.settings.describe()
 
-        self._add("get_settings", "读取平台当前设置（简单/复杂模式、功能开关、助手模型等）。", {}, get_settings)
+        self._add("get_settings", "读取平台当前设置（简单/专业模式、功能开关、助手模型等）。", {}, get_settings)
 
         def list_skills(args: dict[str, Any]) -> dict[str, Any]:
             return c.skills.overview()
@@ -484,20 +499,79 @@ class ToolRegistry:
             write=True,
         )
 
+        def pause_deployment(args: dict[str, Any]) -> dict[str, Any]:
+            return _dep_brief(c.engine.pause(str(args["deployment_id"])))
+
+        self._add(
+            "pause_deployment",
+            "暂停正在进行的部署任务：保留已下载的 .part 断点文件，之后可用 resume_deployment 继续。仅 queued/running 任务可暂停。",
+            {"deployment_id": {"type": "string"}},
+            pause_deployment,
+            required=["deployment_id"],
+            write=True,
+        )
+
+        def resume_deployment(args: dict[str, Any]) -> dict[str, Any]:
+            dep = c.engine.resume(str(args["deployment_id"]))
+            c.invalidate_plan()
+            return _dep_brief(dep)
+
+        self._add(
+            "resume_deployment",
+            "从 paused / cancelled / failed 的部署任务创建续传任务（返回新的 deployment_id，复用已有 .part 断点）；已成功或仍在运行的任务会被拒绝。",
+            {"deployment_id": {"type": "string"}},
+            resume_deployment,
+            required=["deployment_id"],
+            write=True,
+        )
+
+        def cleanup_deployment_partial(args: dict[str, Any]) -> dict[str, Any]:
+            return c.engine.cleanup_partial(str(args["deployment_id"]))
+
+        self._add(
+            "cleanup_deployment_partial",
+            "清理 paused / cancelled / failed 部署任务留下的未完成 .part 文件与工作目录；正在进行或已成功的任务会被拒绝，存在其他活跃/保留断点的任务时不会清扫共享 .part 文件。",
+            {"deployment_id": {"type": "string"}},
+            cleanup_deployment_partial,
+            required=["deployment_id"],
+            write=True,
+        )
+
         def start_model(args: dict[str, Any]) -> dict[str, Any]:
             return _model_brief(c.engine.start_model(str(args["uid"])))
 
-        self._add("start_model", "启动已接入的模型服务（第三方模型会检查其端点是否在线）。", {"uid": {"type": "string"}}, start_model, required=["uid"], write=True)
+        self._add(
+            "start_model",
+            "启动已接入的模型服务（第三方模型会检查其端点是否在线）。",
+            {"uid": {"type": "string"}},
+            start_model,
+            required=["uid"],
+            write=True,
+        )
 
         def stop_model(args: dict[str, Any]) -> dict[str, Any]:
             return _model_brief(c.engine.stop_model(str(args["uid"])))
 
-        self._add("stop_model", "停止已部署的模型服务（第三方模型仅更新接入状态）。", {"uid": {"type": "string"}}, stop_model, required=["uid"], write=True)
+        self._add(
+            "stop_model",
+            "停止已部署的模型服务（第三方模型仅更新接入状态）。",
+            {"uid": {"type": "string"}},
+            stop_model,
+            required=["uid"],
+            write=True,
+        )
 
         def restart_model(args: dict[str, Any]) -> dict[str, Any]:
             return _model_brief(c.engine.restart_model(str(args["uid"])))
 
-        self._add("restart_model", "重启已部署的模型服务。", {"uid": {"type": "string"}}, restart_model, required=["uid"], write=True)
+        self._add(
+            "restart_model",
+            "重启已部署的模型服务。",
+            {"uid": {"type": "string"}},
+            restart_model,
+            required=["uid"],
+            write=True,
+        )
 
         def enter_comfyui(args: dict[str, Any]) -> dict[str, Any]:
             return c.workbench.enter_comfyui()
@@ -507,6 +581,17 @@ class ToolRegistry:
             "进入本机 ComfyUI 进行 AI 漫剧创作：若 ComfyUI 未运行则自动启动，返回可在浏览器打开的访问地址。",
             {},
             enter_comfyui,
+            write=True,
+        )
+
+        def stop_comfyui(args: dict[str, Any]) -> dict[str, Any]:
+            return c.workbench.stop_comfyui()
+
+        self._add(
+            "stop_comfyui",
+            "停止由本工作台启动的 ComfyUI 服务并释放显存；外部手动启动或第三方接入的实例不会被停止。",
+            {},
+            stop_comfyui,
             write=True,
         )
 
@@ -529,7 +614,7 @@ class ToolRegistry:
 
         self._add(
             "set_mode",
-            "切换界面与功能模式：simple（默认极简）或 complex（高级功能开关可用）。",
+            "切换界面与功能模式：simple（默认极简）或 complex（专业模式，解锁全部高级功能开关）。",
             {"mode": {"type": "string", "enum": ["simple", "complex"]}},
             set_mode,
             required=["mode"],
@@ -539,7 +624,7 @@ class ToolRegistry:
         def set_settings(args: dict[str, Any]) -> dict[str, Any]:
             patch = args.get("patch")
             if not isinstance(patch, dict):
-                raise ToolError("patch 必须是对象，例如 {\"features\":{\"nl_control\":true}}")
+                raise ToolError('patch 必须是对象，例如 {"features":{"nl_control":true}}')
             desc = c.settings.update(patch)
             c.invalidate_plan()
             return {"mode": desc["mode"], "features": desc["features"]}
@@ -594,7 +679,11 @@ class ToolRegistry:
                 if key in args:
                     payload[key] = args[key]
             result = c.workbench.run(str(args["model_uid"]), payload)
-            return {"text": result.get("text"), "metrics": result.get("metrics"), "generation_id": result.get("generation_id")}
+            return {
+                "text": result.get("text"),
+                "metrics": result.get("metrics"),
+                "generation_id": result.get("generation_id"),
+            }
 
         self._add(
             "chat_with_model",
@@ -766,6 +855,7 @@ class ToolRegistry:
 
         def deploy_onboarding_route(args: dict[str, Any]) -> dict[str, Any]:
             route_id = str(args["route_id"])
+            component_id = args.get("component_id")
             c.onboarding.set_route(route_id)
             choices: dict[str, str] = {}
             for item in args.get("choices") or []:
@@ -774,7 +864,7 @@ class ToolRegistry:
                     key = str(item["option_key"])
                     c.onboarding.set_choice(comp, key)
                     choices[comp] = key
-            result = c.onboarding.deploy(route_id)
+            result = c.onboarding.deploy(route_id, component_id=str(component_id) if component_id else None)
             return {
                 "route_id": route_id,
                 "choices": choices,
@@ -793,9 +883,10 @@ class ToolRegistry:
 
         self._add(
             "deploy_onboarding_route",
-            "按环境引导路线提交缺失组件的部署任务（本机已有的组件会自动跳过；可用 choices 指定某组件选用哪个选项 key，如 local:<uid>、catalog:<model_id> 或 skip）。会写入引导状态并提交后台部署任务。",
+            "按环境引导路线提交缺失组件的部署任务（本机已有的组件会自动跳过；可用 choices 指定某组件选用哪个选项 key，如 local:<uid>、catalog:<model_id> 或 skip；component_id 只重试单个组件）。会写入引导状态并提交后台部署任务。",
             {
                 "route_id": {"type": "string"},
+                "component_id": {"type": "string", "description": "可选：只重试该组件（单行重试）"},
                 "choices": {
                     "type": "array",
                     "description": "可选的组件选择列表：[{component, option_key}]",
@@ -808,6 +899,174 @@ class ToolRegistry:
             },
             deploy_onboarding_route,
             required=["route_id"],
+            write=True,
+        )
+
+        def list_onboarding_purposes(args: dict[str, Any]) -> dict[str, Any]:
+            return {"purposes": c.onboarding.purposes()}
+
+        self._add(
+            "list_onboarding_purposes",
+            "列出向导支持的全部用途（AI 漫剧全套、文本对话与编程、图像生成与编辑、视频生成、配音与字幕、3D 生成、轻量体验），含入口、配套工具与必需组件。",
+            {},
+            list_onboarding_purposes,
+        )
+
+        def set_onboarding_preferences(args: dict[str, Any]) -> dict[str, Any]:
+            purpose_ids = [str(p) for p in (args.get("purposes") or args.get("purpose_ids") or [])]
+            tier = args.get("tier")
+            return {"state": c.onboarding.set_purposes(purpose_ids, tier)}
+
+        self._add(
+            "set_onboarding_preferences",
+            "选择一个或多个向导用途（多选），可同时指定模型档位；同值重复调用不会重置已选组件或取消已有部署。",
+            {
+                "purposes": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "用途 id：drama / text_code / image / video / audio / 3d / light",
+                },
+                "tier": {
+                    "type": "string",
+                    "description": "档位 id：reuse / light / balanced / high / max；auto 或留空表示按硬件推荐",
+                },
+            },
+            set_onboarding_preferences,
+            required=["purposes"],
+            write=True,
+        )
+
+        def set_onboarding_tier(args: dict[str, Any]) -> dict[str, Any]:
+            return {"state": c.onboarding.set_tier(args.get("tier"))}
+
+        self._add(
+            "set_onboarding_tier",
+            "设置模型档位（reuse 仅复用本机 / light 轻量 / balanced 均衡 / high 高性能 / max 极致）；auto 或留空跟随硬件推荐。",
+            {"tier": {"type": "string"}},
+            set_onboarding_tier,
+            write=True,
+        )
+
+        def get_onboarding_plan(args: dict[str, Any]) -> dict[str, Any]:
+            route_id = args.get("route_id")
+            purpose_ids = args.get("purpose_ids")
+            purpose_list = [str(p) for p in purpose_ids] if isinstance(purpose_ids, list) else None
+            detected = c.onboarding.detect(refresh=True) if _bool(args.get("refresh"), False) else None
+            return c.onboarding.plan(str(route_id) if route_id else None, detected=detected, purpose_ids=purpose_list)
+
+        self._add(
+            "get_onboarding_plan",
+            "生成完整推荐计划：用途、档位、硬件、每个组件的本地/目录选项与兼容性、配套工具、依赖清单、复用/跳过项、校验状态与下一步入口。",
+            {
+                "route_id": {"type": "string", "description": "旧路线 id（与 purpose_ids 二选一）"},
+                "purpose_ids": {"type": "array", "items": {"type": "string"}, "description": "用途 id 列表"},
+                "refresh": {"type": "boolean", "description": "true = 忽略缓存重新扫描本机环境"},
+            },
+            get_onboarding_plan,
+        )
+
+        def save_onboarding_plan(args: dict[str, Any]) -> dict[str, Any]:
+            return c.onboarding.save_plan()
+
+        self._add(
+            "save_onboarding_plan",
+            "把当前用途、档位、组件选择与计划快照保存到本地（可离线导出/恢复）。",
+            {},
+            save_onboarding_plan,
+            write=True,
+        )
+
+        def get_saved_onboarding_plan(args: dict[str, Any]) -> dict[str, Any]:
+            return {"plan": c.onboarding.saved_plan()}
+
+        self._add(
+            "get_saved_onboarding_plan",
+            "读取上次保存的计划快照（未保存时返回 null）。",
+            {},
+            get_saved_onboarding_plan,
+        )
+
+        def import_onboarding_plan(args: dict[str, Any]) -> dict[str, Any]:
+            payload = args.get("payload")
+            if not isinstance(payload, dict):
+                raise OnboardingError("计划文件格式无效：payload 不是对象")
+            return {"state": c.onboarding.import_plan(payload)}
+
+        self._add(
+            "import_onboarding_plan",
+            "导入一份计划快照（用途、档位、组件选择），覆盖当前引导选择；格式非法时返回错误。",
+            {"payload": {"type": "object", "description": "save_onboarding_plan 导出的计划对象"}},
+            import_onboarding_plan,
+            required=["payload"],
+            write=True,
+        )
+
+        def restore_onboarding_plan(args: dict[str, Any]) -> dict[str, Any]:
+            return {"state": c.onboarding.restore_plan()}
+
+        self._add(
+            "restore_onboarding_plan",
+            "恢复上次保存的计划快照；从未保存过时返回错误。",
+            {},
+            restore_onboarding_plan,
+            write=True,
+        )
+
+        def verify_onboarding(args: dict[str, Any]) -> dict[str, Any]:
+            return c.onboarding.verify()
+
+        self._add(
+            "verify_onboarding",
+            "逐项复检必需组件是否已安装（本地模型 / 已部署成功任务），返回每项就绪状态、原因与阻塞清单。",
+            {},
+            verify_onboarding,
+        )
+
+        def cancel_onboarding(args: dict[str, Any]) -> dict[str, Any]:
+            return c.onboarding.cancel_deployments(args.get("component_id"))
+
+        self._add(
+            "cancel_onboarding",
+            "取消向导里排队中 / 运行中 / 已暂停的部署任务（可按组件 id 过滤）。",
+            {"component_id": {"type": "string"}},
+            cancel_onboarding,
+            write=True,
+        )
+
+        def pause_onboarding(args: dict[str, Any]) -> dict[str, Any]:
+            return c.onboarding.pause_deployments(args.get("component_id"))
+
+        self._add(
+            "pause_onboarding",
+            "暂停向导里排队中 / 运行中的部署任务（可按组件 id 过滤）。",
+            {"component_id": {"type": "string"}},
+            pause_onboarding,
+            write=True,
+        )
+
+        def recheck_onboarding_tools(args: dict[str, Any]) -> dict[str, Any]:
+            return c.onboarding.recheck_tools(args.get("tool_id"))
+
+        self._add(
+            "recheck_onboarding_tools",
+            "重新检测本机工具链，返回新就绪的工具、仍缺失的工具以及更新后的计划。",
+            {"tool_id": {"type": "string"}},
+            recheck_onboarding_tools,
+        )
+
+        def complete_onboarding(args: dict[str, Any]) -> dict[str, Any]:
+            force = _bool(args.get("force"), False)
+            state = c.onboarding.complete(args.get("route_id"), force=force)
+            return {"state": state, "completed_forced": bool(state.get("completed_forced"))}
+
+        self._add(
+            "complete_onboarding",
+            "完成引导；存在未就绪必需项时默认报错并列出阻塞项，force=true 可跳过未完成项强制完成（写入 completed_forced）。",
+            {
+                "route_id": {"type": "string"},
+                "force": {"type": "boolean", "description": "true = 跳过未完成项强制完成"},
+            },
+            complete_onboarding,
             write=True,
         )
 
@@ -828,7 +1087,19 @@ class ToolRegistry:
                 "command": server.get("command") or "",
                 "tools_count": server.get("tools_count"),
                 "last_probe": (
-                    {k: probe.get(k) for k in ("ok", "at", "error", "server_name", "server_version", "transport", "url", "elapsed_ms")}
+                    {
+                        k: probe.get(k)
+                        for k in (
+                            "ok",
+                            "at",
+                            "error",
+                            "server_name",
+                            "server_version",
+                            "transport",
+                            "url",
+                            "elapsed_ms",
+                        )
+                    }
                     if probe
                     else None
                 ),
@@ -853,7 +1124,13 @@ class ToolRegistry:
                 "servers": [_compact_server(s, with_tools) for s in overview.get("servers") or []],
                 "ports": overview.get("ports"),
                 "local_candidates": [
-                    {"id": x.get("id"), "name": x.get("name"), "url": x.get("url"), "command": x.get("command"), "args": x.get("args")}
+                    {
+                        "id": x.get("id"),
+                        "name": x.get("name"),
+                        "url": x.get("url"),
+                        "command": x.get("command"),
+                        "args": x.get("args"),
+                    }
                     for x in overview.get("local_candidates") or []
                 ],
                 "tool_prefix": overview.get("tool_prefix"),
@@ -886,7 +1163,7 @@ class ToolRegistry:
 
         self._add(
             "discover_external_mcp_servers",
-            "自动发现本机已安装的外部 MCP 服务器（目前识别 D:\\AItools\\mcp\\blender-mcp：HTTP 桥 127.0.0.1:8765/mcp，失败自动回退 stdio python -m blender_mcp），登记并探测可用工具。",
+            "自动发现本机已安装的外部 MCP 服务器（目前识别 blender-mcp：HTTP 桥 127.0.0.1:8765/mcp，失败自动回退 stdio python -m blender_mcp；安装位置可用 LAH_BLENDER_MCP_DIR 指定），登记并探测可用工具。",
             {"probe": {"type": "boolean", "description": "发现后是否立即连接探测工具（默认 true）"}},
             discover_external_mcp_servers,
             write=True,
@@ -1010,3 +1287,141 @@ class ToolRegistry:
             required=["server_id", "tool"],
             write=True,
         )
+
+        # ------------------------------------------- custom model endpoints
+        def _endpoint_service() -> EndpointService:
+            return EndpointService(c.paths)
+
+        def _endpoint_view(service: EndpointService, endpoint_id: str) -> dict[str, Any]:
+            try:
+                return service.get_endpoint(endpoint_id)
+            except EndpointError as exc:
+                raise ToolError(str(exc)) from exc
+
+        def list_model_endpoints(args: dict[str, Any]) -> dict[str, Any]:
+            return {"endpoints": _endpoint_service().list_endpoints()}
+
+        self._add(
+            "list_model_endpoints",
+            "列出已登记的自定义模型服务端点（OpenAI 兼容 / Ollama），含名称、地址、协议、默认模型、启用状态与上次探测结果；不返回明文 API Key。",
+            {},
+            list_model_endpoints,
+        )
+
+        def probe_model_endpoint(args: dict[str, Any]) -> dict[str, Any]:
+            service = _endpoint_service()
+            endpoint_id = str(args["id"]).strip()
+            try:
+                probe = service.probe(endpoint_id)
+            except EndpointError as exc:
+                raise ToolError(str(exc)) from exc
+            return {"endpoint": _endpoint_view(service, endpoint_id), "probe": probe}
+
+        self._add(
+            "probe_model_endpoint",
+            "探测指定模型端点：请求 /models 接口检查在线状态并刷新模型清单；停用的端点不会被探测。属于只读网络检查，不修改配置。",
+            {"id": {"type": "string", "description": "端点 id"}},
+            probe_model_endpoint,
+            required=["id"],
+        )
+
+        def add_model_endpoint(args: dict[str, Any]) -> dict[str, Any]:
+            payload = {
+                "name": args.get("name"),
+                "base_url": args.get("base_url"),
+                "protocol": args.get("protocol") or "openai",
+                "api_key": args.get("api_key"),
+                "model": args.get("model") or "",
+                "allow_remote": _bool(args.get("allow_remote"), False),
+                "timeout_seconds": args.get("timeout_seconds", 5),
+                "enabled": _bool(args.get("enabled"), True),
+            }
+            try:
+                entry = _endpoint_service().add_endpoint(payload)
+            except EndpointError as exc:
+                raise ToolError(str(exc)) from exc
+            return {"endpoint": entry}
+
+        self._add(
+            "add_model_endpoint",
+            "登记一个自定义模型服务端点（OpenAI 兼容或 Ollama）。默认只允许本机/局域网地址；公网主机必须显式 allow_remote=true。",
+            {
+                "name": {"type": "string", "description": "端点显示名"},
+                "base_url": {"type": "string", "description": "服务地址，如 http://127.0.0.1:8081/v1"},
+                "protocol": {"type": "string", "enum": ["openai", "ollama"]},
+                "api_key": {"type": "string", "description": "可选 API Key，不会回显"},
+                "model": {"type": "string", "description": "默认模型名，可留空"},
+                "allow_remote": {"type": "boolean", "description": "是否允许连接公网主机（默认 false）"},
+                "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 60},
+                "enabled": {"type": "boolean"},
+            },
+            add_model_endpoint,
+            required=["name", "base_url"],
+            write=True,
+        )
+
+        def remove_model_endpoint(args: dict[str, Any]) -> dict[str, Any]:
+            try:
+                return _endpoint_service().remove_endpoint(str(args["id"]))
+            except EndpointError as exc:
+                raise ToolError(str(exc)) from exc
+
+        self._add(
+            "remove_model_endpoint",
+            "移除登记的自定义模型端点（只删除登记记录，不影响远端服务）。",
+            {"id": {"type": "string"}},
+            remove_model_endpoint,
+            required=["id"],
+            write=True,
+        )
+
+        def set_model_endpoint_enabled(args: dict[str, Any]) -> dict[str, Any]:
+            try:
+                return _endpoint_service().set_enabled(str(args["id"]), _bool(args.get("enabled"), True))
+            except EndpointError as exc:
+                raise ToolError(str(exc)) from exc
+
+        self._add(
+            "set_model_endpoint_enabled",
+            "启用或停用已登记的自定义模型端点；停用后不会被探测，也不会出现在可用端点列表的在线状态中。",
+            {"id": {"type": "string"}, "enabled": {"type": "boolean"}},
+            set_model_endpoint_enabled,
+            required=["id", "enabled"],
+            write=True,
+        )
+
+        def import_model_endpoint_preset(args: dict[str, Any]) -> dict[str, Any]:
+            raw = args.get("preset")
+            if isinstance(raw, str):
+                try:
+                    raw = json.loads(raw)
+                except json.JSONDecodeError as exc:
+                    raise ToolError(f"preset 不是合法 JSON：{exc}") from exc
+            if not isinstance(raw, dict):
+                raise ToolError("preset 必须是对象或 JSON 字符串")
+            mode = str(args.get("mode") or "merge")
+            try:
+                return _endpoint_service().import_preset(raw, mode=mode, dry_run=_bool(args.get("dry_run"), False))
+            except EndpointError as exc:
+                raise ToolError(str(exc)) from exc
+
+        self._add(
+            "import_model_endpoint_preset",
+            "从预设对象（或 JSON 字符串）导入端点配置：mode=merge 按 id/名称合并（缺密钥时保留现有密钥），mode=replace 替换整张端点表；dry_run=true 只校验不落盘。",
+            {
+                "preset": {"type": "object", "description": "预设对象，或 JSON 字符串"},
+                "mode": {"type": "string", "enum": ["merge", "replace"]},
+                "dry_run": {"type": "boolean"},
+            },
+            import_model_endpoint_preset,
+            required=["preset"],
+            write=True,
+        )
+
+        from local_ai_hub.lifecycle.services.drama_tools import register_drama_tools
+
+        register_drama_tools(self)
+
+        from local_ai_hub.lifecycle.services.online_tools import register_online_tools
+
+        register_online_tools(self)

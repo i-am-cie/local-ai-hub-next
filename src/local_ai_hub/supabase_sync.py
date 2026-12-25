@@ -7,6 +7,7 @@ service-role key from a local script and never ships with the app.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -95,6 +96,43 @@ def network_disabled() -> bool:
 
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+_JWT_RE = re.compile(r"^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")
+
+
+def supabase_auth_headers(key: str, *, secret: bool = False) -> dict[str, str]:
+    """Build PostgREST auth headers for legacy JWT keys and new API keys.
+
+    Legacy ``anon`` / ``service_role`` keys are JWTs and are sent both as
+    ``apikey`` and as a Bearer token. The new ``sb_public_…`` /
+    ``sb_secret_…`` keys are opaque strings: the Supabase gateway only accepts
+    them in the ``apikey`` header, so no ``Authorization`` header is added.
+    """
+
+    headers = {"apikey": key, "Accept": "application/json"}
+    if _JWT_RE.match(key) or not key.startswith("sb_"):
+        headers["Authorization"] = f"Bearer {key}"
+    return headers
+
+
+def content_digest(payload: dict[str, Any]) -> str:
+    """Stable digest of the catalog's model/category facts.
+
+    Volatile envelope fields such as ``updated_at`` are ignored so a remote
+    that only re-publishes the same facts under the same version still counts
+    as up to date, while any model/category change is detected even when the
+    publisher forgot to bump ``version``.
+    """
+
+    canonical = json.dumps(
+        {"categories": payload.get("categories"), "models": payload.get("models")},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 @dataclass
@@ -235,11 +273,7 @@ class SupabaseCatalogClient:
         self.client_factory = client_factory
 
     def _headers(self) -> dict[str, str]:
-        return {
-            "apikey": self.config.anon_key,
-            "Authorization": f"Bearer {self.config.anon_key}",
-            "Accept": "application/json",
-        }
+        return supabase_auth_headers(self.config.anon_key)
 
     def fetch_latest(self) -> dict[str, Any]:
         table_path = quote(self.config.table, safe="")
@@ -339,6 +373,8 @@ class SupabaseCatalogClient:
             "payload": payload,
             "fetched_at": _now(),
             "source": f"{self.config.url}/rest/v1/{table_path}",
+            "source_type": "supabase",
+            "digest": content_digest(payload),
         }
 
 
@@ -437,13 +473,20 @@ def apply_snapshot(
             "remote_version": remote_version,
         }
     if remote_version == current_version and not force:
-        return {
-            "status": "up_to_date",
-            "updated": False,
-            "message": f"目录已是最新（v{current_version}，{catalog.updated_at}）",
-            "local_version": current_version,
-            "remote_version": remote_version,
-        }
+        local_digest = content_digest(catalog.data)
+        remote_digest = content_digest(payload) if isinstance(payload, dict) else ""
+        if remote_digest == local_digest:
+            return {
+                "status": "up_to_date",
+                "updated": False,
+                "message": f"目录已是最新（v{current_version}，{catalog.updated_at}）",
+                "local_version": current_version,
+                "remote_version": remote_version,
+                "content_changed": False,
+                "digest": remote_digest,
+            }
+        # Same version number but the model facts differ: refresh the local
+        # snapshot so the UI never keeps stale facts for the same version.
     if not isinstance(payload, dict):
         return {
             "status": "invalid",
@@ -462,8 +505,14 @@ def apply_snapshot(
             "remote_version": remote_version,
         }
     changes = catalog_diff(catalog, payload)
+    same_version = remote_version == current_version
+    remote_digest = content_digest(payload)
     envelope = dict(snapshot)
     envelope.setdefault("fetched_at", _now())
+    envelope.setdefault("source_type", snapshot.get("source_type") or "remote")
+    envelope["digest"] = remote_digest
+    envelope["changes"] = changes
+    envelope["applied_at"] = _now()
     # Persist the snapshot before mutating memory: if the disk write fails the
     # in-memory catalog stays at the old version and nothing diverges silently.
     # Startup cache restoration skips the rewrite because the file is already there.
@@ -488,16 +537,23 @@ def apply_snapshot(
             "local_version": current_version,
             "remote_version": remote_version,
         }
+    if same_version:
+        message = f"目录内容已更新（仍为 v{remote_version}，{snapshot.get('updated_at') or catalog.updated_at}）"
+    else:
+        message = (
+            f"目录已从 v{current_version} 更新到 v{remote_version}"
+            f"（{snapshot.get('updated_at') or catalog.updated_at}）"
+        )
     return {
         "status": "updated",
         "updated": True,
-        "message": (
-            f"目录已从 v{current_version} 更新到 v{remote_version}"
-            f"（{snapshot.get('updated_at') or catalog.updated_at}）"
-        ),
+        "message": message,
         "local_version": remote_version,
         "remote_version": remote_version,
         "updated_at": snapshot.get("updated_at") or catalog.updated_at,
         "source": snapshot.get("source"),
+        "source_type": snapshot.get("source_type") or "remote",
+        "content_changed": same_version,
+        "digest": remote_digest,
         "changes": changes,
     }

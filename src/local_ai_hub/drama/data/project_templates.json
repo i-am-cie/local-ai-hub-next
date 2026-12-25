@@ -1,0 +1,504 @@
+{
+  "kind": "project_templates",
+  "version": 1,
+  "items": [
+    {
+      "id": "tpl-urban-reversal-quick",
+      "name": "都市逆袭·快速起步",
+      "description": "基于都市逆袭题材的一集示例：3 个角色、2 个场景、3 个道具、7 个镜头，带对白、心理活动与白模动作模板。",
+      "genre": "urban-reversal",
+      "style_pack": "cinematic-real",
+      "project": {
+        "title": "十分钟的底牌",
+        "genre": "urban-reversal",
+        "logline": "被当众抢功的年轻人，在地下车库接到一通改变局面的电话。",
+        "synopsis": "发布会后台，林川被周经理当众抢功并羞辱。他压住情绪离开，在地下车库接到合作方王总的电话——真正被点名负责项目的人，是他。周经理追来变脸讨好，林川只说了一句：明天当面聊。",
+        "style_pack": "cinematic-real",
+        "episodes_from_genre": "urban-reversal"
+      }
+    },
+    {
+      "id": "tpl-guofeng-rain-letter",
+      "name": "古风权谋·灯下密奏",
+      "description": "内嵌完整分镜的古风示例：3 个角色、2 个场景、3 个道具、6 个镜头，含对答、回廊周旋与心理活动。",
+      "genre": "guofeng-intrigue",
+      "style_pack": "guofeng-ink",
+      "project": {
+        "title": "灯下谋",
+        "genre": "guofeng-intrigue",
+        "logline": "御史台主簿在中书舍人滴水不漏的应对里，读出一场尚未落子的构陷。",
+        "synopsis": "谢临查案卷时与裴令在值房相遇，对方几次把话题引向案卷缺页。谢临以礼数周旋，回廊偶遇时，裴令一句提醒，反让他确认案卷被人动过手脚。",
+        "style_pack": "guofeng-ink",
+        "characters": [
+          {
+            "id": "chr_b2000001",
+            "name": "谢临",
+            "role": "lead",
+            "gender": "男",
+            "age": "27",
+            "appearance": "身形清挺，黑发束冠，眉目冷淡，指节偏薄，腰间悬素色佩玉。",
+            "personality": "沉稳审慎，喜怒不形于色，先看人后断事。",
+            "outfit": "深青官袍，袖口洗白，腰束墨色革带。",
+            "voice": {"timbre": "沉静偏低，措辞克制"},
+            "state_changes": []
+          },
+          {
+            "id": "chr_b2000002",
+            "name": "裴令",
+            "role": "support",
+            "gender": "男",
+            "age": "31",
+            "appearance": "面容温润，长须修剪整齐，眉眼带笑，常垂手而立。",
+            "personality": "城府深，说话留三分，以柔语包裹锋芒。",
+            "outfit": "月白暗纹官袍，袖口绣浅云纹。",
+            "voice": {"timbre": "舒缓温润，尾音含糊"},
+            "state_changes": []
+          },
+          {
+            "id": "chr_b2000003",
+            "name": "春桃",
+            "role": "extra",
+            "gender": "女",
+            "age": "16",
+            "appearance": "梳双髻，布衣素裙，手捧茶盘，神色拘谨。",
+            "personality": "安分守礼，不多言。",
+            "outfit": "浅灰布裙，外罩青布比甲。",
+            "voice": {"timbre": "细声轻气"},
+            "state_changes": []
+          }
+        ],
+        "assets": [
+          {
+            "id": "ast_b2000101",
+            "kind": "scene",
+            "name": "御史台值房",
+            "description": "简朴官署值房，长案上堆着卷宗与砚台，木格窗透进白日天光，墙角立着竹简。",
+            "tags": ["古风", "室内", "官署"]
+          },
+          {
+            "id": "ast_b2000102",
+            "kind": "scene",
+            "name": "宫墙回廊",
+            "description": "朱漆回廊绕着灰瓦院墙，廊下灯笼未点，地面青砖有苔痕，远处宫墙压低。",
+            "tags": ["古风", "室外", "回廊"]
+          },
+          {
+            "id": "ast_b2000103",
+            "kind": "prop",
+            "name": "密奏卷轴",
+            "description": "卷边旧卷轴，封缄压着暗红印泥，露出半行未写完的奏辞。",
+            "tags": ["特写", "权谋道具"]
+          }
+        ],
+        "episodes": [
+          {
+            "id": "ep_b2000201",
+            "title": "值房对答",
+            "summary": "谢临与裴令在卷宗间周旋，话题几次绕向案卷缺页。",
+            "scenes": [
+              {
+                "id": "scn_b2000301",
+                "title": "值房试探",
+                "location": "御史台值房",
+                "time_of_day": "午后",
+                "characters": ["谢临", "裴令"],
+                "summary": "两人隔长案翻看卷宗，裴令旁敲侧击劝谢临放手旧案。",
+                "mood": "委婉、暗锋",
+                "shots": [
+                  {
+                    "id": "sht_b2000401",
+                    "title": "长案两端",
+                    "duration_sec": 4.0,
+                    "shot_size": "中景",
+                    "camera_move": "固定",
+                    "camera_angle": "平视",
+                    "composition": "长案横陈画面，谢临居左翻卷，裴令居右端坐，窗外天光落在案面。",
+                    "lighting": "窗光柔和，人物面部明暗过渡平缓。",
+                    "location": "御史台值房",
+                    "time_of_day": "午后",
+                    "characters": ["谢临", "裴令"],
+                    "asset_refs": ["ast_b2000101", "ast_b2000103"],
+                    "action": "谢临展开一卷密奏查看，裴令侧身以袖拢茶，目光在卷宗上停了一瞬。",
+                    "dialogue": [
+                      {"speaker": "裴令", "text": "这宗旧案卷宗散了些，谢主簿可还顺手？", "emotion": "温礼"},
+                      {"speaker": "谢临", "text": "缺了两页，正想向中书省借问。", "emotion": "平静"}
+                    ],
+                    "inner_monologue": "谢临（旁白）：卷宗是在御史台封的，缺页却先来问我顺手不顺手。",
+                    "sfx": ["卷轴展开", "茶盏轻放"],
+                    "bgm": "古琴散音轻铺",
+                    "whitebox": {"action_template": "stand-off", "motion": "两人隔长案坐立，A 展卷查看，B 拢茶观卷", "frames": 8}
+                  },
+                  {
+                    "id": "sht_b2000402",
+                    "title": "茶盘边的试探",
+                    "duration_sec": 3.5,
+                    "shot_size": "近景",
+                    "camera_move": "移",
+                    "camera_angle": "过肩",
+                    "composition": "越过裴令肩拍谢临，茶盘在前景边缘，谢临手指停在卷边。",
+                    "lighting": "侧窗光，眉目半明半暗。",
+                    "location": "御史台值房",
+                    "time_of_day": "午后",
+                    "characters": ["谢临", "裴令"],
+                    "asset_refs": ["ast_b2000103"],
+                    "action": "裴令语带提点，劝他旧案不必深究；谢临低头整理卷册，不接这个话。",
+                    "dialogue": [
+                      {"speaker": "裴令", "text": "陈年旧事，翻出来未必体面。", "emotion": "含蓄"},
+                      {"speaker": "谢临", "text": "卷宗在册，体面与否不由我定。", "emotion": "克制"}
+                    ],
+                    "inner_monologue": "谢临（旁白）：越是劝我放手的人，越怕我翻到那一页。",
+                    "sfx": ["衣料摩擦"],
+                    "bgm": "古琴加入低音弦",
+                    "whitebox": {"action_template": "handover", "motion": "B 抬手示意茶盏，A 垂手整理卷册不接话", "frames": 8}
+                  },
+                  {
+                    "id": "sht_b2000403",
+                    "title": "卷轴残笔特写",
+                    "duration_sec": 2.5,
+                    "shot_size": "特写",
+                    "camera_move": "固定",
+                    "camera_angle": "俯拍",
+                    "composition": "卷轴占满画面，暗红印泥压角，残行奏辞露出半边，背景压暗。",
+                    "lighting": "纸面柔光，印泥颜色偏沉。",
+                    "location": "御史台值房",
+                    "time_of_day": "午后",
+                    "characters": ["谢临"],
+                    "asset_refs": ["ast_b2000103"],
+                    "action": "谢临指尖压住卷边，目光落在被撕去一半的奏辞上，指节微微收紧。",
+                    "dialogue": [],
+                    "inner_monologue": "谢临（旁白）：缺的不是两页纸，是有人想让这桩案子翻不出声。",
+                    "sfx": ["纸边轻响"],
+                    "bgm": "弦乐单音悬住",
+                    "whitebox": {"action_template": "detail-hold", "motion": "静帧微推，手指压住卷边停住", "frames": 4}
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "ep_b2000202",
+            "title": "回廊提醒",
+            "summary": "回廊偶遇，裴令一句提醒，反向证实案卷被动过手脚。",
+            "scenes": [
+              {
+                "id": "scn_b2000302",
+                "title": "宫墙回廊",
+                "location": "宫墙回廊",
+                "time_of_day": "黄昏",
+                "characters": ["谢临", "裴令"],
+                "summary": "两人在回廊相遇，裴令低声点出原件早已调入内省。",
+                "mood": "疏离、确认",
+                "shots": [
+                  {
+                    "id": "sht_b2000404",
+                    "title": "回廊并肩而过",
+                    "duration_sec": 4.0,
+                    "shot_size": "全景",
+                    "camera_move": "跟",
+                    "camera_angle": "平视",
+                    "composition": "朱廊纵深，两人一前一后走近，擦肩而过时衣袖轻错。",
+                    "lighting": "黄昏天光偏暖，廊柱投下长条阴影。",
+                    "location": "宫墙回廊",
+                    "time_of_day": "黄昏",
+                    "characters": ["谢临", "裴令"],
+                    "asset_refs": ["ast_b2000102"],
+                    "action": "谢临沿回廊而行，裴令从另一侧步入，两人在廊中相遇，各自停步半瞬。",
+                    "dialogue": [],
+                    "inner_monologue": "谢临（旁白）：他算准了我会走这条廊，特意等在这里。",
+                    "sfx": ["布鞋落青砖", "风穿廊柱"],
+                    "bgm": "竹笛轻吹",
+                    "whitebox": {"action_template": "pass-by", "motion": "两人相向横移擦肩，各自停步半瞬", "frames": 8}
+                  },
+                  {
+                    "id": "sht_b2000405",
+                    "title": "低声一句提醒",
+                    "duration_sec": 3.5,
+                    "shot_size": "近景",
+                    "camera_move": "环绕",
+                    "camera_angle": "平视",
+                    "composition": "两人侧面同框，廊灯在背景虚化，目光偶尔交错。",
+                    "lighting": "侧逆光勾勒衣袍轮廓。",
+                    "location": "宫墙回廊",
+                    "time_of_day": "黄昏",
+                    "characters": ["谢临", "裴令"],
+                    "asset_refs": ["ast_b2000102"],
+                    "action": "裴令垂袖低语，说案卷原件早被调入内省；谢临听着，神色不变，心里却有了定论。",
+                    "dialogue": [
+                      {"speaker": "裴令", "text": "主簿若要调原件，只怕是调不到了。", "emotion": "温和、点到为止"},
+                      {"speaker": "谢临", "text": "劳裴舍人提醒。", "emotion": "平淡"}
+                    ],
+                    "inner_monologue": "谢临（旁白）：原件既已不见，缺页便不是意外。",
+                    "sfx": ["衣摆轻动"],
+                    "bgm": "弦乐与竹笛合声",
+                    "whitebox": {"action_template": "orbit-phone", "motion": "两人侧面站立低语，镜头半环绕", "frames": 10}
+                  },
+                  {
+                    "id": "sht_b2000406",
+                    "title": "回头望向廊外",
+                    "duration_sec": 3.0,
+                    "shot_size": "中景",
+                    "camera_move": "固定",
+                    "camera_angle": "低角度",
+                    "composition": "谢临立于廊柱旁，半回身望向宫墙外，灰瓦屋檐压住画面上沿。",
+                    "lighting": "黄昏光从侧面落下，背影被拉出长影。",
+                    "location": "宫墙回廊",
+                    "time_of_day": "黄昏",
+                    "characters": ["谢临"],
+                    "asset_refs": ["ast_b2000102"],
+                    "action": "谢临转身走出两步，又停住回头，目光扫过空荡回廊，神色沉定。",
+                    "dialogue": [],
+                    "inner_monologue": "谢临（旁白）：既然有人先动了手，这案子，便只能查到底。",
+                    "sfx": ["风过檐角"],
+                    "bgm": "弦乐收束",
+                    "whitebox": {"action_template": "look-back", "motion": "人物向前两步后停住，肩膀先转头部再回望", "frames": 8}
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "tpl-campus-warm-note",
+      "name": "校园青春·折角课本",
+      "description": "内嵌完整分镜的校园示例：3 个角色、2 个场景、3 个道具、6 个镜头，含课间反应与看台归还。",
+      "genre": "campus-youth",
+      "style_pack": "campus-bright",
+      "project": {
+        "title": "课间走廊",
+        "genre": "campus-youth",
+        "logline": "高二女生弄丢折角课本，班长默默帮她找了回来。",
+        "synopsis": "苏晚课间把课本落在走廊，折角里夹着复习重点。班长陈屿整理作业时发现，替她收了起来，放学前在看台边归还。同学林小在一旁看出端倪。",
+        "style_pack": "campus-bright",
+        "characters": [
+          {
+            "id": "chr_c3000001",
+            "name": "苏晚",
+            "role": "lead",
+            "gender": "女",
+            "age": "17",
+            "appearance": "马尾辫，刘海整齐，校服外套系在腰间，眼睛明亮，脸颊常带一点薄红。",
+            "personality": "开朗直率，容易不好意思，心思细。",
+            "outfit": "白蓝校服衬衫，深蓝百褶裙，白袜运动鞋。",
+            "voice": {"timbre": "清亮轻快，情绪直白"},
+            "state_changes": []
+          },
+          {
+            "id": "chr_c3000002",
+            "name": "陈屿",
+            "role": "support",
+            "gender": "男",
+            "age": "18",
+            "appearance": "短发干净，个子偏高，校服扣到第二颗，戴细框眼镜，说话时习惯先垂眼。",
+            "personality": "稳重负责，话不多，做事周到。",
+            "outfit": "白蓝校服长裤，双肩书包，手腕黑色表带。",
+            "voice": {"timbre": "平稳偏慢，温和"},
+            "state_changes": []
+          },
+          {
+            "id": "chr_c3000003",
+            "name": "林小",
+            "role": "extra",
+            "gender": "女",
+            "age": "17",
+            "appearance": "齐耳短发，发尾内扣，校服外搭针织开衫，表情生动。",
+            "personality": "热心爱说笑，观察力强。",
+            "outfit": "浅灰开衫 + 校服衬衫。",
+            "voice": {"timbre": "清脆活泼"},
+            "state_changes": []
+          }
+        ],
+        "assets": [
+          {
+            "id": "ast_c3000101",
+            "kind": "scene",
+            "name": "教学楼走廊",
+            "description": "白天明亮的教学楼走廊，靠墙一排储物柜，窗外树影晃在地面，课间有人来往。",
+            "tags": ["校园", "室内", "走廊"]
+          },
+          {
+            "id": "ast_c3000102",
+            "kind": "scene",
+            "name": "操场看台",
+            "description": "露天水泥看台，栏杆外是跑道与绿荫，傍晚阳光斜照，台阶上放着书包。",
+            "tags": ["校园", "室外", "操场"]
+          },
+          {
+            "id": "ast_c3000103",
+            "kind": "prop",
+            "name": "折角课本",
+            "description": "封面磨旧的课本，一角折起，夹着一张写满复习重点的便签。",
+            "tags": ["特写", "校园道具"]
+          }
+        ],
+        "episodes": [
+          {
+            "id": "ep_c3000201",
+            "title": "课间走廊",
+            "summary": "苏晚落了课本，陈屿整理作业时替她收好。",
+            "scenes": [
+              {
+                "id": "scn_c3000301",
+                "title": "课间来往",
+                "location": "教学楼走廊",
+                "time_of_day": "上午",
+                "characters": ["苏晚", "林小"],
+                "summary": "苏晚与林小快步走过走廊，课本滑落在地。",
+                "mood": "轻快、小插曲",
+                "shots": [
+                  {
+                    "id": "sht_c3000401",
+                    "title": "课间来往的走廊",
+                    "duration_sec": 3.5,
+                    "shot_size": "全景",
+                    "camera_move": "固定",
+                    "camera_angle": "平视",
+                    "composition": "走廊纵深，储物柜沿墙排列，树影落在地面，几个学生走动经过。",
+                    "lighting": "晴天柔光，整体明亮通透。",
+                    "location": "教学楼走廊",
+                    "time_of_day": "上午",
+                    "characters": ["苏晚", "林小"],
+                    "asset_refs": ["ast_c3000101"],
+                    "action": "苏晚抱着练习册从画面一侧快步走过，林小跟在旁边说笑，两人没注意到一本课本滑落在地。",
+                    "dialogue": [
+                      {"speaker": "林小", "text": "下节课是数学，你复习完了没？", "emotion": "轻快"},
+                      {"speaker": "苏晚", "text": "还差两章，晚上回宿舍补。", "emotion": "着急"}
+                    ],
+                    "inner_monologue": "苏晚（旁白）：那本书里夹着我整理了一周的重点，可不能丢。",
+                    "sfx": ["课间人声", "脚步声"],
+                    "bgm": "轻快钢琴旋律",
+                    "whitebox": {"action_template": "walk-follow", "motion": "两人并排沿走廊快走，步频轻快", "frames": 10}
+                  },
+                  {
+                    "id": "sht_c3000402",
+                    "title": "捡起折角课本",
+                    "duration_sec": 3.0,
+                    "shot_size": "近景",
+                    "camera_move": "推",
+                    "camera_angle": "俯拍",
+                    "composition": "陈屿蹲在储物柜旁，手中捡起折角课本，便签从书页间露出一角。",
+                    "lighting": "窗边柔光落在书页上。",
+                    "location": "教学楼走廊",
+                    "time_of_day": "上午",
+                    "characters": ["陈屿"],
+                    "asset_refs": ["ast_c3000103"],
+                    "action": "陈屿收好作业夹，弯腰捡起地上的课本，翻看到折角里的便签，便替苏晚夹回书内。",
+                    "dialogue": [],
+                    "inner_monologue": "陈屿（旁白）：名字写在封面上，等下碰到再还她。",
+                    "sfx": ["书页轻响"],
+                    "bgm": "钢琴轻点",
+                    "whitebox": {"action_template": "detail-hold", "motion": "静帧微推，手指拾起课本翻到折角", "frames": 4}
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "ep_c3000202",
+            "title": "看台归还",
+            "summary": "陈屿在看台边归还课本，两人说了几句平常话，林小在旁看出端倪。",
+            "scenes": [
+              {
+                "id": "scn_c3000302",
+                "title": "看台栏杆旁",
+                "location": "操场看台",
+                "time_of_day": "傍晚",
+                "characters": ["苏晚", "陈屿", "林小"],
+                "summary": "陈屿递还课本，苏晚发现便签还夹在原处，林小会意打趣。",
+                "mood": "含蓄、心动",
+                "shots": [
+                  {
+                    "id": "sht_c3000403",
+                    "title": "看台栏杆旁",
+                    "duration_sec": 4.0,
+                    "shot_size": "中景",
+                    "camera_move": "移",
+                    "camera_angle": "平视",
+                    "composition": "苏晚靠在看台栏杆边，陈屿从台阶下走来，书包在肩上，跑道与绿荫在背景。",
+                    "lighting": "夕阳暖光从侧面铺来，人物边缘带金色。",
+                    "location": "操场看台",
+                    "time_of_day": "傍晚",
+                    "characters": ["苏晚", "陈屿"],
+                    "asset_refs": ["ast_c3000102", "ast_c3000103"],
+                    "action": "陈屿走上台阶，把课本递到苏晚面前；她接过来翻看，发现便签还夹在原处。",
+                    "dialogue": [
+                      {"speaker": "陈屿", "text": "你的书落走廊了，便签我没动。", "emotion": "平和"},
+                      {"speaker": "苏晚", "text": "谢谢班长，我找了半天。", "emotion": "松了口气"}
+                    ],
+                    "inner_monologue": "苏晚（旁白）：他连便签夹在哪一页都记得，这份周到让人有点不好意思。",
+                    "sfx": ["风过跑道", "书包带轻响"],
+                    "bgm": "钢琴与轻弦",
+                    "whitebox": {"action_template": "handover", "motion": "A 走上台阶递出课本，B 抬手接过翻看", "frames": 8}
+                  },
+                  {
+                    "id": "sht_c3000404",
+                    "title": "低头翻书的反应",
+                    "duration_sec": 3.0,
+                    "shot_size": "近景",
+                    "camera_move": "推",
+                    "camera_angle": "平视",
+                    "composition": "苏晚低头翻书，刘海垂到眼前，耳根泛红，背景看台虚化。",
+                    "lighting": "柔光打在面部，色调偏暖。",
+                    "location": "操场看台",
+                    "time_of_day": "傍晚",
+                    "characters": ["苏晚"],
+                    "asset_refs": ["ast_c3000103"],
+                    "action": "苏晚翻到折角那一页，指尖压住便签，抬眼想说什么又低下头，嘴角抿住。",
+                    "dialogue": [],
+                    "inner_monologue": "苏晚（旁白）：一句谢谢好像不够，可再多说，我又怕自己脸红。",
+                    "sfx": ["纸张轻响"],
+                    "bgm": "弦乐轻柔上扬",
+                    "whitebox": {"action_template": "slow-push", "motion": "镜头推近，人物低头翻书后抬眼又垂下", "frames": 6}
+                  },
+                  {
+                    "id": "sht_c3000405",
+                    "title": "同学旁观的笑",
+                    "duration_sec": 3.0,
+                    "shot_size": "中近景",
+                    "camera_move": "固定",
+                    "camera_angle": "过肩",
+                    "composition": "前景林小半侧身，后景苏晚与陈屿站在栏杆边，两人隔着一本课本。",
+                    "lighting": "傍晚暖光，背景柔和。",
+                    "location": "操场看台",
+                    "time_of_day": "傍晚",
+                    "characters": ["林小", "苏晚", "陈屿"],
+                    "asset_refs": ["ast_c3000102"],
+                    "action": "林小抱着书包靠在旁侧，看了看两人，嘴角一扬，抬手朝苏晚挤了挤眼。",
+                    "dialogue": [
+                      {"speaker": "林小", "text": "你们慢慢聊，我先去食堂了。", "emotion": "会意、打趣"}
+                    ],
+                    "inner_monologue": "苏晚（旁白）：就她话多，被她这么一笑，更说不清了。",
+                    "sfx": ["脚步声渐远"],
+                    "bgm": "轻快旋律收住",
+                    "whitebox": {"action_template": "pass-by", "motion": "第三人侧身让位，两人留在栏杆边", "frames": 8}
+                  },
+                  {
+                    "id": "sht_c3000406",
+                    "title": "看台暮色",
+                    "duration_sec": 2.5,
+                    "shot_size": "远景",
+                    "camera_move": "升降",
+                    "camera_angle": "鸟瞰",
+                    "composition": "看台台阶与跑道铺在画面，两个小点人物并肩站着，夕阳压在绿荫外。",
+                    "lighting": "暮色暖光，色调柔和。",
+                    "location": "操场看台",
+                    "time_of_day": "傍晚",
+                    "characters": ["苏晚", "陈屿"],
+                    "asset_refs": ["ast_c3000102"],
+                    "action": "镜头缓缓升起，两人并肩看着跑道，谁都没有急着走开。",
+                    "dialogue": [],
+                    "inner_monologue": "苏晚（旁白）：放学铃还没响，这一刻好像可以长一点。",
+                    "sfx": ["晚风", "远处操场人声"],
+                    "bgm": "旋律平缓收束",
+                    "whitebox": {"action_template": "freeze-frame", "motion": "镜头升高后停住，人物保持并肩姿态", "frames": 6}
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

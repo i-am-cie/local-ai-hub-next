@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import json
+import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 SOURCE_TYPES = ("official", "community")
+
+PYTHON_SUPPORT_STATUSES = ("supported", "restricted", "unsupported")
+
+_VERSION_RE = re.compile(r"(\d+)\.(\d+)")
 
 REQUIRED_MODEL_FIELDS = (
     "id",
@@ -35,6 +41,63 @@ REQUIRED_MODEL_FIELDS = (
 
 class CatalogError(ValueError):
     """Raised when the catalog file is malformed."""
+
+
+def parse_python_version(value: Any) -> tuple[int, int] | None:
+    """Parse ``"3.10"`` / ``"3.10.12"`` / ``(3, 10)`` into ``(major, minor)``."""
+
+    if value is None:
+        return None
+    if isinstance(value, tuple) and len(value) == 2:
+        return int(value[0]), int(value[1])
+    match = _VERSION_RE.search(str(value))
+    if not match:
+        return None
+    return int(match.group(1)), int(match.group(2))
+
+
+@dataclass(frozen=True)
+class PythonConstraints:
+    """Python version compatibility declared by a Python-runtime catalog entry."""
+
+    min_version: tuple[int, int] | None
+    max_version: tuple[int, int] | None
+    supported_pythons: tuple[tuple[int, int], ...]
+    compat_note: str
+    compat_status: str  # one of PYTHON_SUPPORT_STATUSES
+
+
+def python_constraints(model: dict[str, Any]) -> PythonConstraints:
+    """Read the Python compatibility metadata from a model's deploy spec."""
+
+    spec = ((model.get("deploy") or {}).get("python")) or {}
+    min_version = parse_python_version(spec.get("python_min"))
+    max_version = parse_python_version(spec.get("python_max"))
+    supported = tuple(
+        parsed
+        for parsed in (parse_python_version(v) for v in (spec.get("supported_pythons") or []))
+        if parsed is not None
+    )
+    note = str(spec.get("compat_note") or "").strip()
+    status = str(spec.get("compat_status") or "supported").strip()
+    return PythonConstraints(min_version, max_version, supported, note, status)
+
+
+def check_python_compatible(
+    version: tuple[int, int], constraints: PythonConstraints
+) -> tuple[bool, str]:
+    """Check ``version`` against the constraints; return ``(ok, reason)``."""
+
+    if constraints.min_version is not None and version < constraints.min_version:
+        min_v = constraints.min_version
+        return False, f"Python {version[0]}.{version[1]} 低于最低要求 {min_v[0]}.{min_v[1]}"
+    if constraints.max_version is not None and version > constraints.max_version:
+        max_v = constraints.max_version
+        return False, f"Python {version[0]}.{version[1]} 高于最高支持版本 {max_v[0]}.{max_v[1]}"
+    if constraints.supported_pythons and version not in constraints.supported_pythons:
+        labels = " / ".join(f"{v[0]}.{v[1]}" for v in constraints.supported_pythons)
+        return False, f"Python {version[0]}.{version[1]} 不在支持列表（{labels}）内"
+    return True, ""
 
 
 class ModelCatalog:
@@ -121,6 +184,28 @@ class ModelCatalog:
                 spec = deploy.get("python") or {}
                 if not spec.get("repo") or not spec.get("entry"):
                     issues.append(f"{label}: python deploy requires repo and entry")
+                min_v = parse_python_version(spec.get("python_min"))
+                max_v = parse_python_version(spec.get("python_max"))
+                if spec.get("python_min") is not None and min_v is None:
+                    issues.append(f"{label}: python_min must be a version like '3.10'")
+                if spec.get("python_max") is not None and max_v is None:
+                    issues.append(f"{label}: python_max must be a version like '3.12'")
+                if min_v is not None and max_v is not None and min_v > max_v:
+                    issues.append(f"{label}: python_min must be <= python_max")
+                supported = spec.get("supported_pythons")
+                if supported is not None and (
+                    not isinstance(supported, list)
+                    or not all(isinstance(v, str) and parse_python_version(v) for v in supported)
+                ):
+                    issues.append(f"{label}: supported_pythons must be a list of versions like '3.10'")
+                status = spec.get("compat_status")
+                if status is not None and status not in PYTHON_SUPPORT_STATUSES:
+                    issues.append(f"{label}: compat_status must be one of {', '.join(PYTHON_SUPPORT_STATUSES)}")
+                extra = spec.get("extra_packages")
+                if extra is not None and (
+                    not isinstance(extra, list) or not all(isinstance(p, str) and p.strip() for p in extra)
+                ):
+                    issues.append(f"{label}: extra_packages must be a list of non-empty strings")
         platforms = data.get("community_platforms")
         if platforms is not None:
             if not isinstance(platforms, list):

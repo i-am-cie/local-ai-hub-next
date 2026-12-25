@@ -2,31 +2,27 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator
+from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from local_ai_hub.http_security import install_security, resolve_token
 from local_ai_hub.lifecycle.api import ALL_ROUTERS
+from local_ai_hub.lifecycle.api.wiring import register_lifecycle_exception_handlers
 from local_ai_hub.lifecycle.config import APP_NAME, APP_VERSION
 from local_ai_hub.lifecycle.container import AppContainer, get_container
-from local_ai_hub.lifecycle.core.catalog import CatalogError
-from local_ai_hub.lifecycle.deploy.context import DeployError
-from local_ai_hub.lifecycle.deploy.engine import DeploymentConflict
-from local_ai_hub.lifecycle.services.assistant import AssistantDisabled
-from local_ai_hub.lifecycle.services.settings_service import SettingsError
-from local_ai_hub.lifecycle.services.skill_registry import (
-    SkillDisabled,
-    SkillError,
-    SkillNotFound,
-    SkillValidationError,
-)
 
 
-def create_app(container: AppContainer | None = None) -> FastAPI:
+def create_app(
+    container: AppContainer | None = None,
+    *,
+    allowed_hosts: Sequence[str] | None = None,
+    auth_token: str | None = None,
+) -> FastAPI:
     owned = container is None
 
     @asynccontextmanager
@@ -57,49 +53,24 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         allow_headers=["*"],
     )
 
+    # Shared Host allowlist / token gate / same-origin write guard / security
+    # headers / body cap, matching the default ``api`` app.
+    try:
+        settings_snapshot = app.state.container.settings.get()
+    except Exception:  # noqa: BLE001 - settings read failure must not block startup
+        settings_snapshot = None
+    install_security(
+        app,
+        allowed_hosts=allowed_hosts,
+        expected_token=resolve_token(auth_token, settings=settings_snapshot),
+        docs_paths=("/api/docs",),
+    )
+
     for router in ALL_ROUTERS:
         app.include_router(router, prefix="/api")
 
     # ------------------------------------------------------- error handling
-    @app.exception_handler(KeyError)
-    async def _key_error(_: Request, exc: KeyError) -> JSONResponse:
-        return JSONResponse(status_code=404, content={"detail": str(exc).strip("'\"")})
-
-    @app.exception_handler(DeploymentConflict)
-    async def _deploy_conflict(_: Request, exc: DeploymentConflict) -> JSONResponse:
-        return JSONResponse(status_code=409, content={"detail": str(exc)})
-
-    @app.exception_handler(AssistantDisabled)
-    async def _assistant_disabled(_: Request, exc: AssistantDisabled) -> JSONResponse:
-        return JSONResponse(status_code=409, content={"detail": str(exc)})
-
-    @app.exception_handler(DeployError)
-    async def _deploy_error(_: Request, exc: DeployError) -> JSONResponse:
-        return JSONResponse(status_code=400, content={"detail": str(exc)})
-
-    @app.exception_handler(SettingsError)
-    async def _settings_error(_: Request, exc: SettingsError) -> JSONResponse:
-        return JSONResponse(status_code=400, content={"detail": str(exc)})
-
-    @app.exception_handler(SkillNotFound)
-    async def _skill_not_found(_: Request, exc: SkillNotFound) -> JSONResponse:
-        return JSONResponse(status_code=404, content={"detail": str(exc)})
-
-    @app.exception_handler(SkillDisabled)
-    async def _skill_disabled(_: Request, exc: SkillDisabled) -> JSONResponse:
-        return JSONResponse(status_code=409, content={"detail": str(exc)})
-
-    @app.exception_handler(SkillValidationError)
-    async def _skill_validation(_: Request, exc: SkillValidationError) -> JSONResponse:
-        return JSONResponse(status_code=400, content={"detail": str(exc)})
-
-    @app.exception_handler(SkillError)
-    async def _skill_error(_: Request, exc: SkillError) -> JSONResponse:
-        return JSONResponse(status_code=500, content={"detail": str(exc)})
-
-    @app.exception_handler(CatalogError)
-    async def _catalog_error(_: Request, exc: CatalogError) -> JSONResponse:
-        return JSONResponse(status_code=500, content={"detail": str(exc)})
+    register_lifecycle_exception_handlers(app)
 
     # ---------------------------------------------------------- static web
     web_dir = app.state.container.paths.web_dir

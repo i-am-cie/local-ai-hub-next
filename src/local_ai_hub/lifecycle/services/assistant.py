@@ -144,7 +144,7 @@ class AssistantService:
     # ------------------------------------------------------------------ chat
     def chat(self, payload: dict[str, Any]) -> dict[str, Any]:
         if not self.c.settings.effective_features().get("nl_control", True):
-            raise AssistantDisabled("自然语言管控已在设置中关闭（nl_control），请切换到复杂模式并开启该功能开关。")
+            raise AssistantDisabled("自然语言管控已在设置中关闭（nl_control），请切换到专业模式并开启该功能开关。")
         started = time.monotonic()
         model = self.resolve_model()
         endpoint = (model.get("endpoint") or "http://127.0.0.1:11434").rstrip("/")
@@ -236,7 +236,8 @@ class AssistantService:
             tool_name, arguments = parsed
             step_info: dict[str, Any] = {"type": "tool", "tool": tool_name, "arguments": arguments}
             try:
-                result = registry.execute(tool_name, arguments, allow_write=True)
+                allow_write = bool(self.c.settings.feature_enabled("mcp_write_access"))
+                result = registry.execute(tool_name, arguments, allow_write=allow_write)
                 step_info["ok"] = True
             except ToolError as exc:
                 result = str(exc)

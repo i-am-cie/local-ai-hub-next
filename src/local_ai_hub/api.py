@@ -2,27 +2,28 @@
 
 from __future__ import annotations
 
-import os
-import secrets
-from collections.abc import Sequence
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
-from typing import Any
-from urllib.parse import urlsplit
+from typing import Annotated, Any
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Body, FastAPI, HTTPException, Query
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
+from .app_update import AppUpdateError
 from .catalog import RUNTIME_IDS, TIER_IDS
 from .config import APP_NAME, APP_VERSION, AppPaths, LocalOverridesError, configure_logging
+from .http_security import LOCAL_HOSTNAMES, MUTATING_METHODS, install_security, resolve_token
+from .online_update import OnlineUpdateError
 from .service import HubService, OperationBusyError
 from .supabase_sync import SupabaseError, validate_supabase_url
 
 API_PREFIX = "/api/v1"
-LOCAL_HOSTNAMES = ("127.0.0.1", "localhost", "::1")
-MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+# Re-exported for callers that imported these names from ``api``.
+__all__ = ["LOCAL_HOSTNAMES", "MUTATING_METHODS"]
 
 
 def _redact_hardware(hw: dict) -> dict:
@@ -32,71 +33,6 @@ def _redact_hardware(hw: dict) -> dict:
     if "hostname" in redacted:
         redacted["hostname"] = None
     return redacted
-
-
-CSP_HEADER = (
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
-)
-# Swagger UI / ReDoc bootstrap with an inline <script> tag; their static assets
-# are still served from /static/vendor (no external CDN origins are allowed).
-DOCS_CSP_HEADER = (
-    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
-)
-
-
-def _host_allowed(hostname: str, patterns: Sequence[str]) -> bool:
-    """Exact hostname match only; wildcards are deliberately not accepted."""
-
-    host = (hostname or "").strip("[]").lower()
-    if not host:
-        return False
-    for raw in patterns:
-        pattern = str(raw or "").strip().strip("[]").lower()
-        if not pattern or "*" in pattern or "?" in pattern:
-            continue
-        if host == pattern:
-            return True
-    return False
-
-
-class _HostAllowlistMiddleware:
-    """ASGI host allowlist that parses IPv6 Host headers correctly.
-
-    Starlette's TrustedHostMiddleware (0.46 and earlier) splits ``Host`` on the
-    first colon, so ``[::1]:8765`` never matches. Parsing with ``urlsplit``
-    handles bracketed IPv6 literals and port suffixes consistently across
-    Starlette versions.
-    """
-
-    def __init__(self, app: Any, allowed_hosts: Sequence[str]) -> None:
-        self.app = app
-        self.allowed_hosts = tuple(str(h).strip() for h in allowed_hosts if str(h).strip())
-
-    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
-        if scope.get("type") in {"http", "websocket"}:
-            host_header = ""
-            for key, value in scope.get("headers") or []:
-                if key.lower() == b"host":
-                    host_header = value.decode("latin-1")
-                    break
-            try:
-                hostname = urlsplit(f"//{host_header}").hostname or ""
-            except ValueError:
-                hostname = ""
-            if not _host_allowed(hostname, self.allowed_hosts):
-                if scope.get("type") == "websocket":
-                    await send({"type": "websocket.close", "code": 1008})
-                    return
-                response = JSONResponse(
-                    status_code=400,
-                    content={"detail": "Invalid host header"},
-                    headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
-                )
-                await response(scope, receive, send)
-                return
-        await self.app(scope, receive, send)
 
 
 def _validate_supabase_url(url: str) -> None:
@@ -206,10 +142,13 @@ class TierPlan(ApiModel):
     all_local_roster: list[dict[str, Any]] = Field(default_factory=list)
     chosen_model_ids: list[str] = Field(default_factory=list)
     all_local_total_gb: float | None = None
+    personalized: dict[str, Any] = Field(default_factory=dict)
 
 
 class TiersResponse(ApiModel):
     tiers: list[TierPlan] = Field(default_factory=list)
+    personalized: dict[str, Any] = Field(default_factory=dict)
+    recommended_tier: str | None = None
 
 
 class HardwareResponse(ApiModel):
@@ -228,6 +167,7 @@ class HardwareResponse(ApiModel):
     model_disk_note: str | None = None
     accelerator: dict[str, Any] = Field(default_factory=dict)
     profile: dict[str, Any] = Field(default_factory=dict)
+    personalized: dict[str, Any] = Field(default_factory=dict)
 
 
 class EnvironmentResponse(ApiModel):
@@ -264,6 +204,8 @@ class DashboardResponse(ApiModel):
     environment: dict[str, Any] = Field(default_factory=dict)
     catalog: dict[str, Any] = Field(default_factory=dict)
     tiers: list[DashboardTierSummary] = Field(default_factory=list)
+    personalized: dict[str, Any] = Field(default_factory=dict)
+    recommended_tier: str | None = None
     local_scan: dict[str, Any] = Field(default_factory=dict)
     planning_basis: dict[str, Any] = Field(default_factory=dict)
     supabase: dict[str, Any] = Field(default_factory=dict)
@@ -299,8 +241,13 @@ class SyncResponse(ApiModel):
     local_updated_at: str | None = None
     remote_updated_at: str | None = None
     source: str | None = None
+    source_type: str | None = None
     synced_at: str | None = None
     changes: dict[str, Any] | None = None
+    content_changed: bool | None = None
+    fallback_used: bool | None = None
+    tried_sources: list[str] = Field(default_factory=list)
+    attempts: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class SettingsResponse(ApiModel):
@@ -316,7 +263,16 @@ class SettingsResponse(ApiModel):
     local_catalog_updated_at: str | None = None
     cache_present: bool | None = None
     catalog_source: str | None = None
+    catalog_source_type: str | None = None
     last_error: str | None = None
+    online: dict[str, Any] | None = None
+    priority: str | None = None
+    fallback: bool | None = None
+    poll_minutes: int | None = None
+    github: dict[str, Any] | None = None
+    github_configured: bool | None = None
+    online_error: str | None = None
+    polling: dict[str, Any] | None = None
 
 
 class RemoteCatalogResetResponse(ApiModel):
@@ -327,6 +283,7 @@ class RemoteCatalogResetResponse(ApiModel):
     local_version: int | None = None
     local_updated_at: str | None = None
     catalog_source: str | None = None
+    catalog_source_type: str | None = None
 
 
 class LocalInventoryResponse(ApiModel):
@@ -392,30 +349,147 @@ class SupabaseSettingsRequest(BaseModel):
     auto_sync: bool | None = Field(default=None, description="Refresh catalog on startup")
 
 
+class CatalogSyncRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    force: bool | None = Field(default=None, description="Refresh even when the remote version equals the local one")
+    source: str | None = Field(default=None, description="auto | supabase | github")
+
+
+class CatalogSourceTestRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source: str = Field(default="auto", description="auto | supabase | github")
+
+
+class GitHubCatalogSettingsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool | None = None
+    repo: str | None = Field(default=None, description="owner/repo, default i-am-cie/local-ai-hub-next")
+    branch: str | None = None
+    path: str | None = Field(default=None, description="Repository-relative catalog.json path")
+    raw_url: str | None = Field(
+        default=None, description="Direct https raw catalog.json URL (overrides repo/branch/path)"
+    )
+    release_asset: str | None = Field(default=None, description="Release asset name, e.g. catalog.json")
+    timeout_seconds: float | None = Field(default=None, ge=1.0, le=60.0)
+
+
+class AppUpdateSettingsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    auto_check: bool | None = None
+    use_supabase: bool | None = None
+    use_github: bool | None = None
+    repo: str | None = None
+    table: str | None = None
+    channel: str | None = None
+    timeout_seconds: float | None = Field(default=None, ge=1.0, le=60.0)
+
+
+class OnlineSettingsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    priority: str | None = Field(default=None, description="Preferred catalog source: supabase | github")
+    fallback: bool | None = Field(default=None, description="Fall back to the other configured source on failure")
+    poll_minutes: int | None = Field(
+        default=None, ge=0, le=1440, description="Periodic sync interval; 0 disables polling"
+    )
+    auto_sync: bool | None = Field(default=None, description="Override the startup auto-sync flag")
+    github: GitHubCatalogSettingsRequest | None = None
+    app_update: AppUpdateSettingsRequest | None = None
+
+
+class CatalogSourceTestResponse(ApiModel):
+    tested_at: str | None = None
+    source: str | None = None
+    status: str | None = None
+    ok: bool | None = None
+    message: str | None = None
+    local_version: int | None = None
+    local_updated_at: str | None = None
+    results: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class AppUpdateStatusResponse(ApiModel):
+    current_version: str | None = None
+    checked: bool | None = None
+    checked_at: str | None = None
+    update_available: bool | None = None
+    latest: dict[str, Any] | None = None
+    best_version: str | None = None
+    message: str | None = None
+    sources: list[dict[str, Any]] = Field(default_factory=list)
+    errors: list[str] = Field(default_factory=list)
+    last_download: dict[str, Any] | None = None
+    install_plan: dict[str, Any] | None = None
+    state_file: str | None = None
+
+
+class AppUpdateCheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    sources: list[str] | None = Field(default=None, description="Optional subset: auto | supabase | github")
+
+
+class AppUpdateInstallRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    confirm: bool = Field(default=False, description="Must be true: user confirmed replacing the running EXE")
+    allow_unverified: bool = Field(default=False, description="Allow installing when the release has no SHA-256")
+    launch: bool = Field(default=True, description="Launch the generated apply_update.bat after the app exits")
+
+
 def create_app(
     service: HubService | None = None,
     paths: AppPaths | None = None,
     auto_scan: bool = False,
     allowed_hosts: list[str] | None = None,
     auth_token: str | None = None,
+    lifecycle_container: Any | None = None,
 ) -> FastAPI:
     configure_logging()
-    expected_token = (auth_token if auth_token is not None else os.environ.get("LAH_API_TOKEN", "")).strip()
-    if expected_token and not all(33 <= ord(ch) <= 126 for ch in expected_token):
-        raise ValueError("LAH_API_TOKEN 仅支持可见 ASCII 字符（不含空格与控制字符）")
     svc = service or HubService(paths=paths, auto_scan=auto_scan)
     host_allowlist = [h for h in (allowed_hosts or LOCAL_HOSTNAMES) if str(h or "").strip() and str(h).strip() != "*"]
     if not host_allowlist:
         host_allowlist = list(LOCAL_HOSTNAMES)
+    lifecycle_owned = lifecycle_container is None
+    if lifecycle_container is None:
+        from .lifecycle_bridge import build_lifecycle_container
+
+        lifecycle_container = build_lifecycle_container(svc.paths, hub=svc)
+    try:
+        settings_snapshot = lifecycle_container.settings.get()
+    except Exception:  # noqa: BLE001 - settings read failure must not block startup
+        settings_snapshot = None
+    expected_token = resolve_token(auth_token, settings=settings_snapshot).strip()
+    if expected_token and not all(33 <= ord(ch) <= 126 for ch in expected_token):
+        raise ValueError("LAH_API_TOKEN 仅支持可见 ASCII 字符（不含空格与控制字符）")
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            if lifecycle_owned and lifecycle_container is not None:
+                with suppress(Exception):
+                    lifecycle_container.close()
+
     app = FastAPI(
         title=APP_NAME,
         version=APP_VERSION,
         description="本地 AI 模型目录、硬件适配与四档位（轻松 / 中等 / 吃力 / 榨干）配置推荐 API。",
         docs_url=None,
         redoc_url=None,
+        lifespan=lifespan,
     )
     app.state.service = svc
-    app.add_middleware(_HostAllowlistMiddleware, allowed_hosts=host_allowlist)
+    # Lifecycle routes resolve their services via ``request.app.state.container``
+    # (see lifecycle/api/deps.py), so the default service shares one container.
+    app.state.container = lifecycle_container
+    app.state.lifecycle_container = lifecycle_container
+    install_security(app, allowed_hosts=host_allowlist, expected_token=expected_token)
     if expected_token:
         base_openapi = app.openapi
 
@@ -457,67 +531,6 @@ def create_app(
             with_google_fonts=False,
         )
 
-    @app.middleware("http")
-    async def security_guard(request: Request, call_next):
-        # No CORS is enabled: same-origin only. Browser writes must carry an
-        # Origin/Referer whose netloc matches Host and whose hostname is in the
-        # configured allowlist (loopback plus explicitly allowed LAN hosts).
-        # Missing headers are rejected too so a cross-site form/fetch can never
-        # bypass the check by omitting them.
-        path = request.url.path
-        if path.startswith("/api/") and request.headers.get("sec-fetch-site", "").strip().lower() == "cross-site":
-            return JSONResponse(
-                status_code=403,
-                content={"detail": "Cross-site API request rejected"},
-                headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
-            )
-        if expected_token and path.startswith("/api/") and path != "/api/health":
-            authorization = request.headers.get("authorization", "")
-            provided = ""
-            if authorization.lower().startswith("bearer "):
-                provided = authorization[7:].strip()
-            if not provided:
-                provided = request.headers.get("x-api-token", "").strip()
-            # compare_digest() only accepts ASCII strings; compare UTF-8 bytes
-            # so a malformed header can never turn auth into a 500.
-            if not provided or not secrets.compare_digest(provided.encode("utf-8"), expected_token.encode("utf-8")):
-                return JSONResponse(
-                    status_code=401,
-                    content={"detail": "API token required"},
-                    headers={
-                        "WWW-Authenticate": "Bearer",
-                        "Cache-Control": "no-store",
-                        "X-Content-Type-Options": "nosniff",
-                    },
-                )
-        if request.method in MUTATING_METHODS:
-            host_netloc = request.headers.get("host", "").strip().lower()
-            host_hostname = urlsplit(f"//{host_netloc}").hostname or ""
-            source = request.headers.get("origin") or request.headers.get("referer")
-            if not source:
-                return JSONResponse(
-                    status_code=403,
-                    content={"detail": "Write request requires a same-origin Origin or Referer header"},
-                )
-            parsed = urlsplit(source)
-            origin_hostname = parsed.hostname or ""
-            same_origin = (
-                parsed.scheme in {"http", "https"}
-                and parsed.netloc.lower() == host_netloc
-                and _host_allowed(origin_hostname, host_allowlist)
-                and _host_allowed(host_hostname, host_allowlist)
-            )
-            if not same_origin:
-                return JSONResponse(status_code=403, content={"detail": "Cross-origin write request rejected"})
-        response = await call_next(request)
-        is_docs = request.url.path in {"/docs", "/redoc"}
-        response.headers.setdefault("Content-Security-Policy", DOCS_CSP_HEADER if is_docs else CSP_HEADER)
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("Referrer-Policy", "no-referrer")
-        if not request.url.path.startswith("/static/"):
-            response.headers.setdefault("Cache-Control", "no-store")
-        return response
-
     def get_service() -> HubService:
         return app.state.service
 
@@ -544,11 +557,26 @@ def create_app(
         return get_service().catalog_stats()
 
     @app.post(f"{API_PREFIX}/catalog/sync", tags=["catalog"], response_model=SyncResponse)
-    def sync_catalog(force: bool = Query(default=False)) -> dict:
+    def sync_catalog(
+        force: bool = Query(default=False),
+        payload: Annotated[CatalogSyncRequest | None, Body()] = None,
+    ) -> dict:
+        effective_force = bool(force or (payload.force if payload is not None else False))
+        source = payload.source if payload is not None else None
         try:
-            return get_service().sync_catalog(force=force)
+            return get_service().sync_catalog(force=effective_force, source=source)
         except OperationBusyError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except OnlineUpdateError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post(f"{API_PREFIX}/catalog/test", tags=["catalog"], response_model=CatalogSourceTestResponse)
+    def test_catalog_source(payload: Annotated[CatalogSourceTestRequest | None, Body()] = None) -> dict:
+        source = payload.source if payload is not None else "auto"
+        try:
+            return get_service().test_catalog_source(source)
+        except OnlineUpdateError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.get(f"{API_PREFIX}/catalog/status", tags=["catalog"], response_model=SettingsResponse)
     def catalog_status() -> dict:
@@ -702,6 +730,59 @@ def create_app(
             )
         except SupabaseError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.put(f"{API_PREFIX}/settings/online", tags=["settings"], response_model=SettingsResponse)
+    def update_online(payload: OnlineSettingsRequest) -> dict:
+        patch = payload.model_dump(exclude_unset=True, exclude_none=True)
+        try:
+            return get_service().update_online_config(patch)
+        except OnlineUpdateError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    # ------------------------------------------------------------ app update
+    @app.get(f"{API_PREFIX}/app-update/status", tags=["update"], response_model=AppUpdateStatusResponse)
+    def app_update_status() -> dict:
+        return get_service().app_update_status()
+
+    @app.post(f"{API_PREFIX}/app-update/check", tags=["update"], response_model=AppUpdateStatusResponse)
+    def check_app_update(payload: Annotated[AppUpdateCheckRequest | None, Body()] = None) -> dict:
+        sources = payload.sources if payload is not None else None
+        try:
+            return get_service().check_app_update(sources=sources)
+        except AppUpdateError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post(f"{API_PREFIX}/app-update/download", tags=["update"], response_model=AppUpdateStatusResponse)
+    def download_app_update() -> dict:
+        try:
+            return get_service().download_app_update()
+        except AppUpdateError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post(f"{API_PREFIX}/app-update/install", tags=["update"], response_model=AppUpdateStatusResponse)
+    def install_app_update(payload: Annotated[AppUpdateInstallRequest | None, Body()] = None) -> dict:
+        confirm = bool(payload.confirm) if payload is not None else False
+        allow_unverified = bool(payload.allow_unverified) if payload is not None else False
+        launch = bool(payload.launch) if payload is not None else True
+        try:
+            return get_service().install_app_update(
+                confirm=confirm,
+                allow_unverified=allow_unverified,
+                launch=launch,
+            )
+        except AppUpdateError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    # Mount the existing lifecycle REST routers on the same app (not a separate
+    # sub-app) so the Host/token/same-origin middleware above also guards them.
+    # Their canonical prefix is /api; the default /api/health route wins and
+    # every /api/v1/** route stays untouched.
+    from .lifecycle.api import LIFECYCLE_ROUTERS
+    from .lifecycle.api.wiring import register_lifecycle_exception_handlers
+
+    for lifecycle_router in LIFECYCLE_ROUTERS:
+        app.include_router(lifecycle_router, prefix="/api")
+    register_lifecycle_exception_handlers(app)
 
     static_dir: Path = svc.paths.static_dir
     if static_dir.is_dir():

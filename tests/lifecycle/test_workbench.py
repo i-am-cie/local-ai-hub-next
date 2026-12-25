@@ -276,6 +276,86 @@ def test_workbench_image_errors_and_unsupported_video(wb_container, monkeypatch)
     assert models[unet]["supported"] is False and "工作流模板" in models[unet]["reason"]
 
 
+def test_workbench_image_uses_configured_port_for_legacy_record(wb_container, monkeypatch):
+    uid = "local:comfyui:legacy"
+    wb_container.store.upsert_model(
+        {
+            "uid": uid,
+            "model_id": "sdxl-base-1.0.safetensors",
+            "name": "sdxl-base-1.0",
+            "category": "image",
+            "source": "discovered",
+            "runtime": "comfyui",
+            "runtime_model": "sdxl-base-1.0.safetensors",
+            "status": "running",
+            "endpoint": "http://127.0.0.1:8188",
+            "port": 8188,
+            "metadata": {"scanner": "comfyui", "checkpoint_name": "sdxl-base-1.0.safetensors"},
+        }
+    )
+    wb_container.settings.update({"workbench": {"comfyui_port": 8199}})
+    calls: list[tuple[str, str, dict | None]] = []
+    health_calls: list[str] = []
+
+    def fake_http_json(url, method="GET", json_body=None, timeout=10.0):
+        calls.append((method, url, json_body))
+        if url == "http://127.0.0.1:8199/prompt":
+            return {"prompt_id": "p-8199", "node_errors": {}}
+        if url == "http://127.0.0.1:8199/history/p-8199":
+            return {
+                "p-8199": {
+                    "status": {"status_str": "success", "completed": True},
+                    "outputs": {"9": {"images": [{"filename": "out.png", "subfolder": "", "type": "output"}]}},
+                }
+            }
+        raise AssertionError(f"unexpected url {url}")
+
+    def fake_http_request(url, method="GET", json_body=None, timeout=10.0, headers=None):
+        assert url.startswith("http://127.0.0.1:8199/view?")
+        return 200, b"png-bytes"
+
+    def fake_http_ok(url, timeout=2.0):
+        health_calls.append(url)
+        return url == "http://127.0.0.1:8199/system_stats"
+
+    monkeypatch.setattr(wb_mod, "http_json", fake_http_json)
+    monkeypatch.setattr(wb_mod, "http_request", fake_http_request)
+    monkeypatch.setattr(wb_mod, "http_ok", fake_http_ok)
+
+    result = wb_container.workbench.run(uid, {"prompt": "cat"})
+    assert result["status"] == "succeeded"
+    assert result["params"]["endpoint"] == "http://127.0.0.1:8199"
+    assert health_calls == ["http://127.0.0.1:8199/system_stats"]
+    assert all(url.startswith("http://127.0.0.1:8199/") for _method, url, _body in calls)
+
+
+def test_workbench_image_error_reports_configured_port(wb_container, monkeypatch):
+    uid = "local:comfyui:port-error"
+    wb_container.store.upsert_model(
+        {
+            "uid": uid,
+            "model_id": "sdxl.safetensors",
+            "name": "sdxl",
+            "category": "image",
+            "source": "discovered",
+            "runtime": "comfyui",
+            "runtime_model": "sdxl.safetensors",
+            "status": "stopped",
+            "endpoint": "http://127.0.0.1:8188",
+            "port": 8188,
+            "metadata": {"checkpoint_name": "sdxl.safetensors"},
+        }
+    )
+    wb_container.settings.update({"workbench": {"comfyui_port": 8199}})
+    probed: list[str] = []
+    monkeypatch.setattr(wb_mod, "http_ok", lambda url, timeout=2.0: probed.append(url) or False)
+    with pytest.raises(WorkbenchError) as excinfo:
+        wb_container.workbench.run(uid, {"prompt": "cat"})
+    message = str(excinfo.value)
+    assert probed == ["http://127.0.0.1:8199/system_stats"]
+    assert "http://127.0.0.1:8199" in message and "8188" not in message
+
+
 def _make_fake_comfyui(tmp_path):
     root = tmp_path / "ComfyUI"
     (root / "models").mkdir(parents=True)

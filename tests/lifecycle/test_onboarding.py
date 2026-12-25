@@ -58,7 +58,7 @@ def _fake_extra_tools(blender: str = "ready", blender_mcp: str = "ready"):
                 "role": "3D 建模与渲染",
                 "description": "开源 3D 创作软件",
                 "status": blender,
-                "path": "D:/AItools/Blender/blender.exe" if blender == "ready" else None,
+                "path": "C:/AI/AItools/Blender/blender.exe" if blender == "ready" else None,
                 "version": "5.3.0" if blender == "ready" else None,
                 "detail": "已检测到 Blender" if blender == "ready" else "未检测到 Blender",
             },
@@ -68,7 +68,7 @@ def _fake_extra_tools(blender: str = "ready", blender_mcp: str = "ready"):
                 "role": "Blender MCP 桥接",
                 "description": "通过 MCP 操作 Blender",
                 "status": blender_mcp,
-                "path": "D:/AItools/mcp/blender-mcp" if blender_mcp == "ready" else None,
+                "path": "C:/AI/AItools/mcp/blender-mcp" if blender_mcp == "ready" else None,
                 "version": None,
                 "detail": "已检测到 blender-mcp" if blender_mcp == "ready" else "未检测到 blender-mcp",
             },
@@ -126,6 +126,44 @@ def empty_container(app_paths, tmp_path, fake_home, monkeypatch):
     container.toolchain = lambda refresh=False: []  # type: ignore[method-assign]
     yield container
     container.close()
+
+
+def test_detect_uses_configured_comfyui_port(empty_container, monkeypatch):
+    from local_ai_hub.lifecycle.deploy import runner as runner_mod
+
+    empty_container.settings.update({"scan": {"probe_network": True}, "workbench": {"comfyui_port": 8199}})
+    empty_container.discovery.scan = lambda: {"items": [], "errors": [], "found": 0}  # type: ignore[method-assign]
+    empty_container.discovery.last_scan = lambda: {"items": [], "errors": [], "found": 0}  # type: ignore[method-assign]
+    empty_container.toolchain = lambda refresh=False: [  # type: ignore[method-assign]
+        {
+            "id": "comfyui",
+            "name": "ComfyUI",
+            "status": "missing",
+            "version": None,
+            "path": None,
+            "detail": "未检测到 ComfyUI",
+            "install_hint": "",
+            "kind": "",
+        }
+    ]
+    monkeypatch.setattr(OnboardingService, "_detect_extra_tools", lambda self, toolchain: [])
+    probed: list[str] = []
+
+    def fake_http_ok(url, timeout=0.6):
+        probed.append(url)
+        return url == "http://127.0.0.1:8199/system_stats"
+
+    def fake_http_json(*args, **kwargs):
+        raise OSError("ollama not running")
+
+    monkeypatch.setattr(runner_mod, "http_ok", fake_http_ok)
+    monkeypatch.setattr(runner_mod, "http_json", fake_http_json)
+
+    data = empty_container.onboarding.detect(refresh=True)
+    assert probed == ["http://127.0.0.1:8199/system_stats"]
+    comfy_tool = next(tool for tool in data["tools"] if tool["id"] == "comfyui")
+    assert "127.0.0.1:8199" in comfy_tool["detail"]
+    assert "8188" not in comfy_tool["detail"]
 
 
 # --------------------------------------------------------------------- guide
@@ -215,9 +253,9 @@ def test_set_choice_validation(empty_container):
 def test_describe_asset_is_shared_between_wizard_and_model_library() -> None:
     from local_ai_hub.lifecycle.services.onboarding import describe_asset
 
-    info = describe_asset("seedvr2_7b_int8_convrot", "D:/ComfyUI/models/upscale_models/seedvr2_7b_int8_convrot.safetensors")
+    info = describe_asset("seedvr2_7b_int8_convrot", "C:/AI/ComfyUI/models/upscale_models/seedvr2_7b_int8_convrot.safetensors")
     assert info["category"] == "upscale" and info["role"] and info["description"] and info["standalone"] is True
-    lora = describe_asset("my_style_lora", "D:/ComfyUI/models/loras/my_style_lora.safetensors")
+    lora = describe_asset("my_style_lora", "C:/AI/ComfyUI/models/loras/my_style_lora.safetensors")
     assert lora["category"] == "component" and lora["standalone"] is False
     unknown = describe_asset("totally_unrelated_blob")
     assert unknown["role_id"] == "unknown" and unknown["role"] and unknown["description"]

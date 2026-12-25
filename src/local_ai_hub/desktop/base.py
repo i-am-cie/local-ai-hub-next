@@ -8,7 +8,9 @@ from typing import Any
 from PySide6.QtWidgets import QPushButton
 
 from .widgets import ScrollPage
-from .workers import run_task
+from .workers import format_error_for_user, run_task
+
+__all__ = ["BasePage", "format_error_for_user"]
 
 
 class BasePage(ScrollPage):

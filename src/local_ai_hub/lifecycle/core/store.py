@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 import threading
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -57,9 +59,26 @@ CREATE TABLE IF NOT EXISTS generations (
     error TEXT,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS chat_sessions (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    model_id TEXT,
+    model_uid TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    model_id TEXT,
+    created_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_models_status ON models(status);
 CREATE INDEX IF NOT EXISTS idx_models_source ON models(source);
 CREATE INDEX IF NOT EXISTS idx_deployments_status ON deployments(status);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id);
 """
 
 _MODEL_FIELDS = (
@@ -98,6 +117,19 @@ _DEPLOYMENT_FIELDS = (
     "created_at",
     "updated_at",
     "finished_at",
+    "owner_pid",
+    "owner_tag",
+    "owner_host",
+    "leased_at",
+)
+
+# Lease columns added after the first release. Legacy databases are migrated in
+# ``__init__``; rows written before the migration simply leave them NULL.
+_LEASE_COLUMNS = (
+    ("owner_pid", "INTEGER"),
+    ("owner_tag", "TEXT"),
+    ("owner_host", "TEXT"),
+    ("leased_at", "TEXT"),
 )
 
 
@@ -123,15 +155,57 @@ class ModelStore:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
-        self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
-        self._conn.row_factory = sqlite3.Row
+        self._conn = self._connect()
+        try:
+            self._init_schema(self._conn)
+        except (sqlite3.DatabaseError, sqlite3.OperationalError):
+            # A corrupt / unreadable database must not keep the whole app from
+            # booting: archive the bad file (and its WAL/SHM sidecars) beside
+            # the original, then recreate a fresh schema.
+            self._recover_corrupt_db()
+            self._conn = self._connect()
+            self._init_schema(self._conn)
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        # Wait for concurrent writers instead of failing with SQLITE_BUSY at
+        # once; the store guards its single connection with ``_lock``.
+        conn.execute("PRAGMA busy_timeout=5000")
+        return conn
+
+    def _init_schema(self, conn: sqlite3.Connection) -> None:
         with self._lock:
             try:
-                self._conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA journal_mode=WAL")
             except sqlite3.DatabaseError:
                 pass
-            self._conn.executescript(_SCHEMA)
-            self._conn.commit()
+            conn.executescript(_SCHEMA)
+            for column, ddl in _LEASE_COLUMNS:
+                try:
+                    conn.execute(f"ALTER TABLE deployments ADD COLUMN {column} {ddl}")
+                except sqlite3.OperationalError:
+                    # Column already exists on a database created by the current schema.
+                    pass
+            conn.commit()
+
+    def _recover_corrupt_db(self) -> None:
+        """Move a corrupt database (and WAL/SHM sidecars) aside next to it."""
+
+        with contextlib.suppress(sqlite3.Error):
+            self._conn.close()
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        for suffix in ("", "-wal", "-shm"):
+            sidecar = self.db_path.with_name(self.db_path.name + suffix)
+            if not sidecar.exists():
+                continue
+            backup = sidecar.with_name(f"{sidecar.name}.corrupt-{stamp}")
+            counter = 1
+            while backup.exists():
+                backup = sidecar.with_name(f"{sidecar.name}.corrupt-{stamp}-{counter}")
+                counter += 1
+            with contextlib.suppress(OSError):
+                sidecar.replace(backup)
 
     def close(self) -> None:
         with self._lock:
@@ -271,6 +345,60 @@ class ModelStore:
             self._conn.commit()
         return self.get_deployment(deployment_id)
 
+    def cas_update_deployment(
+        self,
+        deployment_id: str,
+        expected_statuses: tuple[str, ...],
+        **fields: Any,
+    ) -> dict[str, Any] | None:
+        """Atomically update a deployment only when its status still matches.
+
+        Used by reconciliation so two processes racing to recover the same
+        orphan cannot both write a terminal state: the SQLite conditional
+        ``UPDATE`` reports the affected row count and the loser observes a
+        no-op.
+
+        Returns the updated row on success; ``None`` when the status did not
+        match (CAS lost) or there was nothing to write. Callers that need the
+        current value should call :meth:`get_deployment` themselves.
+        """
+
+        allowed = set(_DEPLOYMENT_FIELDS) - {"id", "created_at"}
+        clean = {k: v for k, v in fields.items() if k in allowed}
+        if not clean:
+            return None
+        for key in ("stages", "options", "result"):
+            if key in clean and clean[key] is not None and not isinstance(clean[key], str):
+                clean[key] = json.dumps(clean[key], ensure_ascii=False)
+        clean["updated_at"] = now_iso()
+        assignments = ", ".join(f"{k}=?" for k in clean)
+        placeholders = ", ".join("?" for _ in expected_statuses)
+        with self._lock:
+            cur = self._conn.execute(
+                f"UPDATE deployments SET {assignments} WHERE id=? AND status IN ({placeholders})",
+                [*clean.values(), deployment_id, *expected_statuses],
+            )
+            self._conn.commit()
+        if cur.rowcount == 0:
+            return None
+        return self.get_deployment(deployment_id)
+
+    def get_active_deployment_for_model(self, model_id: str, exclude_id: str | None = None) -> dict[str, Any] | None:
+        """Return the only queued/running deployment for a model (if any)."""
+
+        with self._lock:
+            if exclude_id is not None:
+                row = self._conn.execute(
+                    "SELECT * FROM deployments WHERE model_id=? AND status IN ('queued','running') AND id != ? LIMIT 1",
+                    (model_id, exclude_id),
+                ).fetchone()
+            else:
+                row = self._conn.execute(
+                    "SELECT * FROM deployments WHERE model_id=? AND status IN ('queued','running') LIMIT 1",
+                    (model_id,),
+                ).fetchone()
+        return self._decode_deployment(row) if row else None
+
     def list_deployments(self, limit: int = 50, active_only: bool = False) -> list[dict[str, Any]]:
         where = " WHERE status IN ('queued','running')" if active_only else ""
         with self._lock:
@@ -278,6 +406,40 @@ class ModelStore:
                 f"SELECT * FROM deployments{where} ORDER BY created_at DESC LIMIT ?", (int(limit),)
             ).fetchall()
         return [self._decode_deployment(r) for r in rows]
+
+    def list_active_deployments(self) -> list[dict[str, Any]]:
+        """Return every queued/running deployment without the UI page-size limit.
+
+        Startup reconciliation uses this to recover deployments left behind by a
+        previous process, even when the history contains more than one page.
+        """
+
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM deployments WHERE status IN ('queued','running') ORDER BY created_at ASC, id ASC"
+            ).fetchall()
+        return [self._decode_deployment(r) for r in rows]
+
+    def has_deployments_in_statuses(self, statuses: tuple[str, ...], exclude_id: str | None = None) -> bool:
+        """Whether any deployment (other than ``exclude_id``) is still in one of ``statuses``."""
+
+        if not statuses:
+            return False
+        placeholders = ", ".join("?" for _ in statuses)
+        sql = f"SELECT 1 FROM deployments WHERE status IN ({placeholders})"
+        params: list[Any] = list(statuses)
+        if exclude_id is not None:
+            sql += " AND id != ?"
+            params.append(exclude_id)
+        sql += " LIMIT 1"
+        with self._lock:
+            row = self._conn.execute(sql, params).fetchone()
+        return row is not None
+
+    def deployment_ids(self) -> set[str]:
+        with self._lock:
+            rows = self._conn.execute("SELECT id FROM deployments").fetchall()
+        return {str(row[0]) for row in rows}
 
     def delete_deployment(self, deployment_id: str) -> bool:
         with self._lock:
@@ -343,3 +505,115 @@ class ModelStore:
             data["output"] = _json_loads(data.get("output"), None)
             items.append(data)
         return items
+
+    def get_generation(self, gen_id: int | str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM generations WHERE id=?", (int(gen_id),)).fetchone()
+        if row is None:
+            return None
+        data = dict(row)
+        data["params"] = _json_loads(data.get("params"), {})
+        data["output"] = _json_loads(data.get("output"), None)
+        return data
+
+    def delete_generation(self, gen_id: int | str) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM generations WHERE id=?", (int(gen_id),))
+            self._conn.commit()
+        return cur.rowcount > 0
+
+    # ---------------------------------------------------------- chat sessions
+    def create_chat_session(
+        self,
+        title: str,
+        model_id: str | None = None,
+        *,
+        model_uid: str | None = None,
+        session_id: str | None = None,
+    ) -> dict[str, Any]:
+        session_id = session_id or uuid.uuid4().hex
+        now = now_iso()
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO chat_sessions (id, title, model_id, model_uid, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (session_id, str(title or "新对话"), model_id, model_uid, now, now),
+            )
+            self._conn.commit()
+        return self.get_chat_session(session_id)  # type: ignore[return-value]
+
+    def list_chat_sessions(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT s.*, COUNT(m.id) AS message_count, "
+                "(SELECT m.content FROM chat_messages m WHERE m.session_id = s.id AND m.role = 'user' "
+                "ORDER BY m.id ASC LIMIT 1) AS preview "
+                "FROM chat_sessions s LEFT JOIN chat_messages m ON m.session_id = s.id "
+                "GROUP BY s.id ORDER BY s.updated_at DESC"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_chat_session(self, session_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM chat_sessions WHERE id=?", (session_id,)).fetchone()
+            if row is None:
+                return None
+            messages = self._conn.execute(
+                "SELECT id, role, content, model_id, created_at FROM chat_messages WHERE session_id=? ORDER BY id ASC",
+                (session_id,),
+            ).fetchall()
+        data = dict(row)
+        data["messages"] = [dict(msg) for msg in messages]
+        return data
+
+    def rename_chat_session(self, session_id: str, title: str) -> dict[str, Any] | None:
+        if not str(title or "").strip():
+            return self.get_chat_session(session_id)
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE chat_sessions SET title=?, updated_at=? WHERE id=?",
+                (str(title).strip(), now_iso(), session_id),
+            )
+            self._conn.commit()
+        if cur.rowcount == 0:
+            return None
+        return self.get_chat_session(session_id)
+
+    def delete_chat_session(self, session_id: str) -> bool:
+        with self._lock:
+            self._conn.execute("DELETE FROM chat_messages WHERE session_id=?", (session_id,))
+            cur = self._conn.execute("DELETE FROM chat_sessions WHERE id=?", (session_id,))
+            self._conn.commit()
+        return cur.rowcount > 0
+
+    def append_chat_message(
+        self,
+        session_id: str,
+        role: str,
+        content: str,
+        *,
+        model_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        role = str(role or "user")
+        if role not in {"system", "user", "assistant"}:
+            role = "user"
+        now = now_iso()
+        with self._lock:
+            exists = self._conn.execute("SELECT 1 FROM chat_sessions WHERE id=?", (session_id,)).fetchone()
+            if exists is None:
+                return None
+            cur = self._conn.execute(
+                "INSERT INTO chat_messages (session_id, role, content, model_id, created_at) VALUES (?, ?, ?, ?, ?)",
+                (session_id, role, str(content or ""), model_id, now),
+            )
+            self._conn.execute("UPDATE chat_sessions SET updated_at=? WHERE id=?", (now, session_id))
+            self._conn.commit()
+            message_id = cur.lastrowid
+        return {
+            "id": message_id,
+            "session_id": session_id,
+            "role": role,
+            "content": str(content or ""),
+            "model_id": model_id,
+            "created_at": now,
+        }

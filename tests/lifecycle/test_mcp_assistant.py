@@ -98,7 +98,7 @@ def test_catalog_tools_and_api_support_model_source_filter(container):
     assert any(m["id"] == "wan2.2-ti2v-5b" for m in mirror_search["models"])
 
     app = create_app(container)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1", headers={"Origin": "http://127.0.0.1"}) as client:
         response = client.get("/api/catalog/models", params={"source_type": "community"})
         assert response.status_code == 200
         payload = response.json()
@@ -343,6 +343,71 @@ def test_assistant_write_tool_and_failures(container, monkeypatch):
         container.assistant.chat({"prompt": "hi"})
 
 
+def test_assistant_respects_mcp_write_access_switch(container, monkeypatch):
+    _add_chat_model(container)
+    container.store.upsert_model(
+        {
+            "uid": "managed:qwen3-0.6b",
+            "model_id": "qwen3-0.6b",
+            "name": "Qwen3 0.6B",
+            "category": "text",
+            "source": "managed",
+            "runtime": "ollama",
+            "runtime_model": "qwen3:0.6b",
+            "status": "running",
+            "endpoint": "http://127.0.0.1:11434",
+            "metadata": {"workbench_type": "chat"},
+        }
+    )
+    responses = [
+        {"message": {"role": "assistant", "content": '{"tool":"get_settings","arguments":{}}'}},
+        {"message": {"role": "assistant", "content": '{"tool":"stop_model","arguments":{"uid":"managed:qwen3-0.6b"}}'}},
+        {"message": {"role": "assistant", "content": "当前为只读模式，未停止模型。"}},
+    ]
+    calls: list[dict] = []
+
+    def fake_http_json(url, method="GET", json_body=None, timeout=10.0):
+        calls.append({"url": url, "body": json_body})
+        return responses[min(len(calls) - 1, len(responses) - 1)]
+
+    monkeypatch.setattr(asst_mod, "http_json", fake_http_json)
+
+    container.settings.update({"features": {"mcp_write_access": False}})
+    blocked = container.assistant.chat({"prompt": "查设置并停掉 Qwen3 0.6B"})
+    assert [step["tool"] for step in blocked["steps"]] == ["get_settings", "stop_model"]
+    assert blocked["steps"][0]["ok"] is True
+    assert blocked["steps"][1]["ok"] is False
+    assert "写操作已被禁用" in blocked["steps"][1]["result_preview"]
+    assert container.store.get_model("managed:qwen3-0.6b")["status"] == "running"
+
+    container.settings.update({"features": {"mcp_write_access": True}})
+    calls.clear()
+    responses[:] = [
+        {"message": {"role": "assistant", "content": '{"tool":"stop_model","arguments":{"uid":"managed:qwen3-0.6b"}}'}},
+        {"message": {"role": "assistant", "content": "已停止 Qwen3 0.6B。"}},
+    ]
+    allowed = container.assistant.chat({"prompt": "停掉 Qwen3 0.6B"})
+    assert [step["tool"] for step in allowed["steps"]] == ["stop_model"]
+    assert allowed["steps"][0]["ok"] is True
+    assert container.store.get_model("managed:qwen3-0.6b")["status"] == "stopped"
+
+    # Missing flag fails closed (read-only) instead of silently granting write access.
+    monkeypatch.setattr(container.settings, "effective_features", lambda data=None: {})
+    container.store.update_model("managed:qwen3-0.6b", status="running")
+    calls.clear()
+    responses[:] = [
+        {"message": {"role": "assistant", "content": '{"tool":"get_settings","arguments":{}}'}},
+        {"message": {"role": "assistant", "content": '{"tool":"stop_model","arguments":{"uid":"managed:qwen3-0.6b"}}'}},
+        {"message": {"role": "assistant", "content": "当前未开启写权限。"}},
+    ]
+    missing = container.assistant.chat({"prompt": "查设置并停掉 Qwen3 0.6B"})
+    assert [step["tool"] for step in missing["steps"]] == ["get_settings", "stop_model"]
+    assert missing["steps"][0]["ok"] is True
+    assert missing["steps"][1]["ok"] is False
+    assert "写操作已被禁用" in missing["steps"][1]["result_preview"]
+    assert container.store.get_model("managed:qwen3-0.6b")["status"] == "running"
+
+
 def test_mcp_and_assistant_http_routes(tmp_path, monkeypatch):
     from local_ai_hub.lifecycle.config import AppPaths
 
@@ -351,7 +416,7 @@ def test_mcp_and_assistant_http_routes(tmp_path, monkeypatch):
     container = AppContainer(paths, hardware=StubHardwareDetector(), adapters={"ollama": FakeOllamaAdapter()})
     app = create_app(container)
     try:
-        with TestClient(app) as client:
+        with TestClient(app, base_url="http://127.0.0.1", headers={"Origin": "http://127.0.0.1"}) as client:
             info = client.get("/api/mcp/info").json()
             assert info["server"]["name"] == "local-ai-hub" and info["endpoint"].endswith("/api/mcp")
             assert len(info["tools"]) >= 20

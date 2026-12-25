@@ -9,10 +9,14 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 
 from ..base import BasePage
-from ..theme import COLORS
+from ..hardware_advice import PersonalizedAdviceCard
+from ..theme import COLORS, tier_color
 from ..widgets import (
+    AdaptiveRow,
     Card,
+    FlowLayout,
     ProgressBar,
+    ResponsiveGrid,
     RingMeter,
     StatCard,
     badge,
@@ -36,18 +40,18 @@ class TierSummaryCard(QFrame):
         self.setObjectName("tierCard")
         self.setSizePolicy(self.sizePolicy().horizontalPolicy(), self.sizePolicy().verticalPolicy())
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 14, 16, 14)
-        lay.setSpacing(7)
-        color = str(tier.get("color") or COLORS["accent"])
+        lay.setContentsMargins(16, 16, 16, 16)
+        lay.setSpacing(8)
+        color = tier_color(str(tier.get("color") or COLORS["accent"]))
         line = QFrame()
-        line.setFixedHeight(3)
+        line.setFixedSize(36, 3)
         line.setStyleSheet(f"background: {color}; border: none; border-radius: 1px;")
-        lay.addWidget(line)
+        lay.addWidget(line, 0, Qt.AlignmentFlag.AlignLeft)
 
         head = QHBoxLayout()
-        head.setSpacing(6)
+        head.setSpacing(8)
         name = label(str(tier.get("name") or tier.get("id") or ""), "h2")
-        name.setStyleSheet("font-size: 19px;")
+        name.setStyleSheet("font-size: 20px; font-weight: 600;")
         head.addWidget(name)
         head.addStretch(1)
         lay.addLayout(head)
@@ -71,9 +75,12 @@ class TierSummaryCard(QFrame):
         meta.addWidget(label(f"本机就绪 {tier.get('local_ready_count', 0)} 项", "small"))
         lay.addLayout(meta)
 
-        foot = QHBoxLayout()
+        # Latency estimate gets its own full-width line so narrow four-column cards never wrap word-by-word.
         latency = label(str(tier.get("latency") or "—"), "small", wrap=True)
-        foot.addWidget(latency, 1)
+        latency.setMinimumWidth(120)
+        lay.addWidget(latency)
+        foot = QHBoxLayout()
+        foot.addStretch(1)
         if on_deploy is not None:
             deploy_btn = make_button("一键部署", "primary", size="xs")
             deploy_btn.clicked.connect(on_deploy)
@@ -213,13 +220,32 @@ class DashboardPage(BasePage):
             self._live_label.setText(f"实时监测 · {time.strftime('%H:%M:%S')} 更新")
 
     # ------------------------------------------------------------------ render
+    def on_theme_changed(self) -> None:
+        """Re-render so inline tier colors / stat accents follow the active theme."""
+
+        if isinstance(self.data, dict) and self.data:
+            self.rebuild()
+
     def rebuild(self) -> None:
         data = self.data or {}
         self.clear()
         self._build_hero(data)
+        self._build_advice(data)
         self._build_stats(data)
         self._build_tiers(data)
         self._build_bottom(data)
+
+    def _build_advice(self, data: dict[str, Any]) -> None:
+        advice = data.get("personalized") or (data.get("hardware") or {}).get("personalized") or {}
+        if not isinstance(advice, dict) or not advice:
+            return
+        self.body.addWidget(
+            section_header(
+                "为你的硬件推荐",
+                "按显卡型号、实际显存/空闲显存、内存、CPU、磁盘与后端生成；下方四档位模板保留用于对比与一键部署",
+            )
+        )
+        self.body.addWidget(PersonalizedAdviceCard(advice, simple=False))
 
     def _build_hero(self, data: dict[str, Any]) -> None:
         self._vram_ring = None
@@ -233,36 +259,56 @@ class DashboardPage(BasePage):
         catalog = data.get("catalog") or {}
         pb = data.get("planning_basis") or {}
         card = Card(object_name="hero", margins=(22, 18, 18, 16), spacing=8)
-        row = QHBoxLayout()
-        row.setSpacing(18)
-        left = QVBoxLayout()
+        left_panel = QWidget()
+        left = QVBoxLayout(left_panel)
+        left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(7)
-        vram = float(profile.get("vram_gb") or acc.get("vram_total_gb") or 0.0)
         ram = float(profile.get("ram_gb") or memory.get("total_gb") or 0.0)
-        eyebrow = f"REFERENCE MACHINE · {vram:g} GB VRAM / {ram:g} GB RAM"
-        if acc.get("has_cuda"):
-            eyebrow += " · CUDA"
+        advice = data.get("personalized") or hw.get("personalized") or {}
+        if not isinstance(advice, dict):
+            advice = {}
+        advice_tier = advice.get("tier") or {}
+        if advice_tier.get("label"):
+            eyebrow = (
+                f"为你的硬件推荐 · {advice_tier.get('label')}"
+                f" · 适配分 {advice.get('score', advice_tier.get('score', 0))}/100"
+            )
         else:
-            eyebrow += " · CPU 模式"
-        left.addWidget(label(eyebrow, "eyebrow"))
-        title_text = str(profile.get("summary") or f"{cpu.get('model') or '未知处理器'} · {ram:g} GB 内存")
-        title = label(title_text, "heroTitle", wrap=True)
-        left.addWidget(title)
-        desc = (
-            "四档位以当前硬件画像为基准，逐档列出每个品类跑什么模型、为什么能跑、需要付出什么代价；"
-            "「榨干」档会把本机已命中的模型全部压上。"
+            eyebrow = f"检测到：{profile.get('summary') or f'{ram:g} GB 内存'}"
+        left.addWidget(label(eyebrow, "eyebrow", wrap=True))
+        detected_line = str(
+            profile.get("detected_line")
+            or advice.get("detected_line")
+            or advice.get("headline")
+            or profile.get("summary")
+            or f"{cpu.get('model') or '未知处理器'} · {ram:g} GB 内存"
         )
-        if profile.get("label"):
-            desc = f"当前识别为「{profile.get('label')}」。{desc}"
+        title = label(detected_line, "heroTitle", wrap=True)
+        title.setStyleSheet("font-size: 20px; font-weight: 600;")
+        left.addWidget(title)
+        simple_summary = str(advice.get("simple_summary") or "")
+        desc = simple_summary or (
+            "已根据你的显卡型号、实际显存与空闲显存、内存、CPU、磁盘和后端生成「为你的硬件推荐」；"
+            "下方四档位模板保留用于逐档对比与一键部署。"
+        )
         left.addWidget(label(desc, "muted", wrap=True))
+        why = [str(w) for w in (acc.get("why") or []) if str(w).strip()]
+        if why:
+            left.addWidget(label("；".join(why), "small", wrap=True))
 
         chip_row = QWidget()
-        chips_lay = QHBoxLayout(chip_row)
+        chips_lay = FlowLayout(chip_row, margin=0, h_spacing=6, v_spacing=6)
         chips_lay.setContentsMargins(0, 2, 0, 0)
-        chips_lay.setSpacing(6)
         chips = []
-        if profile.get("label"):
+        compat_label = str(acc.get("compatibility_label") or "").strip()
+        if compat_label:
+            chips.append((compat_label, "green" if acc.get("compatibility") == "supported" else "amber"))
+        if advice_tier.get("label"):
+            chips.append((str(advice_tier["label"]), "lime"))
+        elif profile.get("label"):
             chips.append((str(profile["label"]), "lime"))
+        if profile.get("architecture"):
+            chips.append((str(profile["architecture"]), "cyan"))
         if cpu.get("model"):
             chips.append((str(cpu["model"]), "gray"))
         if pb.get("disk_known"):
@@ -270,13 +316,12 @@ class DashboardPage(BasePage):
         chips.append((f"目录 v{catalog.get('version', '—')} · {catalog.get('total', 0)} 模型", "gray"))
         for text, tone in chips:
             chips_lay.addWidget(badge(text, tone))
-        chips_lay.addStretch(1)
         left.addWidget(chip_row)
         if pb.get("ram_note") or pb.get("disk_note"):
             note = "；".join(str(x) for x in (pb.get("ram_note"), pb.get("disk_note")) if x)
             left.addWidget(label(note, "small", wrap=True))
-        row.addLayout(left, 1)
 
+        right_panel = QWidget()
         rings = QWidget()
         rings_lay = QHBoxLayout(rings)
         rings_lay.setContentsMargins(0, 0, 0, 0)
@@ -323,15 +368,15 @@ class DashboardPage(BasePage):
             )
         else:
             rings_lay.addWidget(RingMeter("可用磁盘", "未知", "容量探测失败", 0, COLORS["muted_fg"]))
-        right_col = QVBoxLayout()
+        right_col = QVBoxLayout(right_panel)
         right_col.setContentsMargins(0, 0, 0, 0)
         right_col.setSpacing(4)
         right_col.addWidget(rings)
         self._live_label = label("实时监测 · 每 2 秒刷新", "small")
         self._live_label.setAlignment(Qt.AlignmentFlag.AlignRight)
         right_col.addWidget(self._live_label)
-        row.addLayout(right_col, 0)
-        card.box.addLayout(row)
+        self._hero_row = AdaptiveRow(left_panel, right_panel, stack_below=900, spacing=18)
+        card.box.addWidget(self._hero_row)
         self.body.addWidget(card)
 
     def _build_stats(self, data: dict[str, Any]) -> None:
@@ -349,13 +394,13 @@ class DashboardPage(BasePage):
         )
         if supabase.get("configured"):
             sync_foot = (
-                f"Supabase 已配置 · 来源{'远程目录' if supabase.get('catalog_source') == 'remote' else '内置目录'}"
+                "云同步已配置 · 来源远程模型目录"
+                if supabase.get("catalog_source") == "remote"
+                else "云同步已配置 · 使用内置模型目录"
             )
         else:
-            sync_foot = "Supabase 未配置 · 使用内置目录"
+            sync_foot = "云同步未配置 · 使用内置模型目录"
         new_count = int(data.get("catalog_new_count") or 0)
-        stats_row = QHBoxLayout()
-        stats_row.setSpacing(12)
         cards = [
             StatCard(
                 "本机已匹配模型",
@@ -383,17 +428,16 @@ class DashboardPage(BasePage):
                 sync_foot,
             ),
         ]
-        for c in cards:
-            stats_row.addWidget(c, 1)
-        self.body.addLayout(stats_row)
+        # 4 across on a desktop window; 2x2 below ~1000 px so cards never clip.
+        self._stats_grid = ResponsiveGrid(cards, max_cols=4, min_col_width=240, spacing=12, col_options=(4, 2, 1))
+        self.body.addWidget(self._stats_grid)
 
     def _build_tiers(self, data: dict[str, Any]) -> None:
         tiers = data.get("tiers") or []
         more = make_button("查看完整方案 →", "ghost", size="sm")
         more.clicked.connect(lambda: self.main.navigate("tiers"))
         self.body.addWidget(section_header("四档位速览", "点击任意档位查看逐品类模型清单与启动命令", more))
-        row = QHBoxLayout()
-        row.setSpacing(12)
+        cards = []
         for tier in tiers:
             tid = str(tier.get("id") or "")
             card = TierSummaryCard(
@@ -401,19 +445,17 @@ class DashboardPage(BasePage):
                 lambda _=False, t=tid: self.main.navigate("tiers", {"tier": t}),
                 on_deploy=lambda _=False, t=tid: self.main.confirm_deploy_tier(t),
             )
-            row.addWidget(card, 1)
+            cards.append(card)
         if not tiers:
             self.body.addWidget(label("暂无可用的档位方案", "muted"))
         else:
-            self.body.addLayout(row)
+            self._tiers_grid = ResponsiveGrid(cards, max_cols=4, min_col_width=260, spacing=12, col_options=(4, 2, 1))
+            self.body.addWidget(self._tiers_grid)
 
     def _build_bottom(self, data: dict[str, Any]) -> None:
-        row = QHBoxLayout()
-        row.setSpacing(12)
-
         # Left: local assets
         scan = data.get("local_scan") or {}
-        assets_card = Card(margins=(16, 14, 16, 14), spacing=10)
+        assets_card = Card(margins=(16, 16, 16, 16), spacing=12)
         manage = make_button("管理 →", "ghost", size="sm")
         manage.clicked.connect(lambda: self.main.navigate("scan"))
         assets_card.box.addWidget(section_header("本机模型资产", right=manage))
@@ -439,10 +481,9 @@ class DashboardPage(BasePage):
             assets_card.box.addWidget(label("尚未扫描本机；扫描后会自动匹配目录中的本机专属条目。", "small", wrap=True))
         if scan.get("truncated") or scan.get("timed_out"):
             assets_card.box.addWidget(label("上次扫描结果可能不完整（达到上限或超时）。", "warn", wrap=True))
-        row.addWidget(assets_card, 1)
 
         # Right: new model recommendations
-        rec_card = Card(margins=(16, 14, 16, 14), spacing=8)
+        rec_card = Card(margins=(16, 16, 16, 16), spacing=8)
         recs = data.get("new_recommendations") or []
         open_catalog = make_button("查看模型目录 →", "ghost", size="sm")
         open_catalog.clicked.connect(lambda: self.main.navigate("catalog"))
@@ -486,8 +527,10 @@ class DashboardPage(BasePage):
             foot.addWidget(view)
             line_card.box.addLayout(foot)
             rec_card.box.addWidget(line_card)
-        row.addWidget(rec_card, 1)
-        self.body.addLayout(row)
+        self._bottom_grid = ResponsiveGrid(
+            [assets_card, rec_card], max_cols=2, min_col_width=420, spacing=12, col_options=(2, 1)
+        )
+        self.body.addWidget(self._bottom_grid)
         self.body.addWidget(
-            label(f"数据生成时间：{fmt_time(data.get('generated_at'))} · 全部数据来自本机只读探测", "small")
+            label(f"数据生成时间：{fmt_time(data.get('generated_at'))} · 全部数据来自本机检测", "small")
         )

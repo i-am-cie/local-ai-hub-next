@@ -51,7 +51,7 @@
 - **GPU**：调用 `nvidia-smi --query-gpu=...` 获取型号、总显存、空闲显存、驱动版本、CUDA 版本、温度、利用率等；无 NVIDIA GPU 时通过 PowerShell 查询其他显卡名称，标记为 CPU 模式。
 - **分级（tier）**：根据显存容量、内存与 CUDA 可用性划分设备等级（如 `cpu-only`、`entry`、`mainstream`、`high-end` 等），并给出适配场景摘要。
 - **快照缓存**：`HardwareDetector.detect(refresh=False)` 在 TTL 内复用快照；`refresh=true` 触发重新探测。
-- **工具链探测**：检测 CUDA、Ollama、ComfyUI（多路径搜索，如 `D:\ComfyUI\...`）、Python、Git、Node 等并给出 `toolchain_advice`；数据盘选择 `pick_data_disk` 综合可用空间与数据目录位置。
+- **工具链探测**：检测 CUDA、Ollama、ComfyUI（多路径搜索，如 `~/ComfyUI\...`）、Python、Git、Node 等并给出 `toolchain_advice`；数据盘选择 `pick_data_disk` 综合可用空间与数据目录位置。
 - **模型适配**：`Recommender.fit_map(hw, disk_free)` 为目录中每个模型计算 `fit`（`usable`、`fit` 等级 / 标签、评分、原因列表），同时考虑显存容量、空闲显存、内存、磁盘与运行时支持级别。
 
 ### 3.2 模型目录与推荐（`app/core/catalog.py`, `recommender.py`, `app/data/model_catalog.json`）
@@ -83,7 +83,7 @@ SQLite 数据库 `data/local_ai_hub.db`，核心表：
 
 - 持久化于 `data/settings.json`，写入采用临时文件 + `replace` 原子替换。
 - `mode`：`simple`（默认）或 `complex`。
-- `features` 8 个独立开关；其中 4 个高级开关（`ADVANCED_FEATURES`）：`advanced_workbench`、`custom_generation_params`、`deployment_logs`、`custom_scan_roots`。简单模式下这些开关在 `effective_features` 中**强制为 False**，并在 `describe()["locked_features"]` 中列出；用户配置值仍保留，切到复杂模式后恢复生效。
+- `features` 8 个独立开关；其中 4 个高级开关（`ADVANCED_FEATURES`）：`advanced_workbench`、`custom_generation_params`、`deployment_logs`、`custom_scan_roots`。简单模式下这些开关在 `effective_features` 中**强制为 False**，并在 `describe()["locked_features"]` 中列出；用户配置值仍保留，切到专业模式后恢复生效。
 - 其他配置分组：`assistant`（model_uid、temperature、max_steps、timeout_seconds）、`scan`（extra_roots、probe_network、max_depth）、`deploy`（models_dir、port_start、allow_cpu_fallback）、`workbench`（save_outputs）。
 - 校验失败抛 `SettingsError` → HTTP 400。
 
@@ -120,11 +120,11 @@ SQLite 数据库 `data/local_ai_hub.db`，核心表：
 | --- | --- | --- |
 | Ollama | 运行中服务 `GET /api/tags` + 本地 manifest 目录（`~/.ollama/models/manifests` 等） | `local:ollama:<sha1>` |
 | ComfyUI | 在探测到的 ComfyUI 根目录下扫描 `models/checkpoints`、`models/diffusion_models`、`models/unet` 等目录的 `.safetensors/.ckpt/...` | `local:comfyui:<sha1>` |
-| HuggingFace | 默认根目录（如 `D:/hf_models`、`D:/hf-cache`、`D:/AItools/models`、`D:/AItools/HY3D2`、`D:/llm/models`、`D:/models` 等，均不存在时跳过）+ 缓存目录 `models--*`、diffusers 目录、GGUF / 权重文件 | `local:hf:<sha1>` |
+| HuggingFace | 默认根目录（如 `~/hf_models`、`~/hf-cache`、`~/AItools/models`、`~/AItools/HY3D2`、`~/llm/models`、`~/models` 等，均不存在时跳过）+ 缓存目录 `models--*`、diffusers 目录、GGUF / 权重文件 | `local:hf:<sha1>` |
 | GGUF / LM Studio | 用户目录与常见目录中的 GGUF 与 LM Studio 模型目录 | `local:<kind>:<sha1>` |
 
 - 分类依据名称关键词：`classify_name` 按 3D / 视频 / 图像 / 文本提示词归类（未知归文本）。
-- `extra_roots` 自定义目录仅在复杂模式且 `custom_scan_roots` 开启时参与扫描；`scan.max_depth` 控制深度；`scan.probe_network` 控制是否探测本地服务端口（如 11434、8188）。
+- `extra_roots` 自定义目录仅在专业模式且 `custom_scan_roots` 开启时参与扫描；`scan.max_depth` 控制深度；`scan.probe_network` 控制是否探测本地服务端口（如 11434、8188）。
 - 扫描结果写入统一模型库（`source="discovered"`）；重复扫描做 upsert，并清理已不存在的旧记录（stale removal）；摘要写入 `data/last_scan.json`。
 - 扫描**不修改、不移动、不删除**任何原始模型文件。
 
@@ -154,7 +154,7 @@ SQLite 数据库 `data/local_ai_hub.db`，核心表：
 ### 3.10 原生桌面架构（`desktop/`, `desktop_app.py`）
 
 - **入口 `desktop_app.py`**：解析 `--data-dir` / `--mcp-stdio` / `--version`；`--version` 直接打印；`--mcp-stdio` 不创建窗口，在窗口式 EXE 中通过 ctypes / msvcrt 重建 stdin/stdout 管道后复用 `McpServer` 行协议；GUI 模式创建 `QApplication`、设置 AppUserModelID、加载 `assets/app.ico` 与 `desktop/theme.py` 的暗色 QSS，未捕获异常写入 `<data_dir>/logs/desktop-crash.log`。
-- **主窗口 `desktop/main_window.py`**：左侧 10 项导航 + 底部简单/复杂模式快捷切换，顶栏标题/副标题/硬件级别 badge/模式 badge/刷新按钮，`QStackedWidget` 懒加载页面（首次访问创建并缓存），toast 浮层与 `confirm()` 模态确认框；`confirm_deploy(model_id)` 提交部署并跳转部署中心；关闭时停止内置 MCP HTTP 序列并 `container.close()`。
+- **主窗口 `desktop/main_window.py`**：左侧 10 项导航 + 底部简单/专业模式快捷切换，顶栏标题/副标题/硬件级别 badge/模式 badge/刷新按钮，`QStackedWidget` 懒加载页面（首次访问创建并缓存），toast 浮层与 `confirm()` 模态确认框；`confirm_deploy(model_id)` 提交部署并跳转部署中心；关闭时停止内置 MCP HTTP 序列并 `container.close()`。
 - **页面 `desktop/pages/*.py`**：dashboard（总览）、catalog（模型广场）、recommendations（推荐方案）、deploy（部署中心）、models（模型库）、workbench（工作台）、assistant（智能管家）、skills（技能管理）、mcp（MCP 集成）、settings（设置）。服务调用放在 `desktop/workers.py` 的 QThread 任务中，结果回到 UI 线程更新。
 - **弹窗 `desktop/dialogs.py`**：`ModelDetailDialog`（模型详情 + 一键部署）、`DeploymentDetailDialog`（7 阶段流水线、阶段状态、实时日志受 `deployment_logs` 开关控制，每 1.2s 轮询）。
 - **主题与控件 `desktop/theme.py`, `desktop/widgets.py`**：Dark OLED 调色板与 QSS（`#0F172A` 背景、`#1B2336` 卡片、`#22C55E` 强调、`#EF4444` 危险）；卡片、徽标、开关、进度条、阶段条与状态映射；`label(wrap=True)` 使用水平 `Ignored` 尺寸策略，防止长中文/路径撑宽滚动区。

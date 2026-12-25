@@ -18,11 +18,18 @@ def lifecycle_data_dir(core_paths: Any) -> Path:
     return Path(core_paths.data_dir) / "lifecycle"
 
 
-def build_lifecycle_container(core_paths: Any) -> Any:
-    """Create a configured :class:`AppContainer` for the restored subsystem."""
+def build_lifecycle_container(core_paths: Any, hub: Any | None = None) -> Any:
+    """Create a configured :class:`AppContainer` for the restored subsystem.
+
+    ``hub`` is the live core :class:`HubService` when one exists, so lifecycle
+    MCP tools that touch online updates share the same catalog/service state.
+    """
 
     from .lifecycle.config import AppPaths as LifecyclePaths
     from .lifecycle.container import AppContainer
 
     paths = LifecyclePaths.resolve(data_dir=lifecycle_data_dir(core_paths))
-    return AppContainer(paths=paths)
+    container = AppContainer(paths=paths)
+    if hub is not None:
+        container.hub = hub  # type: ignore[attr-defined]  # dynamic extension used by online MCP tools
+    return container

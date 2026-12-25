@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from ..widgets import (
     Card,
+    FlowLayout,
     ScrollPage,
     badge,
     card_title,
@@ -34,13 +35,54 @@ from ..widgets import (
 from ..workers import run_task
 
 
+def dataset_summary(dataset: Any) -> str:
+    """Human-readable one-line summary of a skill's bundled dataset metadata.
+
+    The registry stores a raw dict (row counts per data kind, stack lists, …);
+    dumping ``str(dict)`` onto the page showed Python syntax, so format it.
+    """
+
+    if not dataset:
+        return ""
+    if not isinstance(dataset, dict):
+        return str(dataset)
+    name = str(dataset.get("name") or "").strip()
+    version = str(dataset.get("version") or "").strip()
+    if name:
+        return f"{name} {version}".strip()
+    parts: list[str] = []
+    rows = dataset.get("row_counts")
+    if isinstance(rows, dict) and rows:
+        counts: list[int] = []
+        for value in rows.values():
+            try:
+                counts.append(int(value))
+            except (TypeError, ValueError):
+                continue
+        total = sum(counts)
+        parts.append(f"{len(rows)} 类数据")
+        if total:
+            parts.append(f"共 {total:,} 条记录")
+    stack_count = dataset.get("stack_count")
+    if stack_count:
+        parts.append(f"覆盖 {stack_count} 个技术栈")
+    for key, text in (("data_files", "数据文件"), ("stack_files", "技术栈文件")):
+        value = dataset.get(key)
+        if value:
+            parts.append(f"{text} {value} 个")
+    if parts:
+        return " · ".join(parts)
+    # Unknown shape: show readable key count instead of Python dict syntax.
+    return f"{len(dataset)} 项数据" if dataset else ""
+
+
 class SkillDocDialog(QDialog):
     def __init__(self, title: str, content: str, meta: str = "", parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(f"技能文档 · {title}")
         self.resize(900, 720)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setContentsMargins(16, 16, 16, 16)
         lay.setSpacing(8)
         top = QHBoxLayout()
         top.addWidget(label(title, "h2"))
@@ -85,7 +127,7 @@ class SkillsPage(QWidget):
         left.setFixedWidth(286)
         ll = QVBoxLayout(left)
         ll.setContentsMargins(22, 18, 6, 18)
-        ll.setSpacing(10)
+        ll.setSpacing(12)
         title_row = QHBoxLayout()
         title_row.setSpacing(6)
         title_row.addWidget(label("技能管理", "h2"))
@@ -186,6 +228,23 @@ class SkillsPage(QWidget):
         run_task(lambda: self.container.skills.get_skill(skill_id), on_ok=_ok, on_err=_err)
 
     # ------------------------------------------------------------------ detail render
+    @staticmethod
+    def _badge_row(caption: str, items: list[str], tone: str) -> QWidget:
+        """Caption + wrapping badges (FlowLayout) so long lists never widen the page."""
+
+        host = QWidget()
+        outer = QVBoxLayout(host)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(4)
+        outer.addWidget(label(caption, "small"))
+        flow_host = QWidget()
+        flow = FlowLayout(flow_host, margin=0, h_spacing=6, v_spacing=6)
+        for item in items:
+            if item:
+                flow.addWidget(badge(item, tone))
+        outer.addWidget(flow_host)
+        return host
+
     def _render_detail(self, skill: dict[str, Any]) -> None:
         scrollbar = self.detail.scroll.verticalScrollBar()
         old_value = scrollbar.value()
@@ -205,21 +264,9 @@ class SkillsPage(QWidget):
         head.layout.addWidget(label(f"{skill.get('name') or sid} · {skill.get('description') or ''}", "muted", wrap=True))
 
         if skill.get("applied_to"):
-            row = QHBoxLayout()
-            row.setSpacing(6)
-            row.addWidget(label("已应用于", "small"))
-            for item in skill.get("applied_to") or []:
-                row.addWidget(badge(str(item), "blue"))
-            row.addStretch(1)
-            head.layout.addLayout(row)
+            head.layout.addWidget(self._badge_row("已应用于", [str(item) for item in skill.get("applied_to") or []], "blue"))
         if skill.get("tags"):
-            row2 = QHBoxLayout()
-            row2.setSpacing(6)
-            row2.addWidget(label("标签", "small"))
-            for item in skill.get("tags") or []:
-                row2.addWidget(badge(str(item), "gray"))
-            row2.addStretch(1)
-            head.layout.addLayout(row2)
+            head.layout.addWidget(self._badge_row("标签", [str(item) for item in skill.get("tags") or []], "gray"))
 
         actions = QHBoxLayout()
         actions.setSpacing(6)
@@ -265,7 +312,7 @@ class SkillsPage(QWidget):
             ("作者 / 主页", f"{source.get('author') or '—'} · {source.get('homepage') or '—'}"),
         ]
         if dataset:
-            pairs.append(("数据集", f"{dataset.get('name') or dataset} {dataset.get('version') or ''}".strip()))
+            pairs.append(("数据集", dataset_summary(dataset) or "—"))
         vc.layout.addWidget(info_grid(pairs, columns=2))
         self.detail.body.addWidget(vc)
 

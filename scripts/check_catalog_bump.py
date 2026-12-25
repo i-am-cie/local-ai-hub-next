@@ -34,14 +34,27 @@ def needs_bump(base: dict[str, Any], current: dict[str, Any]) -> bool:
     return current_version <= base_version
 
 
+def _hidden_kwargs() -> dict[str, Any]:
+    """Keep git console helpers windowless on Windows."""
+
+    if sys.platform != "win32":
+        return {}
+    startupinfo = subprocess.STARTUPINFO()
+    startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    startupinfo.wShowWindow = 0
+    return {"creationflags": 0x08000000, "startupinfo": startupinfo}
+
+
 def load_base_catalog(repo_root: Path, base_ref: str) -> dict[str, Any] | None:
     try:
         output = subprocess.check_output(
             ["git", "show", f"{base_ref}:{CATALOG_RELATIVE}"],
             cwd=repo_root,
+            stdin=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             text=True,
             encoding="utf-8",
+            **_hidden_kwargs(),
         )
     except (OSError, subprocess.CalledProcessError):
         return None

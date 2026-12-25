@@ -19,7 +19,14 @@ local-ai-hub serve --port 8765
 
 打开 <http://127.0.0.1:8765>。API 文档在 <http://127.0.0.1:8765/docs>（ReDoc 在 `/redoc`；Swagger UI/ReDoc 资源随包自托管，离线可用）。
 
-> 依赖只有 `fastapi`、`uvicorn[standard]`、`httpx`、`psutil`；不需要 Node.js，不需要数据库。
+> 运行时依赖：`fastapi`、`uvicorn[standard]`、`httpx`、`psutil`、`pyyaml`；不需要 Node.js，也不需要外部数据库服务（生命周期状态用用户数据目录下的单个 SQLite 文件持久化，模型目录、配置与缓存均为 JSON 文件）。
+
+### 1.1 桌面端外观主题与顶栏（v0.12.1）
+
+- 桌面应用默认 **深色模式**（黑底白字，与 v0.12.0 外观一致），可在 **顶栏右上角主题按钮** 一键切换深色 / 浅色（深色时显示「浅色模式」+ 太阳图标，浅色时显示「深色模式」+ 月亮图标），也可在 **「设置」页 →「外观主题」** 下拉选择；切换后当前窗口的侧栏、顶栏、全部页面、弹窗、徽标、表格、滚动条与自绘控件立即生效，无需重启。
+- 选择保存在 `<data_dir>/lifecycle/settings.json` 的 `ui.theme`（`"dark"` 或 `"light"`，默认 `"dark"`），重启自动恢复；REST `GET/PUT /api/settings` 同样可读写并校验 `ui.theme`，非法值返回校验错误、文件中的损坏值回退为 `dark`。
+- 左下角侧栏已精简为仅显示轻量版本号（如 `v0.12.1`）：简单 / 专业模式快捷开关移到顶栏（模式徽标 + 「简单 / 专业」分段按钮，行为与持久化不变）；模型目录版本、来源与最近更新时间合并为顶栏的目录胶囊，悬停即可查看完整信息并跳转「在线更新」页。
+- 浅色主题下档位徽标（`tiers.json` 的 `#34d399/#38bdf8/#f59e0b/#f43f5e`）自动映射为深色可读等价（`#0c7a54/#0b7bb0/#a35a00/#c62a4d`），正文、次要文字与各语义色均满足 WCAG AA 对比度。
 
 ## 2. 控制台五个页面
 
@@ -66,12 +73,13 @@ local-ai-hub serve --port 8765
 
 ### 2.5 在线更新
 
-- 填写 Supabase Project URL 与 **anon key**（只读）；anon key 保存后不回显；
+- **Supabase 配置**：填写 Supabase Project URL 与 **publishable / anon key**（只读；新版 `sb_public_…` 与旧版 JWT anon key 都可用，绝不填 secret key）；key 保存后不回显；
 - 只修改「应用启动时自动检查更新」开关时可以留空 URL/Key（沿用已保存配置）；勾选「清除已保存的 Anon Key」可显式删除本地保存的 key；勾选「清除已保存的 URL」可显式清空 URL（若同时填写新 URL 会被拒绝并返回 422）；
 - 「保存配置」写入 `~/.local-ai-hub/settings.json`；Supabase URL 会校验端口：格式非法或尾随冒号直接拒绝，远程主机只接受默认 HTTPS 端口 443（或缺省），localhost 可带任意合法端口；
-- 「立即拉取最新目录」调用 `POST /api/v1/catalog/sync`，在下方显示 `updated / up_to_date / stale / invalid / error / not_configured` 结果；同步成功后即使界面刷新失败，同步结果也不会被覆盖为失败；状态行显示当前生效目录来源（内置/远程）与本地版本；
-- 「恢复内置目录」调用 `DELETE /api/v1/catalog/remote`，删除 `remote_catalog.json` 并把内存目录恢复为内置快照，适合在应用远程快照后手动回退；等价 CLI 为 `local-ai-hub catalog reset`；
-- 下方「值得升级的新模型」列出未安装、硬件可跑的新模型以及可替换的旧模型。
+- **在线更新来源与定时同步（v0.12.0）**：选择优先源（Supabase / GitHub）、是否「主源失败时回退另一个源」、后台轮询分钟数（0 关闭，默认 30）、GitHub 目录源（启用、仓库 / 分支 / 路径、raw `catalog.json` 直链、Release 资产名）；「保存在线更新配置」→ `PUT /api/v1/settings/online` 并热重配轮询线程；「测试 Supabase 连接」「测试 GitHub 连接」→ `POST /api/v1/catalog/test`（只拉取校验不写入）；「恢复内置目录」→ `DELETE /api/v1/catalog/remote`；
+- **立即同步**：同步来源可选「自动（按优先源 + 回退）」「仅 Supabase」「仅 GitHub」，调用 `POST /api/v1/catalog/sync`（可带 `force`、`source`），结果显示 `updated / up_to_date / stale / invalid / error / not_configured`、来源类型、是否内容变化刷新、是否使用回退源、尝试来源、变更摘要 `changes` 与各源 attempts；同步成功后即使界面刷新失败，同步结果也不会被覆盖为失败；状态卡显示当前生效目录来源（内置 / Supabase / GitHub）、优先源 / 回退、轮询运行状态、GitHub 目录源配置、最后同步时间 / 版本 / 错误；
+- **软件本体更新（v0.12.0）**：同一页下方「软件本体更新」卡片显示当前版本、最新可用版本、来源（GitHub Releases / Supabase `app_release`）、发布时间、下载大小、SHA-256 校验状态与更新说明；「检查软件更新」→ `POST /api/v1/app-update/check`（双源都查，本地版本更高不算可更新）；「下载更新」→ `POST /api/v1/app-update/download`（仅 https + 白名单主机 + SHA-256 校验，保存到 `<data_dir>/updates`）；「安装并重启」→ `POST /api/v1/app-update/install`（必须确认；远端无 SHA-256 时需二次确认 `allow_unverified`；打包版仅通过 `apply_update.bat` 在退出后替换，不覆盖运行中的 EXE）；「打开 Release 页面」「打开保存位置」；主窗口顶栏在发现新版本时显示可关闭横幅（启动非阻塞检查，失败静默），设置页「关于」卡片也有「检查软件更新」与「前往「在线更新」页」；
+- 下方「值得升级的新模型」列出未安装、硬件可跑的新模型以及可替换的旧模型；更新目录后匹配 / 扫描 / 推荐缓存立即刷新。
 
 ## 3. 命令行
 
@@ -85,10 +93,12 @@ local-ai-hub [-h] [--version] [--data-dir DATA_DIR] <command> ...
 | --- | --- | --- |
 | `serve` | 启动 Web 服务与控制台（默认后台扫描一次本机模型，`--no-scan` 关闭） | `--host` `--port` `--log-level` `--scan/--no-scan` `--allow-host` `--token` |
 | `doctor` | 检测硬件与工具链 | `--json` |
-| `scan` | 扫描本机模型目录并匹配目录（写入 `scan_cache.json`，`--roots` 也持久化并会覆盖全量扫描缓存）；文本输出打印实际生效根目录、来源与所在盘可用空间 | `--json` `--roots D:\models E:\llm\models` |
+| `scan` | 扫描本机模型目录并匹配目录（写入 `scan_cache.json`，`--roots` 也持久化并会覆盖全量扫描缓存）；文本输出打印实际生效根目录、来源与所在盘可用空间 | `--json` `--roots ~/models E:\llm\models` |
 | `tiers` | 输出四档位方案（含规划基准与每条 fit 警告） | `--tier easy\|balanced\|hard\|extreme` `--json` |
 | `models` | 列出/搜索目录 | `--category` `--query` `--tier easy\|balanced\|hard\|extreme` `--installed-only` `--json` |
-| `sync` | 从 Supabase 拉取目录 | `--force` `--json` |
+| `sync` | 拉取目录（v0.12.0 起按「优先源 + 回退源」尝试 Supabase / GitHub，离线回退内置目录） | `--force` `--source auto\|supabase\|github` `--json` |
+| `catalog` | 目录在线更新管理：`status`（当前来源 / 版本 / 轮询状态）、`test [--source auto\|supabase\|github]`（测试源连接，不写入）、`sync [--source …] [--force]`、`reset`（恢复内置目录） | `--json` |
+| `update` | 软件本体更新（v0.12.0）：`status`、`check [--source auto\|supabase\|github]`、`download [--output DIR]`（仅 https + SHA-256 校验）、`install --confirm [--allow-unverified] [--no-launch]`（未提供 SHA-256 时需 `--allow-unverified`；打包版退出后替换，不覆盖运行中的 EXE） | `--json` |
 | `export` | 导出 JSON 方案（默认脱敏） | `--output` `--scan` `--raw` |
 
 示例：
@@ -122,8 +132,13 @@ local-ai-hub tiers --tier extreme --json
 | `SUPABASE_ANON_KEY` | 空 | 只读 anon key（也兼容 `SUPABASE_KEY`） |
 | `SUPABASE_TABLE` | `model_catalog` | 目录表名 |
 | `SUPABASE_CATALOG_ID` | `latest` | 目录行 id |
-| `SUPABASE_AUTO_SYNC` | 空 | `true/1/yes` 时应用启动自动同步一次远程目录（失败不阻塞启动） |
-| `LAH_DISABLE_NETWORK` | 空 | `1/true` 时禁止所有 Supabase 外呼（CI 默认开启） |
+| `SUPABASE_AUTO_SYNC` | 空 | `true/1/yes` 时应用启动自动同步一次远程目录（失败不阻塞启动）；`online.auto_sync` 优先于该变量 |
+| `SUPABASE_SECRET_KEY` / `SUPABASE_SERVICE_ROLE_KEY` | 空 | 仅发布脚本读取（`publish_catalog.py` / `publish_release.py`）；新版 Supabase 用 `sb_secret_…`，绝不放进客户端或 Git |
+| `LAH_CATALOG_PRIORITY` / `LAH_CATALOG_FALLBACK` / `LAH_CATALOG_POLL_MINUTES` / `LAH_CATALOG_AUTO_SYNC` | 空 | v0.12.0：覆盖 `online` 优先源（`supabase` / `github`）、回退开关、轮询分钟（0 关闭）、启动自动同步 |
+| `LAH_GITHUB_CATALOG_ENABLED` / `LAH_GITHUB_REPO` / `LAH_GITHUB_BRANCH` / `LAH_GITHUB_CATALOG_PATH` / `LAH_GITHUB_CATALOG_URL` / `LAH_GITHUB_RELEASE_ASSET` | 空 | v0.12.0：GitHub 目录源覆盖（启用 / 仓库 / 分支 / 路径 / raw 直链 / Release 资产名） |
+| `LAH_APP_UPDATE_AUTO_CHECK` / `LAH_APP_UPDATE_USE_SUPABASE` / `LAH_APP_UPDATE_USE_GITHUB` / `LAH_APP_UPDATE_REPO` / `LAH_APP_UPDATE_TABLE` / `LAH_APP_UPDATE_CHANNEL` | 空 | v0.12.0：软件本体更新检查覆盖（启动自动检查 / 启用 Supabase / 启用 GitHub / GitHub 仓库 / 表名 / 渠道） |
+| `LAH_ALLOW_CUSTOM_GITHUB` / `LAH_ALLOW_CUSTOM_UPDATE_HOST` | 空 | 设为 `1` 才允许自建 GitHub 目录镜像 / 自定义更新下载主机（默认仅 GitHub 域与 `*.supabase.co`） |
+| `LAH_DISABLE_NETWORK` | 空 | `1/true` 时禁止所有外呼（Supabase / GitHub 目录源与软件更新检查、下载均拒绝；CI 默认开启） |
 
 本机专属路径推荐写到 `~/.local-ai-hub/local_overrides.json`（示例见 [`examples/local_overrides.example.json`](../examples/local_overrides.example.json)），支持 `model_roots`（数组）、`comfyui_dir`、`llama_cpp_dir`、`tools_root`、可选的 `python_exe`（覆盖启动命令 `{PYTHON}`，等价环境变量 `LAH_PYTHON` 优先），以及可选的 `local_match`（`{"<model-id>": ["my-file.gguf"]}`，整体覆盖该模型的目录匹配 patterns，适配不同文件名/量化版本）；也可在控制台「本机扫描 → 模型与工具目录配置」保存并热重载；源码与内置目录数据不包含任何作者机器盘符路径。
 
@@ -132,7 +147,7 @@ local-ai-hub tiers --tier extreme --json
 示例（PowerShell）：
 
 ```powershell
-$env:LAH_MODEL_ROOTS = "D:\models;E:\llm\models"
+$env:LAH_MODEL_ROOTS = "~/models;E:\llm\models"
 $env:LAH_TOOLS_ROOT = "D:\llm"
 $env:SUPABASE_URL = "https://xxxxx.supabase.co"
 $env:SUPABASE_ANON_KEY = "eyJhbGciOi..."
@@ -203,6 +218,8 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/local-models/sc
 6. 语音：IndexTTS 2.5 与 CosyVoice3 不要同时加载；转写优先 faster-whisper small（快），精修字幕用 medium。
 
 ## 7. 故障排查
+
+> 桌面端的「用户手册」「故障排查」入口与诊断导出、Issue 反馈模板位置见 [`USER_GUIDE.md`](USER_GUIDE.md) 的「获取帮助与故障排查」一节。
 
 | 现象 | 原因与处理 |
 | --- | --- |

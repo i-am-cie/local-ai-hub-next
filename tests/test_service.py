@@ -1268,14 +1268,14 @@ def test_round14_redaction_preserves_slash_prose_and_masks_user_home(tiers_data:
 
     redacted = service_module._redact_value(
         {
-            "model_disk_root": r"C:\Users\18744",
-            "model_disk_note": r"判定基于 C:\（模型根目录 C:\Users\18744）",
-            "note": r"模型 C:/Users/18744/Models/qwen.gguf",
+            "model_disk_root": r"C:\Users\demo",
+            "model_disk_note": r"判定基于 C:\（模型根目录 C:\Users\demo）",
+            "note": r"模型 C:/Users/demo/Models/qwen.gguf",
             "home_note": "home is /home/alice",
         }
     )
     assert redacted["model_disk_root"] == "<用户目录>"
-    assert "18744" not in json.dumps(redacted, ensure_ascii=False)
+    assert "demo" not in json.dumps(redacted, ensure_ascii=False)
     assert "alice" not in json.dumps(redacted, ensure_ascii=False)
     assert redacted["note"] == "模型 qwen.gguf"
     assert redacted["home_note"] == "home is <用户目录>"

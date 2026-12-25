@@ -16,6 +16,18 @@ from typing import Any
 
 from . import benchmark as bench
 from . import model_dir_catalog as catalog
+from .app_update import (
+    app_update_status as _app_update_status,
+)
+from .app_update import (
+    check_app_update as _check_app_update,
+)
+from .app_update import (
+    download_app_update as _download_app_update,
+)
+from .app_update import (
+    install_app_update as _install_app_update,
+)
 from .catalog import ModelCatalog, is_local_only, model_family
 from .config import (
     APP_NAME,
@@ -29,6 +41,21 @@ from .config import (
 )
 from .fsutil import atomic_write_json
 from .hardware import detect_environment, detect_hardware, disk_usage_for_path, sample_live_metrics
+from .online_update import (
+    CatalogPoller,
+    GitHubCatalogClient,
+    OnlineConfig,
+    OnlineUpdateError,
+    effective_auto_sync,
+    probe_github_catalog,
+    probe_supabase_catalog,
+    raw_online_config,
+    resolve_online_config,
+)
+from .online_update import (
+    update_online_config as _update_online_config,
+)
+from .personalized import build_personal_recommendation
 from .recommendation_strategy import (
     DEFAULT_STRATEGY,
     list_strategies,
@@ -339,6 +366,18 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+def _snapshot_source_type(snapshot: dict[str, Any]) -> str:
+    """Classify a snapshot/cache envelope as ``supabase`` or ``github``."""
+
+    source_type = str(snapshot.get("source_type") or "").strip().lower()
+    if source_type in {"supabase", "github"}:
+        return source_type
+    source = str(snapshot.get("source") or "")
+    if "github" in source.lower():
+        return "github"
+    return "supabase"
+
+
 def _normalize_config_path(raw: str, *, label: str, require_exists: bool = True) -> str:
     text = str(raw or "").strip()
     if not text:
@@ -439,7 +478,7 @@ class _MergedCatalog(ModelCatalog):
 
 
 class HubService:
-    def __init__(self, paths: AppPaths | None = None, auto_scan: bool = False):
+    def __init__(self, paths: AppPaths | None = None, auto_scan: bool = False, background_sync: bool = True):
         self.paths = paths or get_paths()
         try:
             self.overrides = read_local_overrides(self.paths, strict=True)
@@ -463,6 +502,7 @@ class HubService:
         self._env_cache: dict[str, Any] | None = None
         self._env_at = 0.0
         self._catalog_source = "builtin"
+        self._catalog_source_type = "builtin"
         self._remote_cache_loaded = False
         self._remote_cache_key: tuple[str, int, int] | None = None
         self._remote_cache_value: dict[str, Any] | None = None
@@ -489,6 +529,9 @@ class HubService:
         self._last_sync_error: str | None = None
         self._auto_sync_thread: threading.Thread | None = None
         self._auto_scan_thread: threading.Thread | None = None
+        self._poll_stop = threading.Event()
+        self._poller: CatalogPoller | None = None
+        self._poll_thread: threading.Thread | None = None
         self._apply_remote_cache()
         needs_startup_scan = bool(
             auto_scan
@@ -503,19 +546,30 @@ class HubService:
                 daemon=True,
             )
             self._auto_scan_thread.start()
-        try:
-            auto_sync_enabled = resolve_config(self.paths).auto_sync
-        except Exception as exc:  # noqa: BLE001 - malformed settings must not block startup
-            logger.warning("Supabase settings unusable (%s); auto-sync disabled", exc)
-            auto_sync_enabled = False
-        if auto_sync_enabled:
-            # Remote sync can take up to the HTTP timeout; never block startup.
-            self._auto_sync_thread = threading.Thread(
-                target=self._run_startup_sync,
-                name="local-ai-hub-auto-sync",
-                daemon=True,
-            )
-            self._auto_sync_thread.start()
+        if background_sync:
+            online_cfg: OnlineConfig | None
+            poll_minutes = 0
+            try:
+                online_cfg = resolve_online_config(self.paths)
+                poll_minutes = online_cfg.poll_minutes
+            except Exception as exc:  # noqa: BLE001 - malformed settings must not block startup
+                logger.warning("online update settings unusable (%s); using defaults", exc)
+                online_cfg = None
+            try:
+                auto_sync_enabled = effective_auto_sync(self.paths, online_cfg)
+            except Exception as exc:  # noqa: BLE001 - malformed settings must not block startup
+                logger.warning("auto-sync settings unusable (%s); auto-sync disabled", exc)
+                auto_sync_enabled = False
+            if auto_sync_enabled:
+                # Remote sync can take up to the HTTP timeout; never block startup.
+                self._auto_sync_thread = threading.Thread(
+                    target=self._run_startup_sync,
+                    name="local-ai-hub-auto-sync",
+                    daemon=True,
+                )
+                self._auto_sync_thread.start()
+                if poll_minutes > 0:
+                    self._start_poller(poll_minutes * 60.0)
 
     def _scan_cache_stale(self, max_age_seconds: float = 3600.0) -> bool:
         try:
@@ -559,6 +613,65 @@ class HubService:
         thread = self._auto_sync_thread
         if thread is not None:
             thread.join(timeout)
+
+    # ------------------------------------------------------------ polling
+    def _start_poller(self, interval_seconds: float) -> None:
+        self._stop_poller()
+        self._poll_stop = threading.Event()
+        poller = CatalogPoller(
+            lambda: self.sync_catalog(trigger="poll"),
+            interval_seconds=interval_seconds,
+            log=logger,
+        )
+        self._poller = poller
+        thread = threading.Thread(
+            target=poller.run_forever,
+            args=(self._poll_stop,),
+            name="local-ai-hub-catalog-poll",
+            daemon=True,
+        )
+        self._poll_thread = thread
+        thread.start()
+        logger.info("periodic catalog polling started (interval=%.0fs)", poller.interval_seconds)
+
+    def _stop_poller(self) -> None:
+        event = getattr(self, "_poll_stop", None)
+        if event is not None:
+            event.set()
+        thread = getattr(self, "_poll_thread", None)
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=0.3)
+        self._poll_thread = None
+        self._poller = None
+
+    def stop_polling(self) -> None:
+        """Stop the background catalog polling thread (idempotent)."""
+
+        self._stop_poller()
+
+    def polling_status(self) -> dict[str, Any]:
+        poller = self._poller
+        thread = self._poll_thread
+        snap = poller.snapshot() if poller is not None else {}
+        return {"running": bool(thread is not None and thread.is_alive()), **snap}
+
+    def _reconfigure_polling(self) -> None:
+        """Apply poll interval / auto-sync changes without restarting the app."""
+
+        try:
+            cfg = resolve_online_config(self.paths)
+            auto_sync = effective_auto_sync(self.paths, cfg)
+        except Exception as exc:  # noqa: BLE001 - broken settings must not crash a save
+            logger.warning("cannot reconfigure catalog polling: %s", exc)
+            return
+        if not auto_sync or cfg.poll_minutes <= 0:
+            self._stop_poller()
+            return
+        interval = cfg.poll_minutes * 60.0
+        running = self._poll_thread is not None and self._poll_thread.is_alive()
+        if running and self._poller is not None and abs(self._poller.interval_seconds - interval) < 1e-6:
+            return
+        self._start_poller(interval)
 
     @contextlib.contextmanager
     def _operation(self, name: str):
@@ -623,6 +736,7 @@ class HubService:
             and apply_snapshot(self.catalog, self.paths, cache, force=True, persist_cache=False).get("updated")
         ):
             self._catalog_source = "remote"
+            self._catalog_source_type = _snapshot_source_type(cache)
             self._invalidate_derived_caches()
 
     def _invalidate_remote_cache(self) -> None:
@@ -712,11 +826,45 @@ class HubService:
                 if not refresh and self._hardware_cache and now - self._hardware_at < HARDWARE_TTL:
                     return copy.deepcopy(self._hardware_cache)
             snap = self._attach_model_disk(detect_hardware())
+            advice = build_personal_recommendation(snap)
+            snap["personalized"] = advice
+            self._sync_personalized_fields(snap, advice)
             with self._lock:
                 self._hardware_cache = snap
                 self._hardware_at = time.monotonic()
                 self._hardware_revision += 1
                 return copy.deepcopy(snap)
+
+    def _sync_personalized_fields(self, snap: dict[str, Any], advice: dict[str, Any]) -> None:
+        """Keep profile/accelerator display fields in sync with the personalized advice.
+
+        The real detector already fills these from the GPU catalog; this also
+        covers cached/legacy snapshots and synthetic hardware used by tests.
+        """
+
+        detected = advice.get("detected") or {}
+        line = str(advice.get("detected_line") or detected.get("summary") or "")
+        profile = snap.get("profile")
+        if isinstance(profile, dict):
+            if line:
+                profile["detected_line"] = line
+            field_map = {
+                "gpu_name": "gpu_name",
+                "gpu_model": "gpu_model",
+                "architecture": "architecture",
+                "gpu_type": "gpu_type",
+                "backend": "active_backend",
+                "catalog_backend": "catalog_backend",
+                "backend_label": "backend_label",
+            }
+            for key, src in field_map.items():
+                if not profile.get(key) and detected.get(src):
+                    profile[key] = detected[src]
+        accelerator = snap.get("accelerator")
+        if isinstance(accelerator, dict):
+            for key in ("gpu_id", "gpu_model", "architecture", "gpu_type", "catalog_backend", "backend_label"):
+                if not accelerator.get(key) and detected.get(key):
+                    accelerator[key] = detected[key]
 
     def live_hardware(self, refresh: bool = False) -> dict[str, Any]:
         """Fast live telemetry (free VRAM / free RAM) with a ~1s cache.
@@ -771,6 +919,10 @@ class HubService:
                     if cpu_usage is not None:
                         snap.setdefault("cpu", {})["usage_percent"] = cpu_usage
                     snap["live_captured_at"] = metrics.get("captured_at")
+                    if isinstance(snap, dict):
+                        advice = build_personal_recommendation(snap)
+                        snap["personalized"] = advice
+                        self._sync_personalized_fields(snap, advice)
             self._live_cache = copy.deepcopy(metrics)
             self._live_at = time.monotonic()
             return copy.deepcopy(metrics)
@@ -1043,6 +1195,9 @@ class HubService:
             launch_context=context,
             strategy=strategy_id,
         )
+        advice = hw.get("personalized") or build_personal_recommendation(hw)
+        plan["personalized"] = advice
+        plan["recommended_tier"] = advice.get("legacy_tier")
         with self._lock:
             # Recheck under the lock before publishing: a concurrent refresh
             # may have changed config/env while we were building.
@@ -1078,6 +1233,7 @@ class HubService:
             launch_context=context,
             strategy=strategy_id,
         )
+        plan["personalized"] = hw.get("personalized") or build_personal_recommendation(hw)
         with self._lock:
             cached = self._tier_cache.get(cache_key)
             if cached is not None and cached[0] == token:
@@ -1239,8 +1395,10 @@ class HubService:
         candidates.sort(key=lambda c: (not c["installed"], -c["quality_score"], c["model_id"]))
         acc = hw.get("accelerator") or {}
         memory = hw.get("memory") or {}
+        personalized = hw.get("personalized") or build_personal_recommendation(hw)
         return {
             "generated_at": _now(),
+            "personalized": personalized,
             "hardware": {
                 "profile": hw.get("profile") or {},
                 "accelerator": acc,
@@ -1248,6 +1406,7 @@ class HubService:
                 "backends": hw.get("backends") or acc.get("backends") or ["cpu"],
                 "multi_gpu": hw.get("multi_gpu") or acc.get("multi_gpu") or {},
                 "fingerprint": bench.hardware_fingerprint(hw),
+                "personalized": personalized,
             },
             "models": models,
             "benchmark_candidates": candidates,
@@ -1532,6 +1691,16 @@ class HubService:
         }
 
     # ------------------------------------------------------------------- sync
+    def _online_config_masked(self) -> tuple[dict[str, Any], str | None]:
+        try:
+            return resolve_online_config(self.paths).masked(), None
+        except OnlineUpdateError as exc:
+            # Malformed github/app_update settings must not take down the page:
+            # report a config error next to the default online config.
+            raw = raw_online_config(self.paths)
+            raw["config_error"] = str(exc)
+            return raw, str(exc)
+
     def sync_status(self) -> dict[str, Any]:
         try:
             cfg = resolve_config(self.paths).masked()
@@ -1542,18 +1711,36 @@ class HubService:
             cfg["configured"] = False
             cfg["config_error"] = str(exc)
         cache = self._load_remote_cache_cached()
-        cfg["last_sync"] = (
-            {"version": cache.get("version"), "fetched_at": cache.get("fetched_at"), "source": cache.get("source")}
-            if cache
-            else None
-        )
+        last_sync: dict[str, Any] | None = None
+        if cache:
+            last_sync = {
+                "version": cache.get("version"),
+                "fetched_at": cache.get("fetched_at"),
+                "source": cache.get("source"),
+                "source_type": _snapshot_source_type(cache),
+                "updated_at": cache.get("updated_at"),
+                "digest": cache.get("digest"),
+                "changes": cache.get("changes"),
+                "applied_at": cache.get("applied_at"),
+            }
+        cfg["last_sync"] = last_sync
+        online_masked, online_error = self._online_config_masked()
         cfg.update(
             {
                 "local_catalog_version": self.catalog.version,
                 "local_catalog_updated_at": self.catalog.updated_at,
                 "cache_present": cache is not None,
                 "catalog_source": self._catalog_source,
+                "catalog_source_type": self._catalog_source_type,
                 "last_error": self._last_sync_error,
+                "online": online_masked,
+                "priority": online_masked.get("priority"),
+                "fallback": online_masked.get("fallback"),
+                "poll_minutes": online_masked.get("poll_minutes"),
+                "github": online_masked.get("github"),
+                "github_configured": online_masked.get("github_configured", False),
+                "online_error": online_error,
+                "polling": self.polling_status(),
             }
         )
         return cfg
@@ -1571,6 +1758,7 @@ class HubService:
             self.catalog.reload()
             with self._lock:
                 self._catalog_source = "builtin"
+                self._catalog_source_type = "builtin"
                 self._last_sync_error = None
                 self._invalidate_remote_cache()
                 self._invalidate_derived_caches()
@@ -1585,6 +1773,7 @@ class HubService:
                 "local_version": self.catalog.version,
                 "local_updated_at": self.catalog.updated_at,
                 "catalog_source": "builtin",
+                "catalog_source_type": "builtin",
             }
 
     def update_supabase_config(
@@ -1604,31 +1793,162 @@ class HubService:
             clear_url=clear_url,
         )
         logger.info("Supabase settings updated (auto_sync=%s)", auto_sync)
+        self._reconfigure_polling()
         return self.sync_status()
+
+    def update_online_config(self, patch: dict[str, Any]) -> dict[str, Any]:
+        """Validate + persist online-update settings (priority/GitHub/polling)."""
+
+        updated = _update_online_config(self.paths, patch)
+        logger.info(
+            "online update settings updated (priority=%s fallback=%s poll_minutes=%s github_enabled=%s)",
+            updated.priority,
+            updated.fallback,
+            updated.poll_minutes,
+            updated.github.enabled,
+        )
+        self._reconfigure_polling()
+        return self.sync_status()
+
+    def test_catalog_source(
+        self,
+        source: str | None = "auto",
+        *,
+        transport: Any = None,
+        client_factory: Any = None,
+    ) -> dict[str, Any]:
+        """Fetch (without applying) the configured source(s) to test connectivity."""
+
+        requested = str(source or "auto").strip().lower()
+        if requested not in {"auto", "supabase", "github"}:
+            raise OnlineUpdateError("source 必须是 auto / supabase / github")
+        results: list[dict[str, Any]] = []
+        if requested in {"auto", "supabase"}:
+            results.append(probe_supabase_catalog(self.paths, transport=transport, client_factory=client_factory))
+        if requested in {"auto", "github"}:
+            results.append(probe_github_catalog(self.paths, transport=transport, client_factory=client_factory))
+        ok = any(bool(r.get("ok")) for r in results)
+        if requested == "auto":
+            if ok:
+                status = "ok"
+            elif results and all(r.get("status") == "not_configured" for r in results):
+                status = "not_configured"
+            else:
+                status = "error"
+            message = "；".join(f"{r.get('label')}：{r.get('message')}" for r in results)
+        else:
+            status = str(results[0].get("status")) if results else "error"
+            message = str(results[0].get("message")) if results else "没有可测试的目录源"
+        return {
+            "tested_at": _now(),
+            "source": requested,
+            "status": status,
+            "ok": ok,
+            "message": message,
+            "local_version": self.catalog.version,
+            "local_updated_at": self.catalog.updated_at,
+            "results": results,
+        }
+
+    # --------------------------------------------------------- app update
+    def check_app_update(
+        self,
+        sources: Any = None,
+        *,
+        transport: Any = None,
+        client_factory: Any = None,
+    ) -> dict[str, Any]:
+        return _check_app_update(self.paths, sources=sources, transport=transport, client_factory=client_factory)
+
+    def app_update_status(self) -> dict[str, Any]:
+        return _app_update_status(self.paths)
+
+    def download_app_update(
+        self,
+        *,
+        candidate: dict[str, Any] | None = None,
+        output_dir: Path | str | None = None,
+        transport: Any = None,
+        client_factory: Any = None,
+        max_bytes: int | None = None,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        kwargs: dict[str, Any] = {
+            "candidate": candidate,
+            "output_dir": output_dir,
+            "transport": transport,
+            "client_factory": client_factory,
+        }
+        if max_bytes is not None:
+            kwargs["max_bytes"] = max_bytes
+        if timeout is not None:
+            kwargs["timeout"] = timeout
+        return _download_app_update(self.paths, **kwargs)
+
+    def install_app_update(
+        self,
+        *,
+        confirm: bool = False,
+        allow_unverified: bool = False,
+        launch: bool = True,
+        exe_path: Path | str | None = None,
+        frozen: bool | None = None,
+        platform: str | None = None,
+        current_exe: str | Path | None = None,
+        runner: Any = None,
+        download: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return _install_app_update(
+            self.paths,
+            confirm=confirm,
+            allow_unverified=allow_unverified,
+            launch=launch,
+            exe_path=exe_path,
+            frozen=frozen,
+            platform=platform,
+            current_exe=current_exe,
+            runner=runner,
+            download=download,
+        )
 
     def _record_sync_error(self, message: str | None) -> None:
         with self._lock:
             self._last_sync_error = message
 
-    def sync_catalog(self, force: bool = False) -> dict[str, Any]:
+    def sync_catalog(
+        self,
+        force: bool = False,
+        source: str | None = None,
+        trigger: str = "manual",
+    ) -> dict[str, Any]:
         with self._operation("sync"):
-            return self._sync_catalog(force=force)
+            return self._sync_catalog(force=force, source=source, trigger=trigger)
 
-    def _sync_catalog(self, force: bool = False) -> dict[str, Any]:
-        started = time.perf_counter()
-        base = {
-            "local_version": self.catalog.version,
-            "local_updated_at": self.catalog.updated_at,
-            "synced_at": _now(),
-        }
-        try:
-            cfg = resolve_config(self.paths)
-        except SupabaseError as exc:
-            self._record_sync_error(str(exc))
-            logger.warning("catalog sync rejected configuration: %s", exc)
-            return {**base, "status": "error", "updated": False, "message": str(exc)}
-        if not cfg.configured:
-            self._record_sync_error(None)
+    def _catalog_source_order(
+        self,
+        requested: str,
+        online_cfg: OnlineConfig,
+    ) -> list[str]:
+        if requested != "auto":
+            return [requested]
+        primary = online_cfg.priority
+        secondary = "github" if primary == "supabase" else "supabase"
+        order = [primary]
+        if online_cfg.fallback:
+            order.append(secondary)
+        return order
+
+    def _attempt_supabase_catalog(
+        self,
+        cfg: Any,
+        cfg_error: str | None,
+        *,
+        force: bool,
+        base: dict[str, Any],
+    ) -> dict[str, Any]:
+        if cfg_error is not None:
+            return {**base, "status": "error", "updated": False, "message": cfg_error}
+        if cfg is None or not cfg.configured:
             return {
                 **base,
                 "status": "not_configured",
@@ -1636,47 +1956,139 @@ class HubService:
                 "message": "Supabase 未配置：设置 SUPABASE_URL / SUPABASE_ANON_KEY 后即可联网检查模型目录更新",
             }
         try:
-            client = SupabaseCatalogClient(cfg)
-            snapshot = client.fetch_latest()
-            result = apply_snapshot(self.catalog, self.paths, snapshot, force=force)
-            if result.get("updated"):
-                with self._lock:
-                    self._catalog_source = "remote"
-                    self._invalidate_remote_cache()
-                    self._invalidate_derived_caches()
-            # Rebuild base from the post-apply catalog so a successful update
-            # reports the new local version instead of the pre-sync value.
-            result.update(
-                {
-                    "local_version": self.catalog.version,
-                    "local_updated_at": self.catalog.updated_at,
-                    "synced_at": base["synced_at"],
-                }
-            )
-            result["remote_version"] = snapshot["version"]
-            result["remote_updated_at"] = snapshot.get("updated_at")
-            result["source"] = snapshot.get("source")
-            if result.get("status") == "error":
-                self._record_sync_error(str(result.get("message") or "catalog sync failed"))
-            else:
-                self._record_sync_error(None)
-            logger.info(
-                "catalog sync finished in %.1f ms: status=%s updated=%s local=v%s remote=v%s",
-                (time.perf_counter() - started) * 1000,
-                result.get("status"),
-                result.get("updated"),
-                self.catalog.version,
-                snapshot.get("version"),
-            )
-            return result
+            snapshot = SupabaseCatalogClient(cfg).fetch_latest()
+            return self._apply_catalog_snapshot(snapshot, force=force, base=base)
         except SupabaseError as exc:
-            self._record_sync_error(str(exc))
-            logger.warning("catalog sync failed: %s", exc)
             return {**base, "status": "error", "updated": False, "message": str(exc)}
         except Exception as exc:  # noqa: BLE001 - sync must never crash the app
-            self._record_sync_error(f"同步失败：{exc}")
-            logger.exception("catalog sync crashed")
+            logger.exception("Supabase catalog sync crashed")
             return {**base, "status": "error", "updated": False, "message": f"同步失败：{exc}"}
+
+    def _attempt_github_catalog(
+        self,
+        online_cfg: OnlineConfig,
+        *,
+        force: bool,
+        base: dict[str, Any],
+    ) -> dict[str, Any]:
+        github_cfg = online_cfg.github
+        if not github_cfg.enabled:
+            return {
+                **base,
+                "status": "not_configured",
+                "updated": False,
+                "message": "GitHub 目录源未启用：请在「在线更新」中勾选启用并填写仓库/分支/路径或 raw 直链",
+            }
+        try:
+            snapshot = GitHubCatalogClient(github_cfg).fetch_latest()
+            return self._apply_catalog_snapshot(snapshot, force=force, base=base)
+        except OnlineUpdateError as exc:
+            return {**base, "status": "error", "updated": False, "message": str(exc)}
+        except Exception as exc:  # noqa: BLE001 - sync must never crash the app
+            logger.exception("GitHub catalog sync crashed")
+            return {**base, "status": "error", "updated": False, "message": f"同步失败：{exc}"}
+
+    def _apply_catalog_snapshot(
+        self,
+        snapshot: dict[str, Any],
+        *,
+        force: bool,
+        base: dict[str, Any],
+    ) -> dict[str, Any]:
+        result = apply_snapshot(self.catalog, self.paths, snapshot, force=force)
+        if result.get("updated"):
+            with self._lock:
+                self._catalog_source = "remote"
+                self._catalog_source_type = _snapshot_source_type(snapshot)
+                self._invalidate_remote_cache()
+                self._invalidate_derived_caches()
+        # Rebuild base from the post-apply catalog so a successful update
+        # reports the new local version instead of the pre-sync value.
+        result.update(
+            {
+                "local_version": self.catalog.version,
+                "local_updated_at": self.catalog.updated_at,
+                "synced_at": base["synced_at"],
+            }
+        )
+        result["remote_version"] = snapshot["version"]
+        result["remote_updated_at"] = snapshot.get("updated_at")
+        result["source"] = snapshot.get("source")
+        result["source_type"] = _snapshot_source_type(snapshot)
+        return result
+
+    def _sync_catalog(self, force: bool = False, source: str | None = None, trigger: str = "manual") -> dict[str, Any]:
+        started = time.perf_counter()
+        base = {
+            "local_version": self.catalog.version,
+            "local_updated_at": self.catalog.updated_at,
+            "synced_at": _now(),
+        }
+        requested = str(source or "auto").strip().lower()
+        if requested not in {"auto", "supabase", "github"}:
+            message = f"不支持的目录源：{source!r}（可选 auto / supabase / github）"
+            self._record_sync_error(message)
+            return {**base, "status": "error", "updated": False, "message": message}
+        try:
+            online_cfg = resolve_online_config(self.paths)
+        except OnlineUpdateError as exc:
+            logger.warning("online settings invalid (%s); using default catalog source order", exc)
+            online_cfg = OnlineConfig()
+        try:
+            supa_cfg = resolve_config(self.paths)
+            supa_error: str | None = None
+        except SupabaseError as exc:
+            supa_cfg = None
+            supa_error = str(exc)
+
+        order = self._catalog_source_order(requested, online_cfg)
+        attempts: list[dict[str, Any]] = []
+        for src in order:
+            if src == "supabase":
+                outcome = self._attempt_supabase_catalog(supa_cfg, supa_error, force=force, base=base)
+            else:
+                outcome = self._attempt_github_catalog(online_cfg, force=force, base=base)
+            attempts.append({"source": src, "result": outcome})
+            status = outcome.get("status")
+            if status == "updated":
+                break
+            if status == "up_to_date":
+                break
+        rank = {"updated": 6, "up_to_date": 5, "stale": 4, "invalid": 3, "error": 2, "not_configured": 1}
+        best = max(attempts, key=lambda item: rank.get(str(item["result"].get("status")), 0))
+        final = dict(best["result"])
+        final["source_type"] = best["source"]
+        final["tried_sources"] = [a["source"] for a in attempts]
+        final["fallback_used"] = len(attempts) > 1
+        final["attempts"] = [
+            {
+                "source": a["source"],
+                "status": a["result"].get("status"),
+                "message": a["result"].get("message"),
+                "remote_version": a["result"].get("remote_version"),
+                "updated": a["result"].get("updated"),
+                "content_changed": a["result"].get("content_changed"),
+            }
+            for a in attempts
+        ]
+        if final.get("status") == "not_configured" and len(attempts) > 1:
+            final["message"] = "；".join(str(a["result"].get("message")) for a in attempts)
+        if final.get("status") in {"error", "invalid"}:
+            self._record_sync_error(str(final.get("message") or "catalog sync failed"))
+        else:
+            self._record_sync_error(None)
+        logger.info(
+            "catalog sync (%s) finished in %.1f ms: status=%s source=%s tried=%s updated=%s local=v%s remote=v%s",
+            trigger,
+            (time.perf_counter() - started) * 1000,
+            final.get("status"),
+            final.get("source_type"),
+            ",".join(final["tried_sources"]),
+            final.get("updated"),
+            self.catalog.version,
+            final.get("remote_version"),
+        )
+        return final
 
     # -------------------------------------------------------------- dashboard
     def dashboard(self, refresh: bool = False) -> dict[str, Any]:
@@ -1686,10 +2098,13 @@ class HubService:
         inventory = self.local_inventory(include_items=False)
         recs = self.new_model_recommendations()
         catalog_stats = self.catalog_stats()
+        personalized = hw.get("personalized") or build_personal_recommendation(hw)
         return {
             "generated_at": _now(),
             "app": {"name": APP_NAME, "version": APP_VERSION},
             "hardware": hw,
+            "personalized": personalized,
+            "recommended_tier": personalized.get("legacy_tier"),
             "environment": env,
             "catalog": catalog_stats,
             "tiers": [
@@ -1730,6 +2145,7 @@ class HubService:
             },
             "planning_basis": tiers["tiers"][0]["summary"].get("planning_basis") if tiers["tiers"] else {},
             "supabase": self.sync_status(),
+            "app_update": self.app_update_status(),
             "new_recommendations": recs["items"][:5],
             "catalog_new_count": len(recs["items"]),
         }

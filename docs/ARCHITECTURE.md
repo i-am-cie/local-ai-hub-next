@@ -28,9 +28,9 @@ Local AI Hub 是一个**单进程、零外部数据库、前后端分离（同�
 | 技术栈 | Python CLI + `amm.json` + wget | SvelteKit 5 + FastAPI + SQLAlchemy 2 + SQLite/PG | FastAPI + 原生 JS 深色控制台 + JSON 目录 |
 | 清单驱动 | ✅ `amm.json` | ❌（数据库存配置） | ✅ `model_catalog.json`（数据与代码分离） |
 | 硬件适配 | ❌ | ❌（偏 serving） | ✅ GPU/内存/磁盘画像 + 四档位 fit |
-| 在线更新 | ❌ | 应用/容器镜像升级 | ✅ Supabase 快照 + 版本防回滚 |
+| 在线更新 | ❌ | 应用/容器镜像升级 | ✅ Supabase / GitHub 双源目录快照（优先 + 回退 + 定时轮询，版本防回滚、同版本内容变化刷新）+ 软件本体更新（Supabase `app_release` / GitHub Releases，https + SHA-256 校验，确认后安装） |
 | 插件机制 | ❌ | ✅ Pipe/Filter/Action/Tool + Valves | 预留 `deploy` / `workbench` 扩展位，首期不引入动态插件 |
-| 存储 | 本地文件 | SQLite / PostgreSQL / PGVector | 本地 JSON（settings / 缓存）+ Supabase 只读 |
+| 存储 | 本地文件 | SQLite / PostgreSQL / PGVector | 本地 JSON（settings / 缓存）+ SQLite（生命周期状态，单文件）+ Supabase 只读 |
 
 ## 3. 总体架构
 
@@ -50,13 +50,16 @@ flowchart LR
         TIER[tiers.py<br/>四档位预算 & fit]
         SCAN[scanner.py<br/>只读扫描 & local_match]
         SYNC[supabase_sync.py<br/>PostgREST 拉取/缓存/防回滚]
+        ONLINE[online_update.py<br/>双源目录/回退/轮询]
+        APPUP[app_update.py<br/>软件更新检查/下载校验/安装计划]
     end
 
     subgraph Data[数据与外部]
         CATJSON[(data/model_catalog.json)]
         TIERJSON[(data/tiers.json)]
-        RUNTIME[(~/.local-ai-hub/<br/>settings / scan_cache / remote_catalog)]
-        SUPA[(Supabase<br/>public.model_catalog)]
+        RUNTIME[(~/.local-ai-hub/<br/>settings / scan_cache / remote_catalog / app_update_state / updates)]
+        SUPA[(Supabase<br/>public.model_catalog / public.app_release)]
+        GH[(GitHub<br/>raw catalog.json / Releases)]
         LOCAL[(本机模型目录<br/>ComfyUI / GGUF / TTS / ASR / 3D)]
         TOOLS[llama.cpp / ComfyUI / CUDA / Ollama]
     end
@@ -70,6 +73,14 @@ flowchart LR
     SVC --> TIER --> TIERJSON
     SVC --> SCAN --> LOCAL
     SVC --> SYNC --> SUPA
+    SVC --> ONLINE
+    ONLINE --> SYNC
+    ONLINE --> GH
+    ONLINE --> RUNTIME
+    SVC --> APPUP
+    APPUP --> SUPA
+    APPUP --> GH
+    APPUP --> RUNTIME
     SVC --> RUNTIME
     SYNC --> RUNTIME
     SCAN --> RUNTIME
@@ -84,10 +95,12 @@ src/local_ai_hub/
 ├── hardware.py        # nvidia-smi 解析、CPU/内存/磁盘、工具链探测
 ├── tiers.py           # 四档位配置加载、fit 算法、启动命令生成
 ├── scanner.py         # 默认根目录、只读扫描、local_match 匹配
-├── supabase_sync.py   # SupabaseConfig、PostgREST Client、缓存、apply_snapshot
-├── service.py         # HubService：聚合上述所有模块并做缓存
+├── supabase_sync.py   # SupabaseConfig、PostgREST Client、缓存、apply_snapshot、content_digest、supabase_auth_headers（新旧 key）
+├── online_update.py   # v0.12.0：online 配置校验/环境变量、GitHubCatalogClient、双源探测、CatalogPoller 去抖轮询
+├── app_update.py      # v0.12.0：版本比较、SupabaseReleaseClient、GitHub Release 解析、https 下载与 SHA-256 校验、安装计划 / apply_update.bat
+├── service.py         # HubService：聚合上述所有模块并做缓存、双源同步 / 轮询 / 软件更新门面
 ├── api.py             # FastAPI 路由与静态文件
-├── cli.py             # serve / doctor / scan / tiers / models / sync / export
+├── cli.py             # serve / doctor / scan / tiers / models / sync / catalog / update / export
 ├── py.typed           # PEP 561 类型标记（随包分发）
 ├── data/
 │   ├── model_catalog.json   # 29 个模型 / 25 个 family（2026-12-18 v11；5 个 Ollama 条目可下载且带 local_match；ComfyUI 工作流需自备）
@@ -190,7 +203,7 @@ usable        = vram_cap + ram_offload + disk_stream
 
 - `ollama`：未安装时输出 `ollama pull <model>` + `# 服务端口 <port> · 建议上下文长度 <context_length>` + `ollama run <model>`；本机 manifest 已命中（`installed=True`）时跳过 pull，输出 `# 本机已存在该 tag，可直接运行` 与 `ollama run <model>`。
 - `llama.cpp`：优先用 `local_match` 命中的主分片与 `mmproj` 路径替换占位符；未安装时下载提示的 `--local-dir` 与 `--model` 共用同一目标目录（`<MODEL_ROOT>/<model-id>`，已配置模型根目录时展开为真实路径）及 `filename` / `file` 量化文件名，`--include` 仍用于 HuggingFace 过滤；`deploy.llama_cpp.script` 仅在 Windows 上下文输出一键 PowerShell 脚本提示，POSIX 上下文不输出；exe 默认 `{EXE}` 且 POSIX 自动去掉 `.exe`。本机 Qwen4 的 `--host` 默认 `127.0.0.1`，不把无鉴权的 llama-server 暴露到局域网；远程快照的 `deploy.llama_cpp.args` 还必须通过参数白名单（有界整数标志、枚举值、仅回环 `--host` / `--port` 1–65535），不能借参数改变监听面或传递未知 flag。
-- `comfyui`：优先使用 `launch_context` / 环境变量 / 检测到的 `COMFYUI_DIR` 生成可跨平台启动命令（Windows 下仅当 `run_nvidia_gpu.bat` 实际存在时才用它，否则统一 `python main.py --port <port>`），并输出「工作流 `<id>`：需自备工作流（在 ComfyUI 中按模型说明导入或搭建后运行）」+ 默认端口 8188 + 本机命中权重路径（不附带空节点模板文件）。启动占位符支持 `{MODEL_ROOT}/{MODEL_DIR}/{TOOLS_ROOT}/{LLAMA_CPP_DIR}/{COMFYUI_DIR}/{PYTHON}/{EXE}/{BAT}`，按 `context.platform`（windows/posix）生成、只使用分号 `;` 分隔，兼容 PowerShell 5.1 与 POSIX shell；`_launch_context()` 注入 `python=resolve_python_exe(overrides)`，`{PYTHON}` 不再固定取 PATH 上的 python；`{MODEL_DIR}/{MODEL_ROOT}` 通过权重扩展名白名单判断路径是文件还是目录，目录名带点（如 `D:\models\Qwen3.5-9B`）且路径尚不存在时不会被误判为文件。`launch_for_model` 不回读 `os.environ`，上下文由 service 的 `_launch_context()` 一次性注入。
+- `comfyui`：优先使用 `launch_context` / 环境变量 / 检测到的 `COMFYUI_DIR` 生成可跨平台启动命令（Windows 下仅当 `run_nvidia_gpu.bat` 实际存在时才用它，否则统一 `python main.py --port <port>`），并输出「工作流 `<id>`：需自备工作流（在 ComfyUI 中按模型说明导入或搭建后运行）」+ 默认端口 8188 + 本机命中权重路径（不附带空节点模板文件）。启动占位符支持 `{MODEL_ROOT}/{MODEL_DIR}/{TOOLS_ROOT}/{LLAMA_CPP_DIR}/{COMFYUI_DIR}/{PYTHON}/{EXE}/{BAT}`，按 `context.platform`（windows/posix）生成、只使用分号 `;` 分隔，兼容 PowerShell 5.1 与 POSIX shell；`_launch_context()` 注入 `python=resolve_python_exe(overrides)`，`{PYTHON}` 不再固定取 PATH 上的 python；`{MODEL_DIR}/{MODEL_ROOT}` 通过权重扩展名白名单判断路径是文件还是目录，目录名带点（如 `~/models\Qwen3.5-9B`）且路径尚不存在时不会被误判为文件。`launch_for_model` 不回读 `os.environ`，上下文由 service 的 `_launch_context()` 一次性注入。
 - `python`：项目入口命令（faster-whisper 使用可执行的 `python -c "from faster_whisper import WhisperModel; WhisperModel(r'{MODEL_DIR}')"`；`{MODEL_DIR}` 遇到 HF hub 缓存 `models--*` 会解析到实际 `snapshots/<rev>` 目录，避免把只有 blobs/refs/snapshots 的外层缓存目录交给加载器；可下载条目按 `deploy.python.download.file / include` 输出 HuggingFace 下载提示；未安装时 `{MODEL_DIR}` 与 `--local-dir` 使用同一 `<MODEL_ROOT>/<model-id>` 目标目录）。
 
 ### 4.6 新模型推荐
@@ -327,9 +340,10 @@ POST /api/v1/catalog/sync
 
 | 风险 | 缓解 |
 | --- | --- |
-| 误传私钥 | 客户端只接受 anon key；`settings.json` 只存本机；响应脱敏；发布脚本从环境变量读 service_role key，不落盘 |
-| 数据库被客户端改写 | RLS 开启，`anon/authenticated` 仅 `SELECT`；写权限只给 `service_role` |
-| 恶意/损坏远程目录 | `validate_catalog(trusted_sources=True)` 严格校验再替换（外部 `source_url` 仅允许受信任域名的 HTTPS 链接）；版本必须更高且行/payload 版本一致；更新前生成 `changes` 摘要；响应上限 2MB；失败保持原目录并写 `invalid` 结果；`publish_catalog.py` 发布前校验并默认拒绝版本回滚 |
+| 误传私钥 | 客户端只接受 publishable / anon key（旧 JWT 与新 `sb_public_…`）；`settings.json` 只存本机；响应脱敏；发布脚本从环境变量读 service_role / secret key（含新版 `sb_secret_…`），不落盘、错误信息脱敏；新版不透明 key 仅经 `apikey` 头发送 |
+| 数据库被客户端改写 | RLS 开启，`anon/authenticated` 仅 `SELECT`（且 `enabled = true`）；显式 `GRANT ALL PRIVILEGES … TO service_role` 仅服务端发布用；无任何客户端写策略 |
+| 恶意/损坏远程目录 | 双源（Supabase / GitHub）都先 `validate_catalog(trusted_sources=True)` 严格校验再替换；版本更高才覆盖，同版本仅内容摘要变化时刷新，旧版本拒绝回滚；更新前生成 `changes` 摘要；响应上限 2MB；失败保持原目录并写 `invalid` / `online_error`；`publish_catalog.py` 发布前校验并默认拒绝版本回滚；GitHub 源仅允许 https 白名单主机、逐跳复验重定向；目录更新后清空匹配 / 扫描 / 推荐缓存 |
+| 恶意软件更新包 / 静默替换 | `app_update.py` 仅查询启用源并取版本最高者，本地版本更高不算可更新；下载仅允许 `https://` 白名单主机（GitHub 下载域 / `*.supabase.co`，自定义需显式环境变量），流式写 `.part`、上限 300MB，提供 SHA-256 时强制校验、不匹配即删除；安装必须 `confirm=True`，未提供 SHA-256 时还需 `allow_unverified=True`；仅生成并调度退出后执行的替换脚本（备份 `.bak`、失败回滚），不覆盖正在运行的 EXE |
 | 任意网页操控本机服务 | 不启用通配 CORS；自写 ASGI Host 白名单中间件默认仅允许回环主机（防 DNS rebinding）；写接口强制校验同源 Origin/Referer 与允许 Host 列表（只接受精确主机名，拒绝/过滤 `*` 通配）；`scan` 的 `roots` 白名单；`hardware` 主机名脱敏；非静态响应 `Cache-Control: no-store` |
 | 扫描越权或破坏文件 | 扫描只读元数据，不打开权重内容；不跟随符号链接目录；跳过系统/缓存目录；HTTP 传 roots 仅限已配置根目录；结果仅本地缓存 |
 | 配置/缓存损坏 | 所有 JSON 落盘走 `atomic_write_text/json`（临时文件 + `os.replace`）；`settings.json` 在 POSIX 下权限 `0600`（Windows 保留用户目录 ACL，未接入 keyring/DPAPI）；`scan_cache.json` 带 `schema_version` 与结构校验，损坏时降级重扫；`local_overrides.json` / `remote_catalog.json` / `settings.json` 遇到非 UTF-8 字节时降级并记录 `config_error` 或 warning，不阻塞启动；`export` 默认脱敏（任意盘符、任意挂载点的 POSIX 路径、UNC `\\server\share\...` 以及 `llama_cpp_dir/comfyui_roots/tools_root/disk_mount/mount` 等字段，仅留 basename；HTTP 示例中的 URL 不受影响；`--raw` 才输出主机名/绝对路径） |
@@ -345,3 +359,34 @@ POST /api/v1/catalog/sync
 3. **哈希校验与硬链接去重**：AMM 的 manifest 补上 SHA256 与同盘硬链接，避免重复占用。
 4. **目录签名**：Supabase 快照可增加 Ed25519 签名，客户端离线验签（当前已先限制远程 `source_url` 为受信任域名的 HTTPS 链接，并在更新时展示 diff 摘要）。
 5. **多机配置**：把 `export_plan()` JSON 通过 Supabase 私有表同步到多台机器。
+## 9. 在线更新子系统（v0.12.0）
+
+目录在线更新与软件本体更新共用一套外呼 / 校验基础设施，彼此独立失败互不影响：
+
+- **双源目录**：`online_update.py` 的 `online` 配置（`priority / fallback / poll_minutes / auto_sync / github{…} / app_update{…}`）存于 `settings.json`，`update_online_config` 严格校验，`raw_online_config` 合入 `LAH_CATALOG_* / LAH_GITHUB_* / LAH_APP_UPDATE_*` 环境变量。`SupabaseCatalogClient`（原有 PostgREST）与 `GitHubCatalogClient`（仓库/分支/路径 → raw；raw 直链；Release 资产）输出同一信封 `{version, updated_at, payload, fetched_at, source, source_type, digest}`。
+- **同步编排**：`HubService.sync_catalog(force=False, source=None, trigger="manual")` 按优先源 → 回退源依次尝试（`updated / up_to_date` 即停，`stale / invalid / error / not_configured` 继续回退），用 `supabase_sync.apply_snapshot` 统一做版本 / 内容摘要比较、原子写 `remote_catalog.json`（含 `source_type / digest / changes / applied_at`）与缓存失效；`sync_status()` 汇总 `catalog_source_type / priority / fallback / poll_minutes / github / polling / online_error / last_sync`。
+- **定时轮询**：`CatalogPoller` 守护线程按 `poll_minutes`（默认 30，0 关闭）触发带 `min_gap_seconds` 去抖的后台同步；手动同步占用时跳过本轮；`update_online_config` / `save_supabase_config` 后 `_reconfigure_polling()` 热重配；桌面 `closeEvent` 与服务关闭调用 `stop_polling()`。
+- **软件更新**：`app_update.py` 中 `SupabaseReleaseClient`（`public.app_release`，256 KB 上限、拒绝重定向）与 `fetch_github_release`（`/repos/{repo}/releases/latest`，EXE 资产 + `digest` / `.sha256` / notes 哈希）各自返回候选；`check_app_update` 取版本最高者为 `latest`，`app_update_status` 读取 `app_update_state.json` 并按当前 `APP_VERSION` 重算比较；`validate_download_url` + `download_app_update`（`.part` + 原子重命名 + SHA-256 强制校验）与 `install_app_update`（`confirm` / `allow_unverified` / 打包版 `apply_update.bat` 或非打包 `manual` 指引）均不破坏当前版本。
+- **四端**：REST（`/api/v1/catalog/test`、`/api/v1/settings/online`、`/api/v1/app-update/*`）、CLI（`catalog status|test|sync`、`update status|check|download|install`、`sync --source`）、MCP（`lifecycle/services/online_tools.py` 注册 3 只读 + 4 写工具，经 `build_lifecycle_container(core_paths, hub=...)` 共享桌面 `HubService`）、桌面（`desktop/pages/sync.py`、`desktop/main_window.py` 更新横幅 + 启动检查、`desktop/pages/settings.py` 更新入口）。详见 `docs/SUPABASE.md`。
+
+## 10. AI 漫剧创作子系统（v0.10.0）
+
+AI 漫剧创作以独立子包 `src/local_ai_hub/drama/` 实现，不侵入模型目录/部署/工作台代码：
+
+- `models.py` / `store.py`：项目 → 剧集 → 场次 → 镜头 / 角色 / 资产 / 任务 / 日志的纯 JSON 模型与原子持久化（`<data_dir>/drama/`）。
+- `templates.py` + `drama/data/*.json`：7 类内置模板（题材 / 分镜 / 风格包 / ComfyUI 工作流包 / 白模动作 / 音色 / 项目模板）与可分享模板包导入导出。
+- `prompts.py`：中文画面语义提示词（角色三视图、资产设定稿、关键帧、图生视频、白模、配音行、负面词、分镜指令）。
+- `providers.py` / `adapters.py`：能力探测与真实适配器（OpenAI 兼容文本 / ComfyUI 工作流 / OpenAI TTS / ffmpeg 合成），未配置时明确输出占位预览（`simulated: true`）而不伪造成功。
+- `pipeline.py` / `service.py`：固定八阶段流水线（剧本/分镜 → 资产 → 白模 → 关键帧 → 图生视频 → 配音 → 超分 → 合成），断点续跑、幂等、失败隔离与失败镜头重跑；`container.drama` 是 REST（`lifecycle/api/routes_drama.py`）、CLI（`drama_cli.py`）、MCP（`lifecycle/services/drama_tools.py`）与桌面（`desktop/pages/drama.py`）四端共用的唯一门面。
+
+内部契约、阶段状态、提供者协议与创作规范见 [`docs/drama-architecture.md`](drama-architecture.md)，使用说明见 [`docs/DRAMA.md`](DRAMA.md)。
+
+## 11. 部署边界：单机单实例
+
+当前版本按**单机单实例**本地工具定位，部署形态有明确边界，不支持多副本横向扩展或多用户服务：
+
+- **单进程 uvicorn**：服务由单个 uvicorn 进程承载（`serve` 默认单 worker，未提供多 worker 配置）；进程内线程锁、缓存与单实例状态只对本进程有效。多 worker / 多副本部署不共享缓存、SQLite 连接与运行时状态，本版本不提供相应支撑，也未做分布式一致性设计。
+- **SQLite 单连接 + RLock**：生命周期持久化（模型登记、部署记录、生成历史）位于用户数据目录下的单个 SQLite 文件（`local_ai_hub.db`），`ModelStore` 使用一条连接 + 可重入锁（`RLock`）串行化读写；不支持外部 PostgreSQL / MySQL，也未做多进程并发写优化。
+- **部署并发上限 2**：部署引擎内部线程池 `max_workers=2`，同一实例最多并行 2 个部署任务，其余排队。
+- **无多用户 / 租户身份**：服务不实现账号、登录或租户隔离，也没有权限分级；能访问 HTTP 端口的客户端对本机模型、配置与部署记录拥有同等权限，不适合作为对外的多用户服务部署。
+- **远程访问约束**：默认仅绑定本机回环（`127.0.0.1 / localhost / ::1`）。如需绑定非回环地址，必须同时显式提供 `--allow-host`（精确主机名 / IP，不支持通配）**并配套 `--token` / `LAH_API_TOKEN`**：未启用令牌时，非回环绑定只做 Host 白名单与防 DNS rebinding，不是访问控制，局域网内客户端仍可伪造 Host / Origin 访问本机数据；非回环实例不要暴露到公网。MCP HTTP 桥同理仅监听本机回环 `127.0.0.1:8765`。

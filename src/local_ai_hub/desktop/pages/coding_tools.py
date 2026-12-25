@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtWidgets import QHBoxLayout, QLineEdit
+from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QWidget
 
 from ..widgets import (
     Card,
+    FlowLayout,
     ScrollPage,
     badge,
     copy_to_clipboard,
@@ -34,6 +35,12 @@ class CodingToolsPage(ScrollPage):
 
     def mark_stale(self) -> None:
         self._loaded = False
+
+    def on_settings_changed(self) -> None:
+        """Complex/simple mode toggles change how much technical detail this page shows."""
+
+        if self._loaded:
+            self._render()
 
     def refresh(self, force: bool = False) -> None:
         self.reload(quiet=self._loaded and not force)
@@ -150,6 +157,15 @@ class CodingToolsPage(ScrollPage):
         self._notify(f"已复制{what}")
 
     # ------------------------------------------------------------------ render
+    def _advanced_mode(self) -> bool:
+        """True in 专业模式; 简单模式 keeps config paths / launch commands off screen."""
+
+        try:
+            settings = self.container.settings.get() or {}
+        except Exception:  # noqa: BLE001 - unreadable settings fall back to the calm default
+            return False
+        return str(settings.get("mode") or "simple").strip().lower() == "complex"
+
     def _render(self) -> None:
         scrollbar = self.scroll_area.verticalScrollBar()
         old_value = scrollbar.value()
@@ -158,6 +174,7 @@ class CodingToolsPage(ScrollPage):
             self.loading("正在检测本地文本模型与编程工具…")
             return
 
+        advanced = self._advanced_mode()
         data = self._data
         server = data.get("server") or {}
         model = data.get("model") or {}
@@ -173,22 +190,26 @@ class CodingToolsPage(ScrollPage):
         top.addWidget(badge(f"模型 {model.get('alias') or '—'}", "lime"))
         top.addWidget(badge(f"本机文本模型 {len(local_models)} 个", "gray"))
         top.addStretch(1)
+        head.box.addLayout(top)
         all_busy = self._busy_tool == "all"
         btn_all = make_button(
             "一键接入全部已装工具" if not all_busy else "正在接入…", "primary", size="sm", icon_name="bolt"
         )
         btn_all.setEnabled(not bool(self._busy_tool))
         btn_all.clicked.connect(self._apply_all)
-        top.addWidget(btn_all)
         btn_refresh = make_button("刷新状态", "secondary", size="sm", icon_name="refresh")
         btn_refresh.clicked.connect(lambda: self.reload(quiet=True))
-        top.addWidget(btn_refresh)
         scan_busy = self._busy_tool == "__scan__"
         btn_scan = make_button("扫描本机模型" if not scan_busy else "扫描中…", "secondary", size="sm", icon_name="scan")
         btn_scan.setEnabled(not scan_busy)
         btn_scan.clicked.connect(self._scan_models)
-        top.addWidget(btn_scan)
-        head.box.addLayout(top)
+        # Own wrapping row: title + 3 badges + 3 buttons on one line clipped on 1180-wide windows.
+        btn_host = QWidget()
+        btn_row = FlowLayout(btn_host, margin=0, h_spacing=8, v_spacing=6)
+        btn_row.addWidget(btn_all)
+        btn_row.addWidget(btn_refresh)
+        btn_row.addWidget(btn_scan)
+        head.box.addWidget(btn_host)
         head.box.addWidget(
             label(
                 "把本机已发现的文本模型（如 GGUF / Ollama）一键接入主流编程工具。"
@@ -199,16 +220,34 @@ class CodingToolsPage(ScrollPage):
         )
         head.box.addWidget(
             label(
-                f"OpenAI 兼容地址：{server.get('openai_base_url') or '—'}"
-                f"  ·  Anthropic 地址：{server.get('anthropic_base_url') or '—'}",
+                "本页面向使用 Claude Code / Codex 等编程工具的高级用户；"
+                "只做 AI 漫剧或本地模型对话的话，可以跳过这一页。",
                 "small",
-                selectable=True,
+                wrap=True,
             )
         )
         model_path = server.get("model_path") or model.get("path") or ""
-        if model_path:
-            head.box.addWidget(label(f"当前模型路径：{model_path}", "small", wrap=True, selectable=True))
-        elif not running:
+        if advanced:
+            # Endpoint addresses and model paths are developer-facing details: complex mode only.
+            head.box.addWidget(
+                label(
+                    f"OpenAI 兼容地址：{server.get('openai_base_url') or '—'}"
+                    f"  ·  Anthropic 地址：{server.get('anthropic_base_url') or '—'}",
+                    "small",
+                    selectable=True,
+                )
+            )
+            if model_path:
+                head.box.addWidget(label(f"当前模型路径：{model_path}", "small", wrap=True, selectable=True))
+        else:
+            head.box.addWidget(
+                label(
+                    "已为你在简单模式下收起服务地址、模型路径与启动命令；切到「专业模式」即可查看。",
+                    "small",
+                    wrap=True,
+                )
+            )
+        if not running:
             head.box.addWidget(
                 label(
                     "提示：请先启动本地 llama-server 服务（例如现有的 start-llama-server.ps1），再点「刷新状态」。",
@@ -271,7 +310,7 @@ class CodingToolsPage(ScrollPage):
             models_card.box.addWidget(
                 label(
                     "尚未扫描到本机文本模型。点击上方「扫描本机模型」，"
-                    "应用会自动发现 llm/models、models、hf_models、AItools 等常见目录。",
+                    "应用会自动发现 llm/models、models、hf_models、~/AItools 等常见目录。",
                     "muted",
                     wrap=True,
                 )
@@ -311,23 +350,38 @@ class CodingToolsPage(ScrollPage):
         card.box.addLayout(top)
         card.box.addWidget(label(str(tool.get("description") or ""), "muted", wrap=True))
 
+        advanced = self._advanced_mode()
         config_path = str(tool.get("config_path") or "")
-        if config_path:
-            card.box.addWidget(label(f"配置文件：{config_path}", "small", wrap=True, selectable=True))
         cli_path = tool.get("cli_path")
-        if cli_path:
-            card.box.addWidget(label(f"可执行程序：{cli_path}", "small", wrap=True, selectable=True))
         backup = tool.get("backup_path")
-        if backup:
-            card.box.addWidget(label(f"原配置备份：{backup}", "small", wrap=True, selectable=True))
         launch = str(tool.get("launch_command") or "")
-        if launch:
-            card.box.addWidget(label(f"启动命令：{launch}", "small", wrap=True, selectable=True))
-        if tool.get("launch_script_exists"):
-            card.box.addWidget(label(f"启动脚本：{tool.get('launch_script')}", "small", wrap=True, selectable=True))
         hint = str(tool.get("install_hint") or "")
-        if hint:
-            card.box.addWidget(label(f"安装提示：{hint}", "small", wrap=True))
+        if advanced:
+            # Developer-facing details: complex mode only.
+            if config_path:
+                card.box.addWidget(label(f"配置文件：{config_path}", "small", wrap=True, selectable=True))
+            if cli_path:
+                card.box.addWidget(label(f"可执行程序：{cli_path}", "small", wrap=True, selectable=True))
+            if backup:
+                card.box.addWidget(label(f"原配置备份：{backup}", "small", wrap=True, selectable=True))
+            if launch:
+                card.box.addWidget(label(f"启动命令：{launch}", "small", wrap=True, selectable=True))
+            if tool.get("launch_script_exists"):
+                card.box.addWidget(label(f"启动脚本：{tool.get('launch_script')}", "small", wrap=True, selectable=True))
+            if hint:
+                card.box.addWidget(label(f"安装提示：{hint}", "small", wrap=True))
+        elif installed:
+            card.box.addWidget(
+                label("配置文件、启动命令等技术细节已收起，切到「专业模式」后可查看。", "small", wrap=True)
+            )
+        else:
+            card.box.addWidget(
+                label(
+                    "本机尚未安装该工具；如需接入，请先安装对应命令行程序（安装提示在「专业模式」中可见）。",
+                    "small",
+                    wrap=True,
+                )
+            )
 
         actions = QHBoxLayout()
         actions.setSpacing(6)
@@ -341,10 +395,11 @@ class CodingToolsPage(ScrollPage):
         apply_btn.setEnabled(not bool(self._busy_tool))
         apply_btn.clicked.connect(lambda _=False, t=tool: self._apply_tool(t))
         actions.addWidget(apply_btn)
-        copy_btn = make_button("复制启动命令", "secondary", size="sm", icon_name="copy")
-        copy_btn.setEnabled(bool(launch))
-        copy_btn.clicked.connect(lambda _=False, s=launch: self._copy(s))
-        actions.addWidget(copy_btn)
+        if advanced:
+            copy_btn = make_button("复制启动命令", "secondary", size="sm", icon_name="copy")
+            copy_btn.setEnabled(bool(launch))
+            copy_btn.clicked.connect(lambda _=False, s=launch: self._copy(s))
+            actions.addWidget(copy_btn)
         if busy:
             actions.addWidget(badge("写入中…", "blue"))
         card.box.addLayout(actions)

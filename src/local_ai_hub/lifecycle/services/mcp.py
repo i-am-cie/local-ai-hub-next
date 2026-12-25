@@ -8,11 +8,14 @@ Usable via:
 from __future__ import annotations
 
 import json
+import logging
 import sys
 from typing import Any
 
 from local_ai_hub.lifecycle.config import APP_NAME, APP_VERSION
 from local_ai_hub.lifecycle.services.tools import ToolError, ToolRegistry
+
+logger = logging.getLogger("local_ai_hub.mcp")
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
@@ -84,7 +87,7 @@ class McpServer:
                         "capabilities": {"tools": {"listChanged": False}},
                         "serverInfo": {"name": "local-ai-hub", "version": APP_VERSION},
                         "instructions": (
-                            "Local AI Hub 本地模型管理平台。可用工具查看硬件、推荐与部署模型、启停/卸载模型、"
+                            "Local AI Hub。可用工具查看硬件、推荐与部署模型、暂停/继续/取消部署与清理未完成文件、启停/卸载模型、"
                             "扫描接入第三方模型（含运行中的 llama-server OpenAI 兼容服务）、运行工作台生成、"
                             "环境引导向导（本机资产体检与用途说明 get_environment_report、可选路线 list_onboarding_routes、按路线部署缺失组件 deploy_onboarding_route）"
                             "以及修改设置。写操作受 mcp_write_access 开关控制。"
@@ -123,8 +126,11 @@ class McpServer:
             if method in {"notifications/initialized", "notifications/cancelled"}:
                 return None
             return err(-32601, f"Method not found: {method}")
-        except Exception as exc:  # noqa: BLE001
-            return err(-32603, f"Internal error: {exc}")
+        except Exception:  # noqa: BLE001
+            # Do not leak the raw exception text / stack to the MCP client;
+            # the full detail is recorded in the server log instead.
+            logger.exception("MCP 请求处理失败（method=%s）", method)
+            return err(-32603, "服务器内部错误，详情已写入本地日志")
 
 
 def run_stdio(container: Any) -> int:

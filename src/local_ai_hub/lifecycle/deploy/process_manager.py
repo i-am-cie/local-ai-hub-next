@@ -8,13 +8,34 @@ import threading
 import time
 from pathlib import Path
 
+from local_ai_hub.winproc import hidden_subprocess_kwargs
+
 try:
     import psutil  # type: ignore
 except Exception:  # pragma: no cover
     psutil = None  # type: ignore
 
-CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
-CREATE_NEW_PROCESS_GROUP = 0x00000200 if os.name == "nt" else 0
+#: 后台运行时日志大小上限（字节）；超过则在下次启动后台进程时轮转保留末尾一段。
+DEFAULT_MAX_LOG_BYTES = 2 * 1024 * 1024
+
+
+def _rotate_log_if_needed(path: Path, max_bytes: int = DEFAULT_MAX_LOG_BYTES) -> None:
+    """Rotate an append-only runtime log when it grows past ``max_bytes``.
+
+    The existing file is renamed to ``<name>.1`` (previous backup replaced), so
+    the fresh append starts from an empty file while the most recent history is
+    kept. Read-side tailers keep working against the current path; a mid-run
+    rename is avoided because the child still holds the original handle.
+    """
+
+    try:
+        if not path.is_file() or path.stat().st_size <= max_bytes:
+            return
+        backup = path.with_name(f"{path.name}.1")
+        backup.unlink(missing_ok=True)
+        path.replace(backup)
+    except OSError:
+        pass
 
 
 class ProcessManager:
@@ -38,6 +59,8 @@ class ProcessManager:
         log_file = None
         if log_path:
             Path(log_path).parent.mkdir(parents=True, exist_ok=True)
+            log_path = Path(log_path)
+            _rotate_log_if_needed(log_path)
             log_file = open(log_path, "ab")
         kwargs: dict = {
             "cwd": str(cwd) if cwd else None,
@@ -46,10 +69,7 @@ class ProcessManager:
             "stdout": log_file if log_file is not None else subprocess.DEVNULL,
             "stderr": subprocess.STDOUT,
         }
-        if os.name == "nt":
-            kwargs["creationflags"] = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
-        else:
-            kwargs["start_new_session"] = True
+        kwargs.update(hidden_subprocess_kwargs(new_process_group=True))
         try:
             proc = subprocess.Popen(cmd, **kwargs)
         finally:
@@ -98,6 +118,29 @@ class ProcessManager:
             return False
         return self.stop_pid(proc.pid, timeout=timeout)
 
+    def stop_all(self, timeout: float = 5.0) -> list[int]:
+        """Stop every background process owned by this manager.
+
+        Only processes tracked here (started through ``start_background``) are
+        signalled; external / third-party instances are untouched. Returns the
+        PIDs that were stopped.
+        """
+
+        with self._lock:
+            owned = list(self._procs.items())
+        stopped: list[int] = []
+        for key, proc in owned:
+            pid = proc.pid
+            try:
+                if self.stop_pid(pid, timeout=timeout):
+                    stopped.append(pid)
+            except Exception:  # noqa: BLE001 - shutdown must not abort on one child
+                pass
+            with self._lock:
+                if self._procs.get(key) is proc:
+                    self._procs.pop(key, None)
+        return stopped
+
     @staticmethod
     def stop_pid(pid: int | None, timeout: float = 8.0) -> bool:
         if not pid:
@@ -119,9 +162,10 @@ class ProcessManager:
                 if os.name == "nt":
                     subprocess.run(
                         ["taskkill", "/PID", str(int(pid)), "/T", "/F"],
+                        stdin=subprocess.DEVNULL,
                         capture_output=True,
                         timeout=10,
-                        creationflags=CREATE_NO_WINDOW,
+                        **hidden_subprocess_kwargs(),
                     )
                 else:
                     os.kill(int(pid), 15)

@@ -7,6 +7,7 @@ from typing import Any
 from PySide6.QtWidgets import QComboBox, QDoubleSpinBox, QGridLayout, QHBoxLayout, QVBoxLayout
 
 from ..base import BasePage
+from ..hardware_advice import PersonalizedAdviceCard
 from ..theme import COLORS
 from ..widgets import (
     Card,
@@ -97,6 +98,11 @@ class PerformancePage(BasePage):
         profile = hw.get("profile") or {}
         acc = hw.get("accelerator") or {}
         memory = hw.get("memory") or {}
+        advice = data.get("personalized") or hw.get("personalized") or {}
+        advice = advice if isinstance(advice, dict) else {}
+        advice_tier = advice.get("tier") or {}
+        if advice:
+            self.body.addWidget(PersonalizedAdviceCard(advice, simple=False, compact=True))
         vram_total = float(acc.get("vram_total_gb") or 0.0)
         vram_free = acc.get("vram_free_gb")
         ram_total = float(memory.get("total_gb") or 0.0)
@@ -112,12 +118,12 @@ class PerformancePage(BasePage):
             else f"{ram_total:.1f} GB"
         )
         row = QHBoxLayout()
-        row.setSpacing(10)
+        row.setSpacing(12)
         row.addWidget(
             StatCard(
                 "本机显卡",
-                str(profile.get("label") or "—"),
-                str(acc.get("primary_gpu") or "按 CPU 模式规划"),
+                str(advice_tier.get("label") or profile.get("label") or "—"),
+                str(advice.get("detected_line") or acc.get("primary_gpu") or "按 CPU 模式规划"),
                 accent=COLORS["accent"],
             ),
             1,
@@ -137,10 +143,17 @@ class PerformancePage(BasePage):
 
         multi = hw.get("multi_gpu") or {}
         backends = " / ".join(str(b).upper() for b in (hw.get("backends") or []))
-        hw_line = f"后端：{backends or 'CPU'} · 硬件指纹：{hw.get('fingerprint') or '—'}"
+        # A long hex fingerprint is a single unbreakable token and used to push this line past the
+        # right edge; shorten it on screen and keep the full value in the tooltip.
+        fingerprint = str(hw.get("fingerprint") or "—")
+        short_fp = fingerprint if len(fingerprint) <= 24 else f"{fingerprint[:16]}…"
+        hw_line = f"后端：{backends or 'CPU'} · 硬件指纹：{short_fp}"
         if multi.get("count", 0) > 1:
             hw_line += f" · 多卡：{multi.get('note')}"
-        self.body.addWidget(label(hw_line, "small", wrap=True))
+        hw_label = label(hw_line, "small", wrap=True)
+        if short_fp != fingerprint:
+            hw_label.setToolTip(f"硬件指纹：{fingerprint}")
+        self.body.addWidget(hw_label)
 
         self._build_benchmark_card()
         self._build_calculator_card()

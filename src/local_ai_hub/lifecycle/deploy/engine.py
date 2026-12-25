@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
+import os
 import shutil
+import socket
 import threading
 import time
 import traceback
@@ -19,7 +22,8 @@ from local_ai_hub.lifecycle.deploy.adapters import RuntimeAdapter, default_adapt
 from local_ai_hub.lifecycle.deploy.context import DeployCancelled, DeployContext, DeployError
 from local_ai_hub.lifecycle.deploy.process_manager import ProcessManager
 from local_ai_hub.lifecycle.deploy.runner import CommandRunner, http_ok
-from local_ai_hub.lifecycle.services.settings_service import SettingsService
+from local_ai_hub.lifecycle.deploy.task_ownership import OwnershipManager, TaskLock
+from local_ai_hub.lifecycle.services.settings_service import SettingsService, resolve_comfyui_endpoint
 
 STAGE_DEFS: list[tuple[str, str]] = [
     ("preflight", "环境预检"),
@@ -34,6 +38,23 @@ STAGE_DEFS: list[tuple[str, str]] = [
 
 class DeploymentConflict(DeployError):
     """Raised when a deployment cannot be started (already running / installed)."""
+
+
+class DeploymentStateError(DeployError):
+    """Raised when a control action is invalid for the deployment's current status."""
+
+
+# Statuses whose work dir / .part files may still be needed for a future resume.
+_RETAINED_PARTIAL_STATUSES = ("queued", "running", "paused", "cancelled", "failed")
+_RESUMABLE_STATUSES = {"paused", "cancelled", "failed"}
+_CLEANUP_STATUSES = {"paused", "cancelled", "failed"}
+#: 已落库终态、不再被调度的部署状态；内存 ``_active`` 条目尚未弹出时也以此为准。
+_TERMINAL_STATUSES = {"succeeded", "partial", "failed", "cancelled"}
+_ACTIVE_STATUSES = {"queued", "running"}
+_INTERRUPTED_ERROR = (
+    "上次运行中断：应用在部署完成前退出，任务已标记为失败；"
+    "已保留断点文件，可点击「重试部署」继续或「清理未完成文件」。"
+)
 
 
 def _now() -> str:
@@ -70,6 +91,104 @@ class DeploymentEngine:
         self._lock = threading.RLock()
         self._active: dict[str, dict[str, Any]] = {}
         self._log_lock = threading.Lock()
+        self.ownership = OwnershipManager(self.paths.data_dir)
+        self._owner_tag = self.ownership.owner_tag
+        self._reconcile_interrupted_deployments()
+
+    # ------------------------------------------------------- ownership helpers
+    def _release_ownership(self, info: dict[str, Any]) -> None:
+        """Release the model/task locks held by one active entry (idempotent)."""
+
+        for key in ("model_lock", "task_lock"):
+            lock = info.pop(key, None)
+            if isinstance(lock, TaskLock):
+                lock.release()
+
+    def _reconcile_one(self, dep_id: str) -> bool:
+        """Recover a single orphaned deployment after taking its task lock.
+
+        Returns True when this engine marked the record failed; False when the
+        lock was held by another live owner or the record is no longer active.
+        """
+
+        task_lock = self.ownership.acquire_deployment(dep_id, owner_tag=self._owner_tag)
+        if task_lock is None:
+            return False
+        try:
+            fresh = self.store.get_deployment(dep_id)
+            if not fresh or fresh.get("status") not in {"queued", "running"}:
+                return False
+            previous_status = str(fresh.get("status") or "unknown")
+            finished_at = _now()
+            raw_stages = fresh.get("stages")
+            stages = (
+                [dict(stage) if isinstance(stage, dict) else stage for stage in raw_stages]
+                if isinstance(raw_stages, list)
+                else []
+            )
+            interrupted_stage: dict[str, Any] | None = None
+            for stage in stages:
+                if isinstance(stage, dict) and stage.get("status") == "running":
+                    interrupted_stage = stage
+                    break
+            current_stage = fresh.get("current_stage")
+            if interrupted_stage is None and current_stage:
+                for stage in stages:
+                    if (
+                        isinstance(stage, dict)
+                        and stage.get("id") == current_stage
+                        and stage.get("status") == "pending"
+                    ):
+                        interrupted_stage = stage
+                        break
+            if interrupted_stage is not None:
+                interrupted_stage["status"] = "failed"
+                interrupted_stage["detail"] = "应用退出，阶段中断"
+                interrupted_stage["finished_at"] = finished_at
+            updated = self.store.cas_update_deployment(
+                dep_id,
+                ("queued", "running"),
+                status="failed",
+                stages=stages,
+                error=_INTERRUPTED_ERROR,
+                current_stage=None,
+                finished_at=finished_at,
+                owner_pid=None,
+                owner_tag=None,
+                owner_host=None,
+                leased_at=None,
+            )
+            if updated is None:
+                return False
+            self._append_log(
+                dep_id,
+                f"启动对账：上次退出时任务仍处于 {previous_status}，已标记为失败；断点文件保留，可重试或清理未完成文件",
+            )
+            return True
+        finally:
+            task_lock.release()
+
+    def _reconcile_interrupted_deployments(self) -> list[str]:
+        """Reconcile records orphaned by a previous process without touching live ones.
+
+        A persisted ``queued``/``running`` record is only treated as an orphan
+        after this engine takes its per-deployment OS lock. If another live
+        owner still holds the lock (second desktop, serve, MCP bridge, CLI), the
+        record is left untouched: no failure write, no breakpoint deletion.
+        Two processes starting the reconciliation at the same time cannot both
+        recover the same task, because only one wins the lock.
+        """
+
+        reconciled: list[str] = []
+        for dep in self.store.list_active_deployments():
+            dep_id = str(dep.get("id") or "")
+            if not dep_id or dep_id in self._active:
+                continue
+            if self._reconcile_one(dep_id):
+                reconciled.append(dep_id)
+            else:
+                self._append_log(dep_id, "启动对账：任务由其他进程持有，保持原状态，未标记失败")
+        return reconciled
 
     # ------------------------------------------------------------ logging
     def _append_log(self, deployment_id: str, message: str) -> None:
@@ -93,41 +212,82 @@ class DeploymentEngine:
             raise DeployError(f"模型 {model_id} 未提供 {runtime} 的部署配置")
         options = dict(options or {})
 
+        model_lock: TaskLock | None = None
         with self._lock:
             for dep_id, info in self._active.items():
                 if info["model_id"] == model_id:
                     raise DeploymentConflict(f"模型 {model_id} 正在部署中（{dep_id}）")
-            uid = f"managed:{model_id}"
-            existing = self.store.get_model(uid)
-            if existing and not options.get("force"):
-                raise DeploymentConflict(f"模型 {model_id} 已部署（状态：{existing['status']}），如需重新部署请传入 force=true")
 
-            dep_id = f"dep-{uuid.uuid4().hex[:8]}"
-            log_path = self.paths.logs_dir / f"deploy-{dep_id}.log"
-            title = f"部署 {model['name']}"
-            record = self.store.create_deployment(
-                {
-                    "id": dep_id,
+            # Model-level cross-process mutex: one active deployment per model,
+            # enforced by an OS file lock that other containers/processes must
+            # also contend on.
+            model_lock = self.ownership.acquire_model(model_id, owner_tag=self._owner_tag)
+            if model_lock is None:
+                raise DeploymentConflict(f"模型 {model_id} 正在其他进程部署中，请勿重复提交")
+
+            try:
+                active = self.store.get_active_deployment_for_model(model_id)
+                if active and not options.get("force"):
+                    raise DeploymentConflict(
+                        f"模型 {model_id} 已有进行中的部署（状态：{active['status']}），请勿重复提交"
+                    )
+                uid = f"managed:{model_id}"
+                existing = self.store.get_model(uid)
+                if existing and not options.get("force"):
+                    raise DeploymentConflict(
+                        f"模型 {model_id} 已部署（状态：{existing['status']}），如需重新部署请传入 force=true"
+                    )
+
+                dep_id = f"dep-{uuid.uuid4().hex[:8]}"
+                log_path = self.paths.logs_dir / f"deploy-{dep_id}.log"
+                self.store.create_deployment(
+                    {
+                        "id": dep_id,
+                        "model_id": model_id,
+                        "model_name": model["name"],
+                        "category": model["category"],
+                        "runtime": runtime,
+                        "status": "queued",
+                        "progress": 0,
+                        "current_stage": None,
+                        "stages": _stage_templates(),
+                        "options": options,
+                        "log_path": str(log_path),
+                        "owner_pid": os.getpid(),
+                        "owner_tag": self._owner_tag,
+                        "owner_host": socket.gethostname() or "localhost",
+                        "leased_at": _now(),
+                    }
+                )
+                # Task lock is taken before the worker starts executing; a
+                # concurrent reconciliation cannot mistake this fresh record for
+                # an orphan.
+                task_lock = self.ownership.acquire_deployment(dep_id, owner_tag=self._owner_tag)
+                if task_lock is None:
+                    self.store.cas_update_deployment(
+                        dep_id,
+                        ("queued", "running"),
+                        status="failed",
+                        error="启动竞态：任务被其他进程持有，请重试",
+                        current_stage=None,
+                        finished_at=_now(),
+                    )
+                    raise DeploymentConflict(f"模型 {model_id} 任务提交与其他进程冲突，请重试")
+                cancel_event = threading.Event()
+                self._active[dep_id] = {
+                    "event": cancel_event,
                     "model_id": model_id,
-                    "model_name": model["name"],
-                    "category": model["category"],
-                    "runtime": runtime,
-                    "status": "queued",
-                    "progress": 0,
-                    "current_stage": None,
-                    "stages": _stage_templates(),
-                    "options": options,
-                    "log_path": str(log_path),
+                    "thread": None,
+                    "started": time.time(),
+                    "paused": False,
+                    "task_lock": task_lock,
+                    "model_lock": model_lock,
                 }
-            )
-            cancel_event = threading.Event()
-            self._active[dep_id] = {
-                "event": cancel_event,
-                "model_id": model_id,
-                "thread": None,
-                "started": time.time(),
-                "paused": False,
-            }
+                model_lock = None  # ownership handed to the active entry
+            except BaseException:
+                if model_lock is not None:
+                    model_lock.release()
+                raise
 
         ctx = DeployContext(
             deployment_id=dep_id,
@@ -145,11 +305,31 @@ class DeploymentEngine:
         with self._lock:
             if dep_id in self._active:
                 self._active[dep_id]["thread"] = future
-        return self.store.get_deployment(dep_id) or record
+        return self.store.get_deployment(dep_id)
 
     def _update_progress(self, deployment_id: str, pct: int, message: str | None = None) -> None:
         pct = max(0, min(100, int(pct)))
         fields: dict[str, Any] = {"progress": pct}
+        if message:
+            # Mirror the progress message (size / percentage / live speed) onto
+            # the running stage's detail so the desktop page and detail dialog
+            # refresh it. Only touch a stage that is still ``running`` on an
+            # active deployment: a terminal stage detail written by the stage
+            # transition must not be clobbered by a late callback.
+            dep = self.store.get_deployment(deployment_id)
+            if dep and str(dep.get("status") or "") in {"queued", "running"}:
+                current = dep.get("current_stage")
+                stages = dep.get("stages") or []
+                if current:
+                    for stage in stages:
+                        if (
+                            isinstance(stage, dict)
+                            and stage.get("id") == current
+                            and stage.get("status") == "running"
+                        ):
+                            stage["detail"] = str(message)
+                            fields["stages"] = stages
+                            break
         self.store.update_deployment(deployment_id, **fields)
         if message:
             self._append_log(deployment_id, f"… {message}")
@@ -158,108 +338,115 @@ class DeploymentEngine:
     def _execute(self, dep_id: str, ctx: DeployContext, model: dict[str, Any], runtime: str) -> None:
         adapter = self.adapters[runtime]
         stages = _stage_templates()
-        status = "running"
 
         def persist(**fields: Any) -> None:
             self.store.update_deployment(dep_id, **fields)
 
-        persist(status="running", started_at=None, current_stage=STAGE_DEFS[0][0])
-        self._append_log(dep_id, f"开始部署：{model['name']}（{model['id']}）· 运行时 {adapter.label}")
-        preflight_error = self._disk_preflight_error(model, ctx.options)
-        if preflight_error:
-            stages[0]["status"] = "failed"
-            stages[0]["detail"] = preflight_error
-            stages[0]["started_at"] = _now()
-            stages[0]["finished_at"] = _now()
-            self._append_log(dep_id, f"✗ {STAGE_DEFS[0][1]} 失败：{preflight_error}")
+        # The model/task locks are held until the terminal status has been
+        # persisted. Releasing them earlier would let another process take the
+        # lock and misjudge the still-running task (or resubmit the model)
+        # before the final state is written. ``finally`` guarantees release on
+        # every exit path, including unexpected exceptions.
+        try:
+            persist(status="running", started_at=None, current_stage=STAGE_DEFS[0][0])
+            self._append_log(dep_id, f"开始部署：{model['name']}（{model['id']}）· 运行时 {adapter.label}")
+            preflight_error = self._disk_preflight_error(model, ctx.options)
+            if preflight_error:
+                stages[0]["status"] = "failed"
+                stages[0]["detail"] = preflight_error
+                stages[0]["started_at"] = _now()
+                stages[0]["finished_at"] = _now()
+                self._append_log(dep_id, f"✗ {STAGE_DEFS[0][1]} 失败：{preflight_error}")
+                persist(
+                    status="failed",
+                    stages=stages,
+                    finished_at=_now(),
+                    error=preflight_error,
+                    current_stage=None,
+                    progress=0,
+                )
+                return
+
+            failed = False
+            cancelled = False
+            for index, (stage_id, stage_title) in enumerate(STAGE_DEFS):
+                stage = stages[index]
+                if ctx.cancel_event.is_set():
+                    # The cancel arrived between two stages: mark the stage we were
+                    # about to start as cancelled so the final snapshot is accurate.
+                    stage["status"] = "cancelled"
+                    stage["detail"] = "已取消"
+                    stage["finished_at"] = _now()
+                    self._append_log(dep_id, f"■ {stage_title}：已取消")
+                    cancelled = True
+                    break
+                stage["status"] = "running"
+                stage["started_at"] = _now()
+                persist(stages=stages, current_stage=stage_id, progress=max(self._current_progress(dep_id), int(index / len(STAGE_DEFS) * 100)))
+                self._append_log(dep_id, f"▶ [{index + 1}/{len(STAGE_DEFS)}] {stage_title}")
+                try:
+                    method = getattr(adapter, f"stage_{stage_id}")
+                    result = method(ctx) or {}
+                    ctx.flush_stream() if hasattr(ctx, "flush_stream") else None
+                    if result.get("skipped"):
+                        stage["status"] = "skipped"
+                        stage["detail"] = str(result.get("detail") or "已跳过")
+                        self._append_log(dep_id, f"– {stage_title}：{stage['detail']}")
+                    else:
+                        stage["status"] = "succeeded"
+                        stage["detail"] = str(result.get("detail") or "完成")
+                        self._append_log(dep_id, f"✓ {stage_title}：{stage['detail']}")
+                    stage["finished_at"] = _now()
+                    min_progress = int((index + 1) / len(STAGE_DEFS) * 100)
+                    persist(stages=stages, progress=max(self._current_progress(dep_id), min_progress))
+                except DeployCancelled as exc:
+                    stage["status"] = "cancelled"
+                    stage["detail"] = str(exc)
+                    stage["finished_at"] = _now()
+                    cancelled = True
+                    self._append_log(dep_id, f"■ {stage_title}：已取消")
+                    break
+                except Exception as exc:  # noqa: BLE001 - every failure becomes a readable stage error
+                    stage["status"] = "failed"
+                    stage["detail"] = str(exc) or exc.__class__.__name__
+                    stage["finished_at"] = _now()
+                    failed = True
+                    self._append_log(dep_id, f"✗ {stage_title} 失败：{stage['detail']}")
+                    self._append_log(dep_id, traceback.format_exc(limit=4))
+                    break
+
+            finished = _now()
             with self._lock:
-                self._active.pop(dep_id, None)
-            persist(
-                status="failed",
-                stages=stages,
-                finished_at=_now(),
-                error=preflight_error,
-                current_stage=None,
-                progress=0,
-            )
-            return
-
-        failed = False
-        cancelled = False
-        for index, (stage_id, stage_title) in enumerate(STAGE_DEFS):
-            stage = stages[index]
-            if ctx.cancel_event.is_set():
-                # The cancel arrived between two stages: mark the stage we were
-                # about to start as cancelled so the final snapshot is accurate.
-                stage["status"] = "cancelled"
-                stage["detail"] = "已取消"
-                stage["finished_at"] = _now()
-                self._append_log(dep_id, f"■ {stage_title}：已取消")
-                cancelled = True
-                break
-            stage["status"] = "running"
-            stage["started_at"] = _now()
-            persist(stages=stages, current_stage=stage_id, progress=max(self._current_progress(dep_id), int(index / len(STAGE_DEFS) * 100)))
-            self._append_log(dep_id, f"▶ [{index + 1}/{len(STAGE_DEFS)}] {stage_title}")
-            try:
-                method = getattr(adapter, f"stage_{stage_id}")
-                result = method(ctx) or {}
-                ctx.flush_stream() if hasattr(ctx, "flush_stream") else None
-                if result.get("skipped"):
-                    stage["status"] = "skipped"
-                    stage["detail"] = str(result.get("detail") or "已跳过")
-                    self._append_log(dep_id, f"– {stage_title}：{stage['detail']}")
-                else:
-                    stage["status"] = "succeeded"
-                    stage["detail"] = str(result.get("detail") or "完成")
-                    self._append_log(dep_id, f"✓ {stage_title}：{stage['detail']}")
-                stage["finished_at"] = _now()
-                min_progress = int((index + 1) / len(STAGE_DEFS) * 100)
-                persist(stages=stages, progress=max(self._current_progress(dep_id), min_progress))
-            except DeployCancelled as exc:
-                stage["status"] = "cancelled"
-                stage["detail"] = str(exc)
-                stage["finished_at"] = _now()
-                cancelled = True
-                self._append_log(dep_id, f"■ {stage_title}：已取消")
-                break
-            except Exception as exc:  # noqa: BLE001 - every failure becomes a readable stage error
-                stage["status"] = "failed"
-                stage["detail"] = str(exc) or exc.__class__.__name__
-                stage["finished_at"] = _now()
-                failed = True
-                self._append_log(dep_id, f"✗ {stage_title} 失败：{stage['detail']}")
-                self._append_log(dep_id, traceback.format_exc(limit=4))
-                break
-
-        finished = _now()
-        with self._lock:
-            info = self._active.get(dep_id) or {}
-        paused = bool(info.get("paused"))
-        # Leave the active map *before* writing the terminal status so a reader
-        # that observes the final state can no longer cancel a finished job.
-        with self._lock:
-            self._active.pop(dep_id, None)
-        if cancelled and paused:
-            self._append_log(dep_id, "部署已暂停，已下载的临时文件（.part）保留，可点击继续从断点恢复")
-            persist(status="paused", stages=stages, finished_at=finished, current_stage=None)
-        elif cancelled:
-            self._append_log(dep_id, "部署已取消，已完成的步骤予以保留（支持断点续传/重试）")
-            persist(status="cancelled", stages=stages, finished_at=finished, current_stage=None)
-        elif failed:
-            error = next((s["detail"] for s in stages if s["status"] == "failed"), "部署失败")
-            # Log before flipping the status so readers that wait for the final
-            # status always find the closing log line already written.
-            self._append_log(dep_id, f"部署失败：{error}")
-            persist(status="failed", stages=stages, finished_at=finished, error=error, current_stage=None)
-        else:
-            try:
-                result = self._register_success(dep_id, ctx, model, runtime)
-                self._append_log(dep_id, f"部署成功：{model['name']} 已加入统一模型库（{result.get('model_uid')}）")
-                persist(status="succeeded", progress=100, stages=stages, finished_at=finished, result=result, current_stage=None)
-            except Exception as exc:  # noqa: BLE001
-                self._append_log(dep_id, f"部署收尾登记失败：{exc}")
-                persist(status="failed", stages=stages, finished_at=finished, error=str(exc), current_stage=None)
+                info = self._active.get(dep_id)
+            paused = bool(info and info.get("paused"))
+            if cancelled and paused:
+                self._append_log(dep_id, "部署已暂停，已下载的临时文件（.part）保留，可点击继续从断点恢复")
+                persist(status="paused", stages=stages, finished_at=finished, current_stage=None)
+            elif cancelled:
+                self._append_log(dep_id, "部署已取消，已完成的步骤予以保留（支持断点续传/重试）")
+                persist(status="cancelled", stages=stages, finished_at=finished, current_stage=None)
+            elif failed:
+                error = next((s["detail"] for s in stages if s["status"] == "failed"), "部署失败")
+                # Log before flipping the status so readers that wait for the final
+                # status always find the closing log line already written.
+                self._append_log(dep_id, f"部署失败：{error}")
+                persist(status="failed", stages=stages, finished_at=finished, error=error, current_stage=None)
+            else:
+                try:
+                    result = self._register_success(dep_id, ctx, model, runtime)
+                    self._append_log(dep_id, f"部署成功：{model['name']} 已加入统一模型库（{result.get('model_uid')}）")
+                    persist(status="succeeded", progress=100, stages=stages, finished_at=finished, result=result, current_stage=None)
+                except Exception as exc:  # noqa: BLE001
+                    self._append_log(dep_id, f"部署收尾登记失败：{exc}")
+                    persist(status="failed", stages=stages, finished_at=finished, error=str(exc), current_stage=None)
+        finally:
+            # Release the ownership locks only after the terminal state has been
+            # persisted. A missing active entry (e.g. already shut down) is a
+            # no-op.
+            with self._lock:
+                final_info = self._active.pop(dep_id, None)
+            if final_info is not None:
+                self._release_ownership(final_info)
 
     def _current_progress(self, dep_id: str) -> int:
         dep = self.store.get_deployment(dep_id)
@@ -278,12 +465,12 @@ class DeploymentEngine:
             or (str(Path(result["model_dir"]).parent) if result.get("model_dir") else None)
             or str(self.paths.work_dir / dep_id)
         )
-        metadata = {
+        metadata: dict[str, Any] = {
             **prior_meta,
             "deployment_id": dep_id,
             "comfyui_root": result.get("comfyui_root"),
             "comfyui_python": result.get("comfyui_python"),
-            "owned_pid": result.get("owned_pid"),
+            "owned_pid": result.get("owned_pid") or prior_meta.get("owned_pid"),
             "installed_files": result.get("installed_files") or prior_meta.get("installed_files") or [],
             "workflow": result.get("workflow"),
             "needs_workflow_template": result.get("needs_workflow_template", False),
@@ -296,6 +483,12 @@ class DeploymentEngine:
             "source_type": self.catalog.model_source(model),
             "uncensored": bool(model.get("uncensored")),
         }
+        # Preserve adapter-provided ownership identity fields. When the adapter
+        # does not return a field this run, keep the prior value instead of
+        # overwriting it with None.
+        for field in ("owned_create_time", "owned_port", "owned_root", "owned_cmdline"):
+            if result.get(field) is not None:
+                metadata[field] = result[field]
         runtime_model = (
             result.get("runtime_model")
             or ((model.get("deploy") or {}).get(runtime) or {}).get("model")
@@ -354,25 +547,70 @@ class DeploymentEngine:
             )
         return None
 
-    def cancel(self, dep_id: str) -> dict[str, Any]:
-        dep = self.get_deployment(dep_id)
+    def _locate(self, dep_id: str) -> tuple[str, dict[str, Any] | None]:
+        """Locate ownership of a record: local active, remote-held, terminal, or orphan.
+
+        ``remote`` means a live owner in another process holds the task lock;
+        ``orphan`` means the record looks active but no lock is held, i.e. the
+        previous owner died and the record should be reconciled before acting.
+        ``terminal`` means the terminal state has already been persisted but the
+        in-memory ``_active`` entry has not been popped yet: the persisted
+        state wins, so the record must not be treated as active.
+        """
+
+        dep = self.store.get_deployment(dep_id)
         with self._lock:
             info = self._active.get(dep_id)
-        if not info:
-            raise DeployError("该部署已结束，无法取消")
+        if info is not None:
+            status = str((dep or {}).get("status") or "")
+            if status in _ACTIVE_STATUSES:
+                return "local", info
+            return "terminal", None
+        if self.ownership.is_deployment_held(dep_id):
+            return "remote", None
+        return "orphan", None
+
+    def cancel(self, dep_id: str) -> dict[str, Any]:
+        dep = self.get_deployment(dep_id)
+        status = str(dep.get("status") or "")
+        if status in _TERMINAL_STATUSES:
+            raise DeploymentStateError(f"该部署已结束（当前状态：{status}），无法取消")
+        location, info = self._locate(dep_id)
+        if location == "remote":
+            raise DeploymentStateError("该部署由其他进程持有执行中，当前实例无法取消")
+        if info is None:
+            # Stale active record from a dead owner: reconcile lazily so it is
+            # not stuck running forever, then report the terminal state.
+            if status in _ACTIVE_STATUSES:
+                self._reconcile_one(dep_id)
+                dep = self.store.get_deployment(dep_id) or dep
+                status = str(dep.get("status") or "unknown")
+            raise DeploymentStateError(f"该部署已结束（当前状态：{status}），无法取消")
+        # A cancel request must override a pause that has not been observed yet.
+        info["paused"] = False
         info["event"].set()
         self._append_log(dep_id, "收到取消请求，正在终止当前步骤…")
         return self.store.get_deployment(dep_id) or dep
 
     def pause(self, dep_id: str) -> dict[str, Any]:
         dep = self.get_deployment(dep_id)
-        with self._lock:
-            info = self._active.get(dep_id)
-            if not info:
-                raise DeployError("该部署已结束，无法暂停")
-            info["paused"] = True
-            info["event"].set()
-        self._append_log(dep_id, "收到暂停请求，保留已下载断点，可稍后继续…")
+        status = str(dep.get("status") or "")
+        if status in _TERMINAL_STATUSES:
+            raise DeploymentStateError(f"该部署已结束（当前状态：{status}），无法暂停")
+        location, info = self._locate(dep_id)
+        if location == "remote":
+            raise DeploymentStateError("该部署由其他进程持有执行中，当前实例无法暂停")
+        if info is None:
+            if status in _ACTIVE_STATUSES:
+                self._reconcile_one(dep_id)
+                dep = self.store.get_deployment(dep_id) or dep
+                status = str(dep.get("status") or "unknown")
+            raise DeploymentStateError(f"该部署已结束（当前状态：{status}），无法暂停")
+        already_paused = bool(info.get("paused"))
+        info["paused"] = True
+        info["event"].set()
+        if not already_paused:
+            self._append_log(dep_id, "收到暂停请求，保留已下载断点，可稍后继续…")
         return self.store.get_deployment(dep_id) or dep
 
     def resume(self, dep_id: str) -> dict[str, Any]:
@@ -381,43 +619,76 @@ class DeploymentEngine:
         dep = self.get_deployment(dep_id)
         status = str(dep.get("status") or "")
         if status in {"queued", "running"}:
-            raise DeployError("该部署仍在进行中")
+            location, _ = self._locate(dep_id)
+            if location == "remote":
+                raise DeploymentStateError("该部署由其他进程持有执行中，无法重复开始")
+            # Orphan from a dead owner: recover it before validating resume state.
+            self._reconcile_one(dep_id)
+            dep = self.store.get_deployment(dep_id) or dep
+            status = str(dep.get("status") or "")
+        if status in {"queued", "running"}:
+            raise DeploymentStateError(f"该部署仍在进行中（当前状态：{status}），无法重复开始")
+        if status not in _RESUMABLE_STATUSES:
+            raise DeploymentStateError(
+                f"该部署当前状态为 {status or 'unknown'}，无法继续部署（仅 paused / cancelled / failed 可继续）"
+            )
         options = dict(dep.get("options") or {})
         options["force"] = True
         options["resume"] = True
+        options["resumed_from"] = dep_id
         options.pop("skip_disk_check", None)
         return self.submit(str(dep.get("model_id") or ""), runtime=dep.get("runtime"), options=options)
 
     def cleanup_partial(self, dep_id: str) -> dict[str, Any]:
-        """Delete unfinished temp files belonging to a stopped deployment."""
+        """Delete unfinished files belonging to one stopped deployment.
+
+        Safety rules:
+        * Only paused / cancelled / failed deployments may be cleaned; active
+          and successfully installed deployments are refused. A task owned by
+          another process is detected through its cross-process lock and
+          refused with an explicit state error instead of being treated as
+          finished.
+        * Only this deployment's own ``work_dir/<dep_id>`` directory is removed.
+          There is deliberately no ``*.part`` sweep: files in shared directories,
+          other deployments' directories, or anything with an unknown owner are
+          left untouched.
+        * The resolved path must stay directly under ``paths.work_dir``; symlink
+          escapes are rejected. Ownership lock files live outside ``work_dir``
+          and are never touched here.
+        """
 
         dep = self.get_deployment(dep_id)
-        with self._lock:
-            active = bool(self._active.get(dep_id))
-            other_active = any(k != dep_id for k in self._active)
-        if active:
-            raise DeployError("部署仍在进行中，请先取消或暂停后再清理未完成文件")
+        status = str(dep.get("status") or "")
+        location, info = self._locate(dep_id)
+        if info is not None or status in _ACTIVE_STATUSES:
+            if location == "remote":
+                raise DeploymentStateError("部署由其他进程持有执行中，当前实例无法清理未完成文件")
+            if info is None:
+                # Stale active record from a dead owner: reconcile, then re-check.
+                self._reconcile_one(dep_id)
+                dep = self.store.get_deployment(dep_id) or dep
+                status = str(dep.get("status") or "")
+            if status in _ACTIVE_STATUSES:
+                raise DeploymentStateError("部署仍在进行中，请先取消或暂停后再清理未完成文件")
+        if status not in _CLEANUP_STATUSES:
+            raise DeploymentStateError(
+                f"该部署当前状态为 {status or 'unknown'}，仅 paused / cancelled / failed 可清理未完成文件"
+            )
+        work_dir = Path(self.paths.work_dir).resolve()
+        deployment_path = work_dir / dep_id
+        if deployment_path.is_symlink() or deployment_path.resolve().parent != work_dir:
+            raise DeploymentStateError(f"部署工作目录不合法，已拒绝清理：{deployment_path}")
+        deployment_dir = deployment_path.resolve()
         removed: list[str] = []
-        targets: list[Path] = [self.paths.work_dir / dep_id]
-        if not other_active:
+        if deployment_dir.exists():
             try:
-                targets.extend(self.paths.work_dir.rglob("*.part"))
+                if deployment_dir.is_dir():
+                    shutil.rmtree(deployment_dir, ignore_errors=True)
+                else:
+                    deployment_dir.unlink(missing_ok=True)
+                removed.append(str(deployment_dir))
             except OSError:
                 pass
-        seen: set[str] = set()
-        for target in targets:
-            key = str(target)
-            if key in seen or not target.exists():
-                continue
-            seen.add(key)
-            try:
-                if target.is_dir():
-                    shutil.rmtree(target, ignore_errors=True)
-                else:
-                    target.unlink(missing_ok=True)
-                removed.append(key)
-            except OSError:
-                continue
         self._append_log(dep_id, f"已清理未完成文件 {len(removed)} 处")
         return {"deployment_id": dep_id, "removed": removed, "count": len(removed)}
 
@@ -497,8 +768,11 @@ class DeploymentEngine:
         adapter = self._adapter(record)
         result = adapter.start_model(record, self.settings.get(), self.paths, self.pm) or {}
         meta = dict(record.get("metadata") or {})
-        if result.get("owned_pid"):
-            meta["owned_pid"] = result["owned_pid"]
+        # Carry ownership identity forward only when the adapter supplies it;
+        # a missing field keeps the prior metadata instead of nulling it out.
+        for field in ("owned_pid", "owned_create_time", "owned_port", "owned_root", "owned_cmdline"):
+            if result.get(field) is not None:
+                meta[field] = result[field]
         fields: dict[str, Any] = {"status": result.get("status") or "running", "metadata": meta}
         if result.get("endpoint"):
             fields["endpoint"] = result["endpoint"]
@@ -565,14 +839,39 @@ class DeploymentEngine:
             if dep:
                 return {"uid": uid, "deployment_id": dep_id, "content": self._read_tail(dep.get("log_path"), tail)}
         # Fall back to runtime log files for lifecycle logs.
-        for candidate in ("ollama-serve.log", f"comfyui-{record.get('port') or 8188}.log"):
+        resolved_port, _endpoint = resolve_comfyui_endpoint(record, self.settings.get())
+        candidates = ["ollama-serve.log"]
+        for port in (resolved_port, record.get("port"), 8188):
+            try:
+                candidate = f"comfyui-{int(port)}.log"
+            except (TypeError, ValueError):
+                continue
+            if candidate not in candidates:
+                candidates.append(candidate)
+        for candidate in candidates:
             path = self.paths.logs_dir / candidate
             if path.is_file():
                 return {"uid": uid, "deployment_id": None, "content": self._read_tail(str(path), tail)}
         return {"uid": uid, "deployment_id": dep_id, "content": ""}
 
-    def shutdown(self) -> None:
+    def shutdown(self, timeout: float = 5.0) -> None:
+        # Signal workers to stop, but do not release or clear their ownership
+        # locks here: a worker may still be writing its terminal state. The
+        # locks are released by the worker itself once the final status has
+        # been persisted (see ``_execute`` finally). Cancelled futures rely on
+        # the OS releasing the lock when the process/handle goes away.
         with self._lock:
             for info in self._active.values():
                 info["event"].set()
+        # 先取消排队中的任务，再短超时等待活跃 worker 落终态；超时后不再阻塞退出，
+        # 残留线程由进程结束回收。
         self._pool.shutdown(wait=False, cancel_futures=True)
+        deadline = time.monotonic() + timeout
+        threads = list(getattr(self._pool, "_threads", ()))
+        while threads and time.monotonic() < deadline:
+            if not any(t.is_alive() for t in threads):
+                break
+            time.sleep(0.05)
+        # 回收本 ProcessManager 托管的后台子进程（只动 owned 进程，不误杀外部实例）。
+        with contextlib.suppress(Exception):
+            self.pm.stop_all(timeout=timeout)

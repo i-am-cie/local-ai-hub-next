@@ -1,0 +1,5308 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-25",
+  "name": "Local AI Hub 主流 GPU 硬件资料库",
+  "description": "覆盖 NVIDIA GeForce RTX 50/40/30/20/16/10、NVIDIA 工作站/数据中心、AMD Radeon RX 9000/7000/6000/5000 与 Radeon PRO、Intel Arc A/B 与核显、Apple M1–M4、常见 Intel/AMD 核显。",
+  "notes": [
+    "典型显存只作匹配与说明；实际可用显存始终以 nvidia-smi / 系统探测读数为准。",
+    "多显存版本（如 GTX 1060 3/6GB、RTX 3060 8/12GB、RTX 4060 Ti 8/16GB）按实际显存选最接近的条目。",
+    "未知型号按 vendor + 实际显存回退为安全建议，不把核显当作独立显存。"
+  ],
+  "gpu_count": 249,
+  "gpus": [
+    {
+      "id": "nvidia-rtx-5090",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 5090",
+      "aliases": [
+        "RTX 5090"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*5090(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 32.0,
+      "vram_variants_gb": [
+        32.0
+      ],
+      "architecture": "Blackwell",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Blackwell 旗舰，4K 满血本地推理/生成"
+    },
+    {
+      "id": "nvidia-rtx-5090-d",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 5090 D",
+      "aliases": [
+        "RTX 5090 D"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*5090\\s*d(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 32.0,
+      "vram_variants_gb": [
+        32.0
+      ],
+      "architecture": "Blackwell",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 12,
+      "notes": "Blackwell 中国特供版，32GB，算力略低于 RTX 5090"
+    },
+    {
+      "id": "nvidia-rtx-5080",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 5080",
+      "aliases": [
+        "RTX 5080"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*5080(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "Blackwell",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Blackwell 次旗舰，16GB GDDR7"
+    },
+    {
+      "id": "nvidia-rtx-5070-ti",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 5070 Ti",
+      "aliases": [
+        "RTX 5070 Ti"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*5070\\s*ti(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "Blackwell",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 10,
+      "notes": "Blackwell 高端甜点"
+    },
+    {
+      "id": "nvidia-rtx-5070",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 5070",
+      "aliases": [
+        "RTX 5070"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*5070(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 12.0,
+      "vram_variants_gb": [
+        12.0
+      ],
+      "architecture": "Blackwell",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Blackwell 中高端，12GB 适合 2K 游戏与本地创作"
+    },
+    {
+      "id": "nvidia-rtx-5060-ti-16gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 5060 Ti",
+      "aliases": [
+        "RTX 5060 Ti"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*5060\\s*ti(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "Blackwell",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 10,
+      "notes": "Blackwell 主流，注意 8GB/16GB 两个版本"
+    },
+    {
+      "id": "nvidia-rtx-5060-ti-8gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 5060 Ti",
+      "aliases": [
+        "RTX 5060 Ti"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*5060\\s*ti(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Blackwell",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 10,
+      "notes": "Blackwell 主流，注意 8GB/16GB 两个版本"
+    },
+    {
+      "id": "nvidia-rtx-5060",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 5060",
+      "aliases": [
+        "RTX 5060"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*5060(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Blackwell",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Blackwell 入门主力，8GB GDDR7"
+    },
+    {
+      "id": "nvidia-rtx-5050",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 5050",
+      "aliases": [
+        "RTX 5050"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*5050(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Blackwell",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Blackwell 入门亮机/轻创作"
+    },
+    {
+      "id": "nvidia-rtx-5090-notebook",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 5090 Laptop GPU",
+      "aliases": [
+        "RTX 5090",
+        "RTX 5090 Laptop GPU"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*5090(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 24.0,
+      "vram_variants_gb": [
+        24.0
+      ],
+      "architecture": "Blackwell",
+      "backend": "cuda",
+      "type": "notebook",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Blackwell 笔记本旗舰，24GB GDDR7"
+    },
+    {
+      "id": "nvidia-rtx-5080-notebook",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 5080 Laptop GPU",
+      "aliases": [
+        "RTX 5080",
+        "RTX 5080 Laptop GPU"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*5080(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "Blackwell",
+      "backend": "cuda",
+      "type": "notebook",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Blackwell 笔记本次旗舰，16GB"
+    },
+    {
+      "id": "nvidia-rtx-5070-ti-notebook",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 5070 Ti Laptop GPU",
+      "aliases": [
+        "RTX 5070 Ti",
+        "RTX 5070 Ti Laptop GPU"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*5070\\s*ti(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 12.0,
+      "vram_variants_gb": [
+        12.0
+      ],
+      "architecture": "Blackwell",
+      "backend": "cuda",
+      "type": "notebook",
+      "also_laptop": true,
+      "priority": 10,
+      "notes": "Blackwell 笔记本高端，12GB"
+    },
+    {
+      "id": "nvidia-rtx-5070-notebook",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 5070 Laptop GPU",
+      "aliases": [
+        "RTX 5070",
+        "RTX 5070 Laptop GPU"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*5070(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Blackwell",
+      "backend": "cuda",
+      "type": "notebook",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Blackwell 笔记本中端，8GB"
+    },
+    {
+      "id": "nvidia-rtx-5060-notebook",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 5060 Laptop GPU",
+      "aliases": [
+        "RTX 5060",
+        "RTX 5060 Laptop GPU"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*5060(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Blackwell",
+      "backend": "cuda",
+      "type": "notebook",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Blackwell 笔记本主流，8GB；本机即此类"
+    },
+    {
+      "id": "nvidia-rtx-5050-notebook",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 5050 Laptop GPU",
+      "aliases": [
+        "RTX 5050",
+        "RTX 5050 Laptop GPU"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*5050(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Blackwell",
+      "backend": "cuda",
+      "type": "notebook",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Blackwell 笔记本入门，8GB"
+    },
+    {
+      "id": "nvidia-rtx-4090",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 4090",
+      "aliases": [
+        "RTX 4090"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*4090(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 24.0,
+      "vram_variants_gb": [
+        24.0
+      ],
+      "architecture": "Ada Lovelace",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Ada 旗舰，24GB GDDR6X"
+    },
+    {
+      "id": "nvidia-rtx-4090-d",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 4090 D",
+      "aliases": [
+        "RTX 4090 D"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*4090\\s*d(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 24.0,
+      "vram_variants_gb": [
+        24.0
+      ],
+      "architecture": "Ada Lovelace",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 12,
+      "notes": "Ada 中国特供版，24GB，规格略低于 4090"
+    },
+    {
+      "id": "nvidia-rtx-4080-super",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 4080 SUPER",
+      "aliases": [
+        "RTX 4080 SUPER"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*4080\\s*super(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "Ada Lovelace",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 10,
+      "notes": "Ada 高端 16GB"
+    },
+    {
+      "id": "nvidia-rtx-4080",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 4080",
+      "aliases": [
+        "RTX 4080"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*4080(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "Ada Lovelace",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Ada 高端 16GB"
+    },
+    {
+      "id": "nvidia-rtx-4070-ti-super",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 4070 Ti SUPER",
+      "aliases": [
+        "RTX 4070 Ti SUPER"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*4070\\s*ti\\s*super(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "Ada Lovelace",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 10,
+      "notes": "Ada 16GB 甜点"
+    },
+    {
+      "id": "nvidia-rtx-4070-ti",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 4070 Ti",
+      "aliases": [
+        "RTX 4070 Ti"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*4070\\s*ti(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 12.0,
+      "vram_variants_gb": [
+        12.0
+      ],
+      "architecture": "Ada Lovelace",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 10,
+      "notes": "Ada 12GB"
+    },
+    {
+      "id": "nvidia-rtx-4070-super",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 4070 SUPER",
+      "aliases": [
+        "RTX 4070 SUPER"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*4070\\s*super(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 12.0,
+      "vram_variants_gb": [
+        12.0
+      ],
+      "architecture": "Ada Lovelace",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 10,
+      "notes": "Ada 12GB"
+    },
+    {
+      "id": "nvidia-rtx-4070",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 4070",
+      "aliases": [
+        "RTX 4070"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*4070(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 12.0,
+      "vram_variants_gb": [
+        12.0
+      ],
+      "architecture": "Ada Lovelace",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Ada 主流 12GB"
+    },
+    {
+      "id": "nvidia-rtx-4060-ti-16gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 4060 Ti",
+      "aliases": [
+        "RTX 4060 Ti"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*4060\\s*ti(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "Ada Lovelace",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 10,
+      "notes": "Ada 主流，8GB/16GB 两版"
+    },
+    {
+      "id": "nvidia-rtx-4060-ti-8gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 4060 Ti",
+      "aliases": [
+        "RTX 4060 Ti"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*4060\\s*ti(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Ada Lovelace",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 10,
+      "notes": "Ada 主流，8GB/16GB 两版"
+    },
+    {
+      "id": "nvidia-rtx-4060",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 4060",
+      "aliases": [
+        "RTX 4060"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*4060(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Ada Lovelace",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Ada 入门主力 8GB"
+    },
+    {
+      "id": "nvidia-rtx-4090-notebook",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 4090 Laptop GPU",
+      "aliases": [
+        "RTX 4090",
+        "RTX 4090 Laptop GPU"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*4090(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "Ada Lovelace",
+      "backend": "cuda",
+      "type": "notebook",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Ada 笔记本旗舰，16GB（非桌面 24GB）"
+    },
+    {
+      "id": "nvidia-rtx-4080-notebook",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 4080 Laptop GPU",
+      "aliases": [
+        "RTX 4080",
+        "RTX 4080 Laptop GPU"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*4080(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 12.0,
+      "vram_variants_gb": [
+        12.0
+      ],
+      "architecture": "Ada Lovelace",
+      "backend": "cuda",
+      "type": "notebook",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Ada 笔记本高端，12GB"
+    },
+    {
+      "id": "nvidia-rtx-4070-notebook",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 4070 Laptop GPU",
+      "aliases": [
+        "RTX 4070",
+        "RTX 4070 Laptop GPU"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*4070(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Ada Lovelace",
+      "backend": "cuda",
+      "type": "notebook",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Ada 笔记本中端，8GB"
+    },
+    {
+      "id": "nvidia-rtx-4060-notebook",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+      "aliases": [
+        "RTX 4060",
+        "RTX 4060 Laptop GPU"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*4060(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Ada Lovelace",
+      "backend": "cuda",
+      "type": "notebook",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Ada 笔记本主流，8GB"
+    },
+    {
+      "id": "nvidia-rtx-4050-notebook",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 4050 Laptop GPU",
+      "aliases": [
+        "RTX 4050",
+        "RTX 4050 Laptop GPU"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*4050(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 6.0,
+      "vram_variants_gb": [
+        6.0
+      ],
+      "architecture": "Ada Lovelace",
+      "backend": "cuda",
+      "type": "notebook",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Ada 笔记本入门，6GB"
+    },
+    {
+      "id": "nvidia-rtx-3090-ti",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 3090 Ti",
+      "aliases": [
+        "RTX 3090 Ti"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*3090\\s*ti(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 24.0,
+      "vram_variants_gb": [
+        24.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 10,
+      "notes": "Ampere 旗舰 24GB"
+    },
+    {
+      "id": "nvidia-rtx-3090",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 3090",
+      "aliases": [
+        "RTX 3090"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*3090(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 24.0,
+      "vram_variants_gb": [
+        24.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Ampere 旗舰 24GB GDDR6X"
+    },
+    {
+      "id": "nvidia-rtx-3080-ti",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 3080 Ti",
+      "aliases": [
+        "RTX 3080 Ti"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*3080\\s*ti(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 12.0,
+      "vram_variants_gb": [
+        12.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 10,
+      "notes": "Ampere 高端 12GB"
+    },
+    {
+      "id": "nvidia-rtx-3080-12gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 3080",
+      "aliases": [
+        "RTX 3080"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*3080(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 12.0,
+      "vram_variants_gb": [
+        12.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Ampere 高端，10GB/12GB 两版"
+    },
+    {
+      "id": "nvidia-rtx-3080-10gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 3080",
+      "aliases": [
+        "RTX 3080"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*3080(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 10.0,
+      "vram_variants_gb": [
+        10.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Ampere 高端，10GB/12GB 两版"
+    },
+    {
+      "id": "nvidia-rtx-3070-ti",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 3070 Ti",
+      "aliases": [
+        "RTX 3070 Ti"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*3070\\s*ti(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 10,
+      "notes": "Ampere 中高端 8GB"
+    },
+    {
+      "id": "nvidia-rtx-3070",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 3070",
+      "aliases": [
+        "RTX 3070"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*3070(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Ampere 中端 8GB"
+    },
+    {
+      "id": "nvidia-rtx-3060-ti",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 3060 Ti",
+      "aliases": [
+        "RTX 3060 Ti"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*3060\\s*ti(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 10,
+      "notes": "Ampere 主流 8GB"
+    },
+    {
+      "id": "nvidia-rtx-3060-12gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 3060",
+      "aliases": [
+        "RTX 3060"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*3060(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 12.0,
+      "vram_variants_gb": [
+        12.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Ampere 主流，12GB/8GB 两版"
+    },
+    {
+      "id": "nvidia-rtx-3060-8gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 3060",
+      "aliases": [
+        "RTX 3060"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*3060(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Ampere 主流，12GB/8GB 两版"
+    },
+    {
+      "id": "nvidia-rtx-3050-8gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 3050",
+      "aliases": [
+        "RTX 3050"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*3050(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Ampere 入门，6GB/8GB 两版"
+    },
+    {
+      "id": "nvidia-rtx-3050-6gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 3050",
+      "aliases": [
+        "RTX 3050"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*3050(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 6.0,
+      "vram_variants_gb": [
+        6.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Ampere 入门，6GB/8GB 两版"
+    },
+    {
+      "id": "nvidia-rtx-3080-ti-notebook",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 3080 Ti Laptop GPU",
+      "aliases": [
+        "RTX 3080 Ti",
+        "RTX 3080 Ti Laptop GPU"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*3080\\s*ti(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "notebook",
+      "also_laptop": true,
+      "priority": 10,
+      "notes": "Ampere 笔记本旗舰 16GB"
+    },
+    {
+      "id": "nvidia-rtx-3080-16gb-notebook",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 3080 Laptop GPU",
+      "aliases": [
+        "RTX 3080",
+        "RTX 3080 Laptop GPU"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*3080(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "notebook",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Ampere 笔记本高端，16GB/8GB"
+    },
+    {
+      "id": "nvidia-rtx-3080-8gb-notebook",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 3080 Laptop GPU",
+      "aliases": [
+        "RTX 3080",
+        "RTX 3080 Laptop GPU"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*3080(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "notebook",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Ampere 笔记本高端，16GB/8GB"
+    },
+    {
+      "id": "nvidia-rtx-3070-ti-notebook",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 3070 Ti Laptop GPU",
+      "aliases": [
+        "RTX 3070 Ti",
+        "RTX 3070 Ti Laptop GPU"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*3070\\s*ti(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "notebook",
+      "also_laptop": true,
+      "priority": 10,
+      "notes": "Ampere 笔记本高端 8GB"
+    },
+    {
+      "id": "nvidia-rtx-3070-notebook",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 3070 Laptop GPU",
+      "aliases": [
+        "RTX 3070",
+        "RTX 3070 Laptop GPU"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*3070(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "notebook",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Ampere 笔记本中端 8GB"
+    },
+    {
+      "id": "nvidia-rtx-3060-notebook",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 3060 Laptop GPU",
+      "aliases": [
+        "RTX 3060",
+        "RTX 3060 Laptop GPU"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*3060(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 6.0,
+      "vram_variants_gb": [
+        6.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "notebook",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Ampere 笔记本主流 6GB"
+    },
+    {
+      "id": "nvidia-rtx-3050-ti-notebook",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 3050 Ti Laptop GPU",
+      "aliases": [
+        "RTX 3050 Ti",
+        "RTX 3050 Ti Laptop GPU"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*3050\\s*ti(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 4.0,
+      "vram_variants_gb": [
+        4.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "notebook",
+      "also_laptop": true,
+      "priority": 10,
+      "notes": "Ampere 笔记本入门 4GB"
+    },
+    {
+      "id": "nvidia-rtx-3050-6gb-notebook",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 3050 Laptop GPU",
+      "aliases": [
+        "RTX 3050",
+        "RTX 3050 Laptop GPU"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*3050(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 6.0,
+      "vram_variants_gb": [
+        6.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "notebook",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Ampere 笔记本入门 4GB/6GB"
+    },
+    {
+      "id": "nvidia-rtx-3050-4gb-notebook",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 3050 Laptop GPU",
+      "aliases": [
+        "RTX 3050",
+        "RTX 3050 Laptop GPU"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*3050(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 4.0,
+      "vram_variants_gb": [
+        4.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "notebook",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Ampere 笔记本入门 4GB/6GB"
+    },
+    {
+      "id": "nvidia-rtx-2080-ti",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 2080 Ti",
+      "aliases": [
+        "RTX 2080 Ti"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*2080\\s*ti(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 11.0,
+      "vram_variants_gb": [
+        11.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 10,
+      "notes": "Turing 旗舰 11GB"
+    },
+    {
+      "id": "nvidia-rtx-2080-super",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 2080 SUPER",
+      "aliases": [
+        "RTX 2080 SUPER"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*2080\\s*super(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 10,
+      "notes": "Turing 高端 8GB"
+    },
+    {
+      "id": "nvidia-rtx-2080",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 2080",
+      "aliases": [
+        "RTX 2080"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*2080(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Turing 高端 8GB"
+    },
+    {
+      "id": "nvidia-rtx-2070-super",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 2070 SUPER",
+      "aliases": [
+        "RTX 2070 SUPER"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*2070\\s*super(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 10,
+      "notes": "Turing 中高端 8GB"
+    },
+    {
+      "id": "nvidia-rtx-2070",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 2070",
+      "aliases": [
+        "RTX 2070"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*2070(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Turing 中端 8GB"
+    },
+    {
+      "id": "nvidia-rtx-2060-super",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 2060 SUPER",
+      "aliases": [
+        "RTX 2060 SUPER"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*2060\\s*super(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 10,
+      "notes": "Turing 主流 8GB"
+    },
+    {
+      "id": "nvidia-rtx-2060-12gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 2060",
+      "aliases": [
+        "RTX 2060"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*2060(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 12.0,
+      "vram_variants_gb": [
+        12.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Turing 主流，6GB/12GB 两版"
+    },
+    {
+      "id": "nvidia-rtx-2060-6gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 2060",
+      "aliases": [
+        "RTX 2060"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*2060(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 6.0,
+      "vram_variants_gb": [
+        6.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Turing 主流，6GB/12GB 两版"
+    },
+    {
+      "id": "nvidia-rtx-2050",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 2050",
+      "aliases": [
+        "RTX 2050"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*2050(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 4.0,
+      "vram_variants_gb": [
+        4.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Turing 入门 4GB"
+    },
+    {
+      "id": "nvidia-rtx-2080-super-notebook",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 2080 SUPER Laptop GPU",
+      "aliases": [
+        "RTX 2080 SUPER",
+        "RTX 2080 SUPER Laptop GPU"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*2080\\s*super(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "notebook",
+      "also_laptop": true,
+      "priority": 10,
+      "notes": "Turing 笔记本高端 8GB"
+    },
+    {
+      "id": "nvidia-rtx-2070-super-notebook",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 2070 SUPER Laptop GPU",
+      "aliases": [
+        "RTX 2070 SUPER",
+        "RTX 2070 SUPER Laptop GPU"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*2070\\s*super(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "notebook",
+      "also_laptop": true,
+      "priority": 10,
+      "notes": "Turing 笔记本 8GB"
+    },
+    {
+      "id": "nvidia-rtx-2060-notebook",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 2060 Laptop GPU",
+      "aliases": [
+        "RTX 2060",
+        "RTX 2060 Laptop GPU"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*2060(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 6.0,
+      "vram_variants_gb": [
+        6.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "notebook",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Turing 笔记本主流 6GB"
+    },
+    {
+      "id": "nvidia-rtx-2050-notebook",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 2050 Laptop GPU",
+      "aliases": [
+        "RTX 2050",
+        "RTX 2050 Laptop GPU"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*2050(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 4.0,
+      "vram_variants_gb": [
+        4.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "notebook",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Turing 笔记本入门 4GB"
+    },
+    {
+      "id": "nvidia-gtx-1660-ti",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce GTX 1660 Ti",
+      "aliases": [
+        "GTX 1660 Ti"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])gtx\\s*1660\\s*ti(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 6.0,
+      "vram_variants_gb": [
+        6.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 0,
+      "notes": "Turing 入门 6GB"
+    },
+    {
+      "id": "nvidia-gtx-1660-super",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce GTX 1660 SUPER",
+      "aliases": [
+        "GTX 1660 SUPER"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])gtx\\s*1660\\s*super(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 6.0,
+      "vram_variants_gb": [
+        6.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 0,
+      "notes": "Turing 入门 6GB"
+    },
+    {
+      "id": "nvidia-gtx-1660",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce GTX 1660",
+      "aliases": [
+        "GTX 1660"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])gtx\\s*1660(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 6.0,
+      "vram_variants_gb": [
+        6.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 0,
+      "notes": "Turing 入门 6GB"
+    },
+    {
+      "id": "nvidia-gtx-1650-super",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce GTX 1650 SUPER",
+      "aliases": [
+        "GTX 1650 SUPER"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])gtx\\s*1650\\s*super(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 4.0,
+      "vram_variants_gb": [
+        4.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 0,
+      "notes": "Turing 入门 4GB"
+    },
+    {
+      "id": "nvidia-gtx-1650",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce GTX 1650",
+      "aliases": [
+        "GTX 1650"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])gtx\\s*1650(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 4.0,
+      "vram_variants_gb": [
+        4.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Turing 入门 4GB"
+    },
+    {
+      "id": "nvidia-gtx-1630",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce GTX 1630",
+      "aliases": [
+        "GTX 1630"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])gtx\\s*1630(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 4.0,
+      "vram_variants_gb": [
+        4.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 0,
+      "notes": "Turing 亮机卡 4GB"
+    },
+    {
+      "id": "nvidia-gtx-1660-ti-notebook",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce GTX 1660 Ti Laptop GPU",
+      "aliases": [
+        "GTX 1660 Ti",
+        "GTX 1660 Ti Laptop GPU"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])gtx\\s*1660\\s*ti(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 6.0,
+      "vram_variants_gb": [
+        6.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "notebook",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Turing 笔记本入门 6GB"
+    },
+    {
+      "id": "nvidia-gtx-1650-notebook",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce GTX 1650 Laptop GPU",
+      "aliases": [
+        "GTX 1650",
+        "GTX 1650 Laptop GPU"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])gtx\\s*1650(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 4.0,
+      "vram_variants_gb": [
+        4.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "notebook",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Turing 笔记本入门 4GB"
+    },
+    {
+      "id": "nvidia-gtx-1080-ti",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce GTX 1080 Ti",
+      "aliases": [
+        "GTX 1080 Ti"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])gtx\\s*1080\\s*ti(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 11.0,
+      "vram_variants_gb": [
+        11.0
+      ],
+      "architecture": "Pascal",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 0,
+      "notes": "Pascal 旗舰 11GB"
+    },
+    {
+      "id": "nvidia-gtx-1080",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce GTX 1080",
+      "aliases": [
+        "GTX 1080"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])gtx\\s*1080(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Pascal",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 0,
+      "notes": "Pascal 高端 8GB"
+    },
+    {
+      "id": "nvidia-gtx-1070-ti",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce GTX 1070 Ti",
+      "aliases": [
+        "GTX 1070 Ti"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])gtx\\s*1070\\s*ti(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Pascal",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 0,
+      "notes": "Pascal 高端 8GB"
+    },
+    {
+      "id": "nvidia-gtx-1070",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce GTX 1070",
+      "aliases": [
+        "GTX 1070"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])gtx\\s*1070(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Pascal",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Pascal 中端 8GB"
+    },
+    {
+      "id": "nvidia-gtx-1060-6gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce GTX 1060 6GB",
+      "aliases": [
+        "GTX 1060"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])gtx\\s*1060(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 6.0,
+      "vram_variants_gb": [
+        6.0
+      ],
+      "architecture": "Pascal",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Pascal 主流，6GB/3GB 两版"
+    },
+    {
+      "id": "nvidia-gtx-1060-3gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce GTX 1060 3GB",
+      "aliases": [
+        "GTX 1060"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])gtx\\s*1060(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 3.0,
+      "vram_variants_gb": [
+        3.0
+      ],
+      "architecture": "Pascal",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Pascal 主流，6GB/3GB 两版"
+    },
+    {
+      "id": "nvidia-gtx-1050-ti",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce GTX 1050 Ti",
+      "aliases": [
+        "GTX 1050 Ti"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])gtx\\s*1050\\s*ti(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 4.0,
+      "vram_variants_gb": [
+        4.0
+      ],
+      "architecture": "Pascal",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Pascal 入门 4GB"
+    },
+    {
+      "id": "nvidia-gtx-1050-3gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce GTX 1050 3GB",
+      "aliases": [
+        "GTX 1050"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])gtx\\s*1050(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 3.0,
+      "vram_variants_gb": [
+        3.0
+      ],
+      "architecture": "Pascal",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Pascal 入门 2GB/3GB"
+    },
+    {
+      "id": "nvidia-gtx-1050-2gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce GTX 1050 2GB",
+      "aliases": [
+        "GTX 1050"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])gtx\\s*1050(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 2.0,
+      "vram_variants_gb": [
+        2.0
+      ],
+      "architecture": "Pascal",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": true,
+      "priority": 0,
+      "notes": "Pascal 入门 2GB/3GB"
+    },
+    {
+      "id": "nvidia-gt-1030",
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce GT 1030",
+      "aliases": [
+        "GT 1030"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])gt\\s*1030(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 2.0,
+      "vram_variants_gb": [
+        2.0
+      ],
+      "architecture": "Pascal",
+      "backend": "cuda",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 0,
+      "notes": "Pascal 亮机卡 2GB"
+    },
+    {
+      "id": "nvidia-rtx-6000-blackwell",
+      "vendor": "nvidia",
+      "name": "NVIDIA RTX PRO 6000 Blackwell",
+      "aliases": [
+        "RTX PRO 6000 Blackwell"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*6000\\s*blackwell(?![a-z0-9])",
+        "(?<![a-z0-9])rtx\\s*pro\\s*6000(?![a-z0-9])",
+        "(?<![a-z0-9])pro\\s*6000\\s*blackwell(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 96.0,
+      "vram_variants_gb": [
+        96.0
+      ],
+      "architecture": "Blackwell",
+      "backend": "cuda",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-rtx-6000-ada",
+      "vendor": "nvidia",
+      "name": "NVIDIA RTX 6000 Ada Generation",
+      "aliases": [
+        "RTX 6000 Ada Generation"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*6000\\s*ada(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 48.0,
+      "vram_variants_gb": [
+        48.0
+      ],
+      "architecture": "Ada Lovelace",
+      "backend": "cuda",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 25,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-rtx-a6000",
+      "vendor": "nvidia",
+      "name": "NVIDIA RTX A6000",
+      "aliases": [
+        "RTX A6000"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*a6000(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 48.0,
+      "vram_variants_gb": [
+        48.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-rtx-a5500",
+      "vendor": "nvidia",
+      "name": "NVIDIA RTX A5500",
+      "aliases": [
+        "RTX A5500"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*a5500(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 24.0,
+      "vram_variants_gb": [
+        24.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-rtx-a5000",
+      "vendor": "nvidia",
+      "name": "NVIDIA RTX A5000",
+      "aliases": [
+        "RTX A5000"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*a5000(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 24.0,
+      "vram_variants_gb": [
+        24.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-rtx-a4500",
+      "vendor": "nvidia",
+      "name": "NVIDIA RTX A4500",
+      "aliases": [
+        "RTX A4500"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*a4500(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 20.0,
+      "vram_variants_gb": [
+        20.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-rtx-a4000",
+      "vendor": "nvidia",
+      "name": "NVIDIA RTX A4000",
+      "aliases": [
+        "RTX A4000"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*a4000(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-rtx-a2000-12gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA RTX A2000 12GB",
+      "aliases": [
+        "RTX A2000"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*a2000(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 12.0,
+      "vram_variants_gb": [
+        12.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-rtx-a2000-6gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA RTX A2000 6GB",
+      "aliases": [
+        "RTX A2000"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*a2000(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 6.0,
+      "vram_variants_gb": [
+        6.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-rtx-5880-ada",
+      "vendor": "nvidia",
+      "name": "NVIDIA RTX 5880 Ada Generation",
+      "aliases": [
+        "RTX 5880 Ada Generation"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*5880\\s*ada\\s*generation(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 48.0,
+      "vram_variants_gb": [
+        48.0
+      ],
+      "architecture": "Ada Lovelace",
+      "backend": "cuda",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-rtx-5000-ada",
+      "vendor": "nvidia",
+      "name": "NVIDIA RTX 5000 Ada Generation",
+      "aliases": [
+        "RTX 5000 Ada Generation"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*5000\\s*ada\\s*generation(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 32.0,
+      "vram_variants_gb": [
+        32.0
+      ],
+      "architecture": "Ada Lovelace",
+      "backend": "cuda",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 25,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-rtx-4500-ada",
+      "vendor": "nvidia",
+      "name": "NVIDIA RTX 4500 Ada Generation",
+      "aliases": [
+        "RTX 4500 Ada Generation"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*4500\\s*ada\\s*generation(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 24.0,
+      "vram_variants_gb": [
+        24.0
+      ],
+      "architecture": "Ada Lovelace",
+      "backend": "cuda",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 25,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-rtx-4000-ada",
+      "vendor": "nvidia",
+      "name": "NVIDIA RTX 4000 Ada Generation",
+      "aliases": [
+        "RTX 4000 Ada Generation"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*4000\\s*ada\\s*generation(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 20.0,
+      "vram_variants_gb": [
+        20.0
+      ],
+      "architecture": "Ada Lovelace",
+      "backend": "cuda",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 25,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-rtx-2000-ada",
+      "vendor": "nvidia",
+      "name": "NVIDIA RTX 2000 Ada Generation",
+      "aliases": [
+        "RTX 2000 Ada Generation"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])rtx\\s*2000\\s*ada\\s*generation(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "Ada Lovelace",
+      "backend": "cuda",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 25,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-quadro-rtx-8000",
+      "vendor": "nvidia",
+      "name": "NVIDIA Quadro RTX 8000",
+      "aliases": [
+        "Quadro RTX 8000"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])quadro\\s*rtx\\s*8000(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 48.0,
+      "vram_variants_gb": [
+        48.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-quadro-rtx-6000",
+      "vendor": "nvidia",
+      "name": "NVIDIA Quadro RTX 6000",
+      "aliases": [
+        "Quadro RTX 6000"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])quadro\\s*rtx\\s*6000(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 24.0,
+      "vram_variants_gb": [
+        24.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-quadro-rtx-5000",
+      "vendor": "nvidia",
+      "name": "NVIDIA Quadro RTX 5000",
+      "aliases": [
+        "Quadro RTX 5000"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])quadro\\s*rtx\\s*5000(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-quadro-rtx-4000",
+      "vendor": "nvidia",
+      "name": "NVIDIA Quadro RTX 4000",
+      "aliases": [
+        "Quadro RTX 4000"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])quadro\\s*rtx\\s*4000(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-quadro-p5000",
+      "vendor": "nvidia",
+      "name": "NVIDIA Quadro P5000",
+      "aliases": [
+        "Quadro P5000"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])quadro\\s*p5000(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "Pascal",
+      "backend": "cuda",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-quadro-p4000",
+      "vendor": "nvidia",
+      "name": "NVIDIA Quadro P4000",
+      "aliases": [
+        "Quadro P4000"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])quadro\\s*p4000(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Pascal",
+      "backend": "cuda",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-l40s",
+      "vendor": "nvidia",
+      "name": "NVIDIA L40S",
+      "aliases": [
+        "L40S"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])l40s(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 48.0,
+      "vram_variants_gb": [
+        48.0
+      ],
+      "architecture": "Ada Lovelace",
+      "backend": "cuda",
+      "type": "data_center",
+      "also_laptop": false,
+      "priority": 25,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-l40",
+      "vendor": "nvidia",
+      "name": "NVIDIA L40",
+      "aliases": [
+        "L40"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])l40(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 48.0,
+      "vram_variants_gb": [
+        48.0
+      ],
+      "architecture": "Ada Lovelace",
+      "backend": "cuda",
+      "type": "data_center",
+      "also_laptop": false,
+      "priority": 25,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-l4",
+      "vendor": "nvidia",
+      "name": "NVIDIA L4",
+      "aliases": [
+        "L4"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])l4(?![a-z0-9])(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 24.0,
+      "vram_variants_gb": [
+        24.0
+      ],
+      "architecture": "Ada Lovelace",
+      "backend": "cuda",
+      "type": "data_center",
+      "also_laptop": false,
+      "priority": 25,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-a40",
+      "vendor": "nvidia",
+      "name": "NVIDIA A40",
+      "aliases": [
+        "A40"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])a40(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 48.0,
+      "vram_variants_gb": [
+        48.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "data_center",
+      "also_laptop": false,
+      "priority": 25,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-a30",
+      "vendor": "nvidia",
+      "name": "NVIDIA A30",
+      "aliases": [
+        "A30"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])a30(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 24.0,
+      "vram_variants_gb": [
+        24.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "data_center",
+      "also_laptop": false,
+      "priority": 25,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-a10",
+      "vendor": "nvidia",
+      "name": "NVIDIA A10",
+      "aliases": [
+        "A10"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])a10(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 24.0,
+      "vram_variants_gb": [
+        24.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "data_center",
+      "also_laptop": false,
+      "priority": 25,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-a16",
+      "vendor": "nvidia",
+      "name": "NVIDIA A16",
+      "aliases": [
+        "A16"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])a16(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "data_center",
+      "also_laptop": false,
+      "priority": 25,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-t4",
+      "vendor": "nvidia",
+      "name": "NVIDIA T4",
+      "aliases": [
+        "T4"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])t4(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "data_center",
+      "also_laptop": false,
+      "priority": 25,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-v100-32",
+      "vendor": "nvidia",
+      "name": "NVIDIA Tesla V100 32GB",
+      "aliases": [
+        "Tesla V100 32GB"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])v100\\s*32gb(?![a-z0-9])",
+        "(?<![a-z0-9])v100\\s*dx2\\s*32gb(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 32.0,
+      "vram_variants_gb": [
+        32.0
+      ],
+      "architecture": "Volta",
+      "backend": "cuda",
+      "type": "data_center",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-v100-16",
+      "vendor": "nvidia",
+      "name": "NVIDIA Tesla V100 16GB",
+      "aliases": [
+        "Tesla V100 16GB"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])v100\\s*16gb(?![a-z0-9])",
+        "(?<![a-z0-9])v100(?![a-z0-9])",
+        "(?<![a-z0-9])tesla\\s*v100(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "Volta",
+      "backend": "cuda",
+      "type": "data_center",
+      "also_laptop": false,
+      "priority": 25,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-a100-80",
+      "vendor": "nvidia",
+      "name": "NVIDIA A100 80GB",
+      "aliases": [
+        "A100 80GB"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])a100\\s*80gb(?![a-z0-9])",
+        "(?<![a-z0-9])a100\\s*sxm4\\s*80gb(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 80.0,
+      "vram_variants_gb": [
+        80.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "data_center",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-a100-40",
+      "vendor": "nvidia",
+      "name": "NVIDIA A100 40GB",
+      "aliases": [
+        "A100 40GB"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])a100\\s*40gb(?![a-z0-9])",
+        "(?<![a-z0-9])a100(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 40.0,
+      "vram_variants_gb": [
+        40.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "data_center",
+      "also_laptop": false,
+      "priority": 25,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-a800-80",
+      "vendor": "nvidia",
+      "name": "NVIDIA A800 80GB",
+      "aliases": [
+        "A800 80GB"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])a800\\s*80gb(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 80.0,
+      "vram_variants_gb": [
+        80.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "data_center",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-a800-40",
+      "vendor": "nvidia",
+      "name": "NVIDIA A800 40GB",
+      "aliases": [
+        "A800 40GB"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])a800\\s*40gb(?![a-z0-9])",
+        "(?<![a-z0-9])a800(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 40.0,
+      "vram_variants_gb": [
+        40.0
+      ],
+      "architecture": "Ampere",
+      "backend": "cuda",
+      "type": "data_center",
+      "also_laptop": false,
+      "priority": 25,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-h100-80",
+      "vendor": "nvidia",
+      "name": "NVIDIA H100 80GB",
+      "aliases": [
+        "H100 80GB"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])h100\\s*80gb(?![a-z0-9])",
+        "(?<![a-z0-9])h100(?![a-z0-9])",
+        "(?<![a-z0-9])h100\\s*pcie(?![a-z0-9])",
+        "(?<![a-z0-9])h100\\s*sxm5(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 80.0,
+      "vram_variants_gb": [
+        80.0
+      ],
+      "architecture": "Hopper",
+      "backend": "cuda",
+      "type": "data_center",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-h800-80",
+      "vendor": "nvidia",
+      "name": "NVIDIA H800 80GB",
+      "aliases": [
+        "H800 80GB"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])h800(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 80.0,
+      "vram_variants_gb": [
+        80.0
+      ],
+      "architecture": "Hopper",
+      "backend": "cuda",
+      "type": "data_center",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-h200-141",
+      "vendor": "nvidia",
+      "name": "NVIDIA H200 141GB",
+      "aliases": [
+        "H200 141GB"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])h200(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 141.0,
+      "vram_variants_gb": [
+        141.0
+      ],
+      "architecture": "Hopper",
+      "backend": "cuda",
+      "type": "data_center",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-b200-192",
+      "vendor": "nvidia",
+      "name": "NVIDIA B200 192GB",
+      "aliases": [
+        "B200 192GB"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])b200(?![a-z0-9])",
+        "(?<![a-z0-9])gb200(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 192.0,
+      "vram_variants_gb": [
+        192.0
+      ],
+      "architecture": "Blackwell",
+      "backend": "cuda",
+      "type": "data_center",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-t1000",
+      "vendor": "nvidia",
+      "name": "NVIDIA T1000",
+      "aliases": [
+        "T1000"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])t1000(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 25,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-t600",
+      "vendor": "nvidia",
+      "name": "NVIDIA T600",
+      "aliases": [
+        "T600"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])t600(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 4.0,
+      "vram_variants_gb": [
+        4.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 25,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "nvidia-t400",
+      "vendor": "nvidia",
+      "name": "NVIDIA T400",
+      "aliases": [
+        "T400"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])t400(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 4.0,
+      "vram_variants_gb": [
+        4.0
+      ],
+      "architecture": "Turing",
+      "backend": "cuda",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 25,
+      "notes": "工作站/数据中心显卡，典型显存以 nvidia-smi 实际读数为准"
+    },
+    {
+      "id": "amd-rx-9070-xt",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 9070 XT",
+      "aliases": [
+        "RX 9070 XT",
+        "AMD RX 9070 XT"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*9070\\s*xt(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "RDNA 4",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 10,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-9070-gre",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 9070 GRE",
+      "aliases": [
+        "RX 9070 GRE",
+        "AMD RX 9070 GRE"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*9070\\s*gre(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 12.0,
+      "vram_variants_gb": [
+        12.0
+      ],
+      "architecture": "RDNA 4",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 12,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-9070",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 9070",
+      "aliases": [
+        "RX 9070",
+        "AMD RX 9070"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*9070(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "RDNA 4",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 0,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-9060-xt-16gb",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 9060 XT",
+      "aliases": [
+        "RX 9060 XT",
+        "AMD RX 9060 XT"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*9060\\s*xt(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "RDNA 4",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 10,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-9060-xt-8gb",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 9060 XT",
+      "aliases": [
+        "RX 9060 XT",
+        "AMD RX 9060 XT"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*9060\\s*xt(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "RDNA 4",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 10,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-9060",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 9060",
+      "aliases": [
+        "RX 9060",
+        "AMD RX 9060"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*9060(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "RDNA 4",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 0,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-9050",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 9050",
+      "aliases": [
+        "RX 9050",
+        "AMD RX 9050"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*9050(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "RDNA 4",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 0,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-7900-xtx",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 7900 XTX",
+      "aliases": [
+        "RX 7900 XTX",
+        "AMD RX 7900 XTX"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*7900\\s*xtx(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 24.0,
+      "vram_variants_gb": [
+        24.0
+      ],
+      "architecture": "RDNA 3",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 10,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-7900-xt",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 7900 XT",
+      "aliases": [
+        "RX 7900 XT",
+        "AMD RX 7900 XT"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*7900\\s*xt(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 20.0,
+      "vram_variants_gb": [
+        20.0
+      ],
+      "architecture": "RDNA 3",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 0,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-7900-gre",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 7900 GRE",
+      "aliases": [
+        "RX 7900 GRE",
+        "AMD RX 7900 GRE"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*7900\\s*gre(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "RDNA 3",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 10,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-7800-xt",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 7800 XT",
+      "aliases": [
+        "RX 7800 XT",
+        "AMD RX 7800 XT"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*7800\\s*xt(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "RDNA 3",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 10,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-7700-xt",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 7700 XT",
+      "aliases": [
+        "RX 7700 XT",
+        "AMD RX 7700 XT"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*7700\\s*xt(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 12.0,
+      "vram_variants_gb": [
+        12.0
+      ],
+      "architecture": "RDNA 3",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 10,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-7600-xt",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 7600 XT",
+      "aliases": [
+        "RX 7600 XT",
+        "AMD RX 7600 XT"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*7600\\s*xt(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "RDNA 3",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 10,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-7600",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 7600",
+      "aliases": [
+        "RX 7600",
+        "AMD RX 7600"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*7600(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "RDNA 3",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 0,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-7500-xt",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 7500 XT",
+      "aliases": [
+        "RX 7500 XT",
+        "AMD RX 7500 XT"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*7500\\s*xt(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "RDNA 3",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 10,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-6950-xt",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 6950 XT",
+      "aliases": [
+        "RX 6950 XT",
+        "AMD RX 6950 XT"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*6950\\s*xt(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "RDNA 2",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 10,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-6900-xt",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 6900 XT",
+      "aliases": [
+        "RX 6900 XT",
+        "AMD RX 6900 XT"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*6900\\s*xt(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "RDNA 2",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 10,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-6800-xt",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 6800 XT",
+      "aliases": [
+        "RX 6800 XT",
+        "AMD RX 6800 XT"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*6800\\s*xt(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "RDNA 2",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 10,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-6800",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 6800",
+      "aliases": [
+        "RX 6800",
+        "AMD RX 6800"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*6800(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "RDNA 2",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 0,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-6750-xt",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 6750 XT",
+      "aliases": [
+        "RX 6750 XT",
+        "AMD RX 6750 XT"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*6750\\s*xt(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 12.0,
+      "vram_variants_gb": [
+        12.0
+      ],
+      "architecture": "RDNA 2",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 10,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-6700-xt",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 6700 XT",
+      "aliases": [
+        "RX 6700 XT",
+        "AMD RX 6700 XT"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*6700\\s*xt(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 12.0,
+      "vram_variants_gb": [
+        12.0
+      ],
+      "architecture": "RDNA 2",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 10,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-6700",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 6700",
+      "aliases": [
+        "RX 6700",
+        "AMD RX 6700"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*6700(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 10.0,
+      "vram_variants_gb": [
+        10.0
+      ],
+      "architecture": "RDNA 2",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 0,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-6650-xt",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 6650 XT",
+      "aliases": [
+        "RX 6650 XT",
+        "AMD RX 6650 XT"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*6650\\s*xt(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "RDNA 2",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 10,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-6600-xt",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 6600 XT",
+      "aliases": [
+        "RX 6600 XT",
+        "AMD RX 6600 XT"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*6600\\s*xt(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "RDNA 2",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 10,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-6600",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 6600",
+      "aliases": [
+        "RX 6600",
+        "AMD RX 6600"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*6600(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "RDNA 2",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 0,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-6500-xt",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 6500 XT",
+      "aliases": [
+        "RX 6500 XT",
+        "AMD RX 6500 XT"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*6500\\s*xt(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 4.0,
+      "vram_variants_gb": [
+        4.0
+      ],
+      "architecture": "RDNA 2",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 10,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-6400",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 6400",
+      "aliases": [
+        "RX 6400",
+        "AMD RX 6400"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*6400(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 4.0,
+      "vram_variants_gb": [
+        4.0
+      ],
+      "architecture": "RDNA 2",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 0,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-5700-xt",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 5700 XT",
+      "aliases": [
+        "RX 5700 XT",
+        "AMD RX 5700 XT"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*5700\\s*xt(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "RDNA",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 10,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-5700",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 5700",
+      "aliases": [
+        "RX 5700",
+        "AMD RX 5700"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*5700(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "RDNA",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 0,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-5600-xt",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 5600 XT",
+      "aliases": [
+        "RX 5600 XT",
+        "AMD RX 5600 XT"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*5600\\s*xt(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 6.0,
+      "vram_variants_gb": [
+        6.0
+      ],
+      "architecture": "RDNA",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 10,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-5500-xt-8gb",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 5500 XT",
+      "aliases": [
+        "RX 5500 XT",
+        "AMD RX 5500 XT"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*5500\\s*xt(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "RDNA",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 10,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-5500-xt-4gb",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 5500 XT",
+      "aliases": [
+        "RX 5500 XT",
+        "AMD RX 5500 XT"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*5500\\s*xt(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 4.0,
+      "vram_variants_gb": [
+        4.0
+      ],
+      "architecture": "RDNA",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 10,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-radeon-vii",
+      "vendor": "amd",
+      "name": "AMD Radeon VII",
+      "aliases": [
+        "Radeon VII",
+        "AMD Radeon VII"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*vii(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "Vega II",
+      "backend": "rocm",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 0,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-6850m-xt",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 6850M XT",
+      "aliases": [
+        "RX 6850M XT",
+        "AMD RX 6850M XT"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*6850m\\s*xt(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 12.0,
+      "vram_variants_gb": [
+        12.0
+      ],
+      "architecture": "RDNA 2",
+      "backend": "rocm",
+      "type": "notebook",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-6800m",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 6800M",
+      "aliases": [
+        "RX 6800M",
+        "AMD RX 6800M"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*6800m(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 12.0,
+      "vram_variants_gb": [
+        12.0
+      ],
+      "architecture": "RDNA 2",
+      "backend": "rocm",
+      "type": "notebook",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-6700m",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 6700M",
+      "aliases": [
+        "RX 6700M",
+        "AMD RX 6700M"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*6700m(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 10.0,
+      "vram_variants_gb": [
+        10.0
+      ],
+      "architecture": "RDNA 2",
+      "backend": "rocm",
+      "type": "notebook",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-6600m",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 6600M",
+      "aliases": [
+        "RX 6600M",
+        "AMD RX 6600M"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*6600m(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "RDNA 2",
+      "backend": "rocm",
+      "type": "notebook",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-6500m",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 6500M",
+      "aliases": [
+        "RX 6500M",
+        "AMD RX 6500M"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*6500m(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 4.0,
+      "vram_variants_gb": [
+        4.0
+      ],
+      "architecture": "RDNA 2",
+      "backend": "rocm",
+      "type": "notebook",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-7900m",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 7900M",
+      "aliases": [
+        "RX 7900M",
+        "AMD RX 7900M"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*7900m(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "RDNA 3",
+      "backend": "rocm",
+      "type": "notebook",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-7800m",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 7800M",
+      "aliases": [
+        "RX 7800M",
+        "AMD RX 7800M"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*7800m(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 12.0,
+      "vram_variants_gb": [
+        12.0
+      ],
+      "architecture": "RDNA 3",
+      "backend": "rocm",
+      "type": "notebook",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-7700s",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 7700S",
+      "aliases": [
+        "RX 7700S",
+        "AMD RX 7700S"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*7700s(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "RDNA 3",
+      "backend": "rocm",
+      "type": "notebook",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-7600m-xt",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 7600M XT",
+      "aliases": [
+        "RX 7600M XT",
+        "AMD RX 7600M XT"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*7600m\\s*xt(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "RDNA 3",
+      "backend": "rocm",
+      "type": "notebook",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-7600s",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 7600S",
+      "aliases": [
+        "RX 7600S",
+        "AMD RX 7600S"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*7600s(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "RDNA 3",
+      "backend": "rocm",
+      "type": "notebook",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-5700m",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 5700M",
+      "aliases": [
+        "RX 5700M",
+        "AMD RX 5700M"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*5700m(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "RDNA",
+      "backend": "rocm",
+      "type": "notebook",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-5600m",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 5600M",
+      "aliases": [
+        "RX 5600M",
+        "AMD RX 5600M"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*5600m(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "RDNA",
+      "backend": "rocm",
+      "type": "notebook",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-rx-5500m",
+      "vendor": "amd",
+      "name": "AMD Radeon RX 5500M",
+      "aliases": [
+        "RX 5500M",
+        "AMD RX 5500M"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*rx\\s*5500m(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 4.0,
+      "vram_variants_gb": [
+        4.0
+      ],
+      "architecture": "RDNA",
+      "backend": "rocm",
+      "type": "notebook",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "AMD 独显：Linux 可走 ROCm；Windows 无 ROCm 一键链路，助手按降级/CPU 兜底标注"
+    },
+    {
+      "id": "amd-radeon-pro-w7900",
+      "vendor": "amd",
+      "name": "AMD Radeon PRO W7900",
+      "aliases": [
+        "PRO W7900"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*pro\\s*w7900(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 48.0,
+      "vram_variants_gb": [
+        48.0
+      ],
+      "architecture": "RDNA 3",
+      "backend": "rocm",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "AMD 专业工作站显卡：ROCm 支持随发行版/版本而异"
+    },
+    {
+      "id": "amd-radeon-pro-w7800",
+      "vendor": "amd",
+      "name": "AMD Radeon PRO W7800",
+      "aliases": [
+        "PRO W7800"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*pro\\s*w7800(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 32.0,
+      "vram_variants_gb": [
+        32.0
+      ],
+      "architecture": "RDNA 3",
+      "backend": "rocm",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "AMD 专业工作站显卡：ROCm 支持随发行版/版本而异"
+    },
+    {
+      "id": "amd-radeon-pro-w7700",
+      "vendor": "amd",
+      "name": "AMD Radeon PRO W7700",
+      "aliases": [
+        "PRO W7700"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*pro\\s*w7700(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "RDNA 3",
+      "backend": "rocm",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "AMD 专业工作站显卡：ROCm 支持随发行版/版本而异"
+    },
+    {
+      "id": "amd-radeon-pro-w7600",
+      "vendor": "amd",
+      "name": "AMD Radeon PRO W7600",
+      "aliases": [
+        "PRO W7600"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*pro\\s*w7600(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "RDNA 3",
+      "backend": "rocm",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "AMD 专业工作站显卡：ROCm 支持随发行版/版本而异"
+    },
+    {
+      "id": "amd-radeon-pro-w7500",
+      "vendor": "amd",
+      "name": "AMD Radeon PRO W7500",
+      "aliases": [
+        "PRO W7500"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*pro\\s*w7500(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "RDNA 3",
+      "backend": "rocm",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "AMD 专业工作站显卡：ROCm 支持随发行版/版本而异"
+    },
+    {
+      "id": "amd-radeon-pro-w6900x",
+      "vendor": "amd",
+      "name": "AMD Radeon PRO W6900X",
+      "aliases": [
+        "PRO W6900X"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*pro\\s*w6900x(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 32.0,
+      "vram_variants_gb": [
+        32.0
+      ],
+      "architecture": "RDNA 2",
+      "backend": "rocm",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "AMD 专业工作站显卡：ROCm 支持随发行版/版本而异"
+    },
+    {
+      "id": "amd-radeon-pro-w6800x",
+      "vendor": "amd",
+      "name": "AMD Radeon PRO W6800X",
+      "aliases": [
+        "PRO W6800X"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*pro\\s*w6800x(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 32.0,
+      "vram_variants_gb": [
+        32.0
+      ],
+      "architecture": "RDNA 2",
+      "backend": "rocm",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "AMD 专业工作站显卡：ROCm 支持随发行版/版本而异"
+    },
+    {
+      "id": "amd-radeon-pro-w6800",
+      "vendor": "amd",
+      "name": "AMD Radeon PRO W6800",
+      "aliases": [
+        "PRO W6800"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*pro\\s*w6800(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 32.0,
+      "vram_variants_gb": [
+        32.0
+      ],
+      "architecture": "RDNA 2",
+      "backend": "rocm",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "AMD 专业工作站显卡：ROCm 支持随发行版/版本而异"
+    },
+    {
+      "id": "amd-radeon-pro-w6700",
+      "vendor": "amd",
+      "name": "AMD Radeon PRO W6700",
+      "aliases": [
+        "PRO W6700"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*pro\\s*w6700(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "RDNA 2",
+      "backend": "rocm",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "AMD 专业工作站显卡：ROCm 支持随发行版/版本而异"
+    },
+    {
+      "id": "amd-radeon-pro-w6600",
+      "vendor": "amd",
+      "name": "AMD Radeon PRO W6600",
+      "aliases": [
+        "PRO W6600"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*pro\\s*w6600(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "RDNA 2",
+      "backend": "rocm",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "AMD 专业工作站显卡：ROCm 支持随发行版/版本而异"
+    },
+    {
+      "id": "amd-radeon-pro-w5700",
+      "vendor": "amd",
+      "name": "AMD Radeon PRO W5700",
+      "aliases": [
+        "PRO W5700"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*pro\\s*w5700(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "RDNA",
+      "backend": "rocm",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "AMD 专业工作站显卡：ROCm 支持随发行版/版本而异"
+    },
+    {
+      "id": "amd-radeon-pro-w5500",
+      "vendor": "amd",
+      "name": "AMD Radeon PRO W5500",
+      "aliases": [
+        "PRO W5500"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*pro\\s*w5500(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "RDNA",
+      "backend": "rocm",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "AMD 专业工作站显卡：ROCm 支持随发行版/版本而异"
+    },
+    {
+      "id": "amd-radeon-pro-w5100",
+      "vendor": "amd",
+      "name": "AMD Radeon PRO W5100",
+      "aliases": [
+        "PRO W5100"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*pro\\s*w5100(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "RDNA",
+      "backend": "rocm",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "AMD 专业工作站显卡：ROCm 支持随发行版/版本而异"
+    },
+    {
+      "id": "amd-radeon-pro-w6400",
+      "vendor": "amd",
+      "name": "AMD Radeon PRO W6400",
+      "aliases": [
+        "PRO W6400"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*pro\\s*w6400(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 4.0,
+      "vram_variants_gb": [
+        4.0
+      ],
+      "architecture": "RDNA 2",
+      "backend": "rocm",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "AMD 专业工作站显卡：ROCm 支持随发行版/版本而异"
+    },
+    {
+      "id": "amd-radeon-pro-v620",
+      "vendor": "amd",
+      "name": "AMD Radeon PRO V620",
+      "aliases": [
+        "PRO V620"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*pro\\s*v620(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 32.0,
+      "vram_variants_gb": [
+        32.0
+      ],
+      "architecture": "RDNA 2",
+      "backend": "rocm",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "AMD 专业工作站显卡：ROCm 支持随发行版/版本而异"
+    },
+    {
+      "id": "amd-radeon-pro-v520",
+      "vendor": "amd",
+      "name": "AMD Radeon PRO V520",
+      "aliases": [
+        "PRO V520"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon\\s*pro\\s*v520(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "RDNA",
+      "backend": "rocm",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 30,
+      "notes": "AMD 专业工作站显卡：ROCm 支持随发行版/版本而异"
+    },
+    {
+      "id": "amd-igpu-amd-radeon-890m",
+      "vendor": "amd",
+      "name": "AMD Radeon 890M",
+      "aliases": [
+        "Radeon 890M"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon 890m(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "RDNA / Vega 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 60,
+      "notes": "AMD 核显：共享系统内存，不当作独立显存；默认走 CPU 兜底，可尝试 Vulkan 实验路径"
+    },
+    {
+      "id": "amd-igpu-amd-radeon-880m",
+      "vendor": "amd",
+      "name": "AMD Radeon 880M",
+      "aliases": [
+        "Radeon 880M"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon 880m(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "RDNA / Vega 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 60,
+      "notes": "AMD 核显：共享系统内存，不当作独立显存；默认走 CPU 兜底，可尝试 Vulkan 实验路径"
+    },
+    {
+      "id": "amd-igpu-amd-radeon-860m",
+      "vendor": "amd",
+      "name": "AMD Radeon 860M",
+      "aliases": [
+        "Radeon 860M"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon 860m(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "RDNA / Vega 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 60,
+      "notes": "AMD 核显：共享系统内存，不当作独立显存；默认走 CPU 兜底，可尝试 Vulkan 实验路径"
+    },
+    {
+      "id": "amd-igpu-amd-radeon-840m",
+      "vendor": "amd",
+      "name": "AMD Radeon 840M",
+      "aliases": [
+        "Radeon 840M"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon 840m(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "RDNA / Vega 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 60,
+      "notes": "AMD 核显：共享系统内存，不当作独立显存；默认走 CPU 兜底，可尝试 Vulkan 实验路径"
+    },
+    {
+      "id": "amd-igpu-amd-radeon-780m",
+      "vendor": "amd",
+      "name": "AMD Radeon 780M",
+      "aliases": [
+        "Radeon 780M"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon 780m(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "RDNA / Vega 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 60,
+      "notes": "AMD 核显：共享系统内存，不当作独立显存；默认走 CPU 兜底，可尝试 Vulkan 实验路径"
+    },
+    {
+      "id": "amd-igpu-amd-radeon-760m",
+      "vendor": "amd",
+      "name": "AMD Radeon 760M",
+      "aliases": [
+        "Radeon 760M"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon 760m(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "RDNA / Vega 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 60,
+      "notes": "AMD 核显：共享系统内存，不当作独立显存；默认走 CPU 兜底，可尝试 Vulkan 实验路径"
+    },
+    {
+      "id": "amd-igpu-amd-radeon-740m",
+      "vendor": "amd",
+      "name": "AMD Radeon 740M",
+      "aliases": [
+        "Radeon 740M"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon 740m(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "RDNA / Vega 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 60,
+      "notes": "AMD 核显：共享系统内存，不当作独立显存；默认走 CPU 兜底，可尝试 Vulkan 实验路径"
+    },
+    {
+      "id": "amd-igpu-amd-radeon-680m",
+      "vendor": "amd",
+      "name": "AMD Radeon 680M",
+      "aliases": [
+        "Radeon 680M"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon 680m(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "RDNA / Vega 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 60,
+      "notes": "AMD 核显：共享系统内存，不当作独立显存；默认走 CPU 兜底，可尝试 Vulkan 实验路径"
+    },
+    {
+      "id": "amd-igpu-amd-radeon-660m",
+      "vendor": "amd",
+      "name": "AMD Radeon 660M",
+      "aliases": [
+        "Radeon 660M"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon 660m(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "RDNA / Vega 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 60,
+      "notes": "AMD 核显：共享系统内存，不当作独立显存；默认走 CPU 兜底，可尝试 Vulkan 实验路径"
+    },
+    {
+      "id": "amd-igpu-amd-radeon-610m",
+      "vendor": "amd",
+      "name": "AMD Radeon 610M",
+      "aliases": [
+        "Radeon 610M"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon 610m(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "RDNA / Vega 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 60,
+      "notes": "AMD 核显：共享系统内存，不当作独立显存；默认走 CPU 兜底，可尝试 Vulkan 实验路径"
+    },
+    {
+      "id": "amd-igpu-amd-radeon-vega-8",
+      "vendor": "amd",
+      "name": "AMD Radeon Vega 8",
+      "aliases": [
+        "Radeon Vega 8"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon vega 8(?![a-z0-9])",
+        "(?<![a-z0-9])vega 8 graphics(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "RDNA / Vega 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 60,
+      "notes": "AMD 核显：共享系统内存，不当作独立显存；默认走 CPU 兜底，可尝试 Vulkan 实验路径"
+    },
+    {
+      "id": "amd-igpu-amd-radeon-vega-7",
+      "vendor": "amd",
+      "name": "AMD Radeon Vega 7",
+      "aliases": [
+        "Radeon Vega 7"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon vega 7(?![a-z0-9])",
+        "(?<![a-z0-9])vega 7 graphics(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "RDNA / Vega 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 60,
+      "notes": "AMD 核显：共享系统内存，不当作独立显存；默认走 CPU 兜底，可尝试 Vulkan 实验路径"
+    },
+    {
+      "id": "amd-igpu-amd-radeon-vega-6",
+      "vendor": "amd",
+      "name": "AMD Radeon Vega 6",
+      "aliases": [
+        "Radeon Vega 6"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon vega 6(?![a-z0-9])",
+        "(?<![a-z0-9])vega 6 graphics(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "RDNA / Vega 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 60,
+      "notes": "AMD 核显：共享系统内存，不当作独立显存；默认走 CPU 兜底，可尝试 Vulkan 实验路径"
+    },
+    {
+      "id": "amd-igpu-amd-radeon-vega-3",
+      "vendor": "amd",
+      "name": "AMD Radeon Vega 3",
+      "aliases": [
+        "Radeon Vega 3"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon vega 3(?![a-z0-9])",
+        "(?<![a-z0-9])vega 3 graphics(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "RDNA / Vega 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 60,
+      "notes": "AMD 核显：共享系统内存，不当作独立显存；默认走 CPU 兜底，可尝试 Vulkan 实验路径"
+    },
+    {
+      "id": "amd-igpu-amd-radeon-graphics-核显",
+      "vendor": "amd",
+      "name": "AMD Radeon Graphics (核显)",
+      "aliases": [
+        "Radeon Graphics (核显)"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])radeon graphics(?![a-z0-9])",
+        "(?<![a-z0-9])radeon vega graphics(?![a-z0-9])",
+        "(?<![a-z0-9])amd radeon graphics(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "RDNA / Vega 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 60,
+      "notes": "AMD 核显：共享系统内存，不当作独立显存；默认走 CPU 兜底，可尝试 Vulkan 实验路径"
+    },
+    {
+      "id": "intel-arc-a770-16gb",
+      "vendor": "intel",
+      "name": "Intel Arc A770",
+      "aliases": [
+        "Arc A770"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])arc\\s*a770(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "Xe-HPG (Alchemist)",
+      "backend": "vulkan",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 35,
+      "notes": "Intel Arc 独显：可尝试 Vulkan/oneAPI；当前一键部署仍以 CUDA 为主，按降级说明处理"
+    },
+    {
+      "id": "intel-arc-a770-8gb",
+      "vendor": "intel",
+      "name": "Intel Arc A770",
+      "aliases": [
+        "Arc A770"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])arc\\s*a770(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Xe-HPG (Alchemist)",
+      "backend": "vulkan",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 35,
+      "notes": "Intel Arc 独显：可尝试 Vulkan/oneAPI；当前一键部署仍以 CUDA 为主，按降级说明处理"
+    },
+    {
+      "id": "intel-arc-a750",
+      "vendor": "intel",
+      "name": "Intel Arc A750",
+      "aliases": [
+        "Arc A750"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])arc\\s*a750(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Xe-HPG (Alchemist)",
+      "backend": "vulkan",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 35,
+      "notes": "Intel Arc 独显：可尝试 Vulkan/oneAPI；当前一键部署仍以 CUDA 为主，按降级说明处理"
+    },
+    {
+      "id": "intel-arc-a580",
+      "vendor": "intel",
+      "name": "Intel Arc A580",
+      "aliases": [
+        "Arc A580"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])arc\\s*a580(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Xe-HPG (Alchemist)",
+      "backend": "vulkan",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 35,
+      "notes": "Intel Arc 独显：可尝试 Vulkan/oneAPI；当前一键部署仍以 CUDA 为主，按降级说明处理"
+    },
+    {
+      "id": "intel-arc-a380",
+      "vendor": "intel",
+      "name": "Intel Arc A380",
+      "aliases": [
+        "Arc A380"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])arc\\s*a380(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 6.0,
+      "vram_variants_gb": [
+        6.0
+      ],
+      "architecture": "Xe-HPG (Alchemist)",
+      "backend": "vulkan",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 35,
+      "notes": "Intel Arc 独显：可尝试 Vulkan/oneAPI；当前一键部署仍以 CUDA 为主，按降级说明处理"
+    },
+    {
+      "id": "intel-arc-pro-a60",
+      "vendor": "intel",
+      "name": "Intel Arc Pro A60",
+      "aliases": [
+        "Arc Pro A60"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])arc\\s*pro\\s*a60(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 12.0,
+      "vram_variants_gb": [
+        12.0
+      ],
+      "architecture": "Xe-HPG (Alchemist)",
+      "backend": "vulkan",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 40,
+      "notes": "Intel Arc 独显：可尝试 Vulkan/oneAPI；当前一键部署仍以 CUDA 为主，按降级说明处理"
+    },
+    {
+      "id": "intel-arc-pro-a50",
+      "vendor": "intel",
+      "name": "Intel Arc Pro A50",
+      "aliases": [
+        "Arc Pro A50"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])arc\\s*pro\\s*a50(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 6.0,
+      "vram_variants_gb": [
+        6.0
+      ],
+      "architecture": "Xe-HPG (Alchemist)",
+      "backend": "vulkan",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 40,
+      "notes": "Intel Arc 独显：可尝试 Vulkan/oneAPI；当前一键部署仍以 CUDA 为主，按降级说明处理"
+    },
+    {
+      "id": "intel-arc-pro-a40",
+      "vendor": "intel",
+      "name": "Intel Arc Pro A40",
+      "aliases": [
+        "Arc Pro A40"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])arc\\s*pro\\s*a40(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 4.0,
+      "vram_variants_gb": [
+        4.0
+      ],
+      "architecture": "Xe-HPG (Alchemist)",
+      "backend": "vulkan",
+      "type": "workstation",
+      "also_laptop": false,
+      "priority": 40,
+      "notes": "Intel Arc 独显：可尝试 Vulkan/oneAPI；当前一键部署仍以 CUDA 为主，按降级说明处理"
+    },
+    {
+      "id": "intel-arc-b580",
+      "vendor": "intel",
+      "name": "Intel Arc B580",
+      "aliases": [
+        "Arc B580"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])arc\\s*b580(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 12.0,
+      "vram_variants_gb": [
+        12.0
+      ],
+      "architecture": "Xe2 (Battlemage)",
+      "backend": "vulkan",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 35,
+      "notes": "Intel Arc 独显：可尝试 Vulkan/oneAPI；当前一键部署仍以 CUDA 为主，按降级说明处理"
+    },
+    {
+      "id": "intel-arc-b570",
+      "vendor": "intel",
+      "name": "Intel Arc B570",
+      "aliases": [
+        "Arc B570"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])arc\\s*b570(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 10.0,
+      "vram_variants_gb": [
+        10.0
+      ],
+      "architecture": "Xe2 (Battlemage)",
+      "backend": "vulkan",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 35,
+      "notes": "Intel Arc 独显：可尝试 Vulkan/oneAPI；当前一键部署仍以 CUDA 为主，按降级说明处理"
+    },
+    {
+      "id": "intel-arc-b770",
+      "vendor": "intel",
+      "name": "Intel Arc B770",
+      "aliases": [
+        "Arc B770"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])arc\\s*b770(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "Xe2 (Battlemage)",
+      "backend": "vulkan",
+      "type": "desktop",
+      "also_laptop": false,
+      "priority": 35,
+      "notes": "Intel Arc 独显：可尝试 Vulkan/oneAPI；当前一键部署仍以 CUDA 为主，按降级说明处理"
+    },
+    {
+      "id": "intel-arc-a770m",
+      "vendor": "intel",
+      "name": "Intel Arc A770M",
+      "aliases": [
+        "Arc A770M"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])arc\\s*a770m(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        16.0
+      ],
+      "architecture": "Xe-HPG (Alchemist)",
+      "backend": "vulkan",
+      "type": "notebook",
+      "also_laptop": false,
+      "priority": 40,
+      "notes": "Intel Arc 独显：可尝试 Vulkan/oneAPI；当前一键部署仍以 CUDA 为主，按降级说明处理"
+    },
+    {
+      "id": "intel-arc-a730m",
+      "vendor": "intel",
+      "name": "Intel Arc A730M",
+      "aliases": [
+        "Arc A730M"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])arc\\s*a730m(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 12.0,
+      "vram_variants_gb": [
+        12.0
+      ],
+      "architecture": "Xe-HPG (Alchemist)",
+      "backend": "vulkan",
+      "type": "notebook",
+      "also_laptop": false,
+      "priority": 40,
+      "notes": "Intel Arc 独显：可尝试 Vulkan/oneAPI；当前一键部署仍以 CUDA 为主，按降级说明处理"
+    },
+    {
+      "id": "intel-arc-a550m",
+      "vendor": "intel",
+      "name": "Intel Arc A550M",
+      "aliases": [
+        "Arc A550M"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])arc\\s*a550m(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 8.0,
+      "vram_variants_gb": [
+        8.0
+      ],
+      "architecture": "Xe-HPG (Alchemist)",
+      "backend": "vulkan",
+      "type": "notebook",
+      "also_laptop": false,
+      "priority": 40,
+      "notes": "Intel Arc 独显：可尝试 Vulkan/oneAPI；当前一键部署仍以 CUDA 为主，按降级说明处理"
+    },
+    {
+      "id": "intel-arc-a370m",
+      "vendor": "intel",
+      "name": "Intel Arc A370M",
+      "aliases": [
+        "Arc A370M"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])arc\\s*a370m(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 4.0,
+      "vram_variants_gb": [
+        4.0
+      ],
+      "architecture": "Xe-HPG (Alchemist)",
+      "backend": "vulkan",
+      "type": "notebook",
+      "also_laptop": false,
+      "priority": 40,
+      "notes": "Intel Arc 独显：可尝试 Vulkan/oneAPI；当前一键部署仍以 CUDA 为主，按降级说明处理"
+    },
+    {
+      "id": "intel-arc-a350m",
+      "vendor": "intel",
+      "name": "Intel Arc A350M",
+      "aliases": [
+        "Arc A350M"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])arc\\s*a350m(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 4.0,
+      "vram_variants_gb": [
+        4.0
+      ],
+      "architecture": "Xe-HPG (Alchemist)",
+      "backend": "vulkan",
+      "type": "notebook",
+      "also_laptop": false,
+      "priority": 40,
+      "notes": "Intel Arc 独显：可尝试 Vulkan/oneAPI；当前一键部署仍以 CUDA 为主，按降级说明处理"
+    },
+    {
+      "id": "intel-igpu-intel-arc-graphics-核显",
+      "vendor": "intel",
+      "name": "Intel Arc Graphics (核显)",
+      "aliases": [
+        "Arc Graphics (核显)"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])arc graphics(?![a-z0-9])",
+        "(?<![a-z0-9])arc 140v(?![a-z0-9])",
+        "(?<![a-z0-9])arc 130v(?![a-z0-9])",
+        "(?<![a-z0-9])arc 140t(?![a-z0-9])",
+        "(?<![a-z0-9])arc 130t(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "Xe / Gen 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 70,
+      "notes": "Intel 核显：共享系统内存，不能当独立 VRAM；适合轻量文本/语音，图像/视频/3D 基本走 CPU 兜底"
+    },
+    {
+      "id": "intel-igpu-intel-iris-xe-graphics",
+      "vendor": "intel",
+      "name": "Intel Iris Xe Graphics",
+      "aliases": [
+        "Iris Xe Graphics"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])iris xe graphics(?![a-z0-9])",
+        "(?<![a-z0-9])iris xe(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "Xe / Gen 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 70,
+      "notes": "Intel 核显：共享系统内存，不能当独立 VRAM；适合轻量文本/语音，图像/视频/3D 基本走 CPU 兜底"
+    },
+    {
+      "id": "intel-igpu-intel-iris-plus-graphics",
+      "vendor": "intel",
+      "name": "Intel Iris Plus Graphics",
+      "aliases": [
+        "Iris Plus Graphics"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])iris plus graphics(?![a-z0-9])",
+        "(?<![a-z0-9])iris plus(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "Xe / Gen 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 70,
+      "notes": "Intel 核显：共享系统内存，不能当独立 VRAM；适合轻量文本/语音，图像/视频/3D 基本走 CPU 兜底"
+    },
+    {
+      "id": "intel-igpu-intel-uhd-graphics-770",
+      "vendor": "intel",
+      "name": "Intel UHD Graphics 770",
+      "aliases": [
+        "UHD Graphics 770"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])uhd graphics 770(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "Xe / Gen 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 70,
+      "notes": "Intel 核显：共享系统内存，不能当独立 VRAM；适合轻量文本/语音，图像/视频/3D 基本走 CPU 兜底"
+    },
+    {
+      "id": "intel-igpu-intel-uhd-graphics-750",
+      "vendor": "intel",
+      "name": "Intel UHD Graphics 750",
+      "aliases": [
+        "UHD Graphics 750"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])uhd graphics 750(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "Xe / Gen 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 70,
+      "notes": "Intel 核显：共享系统内存，不能当独立 VRAM；适合轻量文本/语音，图像/视频/3D 基本走 CPU 兜底"
+    },
+    {
+      "id": "intel-igpu-intel-uhd-graphics-730",
+      "vendor": "intel",
+      "name": "Intel UHD Graphics 730",
+      "aliases": [
+        "UHD Graphics 730"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])uhd graphics 730(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "Xe / Gen 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 70,
+      "notes": "Intel 核显：共享系统内存，不能当独立 VRAM；适合轻量文本/语音，图像/视频/3D 基本走 CPU 兜底"
+    },
+    {
+      "id": "intel-igpu-intel-uhd-graphics-630",
+      "vendor": "intel",
+      "name": "Intel UHD Graphics 630",
+      "aliases": [
+        "UHD Graphics 630"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])uhd graphics 630(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "Xe / Gen 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 70,
+      "notes": "Intel 核显：共享系统内存，不能当独立 VRAM；适合轻量文本/语音，图像/视频/3D 基本走 CPU 兜底"
+    },
+    {
+      "id": "intel-igpu-intel-uhd-graphics-620",
+      "vendor": "intel",
+      "name": "Intel UHD Graphics 620",
+      "aliases": [
+        "UHD Graphics 620"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])uhd graphics 620(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "Xe / Gen 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 70,
+      "notes": "Intel 核显：共享系统内存，不能当独立 VRAM；适合轻量文本/语音，图像/视频/3D 基本走 CPU 兜底"
+    },
+    {
+      "id": "intel-igpu-intel-uhd-graphics-610",
+      "vendor": "intel",
+      "name": "Intel UHD Graphics 610",
+      "aliases": [
+        "UHD Graphics 610"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])uhd graphics 610(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "Xe / Gen 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 70,
+      "notes": "Intel 核显：共享系统内存，不能当独立 VRAM；适合轻量文本/语音，图像/视频/3D 基本走 CPU 兜底"
+    },
+    {
+      "id": "intel-igpu-intel-uhd-graphics-通用",
+      "vendor": "intel",
+      "name": "Intel UHD Graphics (通用)",
+      "aliases": [
+        "UHD Graphics (通用)"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])uhd graphics(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "Xe / Gen 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 70,
+      "notes": "Intel 核显：共享系统内存，不能当独立 VRAM；适合轻量文本/语音，图像/视频/3D 基本走 CPU 兜底"
+    },
+    {
+      "id": "intel-igpu-intel-hd-graphics-630",
+      "vendor": "intel",
+      "name": "Intel HD Graphics 630",
+      "aliases": [
+        "HD Graphics 630"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])hd graphics 630(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "Xe / Gen 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 70,
+      "notes": "Intel 核显：共享系统内存，不能当独立 VRAM；适合轻量文本/语音，图像/视频/3D 基本走 CPU 兜底"
+    },
+    {
+      "id": "intel-igpu-intel-hd-graphics-620",
+      "vendor": "intel",
+      "name": "Intel HD Graphics 620",
+      "aliases": [
+        "HD Graphics 620"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])hd graphics 620(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "Xe / Gen 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 70,
+      "notes": "Intel 核显：共享系统内存，不能当独立 VRAM；适合轻量文本/语音，图像/视频/3D 基本走 CPU 兜底"
+    },
+    {
+      "id": "intel-igpu-intel-hd-graphics-530",
+      "vendor": "intel",
+      "name": "Intel HD Graphics 530",
+      "aliases": [
+        "HD Graphics 530"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])hd graphics 530(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "Xe / Gen 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 70,
+      "notes": "Intel 核显：共享系统内存，不能当独立 VRAM；适合轻量文本/语音，图像/视频/3D 基本走 CPU 兜底"
+    },
+    {
+      "id": "intel-igpu-intel-hd-graphics-520",
+      "vendor": "intel",
+      "name": "Intel HD Graphics 520",
+      "aliases": [
+        "HD Graphics 520"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])hd graphics 520(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "Xe / Gen 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 70,
+      "notes": "Intel 核显：共享系统内存，不能当独立 VRAM；适合轻量文本/语音，图像/视频/3D 基本走 CPU 兜底"
+    },
+    {
+      "id": "intel-igpu-intel-hd-graphics-400",
+      "vendor": "intel",
+      "name": "Intel HD Graphics 400",
+      "aliases": [
+        "HD Graphics 400"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])hd graphics 400(?![a-z0-9])",
+        "(?<![a-z0-9])hd graphics 500(?![a-z0-9])",
+        "(?<![a-z0-9])hd graphics(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "Xe / Gen 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 70,
+      "notes": "Intel 核显：共享系统内存，不能当独立 VRAM；适合轻量文本/语音，图像/视频/3D 基本走 CPU 兜底"
+    },
+    {
+      "id": "intel-igpu-intel-graphics-核显",
+      "vendor": "intel",
+      "name": "Intel Graphics (核显)",
+      "aliases": [
+        "Graphics (核显)"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])intel graphics(?![a-z0-9])",
+        "(?<![a-z0-9])re:graphics(?![a-z0-9])(?![a-z0-9])"
+      ],
+      "typical_vram_gb": null,
+      "vram_variants_gb": [],
+      "architecture": "Xe / Gen 核显",
+      "backend": "cpu",
+      "type": "integrated",
+      "also_laptop": false,
+      "priority": 70,
+      "notes": "Intel 核显：共享系统内存，不能当独立 VRAM；适合轻量文本/语音，图像/视频/3D 基本走 CPU 兜底"
+    },
+    {
+      "id": "apple-m1",
+      "vendor": "apple",
+      "name": "Apple M1",
+      "aliases": [
+        "M1"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])m1(?!\\s*(?:pro|max|ultra)(?![a-z0-9]))(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 16.0,
+      "vram_variants_gb": [
+        8.0,
+        16.0
+      ],
+      "architecture": "Apple Silicon (M1)",
+      "backend": "mps",
+      "type": "unified",
+      "also_laptop": false,
+      "priority": 0,
+      "notes": "统一内存：GPU 与 CPU 共用内存，不能按独立显存估算；推荐预算按总内存约 70% 扣系统保留计算"
+    },
+    {
+      "id": "apple-m1-pro",
+      "vendor": "apple",
+      "name": "Apple M1 Pro",
+      "aliases": [
+        "M1 Pro"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])m1\\s*pro(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 32.0,
+      "vram_variants_gb": [
+        16.0,
+        32.0
+      ],
+      "architecture": "Apple Silicon (M1)",
+      "backend": "mps",
+      "type": "unified",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "统一内存：GPU 与 CPU 共用内存，不能按独立显存估算；推荐预算按总内存约 70% 扣系统保留计算"
+    },
+    {
+      "id": "apple-m1-max",
+      "vendor": "apple",
+      "name": "Apple M1 Max",
+      "aliases": [
+        "M1 Max"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])m1\\s*max(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 64.0,
+      "vram_variants_gb": [
+        32.0,
+        64.0
+      ],
+      "architecture": "Apple Silicon (M1)",
+      "backend": "mps",
+      "type": "unified",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "统一内存：GPU 与 CPU 共用内存，不能按独立显存估算；推荐预算按总内存约 70% 扣系统保留计算"
+    },
+    {
+      "id": "apple-m1-ultra",
+      "vendor": "apple",
+      "name": "Apple M1 Ultra",
+      "aliases": [
+        "M1 Ultra"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])m1\\s*ultra(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 128.0,
+      "vram_variants_gb": [
+        64.0,
+        128.0
+      ],
+      "architecture": "Apple Silicon (M1)",
+      "backend": "mps",
+      "type": "unified",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "统一内存：GPU 与 CPU 共用内存，不能按独立显存估算；推荐预算按总内存约 70% 扣系统保留计算"
+    },
+    {
+      "id": "apple-m2",
+      "vendor": "apple",
+      "name": "Apple M2",
+      "aliases": [
+        "M2"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])m2(?!\\s*(?:pro|max|ultra)(?![a-z0-9]))(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 24.0,
+      "vram_variants_gb": [
+        8.0,
+        16.0,
+        24.0
+      ],
+      "architecture": "Apple Silicon (M2)",
+      "backend": "mps",
+      "type": "unified",
+      "also_laptop": false,
+      "priority": 0,
+      "notes": "统一内存：GPU 与 CPU 共用内存，不能按独立显存估算；推荐预算按总内存约 70% 扣系统保留计算"
+    },
+    {
+      "id": "apple-m2-pro",
+      "vendor": "apple",
+      "name": "Apple M2 Pro",
+      "aliases": [
+        "M2 Pro"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])m2\\s*pro(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 32.0,
+      "vram_variants_gb": [
+        16.0,
+        32.0
+      ],
+      "architecture": "Apple Silicon (M2)",
+      "backend": "mps",
+      "type": "unified",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "统一内存：GPU 与 CPU 共用内存，不能按独立显存估算；推荐预算按总内存约 70% 扣系统保留计算"
+    },
+    {
+      "id": "apple-m2-max",
+      "vendor": "apple",
+      "name": "Apple M2 Max",
+      "aliases": [
+        "M2 Max"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])m2\\s*max(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 96.0,
+      "vram_variants_gb": [
+        32.0,
+        64.0,
+        96.0
+      ],
+      "architecture": "Apple Silicon (M2)",
+      "backend": "mps",
+      "type": "unified",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "统一内存：GPU 与 CPU 共用内存，不能按独立显存估算；推荐预算按总内存约 70% 扣系统保留计算"
+    },
+    {
+      "id": "apple-m2-ultra",
+      "vendor": "apple",
+      "name": "Apple M2 Ultra",
+      "aliases": [
+        "M2 Ultra"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])m2\\s*ultra(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 192.0,
+      "vram_variants_gb": [
+        64.0,
+        128.0,
+        192.0
+      ],
+      "architecture": "Apple Silicon (M2)",
+      "backend": "mps",
+      "type": "unified",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "统一内存：GPU 与 CPU 共用内存，不能按独立显存估算；推荐预算按总内存约 70% 扣系统保留计算"
+    },
+    {
+      "id": "apple-m3",
+      "vendor": "apple",
+      "name": "Apple M3",
+      "aliases": [
+        "M3"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])m3(?!\\s*(?:pro|max|ultra)(?![a-z0-9]))(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 24.0,
+      "vram_variants_gb": [
+        8.0,
+        16.0,
+        24.0
+      ],
+      "architecture": "Apple Silicon (M3)",
+      "backend": "mps",
+      "type": "unified",
+      "also_laptop": false,
+      "priority": 0,
+      "notes": "统一内存：GPU 与 CPU 共用内存，不能按独立显存估算；推荐预算按总内存约 70% 扣系统保留计算"
+    },
+    {
+      "id": "apple-m3-pro",
+      "vendor": "apple",
+      "name": "Apple M3 Pro",
+      "aliases": [
+        "M3 Pro"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])m3\\s*pro(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 36.0,
+      "vram_variants_gb": [
+        18.0,
+        36.0
+      ],
+      "architecture": "Apple Silicon (M3)",
+      "backend": "mps",
+      "type": "unified",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "统一内存：GPU 与 CPU 共用内存，不能按独立显存估算；推荐预算按总内存约 70% 扣系统保留计算"
+    },
+    {
+      "id": "apple-m3-max",
+      "vendor": "apple",
+      "name": "Apple M3 Max",
+      "aliases": [
+        "M3 Max"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])m3\\s*max(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 128.0,
+      "vram_variants_gb": [
+        36.0,
+        48.0,
+        64.0,
+        128.0
+      ],
+      "architecture": "Apple Silicon (M3)",
+      "backend": "mps",
+      "type": "unified",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "统一内存：GPU 与 CPU 共用内存，不能按独立显存估算；推荐预算按总内存约 70% 扣系统保留计算"
+    },
+    {
+      "id": "apple-m3-ultra",
+      "vendor": "apple",
+      "name": "Apple M3 Ultra",
+      "aliases": [
+        "M3 Ultra"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])m3\\s*ultra(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 256.0,
+      "vram_variants_gb": [
+        96.0,
+        192.0,
+        256.0
+      ],
+      "architecture": "Apple Silicon (M3)",
+      "backend": "mps",
+      "type": "unified",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "统一内存：GPU 与 CPU 共用内存，不能按独立显存估算；推荐预算按总内存约 70% 扣系统保留计算"
+    },
+    {
+      "id": "apple-m4",
+      "vendor": "apple",
+      "name": "Apple M4",
+      "aliases": [
+        "M4"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])m4(?!\\s*(?:pro|max|ultra)(?![a-z0-9]))(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 32.0,
+      "vram_variants_gb": [
+        16.0,
+        24.0,
+        32.0
+      ],
+      "architecture": "Apple Silicon (M4)",
+      "backend": "mps",
+      "type": "unified",
+      "also_laptop": false,
+      "priority": 0,
+      "notes": "统一内存：GPU 与 CPU 共用内存，不能按独立显存估算；推荐预算按总内存约 70% 扣系统保留计算"
+    },
+    {
+      "id": "apple-m4-pro",
+      "vendor": "apple",
+      "name": "Apple M4 Pro",
+      "aliases": [
+        "M4 Pro"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])m4\\s*pro(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 64.0,
+      "vram_variants_gb": [
+        24.0,
+        48.0,
+        64.0
+      ],
+      "architecture": "Apple Silicon (M4)",
+      "backend": "mps",
+      "type": "unified",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "统一内存：GPU 与 CPU 共用内存，不能按独立显存估算；推荐预算按总内存约 70% 扣系统保留计算"
+    },
+    {
+      "id": "apple-m4-max",
+      "vendor": "apple",
+      "name": "Apple M4 Max",
+      "aliases": [
+        "M4 Max"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])m4\\s*max(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 128.0,
+      "vram_variants_gb": [
+        36.0,
+        48.0,
+        64.0,
+        128.0
+      ],
+      "architecture": "Apple Silicon (M4)",
+      "backend": "mps",
+      "type": "unified",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "统一内存：GPU 与 CPU 共用内存，不能按独立显存估算；推荐预算按总内存约 70% 扣系统保留计算"
+    },
+    {
+      "id": "apple-m4-ultra",
+      "vendor": "apple",
+      "name": "Apple M4 Ultra",
+      "aliases": [
+        "M4 Ultra"
+      ],
+      "patterns": [
+        "(?<![a-z0-9])m4\\s*ultra(?![a-z0-9])"
+      ],
+      "typical_vram_gb": 256.0,
+      "vram_variants_gb": [
+        96.0,
+        192.0,
+        256.0
+      ],
+      "architecture": "Apple Silicon (M4)",
+      "backend": "mps",
+      "type": "unified",
+      "also_laptop": false,
+      "priority": 20,
+      "notes": "统一内存：GPU 与 CPU 共用内存，不能按独立显存估算；推荐预算按总内存约 70% 扣系统保留计算"
+    }
+  ]
+}

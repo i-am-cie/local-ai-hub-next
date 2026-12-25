@@ -107,8 +107,10 @@ class McpPage(ScrollPage):
         data_dir = str(core_paths.data_dir) if core_paths is not None else str(Path(self.container.paths.data_dir).parent)
         if IS_FROZEN or getattr(sys, "frozen", False):
             return {"command": sys.executable, "args": ["--mcp-stdio", "--data-dir", data_dir], "env": {}}
+        # Source runs: use the portable "python" command instead of leaking the dev
+        # virtualenv's absolute path (e.g. .venv\Scripts\python.exe) into the example.
         return {
-            "command": sys.executable,
+            "command": "python",
             "args": ["-m", "local_ai_hub.desktop_app", "--mcp-stdio", "--data-dir", data_dir],
             "env": {},
         }
@@ -227,7 +229,7 @@ class McpPage(ScrollPage):
         perm.layout.addWidget(card_title("权限与安全"))
 
         row1 = QHBoxLayout()
-        row1.setSpacing(10)
+        row1.setSpacing(12)
         col1 = QVBoxLayout()
         col1.setSpacing(2)
         col1.addWidget(label("允许写操作（mcp_write_access）", "h3"))
@@ -240,13 +242,14 @@ class McpPage(ScrollPage):
         perm.layout.addWidget(hline())
 
         row2 = QHBoxLayout()
-        row2.setSpacing(10)
+        row2.setSpacing(12)
         col2 = QVBoxLayout()
         col2.setSpacing(2)
-        col2.addWidget(label("自然语言管控（nl_control）", "h3"))
+        col2.addWidget(label("自然语言管控", "h3"))
         col2.addWidget(label("允许智能管家调用上述工具，用自然语言对话驱动平台操作；关闭后智能管家页面会提示未启用。", "muted", wrap=True))
         row2.addLayout(col2, 1)
         sw_nl = ToggleSwitch(checked=nl_on)
+        sw_nl.setToolTip("nl_control：允许智能管家调用上述工具，用自然语言对话驱动平台操作；关闭后智能管家页面会提示未启用。")
         sw_nl.toggled.connect(self._toggle_nl)
         row2.addWidget(sw_nl, 0, Qt.AlignmentFlag.AlignTop)
         perm.layout.addLayout(row2)

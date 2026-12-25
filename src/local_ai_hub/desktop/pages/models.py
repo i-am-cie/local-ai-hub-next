@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
+import os
+from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt, QTimer
@@ -42,6 +46,156 @@ except Exception:  # pragma: no cover - lifecycle is optional for the desktop sh
 SOURCE_LABEL = {"managed": "平台部署", "discovered": "扫描接入"}
 
 
+def _fmt_size_bytes(value: int | None) -> str:
+    if not isinstance(value, int) or value <= 0:
+        return "—"
+    if value >= 1024**3:
+        return f"{value / 1024**3:.2f} GB"
+    if value >= 1024**2:
+        return f"{value / 1024**2:.1f} MB"
+    return f"{value / 1024:.0f} KB"
+
+
+def _record_files(record: dict[str, Any]) -> list[str]:
+    """Candidate local files for a record: registered files first, then install path."""
+
+    meta = record.get("metadata") if isinstance(record.get("metadata"), dict) else {}
+    installed = meta.get("installed_files")
+    files = [str(x) for x in installed if x] if isinstance(installed, list) else []
+    path = record.get("install_path") or record.get("path")
+    if path:
+        files.append(str(path))
+    # De-duplicate while preserving order.
+    seen: set[str] = set()
+    unique: list[str] = []
+    for f in files:
+        if f and f not in seen:
+            seen.add(f)
+            unique.append(f)
+    return unique
+
+
+def record_size_bytes(record: dict[str, Any]) -> int | None:
+    """Best-effort on-disk size: recorded size first, then stat of file/dir (tolerant)."""
+
+    for key in ("size", "size_bytes"):
+        raw = record.get(key)
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw > 0:
+            return int(raw)
+    size_gb = record.get("size_gb")
+    if isinstance(size_gb, (int, float)) and not isinstance(size_gb, bool) and size_gb > 0:
+        return int(size_gb * 1024**3)
+    path = record.get("install_path") or record.get("path")
+    if not path:
+        return None
+    p = Path(str(path))
+    try:
+        if p.is_file():
+            return p.stat().st_size
+        if p.is_dir():
+            total = 0
+            for f in p.rglob("*"):
+                if f.is_file():
+                    with contextlib.suppress(OSError):
+                        total += f.stat().st_size
+            return total or None
+    except OSError:
+        return None
+    return None
+
+
+def _sha256_file(path: Path) -> str | None:
+    try:
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except OSError:
+        return None
+
+
+def verify_model_record(record: dict[str, Any]) -> dict[str, Any]:
+    """Check existence/readability, and SHA-256 when a digest is registered.
+
+    Degrades gracefully when the data source has no paths or hashes: the result
+    always carries a human-readable ``message``; ``ok`` reflects the strongest
+    check that could be performed.
+    """
+
+    files = _record_files(record)
+    size_bytes = record_size_bytes(record)
+    missing: list[str] = []
+    unreadable: list[str] = []
+    existing = 0
+    for f in files:
+        p = Path(f)
+        if not p.exists():
+            missing.append(f)
+            continue
+        existing += 1
+        if p.is_file() and not os.access(p, os.R_OK):
+            unreadable.append(f)
+
+    meta = record.get("metadata") if isinstance(record.get("metadata"), dict) else {}
+    expected = str(record.get("sha256") or record.get("digest") or meta.get("sha256") or "").strip().lower()
+    if expected.startswith("sha256:"):
+        expected = expected.split(":", 1)[1].strip()
+    hash_checked = False
+    hash_ok = True
+    if expected and files:
+        hash_checked = True
+        # Compare against the first registered file (weight files are the primary asset).
+        target = Path(files[0])
+        actual = _sha256_file(target)
+        if actual is None:
+            hash_ok = False
+        else:
+            hash_ok = actual.lower() == expected
+
+    if missing:
+        return {
+            "ok": False,
+            "size_bytes": size_bytes,
+            "hash_checked": hash_checked,
+            "message": f"缺少 {len(missing)} 个文件：{missing[0]}" + (" 等" if len(missing) > 1 else ""),
+        }
+    if unreadable:
+        return {
+            "ok": False,
+            "size_bytes": size_bytes,
+            "hash_checked": hash_checked,
+            "message": f"{len(unreadable)} 个文件不可读：{unreadable[0]}",
+        }
+    if hash_checked:
+        if hash_ok:
+            return {
+                "ok": True,
+                "size_bytes": size_bytes,
+                "hash_checked": True,
+                "message": "文件存在且可读，SHA-256 校验通过",
+            }
+        return {
+            "ok": False,
+            "size_bytes": size_bytes,
+            "hash_checked": True,
+            "message": "SHA-256 与登记值不一致，文件可能已损坏或被替换",
+        }
+    if existing:
+        return {
+            "ok": True,
+            "size_bytes": size_bytes,
+            "hash_checked": False,
+            "message": "未登记哈希，仅完成文件可读性检查",
+        }
+    return {
+        "ok": False,
+        "size_bytes": size_bytes,
+        "hash_checked": False,
+        "message": "记录中没有可用的本地文件路径，无法校验",
+    }
+
+
 class ModelLogsDialog(QDialog):
     def __init__(self, container: Any, uid: str, name: str, parent: QWidget | None = None):
         super().__init__(parent)
@@ -51,7 +205,7 @@ class ModelLogsDialog(QDialog):
         self.resize(760, 560)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 16, 18, 14)
-        lay.setSpacing(10)
+        lay.setSpacing(12)
         row = QHBoxLayout()
         row.addWidget(label(f"UID：{uid}", "small", selectable=True))
         row.addStretch(1)
@@ -74,7 +228,7 @@ class ModelLogsDialog(QDialog):
         features = self.container.settings.effective_features()
         if not features.get("deployment_logs"):
             self.view.setPlainText("")
-            self.hint.setText("模型与部署日志属于高级功能：请切换到复杂模式，并在设置中开启「部署实时日志」。")
+            self.hint.setText("模型与部署日志属于高级功能：请切换到专业模式，并在设置中开启「部署实时日志」。")
             return
         self.hint.setText("")
 
@@ -104,6 +258,7 @@ class ModelsPage(ScrollPage):
         self._last_scan: dict[str, Any] | None = None
         self._extra_roots: list[str] = []
         self._busy: set[str] = set()
+        self._verify_status: dict[str, str] = {}
         self._f_source = "all"
         self._f_category = "all"
         self._f_status = "all"
@@ -224,6 +379,28 @@ class ModelsPage(ScrollPage):
         dlg = ModelLogsDialog(self.container, str(m.get("uid")), str(m.get("name") or m.get("uid")), parent=self)
         dlg.exec()
 
+    def _verify(self, m: dict[str, Any]) -> None:
+        uid = str(m.get("uid") or "")
+        if uid in self._busy:
+            return
+        self._busy.add(uid)
+
+        def _work() -> dict[str, Any]:
+            return verify_model_record(m)
+
+        def _ok(result: dict[str, Any]) -> None:
+            self._busy.discard(uid)
+            message = str(result.get("message") or "校验完成")
+            self._verify_status[uid] = message
+            self.ctx.toast(message, "success" if result.get("ok") else "error", 3200)
+            self._render()
+
+        def _err(message: str) -> None:
+            self._busy.discard(uid)
+            self.ctx.toast(f"校验失败：{message}", "error", 3200)
+
+        run_task(_work, on_ok=_ok, on_err=_err)
+
     # ------------------------------------------------------------------ filters
     def _set_filter(self, which: str, value: str) -> None:
         setattr(self, which, value)
@@ -271,12 +448,23 @@ class ModelsPage(ScrollPage):
                 wrap=True,
             )
         )
+        # The two pages count different things; say so instead of leaving users puzzled by 0 vs N.
+        scan_card.layout.addWidget(
+            label(
+                "计数说明：「本机已接入」是自动扫描并登记进模型库的条目；「本机扫描」页的「扫描模型单元」"
+                "统计核心扫描器按目录发现的模型文件数，并与四档位方案共用，两处口径不同、数字可能不一样。",
+                "small",
+                wrap=True,
+            )
+        )
         if self._extra_roots:
             roots_text = "额外扫描目录：" + "  ·  ".join(str(r) for r in self._extra_roots[:6])
             scan_card.layout.addWidget(label(roots_text, "small", wrap=True, selectable=True))
         if self._last_scan:
             by_source = self._last_scan.get("by_source") or {}
-            src_text = "，".join(f"{k} {v}" for k, v in by_source.items()) if isinstance(by_source, dict) else str(by_source)
+            src_text = (
+                "，".join(f"{k} {v}" for k, v in by_source.items()) if isinstance(by_source, dict) else str(by_source)
+            )
             errors = self._last_scan.get("errors") or []
             line = f"上次扫描：{fmt_time(self._last_scan.get('finished_at') or self._last_scan.get('started_at'))} · 发现 {self._last_scan.get('found', 0)} 个"
             if src_text:
@@ -293,8 +481,29 @@ class ModelsPage(ScrollPage):
         fr.addWidget(label("筛选", "muted"))
         for caption, attr, options in [
             ("来源", "_f_source", [("all", "全部来源"), ("managed", "平台托管"), ("discovered", "扫描接入")]),
-            ("类别", "_f_category", [("all", "全部类别"), ("text", "文本"), ("image", "图像"), ("video", "视频"), ("3d", "3D"), ("audio", "音频")]),
-            ("状态", "_f_status", [("all", "全部状态"), ("running", "运行中"), ("stopped", "已停止"), ("available", "已就绪"), ("error", "异常")]),
+            (
+                "类别",
+                "_f_category",
+                [
+                    ("all", "全部类别"),
+                    ("text", "文本"),
+                    ("image", "图像"),
+                    ("video", "视频"),
+                    ("3d", "3D"),
+                    ("audio", "音频"),
+                ],
+            ),
+            (
+                "状态",
+                "_f_status",
+                [
+                    ("all", "全部状态"),
+                    ("running", "运行中"),
+                    ("stopped", "已停止"),
+                    ("available", "已就绪"),
+                    ("error", "异常"),
+                ],
+            ),
         ]:
             combo = QComboBox()
             for val, text in options:
@@ -304,7 +513,9 @@ class ModelsPage(ScrollPage):
             if idx >= 0:
                 combo.setCurrentIndex(idx)
             combo.setFixedWidth(118)
-            combo.currentIndexChanged.connect(lambda _i, a=attr, c=combo: self._set_filter(a, str(c.currentData() or "all")))
+            combo.currentIndexChanged.connect(
+                lambda _i, a=attr, c=combo: self._set_filter(a, str(c.currentData() or "all"))
+            )
             fr.addWidget(combo)
         fr.addStretch(1)
         filtered = self._filtered()
@@ -317,7 +528,10 @@ class ModelsPage(ScrollPage):
             return
 
         if not self._models:
-            self.empty("模型库为空", "尚未扫描到本机模型。应用启动会自动扫描常见模型目录，也可以点击上方「立即扫描」接入已装好的第三方模型。")
+            self.empty(
+                "模型库为空",
+                "尚未扫描到本机模型。应用启动会自动扫描常见模型目录，也可以点击上方「立即扫描」接入已装好的第三方模型。",
+            )
         elif not filtered:
             self.empty("没有符合筛选条件的模型", "调整上方来源 / 类别 / 状态筛选条件。")
         else:
@@ -330,7 +544,7 @@ class ModelsPage(ScrollPage):
             if discovered:
                 if managed:
                     self.body.addWidget(hline())
-                self.body.addWidget(label("扫描接入的第三方模型（只读登记，不删除原始文件）", "h2"))
+                self.body.addWidget(label("扫描接入的第三方模型（只登记，不改动原文件）", "h2"))
                 for m in discovered:
                     self.body.addWidget(self._model_card(m))
 
@@ -379,6 +593,12 @@ class ModelsPage(ScrollPage):
 
         if path:
             card.layout.addWidget(label(f"路径：{path}", "small", wrap=True, selectable=True))
+        size_bytes = record_size_bytes(m)
+        if size_bytes:
+            card.layout.addWidget(label(f"体积：{_fmt_size_bytes(size_bytes)}", "small", wrap=True, selectable=True))
+        verify_msg = self._verify_status.get(uid)
+        if verify_msg:
+            card.layout.addWidget(label(verify_msg, "small", wrap=True))
         endpoint = m.get("endpoint")
         if endpoint:
             card.layout.addWidget(label(f"服务地址：{endpoint}", "small", selectable=True))
@@ -389,7 +609,7 @@ class ModelsPage(ScrollPage):
         actions = QHBoxLayout()
         actions.setSpacing(6)
         if not managed:
-            actions.addWidget(label("由外部工具加载与管理，本平台只读登记", "small"))
+            actions.addWidget(label("由外部工具加载与管理，本平台只做登记", "small"))
         actions.addStretch(1)
         if managed:
             if status == "running":
@@ -409,6 +629,10 @@ class ModelsPage(ScrollPage):
             logs_btn = make_button("日志", "ghost", size="sm")
             logs_btn.clicked.connect(lambda _=False, m=m: self._open_logs(m))
             actions.addWidget(logs_btn)
+        verify_btn = make_button("校验完整性", "ghost", size="sm")
+        verify_btn.setEnabled(not busy)
+        verify_btn.clicked.connect(lambda _=False, m=m: self._verify(m))
+        actions.addWidget(verify_btn)
         uninstall_btn = make_button("卸载" if managed else "移除接入", "danger", size="sm")
         uninstall_btn.setEnabled(not busy)
         uninstall_btn.clicked.connect(lambda _=False, m=m: self._uninstall(m))

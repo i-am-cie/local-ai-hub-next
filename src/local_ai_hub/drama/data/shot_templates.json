@@ -1,0 +1,160 @@
+{
+  "kind": "shot_templates",
+  "version": 1,
+  "items": [
+    {
+      "id": "shot-establish",
+      "name": "环境建立镜头",
+      "category": "建立",
+      "shot_size": "全景",
+      "camera_move": "固定",
+      "camera_angle": "平视",
+      "duration_sec": 4.0,
+      "composition": "主体占画面三分之一，环境信息交代清楚，前景、主体、背景分层。",
+      "prompt_hint": "交代时间地点与人物处境，画面层次由前景、主体、背景构成。"
+    },
+    {
+      "id": "shot-reaction",
+      "name": "反应镜头",
+      "category": "情绪",
+      "shot_size": "近景",
+      "camera_move": "推",
+      "camera_angle": "平视",
+      "duration_sec": 3.0,
+      "composition": "人物面部居画面中心偏上，留出呼吸空间，背景虚化。",
+      "prompt_hint": "捕捉听完一句话后的微表情变化，情绪克制不外放。"
+    },
+    {
+      "id": "shot-detail",
+      "name": "细节特写",
+      "category": "细节",
+      "shot_size": "特写",
+      "camera_move": "固定",
+      "camera_angle": "俯拍",
+      "duration_sec": 2.5,
+      "composition": "只保留道具或手部动作，背景虚化，浅景深。",
+      "prompt_hint": "用一个细节道具承载情绪转折，浅景深。"
+    },
+    {
+      "id": "shot-confront",
+      "name": "对峙双人镜头",
+      "category": "对峙",
+      "shot_size": "中景",
+      "camera_move": "摇",
+      "camera_angle": "仰拍",
+      "duration_sec": 4.0,
+      "composition": "两人一左一右分立画面两侧，中间留出压迫感，背景简洁。",
+      "prompt_hint": "强调人物气势高低与位置关系，背景简洁。"
+    },
+    {
+      "id": "shot-follow",
+      "name": "背后跟拍",
+      "category": "走位",
+      "shot_size": "中景",
+      "camera_move": "跟",
+      "camera_angle": "平视",
+      "duration_sec": 4.0,
+      "composition": "人物背影居中偏前，前景遮挡少量，透视线引向画面深处。",
+      "prompt_hint": "跟随人物进入新空间，节奏平稳，留出身后环境交代。"
+    },
+    {
+      "id": "shot-orbit",
+      "name": "半环绕镜头",
+      "category": "走位",
+      "shot_size": "中近景",
+      "camera_move": "环绕",
+      "camera_angle": "平视",
+      "duration_sec": 4.0,
+      "composition": "人物位于圆心，背景随环绕虚化流动，角度变化约半圈。",
+      "prompt_hint": "环绕人物强化内心纠结或被注视感，保持人物面部稳定。"
+    },
+    {
+      "id": "shot-slowmo",
+      "name": "升格慢镜",
+      "category": "情绪",
+      "shot_size": "近景",
+      "camera_move": "推",
+      "camera_angle": "低角度",
+      "duration_sec": 3.5,
+      "composition": "动作放慢，发丝、衣摆或雨珠成为前景细节，主体居中。",
+      "prompt_hint": "关键情绪瞬间放慢处理，动作连贯不跳帧，氛围优先。"
+    },
+    {
+      "id": "shot-pov",
+      "name": "主观视角",
+      "category": "视角",
+      "shot_size": "中景",
+      "camera_move": "固定",
+      "camera_angle": "主观",
+      "duration_sec": 3.0,
+      "composition": "画面以人物第一人称所见为准，可在边缘带入自己的手。",
+      "prompt_hint": "让观众直接看到角色所见，视线落点明确，避免过度晃动。"
+    },
+    {
+      "id": "shot-over-shoulder",
+      "name": "过肩对话镜头",
+      "category": "对话",
+      "shot_size": "近景",
+      "camera_move": "固定",
+      "camera_angle": "过肩",
+      "duration_sec": 3.5,
+      "composition": "前景人物肩背虚化，后景人物面部清晰，对话双方位置对应。",
+      "prompt_hint": "对话时建立空间关系，先左后右交替，不越轴。"
+    },
+    {
+      "id": "shot-whip-pan",
+      "name": "甩镜转场",
+      "category": "转场",
+      "shot_size": "全景",
+      "camera_move": "摇",
+      "camera_angle": "平视",
+      "duration_sec": 2.0,
+      "composition": "快速横摇带出模糊拖影，落幅停在新的人或物上。",
+      "prompt_hint": "用甩镜连接两个时间或地点，速度快、落幅稳，不保留多余晃动。"
+    },
+    {
+      "id": "shot-wide-empty",
+      "name": "空旷远景",
+      "category": "建立",
+      "shot_size": "远景",
+      "camera_move": "升降",
+      "camera_angle": "鸟瞰",
+      "duration_sec": 4.5,
+      "composition": "人物缩为小点，环境占据画面绝大部分，留白交代孤独或处境。",
+      "prompt_hint": "以环境反衬人物状态，空间关系清楚，色调统一。"
+    },
+    {
+      "id": "shot-insert",
+      "name": "插入道具镜头",
+      "category": "细节",
+      "shot_size": "特写",
+      "camera_move": "固定",
+      "camera_angle": "平视",
+      "duration_sec": 2.0,
+      "composition": "道具充满画面，可带手部动作，背景压暗。",
+      "prompt_hint": "在对话之间插入关键道具，推动信息传递，不做猎奇展示。"
+    },
+    {
+      "id": "shot-two-shot",
+      "name": "双人并肩镜头",
+      "category": "对话",
+      "shot_size": "中景",
+      "camera_move": "移",
+      "camera_angle": "平视",
+      "duration_sec": 4.0,
+      "composition": "两人并排立于画面两侧，中间距离随关系变化，视线偶尔相交。",
+      "prompt_hint": "表现同行或同盟关系，步伐与朝向一致，留白给情绪。"
+    },
+    {
+      "id": "shot-hero-up",
+      "name": "低角度人物镜头",
+      "category": "情绪",
+      "shot_size": "中近景",
+      "camera_move": "仰拍",
+      "camera_angle": "低角度",
+      "duration_sec": 3.0,
+      "composition": "机位压低，人物抬头，背景留出天空或顶灯，气势向上。",
+      "prompt_hint": "用于角色立场翻转或决心时刻，光线从上方落下，保持真实比例。"
+    }
+  ]
+}

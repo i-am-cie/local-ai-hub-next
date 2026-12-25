@@ -2,15 +2,25 @@
 
 from local_ai_hub.lifecycle.api.routes_assistant import router as assistant_router
 from local_ai_hub.lifecycle.api.routes_coding_tools import router as coding_tools_router
+from local_ai_hub.lifecycle.api.routes_community import router as community_router
+from local_ai_hub.lifecycle.api.routes_core import health_router
 from local_ai_hub.lifecycle.api.routes_core import router as core_router
 from local_ai_hub.lifecycle.api.routes_deploy import router as deploy_router
+from local_ai_hub.lifecycle.api.routes_diagnostics import router as diagnostics_router
 from local_ai_hub.lifecycle.api.routes_discovery import router as discovery_router
+from local_ai_hub.lifecycle.api.routes_drama import router as drama_router
+from local_ai_hub.lifecycle.api.routes_endpoints import router as endpoints_router
 from local_ai_hub.lifecycle.api.routes_external_mcp import router as external_mcp_router
 from local_ai_hub.lifecycle.api.routes_mcp import router as mcp_router
 from local_ai_hub.lifecycle.api.routes_onboarding import router as onboarding_router
+from local_ai_hub.lifecycle.api.routes_storage import router as storage_router
 from local_ai_hub.lifecycle.api.routes_workbench import router as workbench_router
+from local_ai_hub.lifecycle.api.routes_works import router as works_router
 
-ALL_ROUTERS = [
+# Routers shared by the standalone lifecycle app and the default serve app.
+# ``health_router`` is only mounted by the standalone app; the default app
+# keeps its own ``/api/health`` contract.
+LIFECYCLE_ROUTERS = [
     core_router,
     deploy_router,
     discovery_router,
@@ -20,6 +30,14 @@ ALL_ROUTERS = [
     assistant_router,
     onboarding_router,
     external_mcp_router,
+    diagnostics_router,
+    drama_router,
+    endpoints_router,
+    works_router,
+    storage_router,
+    community_router,
 ]
 
-__all__ = ["ALL_ROUTERS"]
+ALL_ROUTERS = [health_router, *LIFECYCLE_ROUTERS]
+
+__all__ = ["ALL_ROUTERS", "LIFECYCLE_ROUTERS"]

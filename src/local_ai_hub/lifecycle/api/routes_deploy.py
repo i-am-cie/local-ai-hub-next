@@ -43,6 +43,27 @@ def cancel_deployment(request: Request, deployment_id: str) -> dict[str, Any]:
     return c.engine.cancel(deployment_id)
 
 
+@router.post("/deployments/{deployment_id}/pause", tags=["deployments"])
+def pause_deployment(request: Request, deployment_id: str) -> dict[str, Any]:
+    """暂停正在进行的部署，保留已下载的 .part 断点供继续。"""
+    c = container_of(request)
+    return c.engine.pause(deployment_id)
+
+
+@router.post("/deployments/{deployment_id}/resume", tags=["deployments"])
+def resume_deployment(request: Request, deployment_id: str) -> dict[str, Any]:
+    """从 paused/cancelled/failed 部署创建续传任务（返回新任务，复用 .part 断点）。"""
+    c = container_of(request)
+    return c.engine.resume(deployment_id)
+
+
+@router.post("/deployments/{deployment_id}/cleanup", tags=["deployments"])
+def cleanup_deployment(request: Request, deployment_id: str) -> dict[str, Any]:
+    """清理已停止部署的未完成 .part 与工作目录；不触碰其他活跃/保留断点任务的数据。"""
+    c = container_of(request)
+    return c.engine.cleanup_partial(deployment_id)
+
+
 @router.get("/deployments/{deployment_id}/logs", tags=["deployments"])
 def deployment_logs(request: Request, deployment_id: str, tail: int = Query(default=200, ge=1, le=2000)) -> dict[str, Any]:
     c = container_of(request)

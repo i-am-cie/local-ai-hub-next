@@ -23,6 +23,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QPoint, Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication, QComboBox, QFileDialog, QLabel, QPushButton, QVBoxLayout, QWidget  # noqa: E402
 
+from local_ai_hub.desktop.base import BasePage  # noqa: E402
 from local_ai_hub.desktop.main_window import NAV_GROUPS, NAV_ITEMS, MainWindow  # noqa: E402
 from local_ai_hub.desktop.theme import COLORS, apply_theme  # noqa: E402
 from local_ai_hub.desktop.widgets import (  # noqa: E402
@@ -47,7 +48,7 @@ from local_ai_hub.desktop.widgets import (  # noqa: E402
     make_icon,
     runtime_label,
 )
-from local_ai_hub.desktop.workers import format_exc, run_task  # noqa: E402
+from local_ai_hub.desktop.workers import format_error_for_user, format_exc, run_task  # noqa: E402
 
 
 @pytest.fixture(scope="session")
@@ -79,6 +80,10 @@ def wait_until(qapp: QApplication, predicate, timeout: float = 20.0) -> None:
 
 
 def make_window(qapp: QApplication, service) -> MainWindow:
+    # Legacy complex-mode desktop tests: persist complex mode before starting the window.
+    from local_ai_hub.lifecycle.services.settings_service import SettingsService
+
+    SettingsService(service.paths.data_dir / "lifecycle" / "settings.json").set_mode("complex")
     window = MainWindow(service)
     window.show()
     qapp.processEvents()
@@ -88,6 +93,9 @@ def make_window(qapp: QApplication, service) -> MainWindow:
 def test_main_window_navigates_all_pages(qapp: QApplication, service) -> None:
     window = make_window(qapp, service)
     try:
+        # v0.14.0: default landing is the workbench; 总览 is still one click away.
+        wait_until(qapp, lambda: window.current_key == "workbench")
+        window.navigate("dashboard")
         dashboard = window.pages["dashboard"]
         wait_until(qapp, lambda: dashboard.loaded)
         assert window.current_key == "dashboard"
@@ -138,12 +146,13 @@ def test_main_window_navigates_all_pages(qapp: QApplication, service) -> None:
 def test_sidebar_groups_consolidate_related_pages(qapp: QApplication, service) -> None:
     window = make_window(qapp, service)
     try:
-        # Eight top-level groups (dashboard, onboarding wizard, ...) instead of sixteen flat items.
-        assert len(NAV_GROUPS) == 8
+        # Ten top-level groups (dashboard, AI 漫剧, 我的作品, 社区动态, ...); onboarding is a settings entry.
+        assert len(NAV_GROUPS) == 10
         assert list(window.nav_buttons) == [group[0] for group in NAV_GROUPS]
-        assert len(NAV_ITEMS) == 18
+        assert "onboarding" not in window.nav_buttons
+        assert len(NAV_ITEMS) == 22
         control_keys = [key for key, _t, _i in next(g for g in NAV_GROUPS if g[0] == "control")[3]]
-        assert control_keys == ["assistant", "external_mcp", "mcp", "skills"]
+        assert control_keys == ["access_overview", "assistant", "external_mcp", "mcp", "skills"]
 
         window.navigate("performance")
         assert window.current_key == "performance"
@@ -165,7 +174,7 @@ def test_sidebar_groups_consolidate_related_pages(qapp: QApplication, service) -
 
         window.navigate("mcp")
         assert window.nav_buttons["control"].isChecked()
-        assert set(window.subnav_buttons) == {"assistant", "external_mcp", "mcp", "skills"}
+        assert set(window.subnav_buttons) == {"access_overview", "assistant", "external_mcp", "mcp", "skills"}
         window.navigate("external_mcp")
         assert window.nav_buttons["control"].isChecked()
         assert window.subnav_buttons["external_mcp"].isChecked()
@@ -176,11 +185,11 @@ def test_sidebar_groups_consolidate_related_pages(qapp: QApplication, service) -
 
         window.navigate("runtime_settings")
         assert window.nav_buttons["preferences"].isChecked()
-        assert set(window.subnav_buttons) == {"settings", "runtime_settings"}
+        assert set(window.subnav_buttons) == {"settings", "runtime_settings", "diagnostics"}
 
-        # Navigating by group key lands on the group's default child page.
+        # Navigating by group key lands on the group's default child page (模型库 first).
         window.navigate("deploy_assets")
-        assert window.current_key == "deploy"
+        assert window.current_key == "models"
         assert window.nav_buttons["deploy_assets"].isChecked()
 
         # Single-page groups hide the sub-navigation bar.
@@ -259,6 +268,7 @@ def test_dashboard_live_poll_updates_rings_and_stops_when_hidden(qapp: QApplicat
     monkeypatch.setattr(service, "live_hardware", fake_live)
     window = make_window(qapp, service)
     try:
+        window.navigate("dashboard")
         dashboard = window.pages["dashboard"]
         wait_until(
             qapp,
@@ -298,6 +308,7 @@ def test_dashboard_live_poll_updates_rings_and_stops_when_hidden(qapp: QApplicat
 def test_tier_deploy_buttons_and_bulk_deploy(qapp: QApplication, service, monkeypatch) -> None:
     window = make_window(qapp, service)
     try:
+        window.navigate("dashboard")
         dashboard = window.pages["dashboard"]
         wait_until(qapp, lambda: dashboard.loaded)
         dashboard_buttons = [b.text() for b in dashboard.findChildren(QPushButton)]
@@ -331,6 +342,7 @@ def test_tier_deploy_buttons_and_bulk_deploy(qapp: QApplication, service, monkey
 def test_tiers_page_hides_risk_labels(qapp: QApplication, service) -> None:
     window = make_window(qapp, service)
     try:
+        window.navigate("dashboard")
         dashboard = window.pages["dashboard"]
         wait_until(qapp, lambda: dashboard.loaded)
         assert not any("风险" in w.text() for w in dashboard.findChildren(QLabel))
@@ -601,6 +613,649 @@ def test_sync_page_config_actions_and_results(qapp: QApplication, service, monke
         qapp.processEvents()
 
 
+def test_sync_page_online_sources_and_app_update(qapp: QApplication, service, monkeypatch) -> None:
+    from local_ai_hub.online_update import DEFAULT_GITHUB_REPO
+
+    window = make_window(qapp, service)
+    try:
+        window.navigate("sync")
+        page = window.pages["sync"]
+        wait_until(qapp, lambda: page.loaded and page.status is not None)
+
+        # New online-source controls exist with sensible defaults.
+        assert page.source_priority_combo.currentData() == "supabase"
+        assert page.fallback_check.isChecked() is True
+        assert page.poll_spin.value() == 30
+        assert page.poll_spin.minimum() == 0 and page.poll_spin.maximum() == 1440
+        assert page.github_enabled_check.isChecked() is False
+        assert page.github_repo_edit.text() == DEFAULT_GITHUB_REPO
+        assert page.sync_source_combo.currentData() == "auto"
+        for name in ("save_online_btn", "test_supabase_btn", "test_github_btn", "update_headline", "update_badge"):
+            assert hasattr(page, name), name
+        for name in (
+            "check_update_btn",
+            "download_update_btn",
+            "install_update_btn",
+            "open_release_btn",
+            "open_update_dir_btn",
+            "update_notes_edit",
+            "update_log_edit",
+        ):
+            assert hasattr(page, name), name
+
+        # apply_status hydrates the priority / poll / GitHub controls + changes summary.
+        page.apply_status(
+            {
+                "configured": True,
+                "auto_sync": True,
+                "catalog_source": "remote",
+                "catalog_source_type": "github",
+                "local_catalog_version": 12,
+                "local_catalog_updated_at": "2026-12-20",
+                "priority": "github",
+                "fallback": False,
+                "poll_minutes": 15,
+                "polling": {"running": True},
+                "github": {
+                    "enabled": True,
+                    "repo": "owner/repo",
+                    "branch": "release",
+                    "path": "data/catalog.json",
+                    "raw_url": "",
+                    "release_asset": "",
+                },
+                "github_configured": True,
+                "url": "",
+                "anon_key_masked": "",
+                "last_sync": {
+                    "version": 12,
+                    "fetched_at": "2026-12-20T00:00:00Z",
+                    "source": "https://raw.githubusercontent.com/owner/repo/release/data/catalog.json",
+                    "source_type": "github",
+                    "changes": {
+                        "added_count": 1,
+                        "removed_count": 0,
+                        "changed_count": 2,
+                        "added": ["new-model"],
+                        "removed": [],
+                        "changed": ["qwen-image-2.1-int8-local", "seedvr2-7b-int8-local"],
+                    },
+                },
+            },
+            {"success": True, "stale": False, "age_days": 0, "total": 30, "categories": 6},
+        )
+        assert page.source_priority_combo.currentData() == "github"
+        assert page.fallback_check.isChecked() is False
+        assert page.poll_spin.value() == 15
+        assert page.github_enabled_check.isChecked() is True
+        assert page.github_repo_edit.text() == "owner/repo"
+        assert page.github_branch_edit.text() == "release"
+        assert page.github_path_edit.text() == "data/catalog.json"
+        texts = [w.text() for w in page.status_wrap.findChildren(QLabel)]
+        joined = "\n".join(texts)
+        assert "远程目录 · GitHub" in joined
+        assert "优先源 / 回退源" in joined and "GitHub · 回退关" in joined
+        assert "每 15 分钟（运行中）" in joined
+        assert "GitHub 目录源" in joined and "已启用" in joined
+        assert "新增 1 · 下架 0 · 变更 2" in joined
+        assert "+new-model" in joined
+
+        # Missing github block in an older status payload must not crash or reset defaults.
+        page.apply_status(
+            {"configured": False, "auto_sync": False, "catalog_source": "builtin", "local_catalog_version": 11},
+            {"success": True, "stale": False, "age_days": 0, "total": 29, "categories": 6},
+        )
+        assert "内置目录" in "\n".join(w.text() for w in page.status_wrap.findChildren(QLabel))
+        assert page.github_repo_edit.text() == "owner/repo"
+
+        # Saving online settings sends a validated patch.
+        captured: list[dict] = []
+        real_update_online = service.update_online_config
+
+        def fake_update_online(patch):
+            captured.append(patch)
+            return real_update_online(patch)
+
+        monkeypatch.setattr(service, "update_online_config", fake_update_online)
+        page.source_priority_combo.setCurrentIndex(page.source_priority_combo.findData("github"))
+        page.fallback_check.setChecked(True)
+        page.poll_spin.setValue(0)
+        page.github_enabled_check.setChecked(True)
+        page.github_repo_edit.setText("owner/repo")
+        page.github_branch_edit.setText("main")
+        page.github_path_edit.setText("data/catalog.json")
+        page.github_raw_edit.setText("https://raw.githubusercontent.com/owner/repo/main/catalog.json")
+        page.github_asset_edit.setText("catalog.json")
+        page.save_online_config()
+        wait_until(qapp, lambda: captured and page.loaded and not page._updating_online)
+        patch = captured[-1]
+        assert patch["priority"] == "github"
+        assert patch["fallback"] is True
+        assert patch["poll_minutes"] == 0
+        assert patch["github"]["enabled"] is True
+        assert patch["github"]["repo"] == "owner/repo"
+        assert patch["github"]["raw_url"] == "https://raw.githubusercontent.com/owner/repo/main/catalog.json"
+        assert patch["github"]["release_asset"] == "catalog.json"
+
+        # Invalid online settings surface an error toast instead of crashing.
+        toast_messages: list[str] = []
+        monkeypatch.setattr(page, "notify", lambda msg, tone="info", ms=2800: toast_messages.append(msg))
+        monkeypatch.setattr(
+            service,
+            "update_online_config",
+            lambda patch: (_ for _ in ()).throw(RuntimeError("online.priority 必须是 supabase 或 github")),
+        )
+        page.save_online_config()
+        wait_until(qapp, lambda: any("保存在线更新配置失败" in m for m in toast_messages))
+        assert not page._updating_online
+
+        # Test connection buttons call test_catalog_source and format the result.
+        tested: list[str] = []
+        test_result = {
+            "tested_at": "2026-12-20T00:00:00Z",
+            "source": "github",
+            "status": "ok",
+            "ok": True,
+            "message": "连接成功：GitHub 目录 v12（29 个模型）",
+            "local_version": 11,
+            "results": [
+                {
+                    "source": "github",
+                    "label": "GitHub",
+                    "status": "ok",
+                    "ok": True,
+                    "message": "连接成功：GitHub 目录 v12（29 个模型）",
+                    "remote_version": 12,
+                    "models_count": 29,
+                    "elapsed_ms": 12,
+                }
+            ],
+        }
+        monkeypatch.setattr(service, "test_catalog_source", lambda source: tested.append(source) or test_result)
+        page.test_source("github")
+        wait_until(qapp, lambda: not page._testing_source and "连接成功" in page.log_edit.toPlainText())
+        assert tested == ["github"]
+        log_text = page.log_edit.toPlainText()
+        assert "远端 v12" in log_text and "29 个模型" in log_text and "12 ms" in log_text
+        assert "测试来源：github" in log_text
+
+        err_result = {
+            "tested_at": "2026-12-20T00:00:00Z",
+            "source": "supabase",
+            "status": "error",
+            "ok": False,
+            "message": "Supabase 拒绝访问（HTTP 401）",
+            "results": [{"source": "supabase", "label": "Supabase", "status": "error", "message": "HTTP 401"}],
+        }
+        monkeypatch.setattr(service, "test_catalog_source", lambda source: tested.append(source) or err_result)
+        page.test_source("supabase")
+        wait_until(qapp, lambda: not page._testing_source and "401" in page.log_edit.toPlainText())
+        assert tested == ["github", "supabase"]
+        wait_until(qapp, lambda: any("401" in m for m in toast_messages))
+
+        # Explicit sync source passes source=; "auto" keeps the legacy call shape.
+        sync_calls: list[dict] = []
+
+        def fake_sync(force=False, **kwargs):
+            sync_calls.append({"force": force, **kwargs})
+            return {
+                "status": "updated",
+                "message": "已从 GitHub 更新",
+                "updated": True,
+                "local_version": 12,
+                "remote_version": 12,
+                "source_type": "github",
+                "content_changed": False,
+                "fallback_used": True,
+                "tried_sources": ["supabase", "github"],
+                "attempts": [
+                    {"source": "supabase", "status": "error", "message": "401"},
+                    {"source": "github", "status": "updated", "message": "已从 GitHub 更新"},
+                ],
+                "changes": {"added_count": 0, "removed_count": 0, "changed_count": 1},
+            }
+
+        monkeypatch.setattr(service, "sync_catalog", fake_sync)
+        page.sync_source_combo.setCurrentIndex(page.sync_source_combo.findData("github"))
+        page.force_check.setChecked(False)
+        page.sync_now()
+        wait_until(qapp, lambda: len(sync_calls) == 1 and page.loaded and not page._syncing)
+        assert sync_calls[0] == {"force": False, "source": "github"}
+        out = page.log_edit.toPlainText()
+        assert "来源类型：GitHub" in out
+        assert "使用回退源：是" in out
+        assert "尝试来源：supabase, github" in out
+        assert "变更摘要：新增 0 · 下架 0 · 变更 1" in out
+        assert "- supabase: [error] 401" in out
+
+        page.sync_source_combo.setCurrentIndex(page.sync_source_combo.findData("auto"))
+        page.sync_now()
+        wait_until(qapp, lambda: len(sync_calls) == 2 and not page._syncing)
+        assert sync_calls[1] == {"force": False}
+
+        # format_test_result / format_result static helpers remain usable on partial dicts.
+        assert "结果" in page.format_test_result({"source": "auto", "message": "未配置"})
+        assert "远端版本：v12" in page.format_result({"remote_version": 12, "cache_removed": True})
+    finally:
+        window.close()
+        qapp.processEvents()
+
+
+def test_sync_page_app_update_actions(qapp: QApplication, service, monkeypatch) -> None:
+    window = make_window(qapp, service)
+    try:
+        window.navigate("sync")
+        page = window.pages["sync"]
+        wait_until(qapp, lambda: page.loaded and page.update_status is not None)
+        assert "尚未检查" in page.update_headline.text()
+
+        sha = "c" * 64
+        report = {
+            "checked_at": "2026-12-20T00:00:00Z",
+            "current_version": "0.11.3",
+            "update_available": True,
+            "latest": {
+                "version": "9.9.9",
+                "source": "github",
+                "source_label": "GitHub Releases",
+                "notes": "新版本说明：双源目录 + 软件自更新",
+                "published_at": "2026-12-20T01:00:00Z",
+                "size_bytes": 2048,
+                "sha256": sha,
+                "sha256_provided": True,
+                "asset_name": "LocalAIHub.exe",
+                "download_url": "https://github.com/o/r/releases/download/v9.9.9/LocalAIHub.exe",
+                "release_url": "https://github.com/o/r/releases/tag/v9.9.9",
+                "downloadable": True,
+                "comparison": "newer",
+                "update_available": True,
+            },
+            "best_version": "9.9.9",
+            "message": "发现新版本 v9.9.9（来源：GitHub Releases，当前 v0.11.3）",
+            "sources": [
+                {
+                    "source": "supabase",
+                    "label": "Supabase app_release",
+                    "status": "not_configured",
+                    "message": "未配置",
+                },
+                {"source": "github", "label": "GitHub Releases", "status": "ok", "message": "最新版本 v9.9.9"},
+            ],
+            "errors": [],
+            "config_error": None,
+        }
+        checks: list[int] = []
+        monkeypatch.setattr(service, "check_app_update", lambda: checks.append(1) or report)
+        page.check_app_update()
+        wait_until(qapp, lambda: checks and page.update_status == report and not page._checking_update)
+        assert "9.9.9" in page.update_headline.text()
+        assert page.update_badge.text() == "可更新"
+        assert "新版本说明" in page.update_notes_edit.toPlainText()
+        joined = "\n".join(w.text() for w in page.update_status_wrap.findChildren(QLabel))
+        assert "最新可用版本" in joined and "GitHub Releases" in joined
+        assert "发布时间" in joined and "2026-12-20T01:00:00Z" in joined
+        assert "下载大小" in joined and "0.00 MB" in joined or "2048 B" in joined
+        assert "SHA-256 校验状态" in joined and "已提供" in joined
+        assert "GitHub Releases：[ok]" in joined
+        assert not window.update_banner.isHidden()
+        assert "9.9.9" in window.update_banner_label.text()
+        assert page.open_release_btn.isEnabled() is True
+
+        # Download → record persisted → status reflects verified download.
+        download_record = {
+            "status": "downloaded",
+            "ok": True,
+            "path": "C:/data/updates/LocalAIHub.exe",
+            "filename": "LocalAIHub.exe",
+            "version": "9.9.9",
+            "size_bytes": 2048,
+            "sha256": sha,
+            "expected_sha256": sha,
+            "sha256_status": "verified",
+            "verified": True,
+            "message": "更新包已下载并通过 SHA-256 校验：C:/data/updates/LocalAIHub.exe",
+        }
+        downloads: list[int] = []
+        monkeypatch.setattr(service, "download_app_update", lambda: downloads.append(1) or download_record)
+        status_after_download = {
+            "current_version": "0.11.3",
+            "checked": True,
+            "checked_at": report["checked_at"],
+            "update_available": True,
+            "latest": report["latest"],
+            "best_version": "9.9.9",
+            "message": report["message"],
+            "sources": report["sources"],
+            "errors": [],
+            "last_download": download_record,
+            "install_plan": {
+                "mode": "manual",
+                "can_self_install": False,
+                "reason": "当前为源码运行，无法自动替换；请手动替换或使用打包版",
+                "updates_dir": "C:/data/updates",
+                "downloaded_path": "C:/data/updates/LocalAIHub.exe",
+                "downloaded_exists": True,
+                "instructions": ["1. 退出正在运行的 Local AI Hub"],
+            },
+        }
+        monkeypatch.setattr(service, "app_update_status", lambda: status_after_download)
+        page.download_app_update()
+        wait_until(
+            qapp,
+            lambda: (
+                downloads
+                and "已下载" in page.update_log_edit.toPlainText()
+                and page.update_status is status_after_download
+            ),
+        )
+        log = page.update_log_edit.toPlainText()
+        assert "LocalAIHub.exe" in log and sha in log
+        joined = "\n".join(w.text() for w in page.update_status_wrap.findChildren(QLabel))
+        assert "已下载更新包" in joined and "已校验通过" in joined
+        assert "手动替换" in joined or "源码运行" in joined
+
+        # Download failure → actionable log, current version untouched.
+        monkeypatch.setattr(
+            service,
+            "download_app_update",
+            lambda: (_ for _ in ()).throw(RuntimeError("更新包 SHA-256 校验失败")),
+        )
+        page.download_app_update()
+        wait_until(qapp, lambda: not page._downloading_update and "校验失败" in page.update_log_edit.toPlainText())
+        assert "当前版本未受影响" in page.update_log_edit.toPlainText()
+
+        # Open release page / save location use the external opener.
+        opened: list[str] = []
+        monkeypatch.setattr(page, "_open_external", lambda url: opened.append(str(url)) or True)
+        page.open_release_page()
+        assert opened[-1] == "https://github.com/o/r/releases/tag/v9.9.9"
+        page.open_update_dir()
+        assert "LocalAIHub.exe" in opened[-1] or "updates" in opened[-1]
+
+        # Install: requires confirmation; verified download doesn't need allow_unverified.
+        installs: list[dict] = []
+        confirmations: list[tuple] = []
+        monkeypatch.setattr(window, "confirm", lambda *a, **k: confirmations.append(a) or True)
+        monkeypatch.setattr(
+            service,
+            "install_app_update",
+            lambda **kwargs: (
+                installs.append(kwargs)
+                or {
+                    "status": "scheduled",
+                    "ok": True,
+                    "message": "已安排安装并重启",
+                    "script_path": "C:/data/updates/apply_update.bat",
+                    "target_exe": "C:/app/LocalAIHub.exe",
+                    "backup_path": "C:/app/LocalAIHub.exe.bak",
+                }
+            ),
+        )
+        page.install_update()
+        wait_until(qapp, lambda: installs and "apply_update.bat" in page.update_log_edit.toPlainText())
+        assert len(confirmations) == 1
+        assert installs[-1] == {"confirm": True, "allow_unverified": False, "launch": True}
+
+        # User declines confirmation → nothing scheduled.
+        monkeypatch.setattr(window, "confirm", lambda *a, **k: False)
+        page.install_update()
+        qapp.processEvents()
+        assert len(installs) == 1
+
+        # Unverified download → second confirmation and allow_unverified=True.
+        unverified = dict(download_record, verified=False, expected_sha256="", sha256_status="missing")
+        page.apply_update_status(dict(status_after_download, last_download=unverified))
+        confirmations.clear()
+        monkeypatch.setattr(window, "confirm", lambda *a, **k: confirmations.append(a) or True)
+        page.install_update()
+        wait_until(qapp, lambda: len(installs) == 2)
+        assert len(confirmations) == 2
+        assert installs[-1]["allow_unverified"] is True
+
+        # No downloaded package yet → friendly notice, no confirm dialog.
+        page.apply_update_status({"current_version": "0.11.3", "checked": True, "last_download": None, "latest": None})
+        notices: list[str] = []
+        monkeypatch.setattr(page, "notify", lambda msg, tone="info", ms=2800: notices.append(msg))
+        page.install_update()
+        assert any("尚未下载更新包" in m for m in notices)
+
+        # Install error path surfaces message without crashing.
+        page.apply_update_status(status_after_download)
+        monkeypatch.setattr(window, "confirm", lambda *a, **k: True)
+        monkeypatch.setattr(
+            service,
+            "install_app_update",
+            lambda **kwargs: (_ for _ in ()).throw(RuntimeError("更新包 SHA-256 与预期不一致")),
+        )
+        page.install_update()
+        wait_until(qapp, lambda: "与预期不一致" in page.update_log_edit.toPlainText())
+        assert "当前版本未受影响" in page.update_log_edit.toPlainText()
+    finally:
+        window.close()
+        qapp.processEvents()
+
+
+def test_update_banner_scrolls_to_card_and_quick_updates(qapp: QApplication, service, monkeypatch) -> None:
+    latest = {
+        "version": "9.9.9",
+        "source": "supabase",
+        "source_label": "Supabase app_release",
+        "notes": "quick update notes",
+        "release_url": "https://github.com/o/r/releases/tag/v9.9.9",
+        "download_url": "https://github.com/o/r/releases/download/v9.9.9/LocalAIHub.exe",
+        "asset_name": "LocalAIHub.exe",
+        "downloadable": True,
+        "sha256_provided": True,
+        "size_bytes": 2048,
+    }
+    report = {
+        "checked_at": "2026-12-20T00:00:00Z",
+        "current_version": "0.11.3",
+        "update_available": True,
+        "latest": latest,
+        "best_version": "9.9.9",
+        "outcome": "update_available",
+        "message": "发现新版本 v9.9.9",
+        "sources": [{"source": "supabase", "label": "Supabase app_release", "status": "ok", "message": "v9.9.9"}],
+        "errors": [],
+    }
+    downloads: list[int] = []
+
+    def fake_download() -> dict:
+        downloads.append(1)
+        return {
+            "status": "downloaded",
+            "ok": True,
+            "path": "C:/data/updates/LocalAIHub.exe",
+            "filename": "LocalAIHub.exe",
+            "version": "9.9.9",
+            "size_bytes": 2048,
+            "sha256": "a" * 64,
+            "expected_sha256": "a" * 64,
+            "sha256_status": "verified",
+            "verified": True,
+            "message": "更新包已下载并通过 SHA-256 校验",
+        }
+
+    monkeypatch.setattr(service, "download_app_update", fake_download)
+    monkeypatch.setattr(service, "app_update_status", lambda: {**report, "last_download": None, "install_plan": {}})
+    window = make_window(qapp, service)
+    try:
+        window.resize(1100, 700)
+        window.show()
+        qapp.processEvents()
+        window.set_update_banner(report)
+        assert not window.update_banner_now_btn.isHidden()
+
+        window.navigate("sync")
+        wait_until(qapp, lambda: "sync" in window.pages and window.pages["sync"].loaded)
+        page = window.pages["sync"]
+        page.update_status = report
+        page.apply_update_status(report)
+
+        # “查看更新” must actually bring the software-update card into view.
+        page.scroll_area.verticalScrollBar().setValue(0)
+        window.update_banner_btn.click()
+        wait_until(qapp, lambda: window.current_key == "sync" and page.scroll_area.verticalScrollBar().value() > 0)
+
+        # “立即更新” on the banner starts the download right away.
+        page.scroll_area.verticalScrollBar().setValue(0)
+        window.update_banner_now_btn.click()
+        wait_until(qapp, lambda: downloads and not page._downloading_update)
+        assert window.current_key == "sync"
+        assert "已下载" in page.update_log_edit.toPlainText()
+    finally:
+        window.close()
+        qapp.processEvents()
+
+
+def test_main_window_update_banner_and_startup_check(qapp: QApplication, service, monkeypatch) -> None:
+    report = {
+        "checked_at": "2026-12-20T00:00:00Z",
+        "current_version": "0.11.3",
+        "update_available": True,
+        "latest": {
+            "version": "9.9.9",
+            "source": "supabase",
+            "source_label": "Supabase app_release",
+            "notes": "banner notes",
+            "release_url": "https://github.com/o/r/releases/tag/v9.9.9",
+            "sha256_provided": True,
+        },
+        "best_version": "9.9.9",
+        "message": "发现新版本 v9.9.9（来源：Supabase app_release，当前 v0.11.3）",
+        "sources": [{"source": "supabase", "label": "Supabase app_release", "status": "ok", "message": "v9.9.9"}],
+        "errors": [],
+    }
+    calls: list[int] = []
+    monkeypatch.setattr(service, "check_app_update", lambda: calls.append(1) or report)
+    window = make_window(qapp, service)
+    try:
+        # The real desktop entrypoint calls start_startup_refresh() after showing the window.
+        window.start_startup_refresh(delay_ms=10)
+        # Startup check runs in the background (non-blocking) and shows the banner.
+        wait_until(qapp, lambda: calls and not window.update_banner.isHidden())
+        assert "9.9.9" in window.update_banner_label.text()
+        assert window.current_key == "workbench"  # startup lands on the workbench
+
+        # Clicking the banner jumps to the online-update page.
+        window.update_banner_btn.click()
+        wait_until(qapp, lambda: window.current_key == "sync")
+        page = window.pages["sync"]
+        wait_until(qapp, lambda: page.loaded)
+
+        # Dismiss hides the banner and later reports do not re-show it.
+        window._dismiss_update_banner()
+        assert window.update_banner.isHidden()
+        window.set_update_banner(report)
+        assert window.update_banner.isHidden()
+
+        # A newer report after an explicit check re-enables the banner.
+        window._update_banner_ignored = False
+        window.set_update_banner(report)
+        assert not window.update_banner.isHidden()
+        window.set_update_banner({"update_available": False, "latest": None})
+        assert window.update_banner.isHidden()
+
+        # Failing check must stay silent and never crash or block the window.
+        window._update_check_running = False
+        monkeypatch.setattr(
+            service,
+            "check_app_update",
+            lambda: (_ for _ in ()).throw(RuntimeError("network down")),
+        )
+        window.check_for_updates_async(notify=False)
+        wait_until(qapp, lambda: not window._update_check_running)
+        assert window.update_banner.isHidden()
+        assert window.isVisible()
+
+        # An explicit check with notify=True reports via the sync page.
+        monkeypatch.setattr(service, "check_app_update", lambda: report)
+        window._update_check_running = False
+        window.check_for_updates_async(notify=True)
+        wait_until(qapp, lambda: not window._update_check_running and not window.update_banner.isHidden())
+
+        # Without a newer release the banner stays hidden.
+        window._update_banner_ignored = False
+        window.set_update_banner({"update_available": False, "latest": {"version": "0.0.1"}, "message": "已是最新版本"})
+        assert window.update_banner.isHidden()
+    finally:
+        window.close()
+        qapp.processEvents()
+
+
+def test_settings_check_update_entry(qapp: QApplication, service, monkeypatch) -> None:
+    window = make_window(qapp, service)
+    try:
+        window.navigate("settings")
+        page = window.pages["settings"]
+        wait_until(qapp, lambda: page.loaded and page.env is not None)
+        assert hasattr(page, "update_check_btn")
+        assert hasattr(page, "update_state_label")
+        assert "尚未检查" in page.update_state_label.text()
+
+        report = {
+            "checked_at": "2026-12-20T00:00:00Z",
+            "current_version": "0.11.3",
+            "update_available": True,
+            "latest": {"version": "9.9.9", "source": "github", "source_label": "GitHub Releases"},
+            "message": "发现新版本 v9.9.9（来源：GitHub Releases，当前 v0.11.3）",
+            "sources": [],
+            "errors": [],
+        }
+        calls: list[int] = []
+        monkeypatch.setattr(service, "check_app_update", lambda: calls.append(1) or report)
+        saved_status = {
+            "current_version": "0.11.3",
+            "checked": True,
+            "checked_at": report["checked_at"],
+            "update_available": True,
+            "latest": report["latest"],
+            "best_version": "9.9.9",
+            "message": report["message"],
+            "sources": [],
+            "errors": [],
+            "last_download": None,
+            "install_plan": {},
+        }
+        monkeypatch.setattr(service, "app_update_status", lambda: saved_status)
+        page.check_app_update()
+        wait_until(qapp, lambda: calls and "9.9.9" in page.update_state_label.text())
+        assert "GitHub Releases" in page.update_state_label.text()
+        assert not window.update_banner.isHidden()
+        assert window.update_banner_btn.text() == "查看更新"
+
+        # The "go to online updates" button navigates to the sync page.
+        nav_buttons = [b for b in page.findChildren(QPushButton) if "在线更新" in b.text()]
+        assert nav_buttons
+        nav_buttons[0].click()
+        wait_until(qapp, lambda: window.current_key == "sync")
+        sync_page = window.pages["sync"]
+        wait_until(qapp, lambda: sync_page.loaded)
+        assert "9.9.9" in sync_page.update_headline.text()
+
+        # Failure path updates the label and keeps the banner hidden.
+        window.navigate("settings")
+        qapp.processEvents()
+        fail_report = {
+            "checked_at": "2026-12-20T00:01:00Z",
+            "current_version": "0.11.3",
+            "update_available": False,
+            "latest": None,
+            "message": "检查软件更新失败：Supabase app_release：HTTP 401",
+            "sources": [],
+            "errors": ["Supabase app_release：HTTP 401"],
+        }
+        monkeypatch.setattr(service, "check_app_update", lambda: fail_report)
+        page._checking_update = False
+        page.check_app_update()
+        wait_until(qapp, lambda: "失败" in page.update_state_label.text())
+        assert window.update_banner.isHidden()
+    finally:
+        window.close()
+        qapp.processEvents()
+
+
 def test_settings_export_environment_and_actions(qapp: QApplication, service, tmp_path: Path, monkeypatch) -> None:
     window = make_window(qapp, service)
     try:
@@ -773,6 +1428,9 @@ def test_widgets_helpers_and_layout(qapp: QApplication) -> None:
     assert runtime_label("unknown")
     assert chips(["a", "b"], "gray").layout() is not None
     assert label("hello", "mono").text() == "hello"
+    # Icon-only buttons expose an explicit accessible name for screen readers.
+    assert make_button("", icon_name="refresh").accessibleName() == "刷新"
+    assert make_button("保存").accessibleName() == "保存"
 
     copy_to_clipboard("clipboard-test")
     qapp.processEvents()
@@ -808,6 +1466,118 @@ def test_worker_success_error_and_format(qapp: QApplication) -> None:
     wait_until(qapp, lambda: err_events == [("err", "boom"), "done"])
 
     assert "ValueError: boom" in format_exc(ValueError("boom"))
+
+
+def test_format_error_for_user_classifies_common_errors() -> None:
+    summary, suggestion = format_error_for_user(TimeoutError("timed out"))
+    assert summary == "请求超时" and suggestion
+
+    summary, _ = format_error_for_user(PermissionError("denied"))
+    assert summary == "权限不足"
+
+    summary, _ = format_error_for_user(FileNotFoundError("missing"))
+    assert summary == "文件不存在或已被移动"
+
+    summary, _ = format_error_for_user(ConnectionRefusedError("refused"))
+    assert summary == "网络连接失败"
+
+    summary, suggestion = format_error_for_user(json.JSONDecodeError("bad", "doc", 0))
+    assert summary == "返回数据解析失败" and suggestion
+
+    # Unclassified errors keep the original short reason for compatibility.
+    summary, suggestion = format_error_for_user(ValueError("boom"))
+    assert summary == "boom" and suggestion
+
+
+def test_set_button_busy_disables_and_restores_text(qapp: QApplication) -> None:
+    btn = make_button("保存")
+    BasePage.set_button_busy(btn, True, "保存中…")
+    assert not btn.isEnabled()
+    assert btn.text() == "保存中…"
+    BasePage.set_button_busy(btn, False)
+    assert btn.isEnabled()
+    assert btn.text() == "保存"
+
+
+def test_settings_about_card_dynamic_version_and_doc_links(qapp: QApplication, service, monkeypatch) -> None:
+    window = make_window(qapp, service)
+    try:
+        window.navigate("settings")
+        page = window.pages["settings"]
+        wait_until(qapp, lambda: page.loaded and page.env is not None)
+
+        labels = [w.text() for w in page.findChildren(QLabel)]
+        joined = "\n".join(labels)
+        assert "v0.3.7" not in joined
+        assert "不启动 Web 服务、不监听端口" not in joined
+        assert "127.0.0.1:8765" in joined
+        # Catalog version is read dynamically from the service, not hardcoded.
+        catalog_version = str(getattr(getattr(service, "catalog", None), "version", "") or "")
+        if catalog_version:
+            assert f"模型目录 v{catalog_version}" in joined
+
+        buttons = {b.text(): b for b in page.findChildren(QPushButton)}
+        assert "打开用户手册" in buttons
+        assert "故障排查" in buttons
+        assert "反馈与建议" in buttons
+        assert "重新打开新手引导" in buttons
+
+        opened: list[str] = []
+        monkeypatch.setattr(
+            "local_ai_hub.desktop.pages.settings.QDesktopServices.openUrl",
+            lambda url: opened.append(url.toString()) or True,
+        )
+        page._open_doc("USER_GUIDE.md")
+        page._open_doc("USAGE.md")
+        assert len(opened) == 2
+        # Local checkout opens the file; frozen build falls back to the GitHub blob URL.
+        for url in opened:
+            assert url.startswith("file:") or "github.com" in url
+    finally:
+        window.close()
+        qapp.processEvents()
+
+
+def test_workbench_marks_video_type_as_later_release(qapp: QApplication, service, monkeypatch) -> None:
+    window = make_window(qapp, service)
+    try:
+        window.lifecycle.settings.set_mode("complex")
+        monkeypatch.setattr(
+            window.lifecycle.workbench,
+            "list_models",
+            lambda: [
+                {
+                    "uid": "demo-video",
+                    "model_id": "demo-video",
+                    "name": "Demo Video",
+                    "category": "video",
+                    "source": "managed",
+                    "runtime": "comfyui",
+                    "status": "running",
+                    "supported": True,
+                    "workbench_type": "video",
+                    "reason": "",
+                }
+            ],
+        )
+        window.navigate("workbench")
+        page = window.pages["workbench"]
+        wait_until(qapp, lambda: page._loaded and page._models)
+
+        labels = [w.text() for w in page.findChildren(QLabel)]
+        assert any("后续版本开放" in t for t in labels)
+    finally:
+        window.close()
+        qapp.processEvents()
+
+
+def test_provider_upscale_label_is_plain_language() -> None:
+    from local_ai_hub.drama.providers import PROVIDER_HINTS, PROVIDER_LABELS
+
+    assert "超分" in PROVIDER_LABELS["upscale"]
+    assert "SeedVR2" in PROVIDER_HINTS["upscale"]
+    assert "推理器" not in PROVIDER_LABELS["upscale"]
+    assert "模板包" not in PROVIDER_HINTS["image"]
 
 
 def test_desktop_entry_version_and_smoke_subprocess(tmp_path: Path) -> None:
@@ -862,7 +1632,7 @@ def test_lifecycle_pages_mode_skill_mcp_and_deploy(qapp: QApplication, service) 
                 and window.lifecycle.settings.get()["mode"] == "complex"
             ),
         )
-        assert window.mode_label.text() == "复杂模式"
+        assert window.mode_label.text() == "专业模式"
         window._quick_mode("simple")
         wait_until(
             qapp,
@@ -894,6 +1664,8 @@ def test_lifecycle_pages_mode_skill_mcp_and_deploy(qapp: QApplication, service) 
 def test_model_plaza_source_filter_and_community_deploy(qapp: QApplication, service) -> None:
     window = make_window(qapp, service)
     try:
+        # Existing assertions cover the complex-mode professional filter toolbar.
+        window.lifecycle.settings.set_mode("complex")
         window.navigate("model_plaza")
         page = window.pages["model_plaza"]
         wait_until(qapp, lambda: page._loaded)
@@ -937,6 +1709,7 @@ def test_community_hub_dialog_detail_links_and_hf_mirror_setting(qapp: QApplicat
 
     window = make_window(qapp, service)
     try:
+        window.lifecycle.settings.set_mode("complex")
         window.navigate("model_plaza")
         page = window.pages["model_plaza"]
         wait_until(qapp, lambda: page._loaded)
@@ -984,6 +1757,8 @@ def test_community_hub_dialog_detail_links_and_hf_mirror_setting(qapp: QApplicat
 def test_workbench_comfyui_comic_entry(qapp: QApplication, service, monkeypatch) -> None:
     window = make_window(qapp, service)
     try:
+        # Existing assertions cover the complex-mode ComfyUI card and advanced flow.
+        window.lifecycle.settings.set_mode("complex")
         lifecycle = window.lifecycle
         assert lifecycle is not None
         status = {

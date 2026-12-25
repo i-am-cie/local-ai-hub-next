@@ -47,7 +47,7 @@ class ScanPage(BasePage):
     def _build_shell(self) -> None:
         self._build_scan_card()
         self.stats_row = QHBoxLayout()
-        self.stats_row.setSpacing(10)
+        self.stats_row.setSpacing(12)
         self.stat_items = StatCard("扫描模型单元", "—")
         self.stat_size = StatCard("本机模型体积", "—")
         self.stat_matched = StatCard("命中目录模型", "—", accent=COLORS["accent"])
@@ -61,25 +61,25 @@ class ScanPage(BasePage):
         self.installed_wrap = QWidget()
         self.installed_layout = QVBoxLayout(self.installed_wrap)
         self.installed_layout.setContentsMargins(0, 0, 0, 0)
-        self.installed_layout.setSpacing(10)
+        self.installed_layout.setSpacing(12)
         self.body.addWidget(self.installed_wrap)
         self.unmatched_wrap = QWidget()
         self.unmatched_layout = QVBoxLayout(self.unmatched_wrap)
         self.unmatched_layout.setContentsMargins(0, 0, 0, 0)
-        self.unmatched_layout.setSpacing(10)
+        self.unmatched_layout.setSpacing(12)
         self.body.addWidget(self.unmatched_wrap)
         self.body.addStretch(1)
 
     def _build_scan_card(self) -> None:
         card = Card(margins=(16, 13, 16, 13), spacing=8)
         row = QHBoxLayout()
-        row.setSpacing(10)
+        row.setSpacing(12)
         col = QVBoxLayout()
         col.setSpacing(2)
-        col.addWidget(label("只读扫描本机模型资产", "h2"))
+        col.addWidget(label("检测本机模型资产", "h2"))
         col.addWidget(
             label(
-                "扫描 ComfyUI、Ollama、HuggingFace、llama.cpp 与本地目录；只读取文件名和体积，不读取权重内容。",
+                "扫描 ComfyUI、Ollama、HuggingFace、llama.cpp 与本地目录；只看文件名和体积，不会读取模型内容。",
                 "small",
                 wrap=True,
             )
@@ -112,15 +112,15 @@ class ScanPage(BasePage):
         roots_head.addWidget(add_btn)
         card.box.addLayout(roots_head)
         self.roots_edit = QPlainTextEdit()
-        self.roots_edit.setPlaceholderText("例如：D:\\ComfyUI\\models 或 ~/.ollama/models")
+        self.roots_edit.setPlaceholderText("例如：<ComfyUI 目录>\\models 或 ~/.ollama/models")
         self.roots_edit.setFixedHeight(74)
         card.box.addWidget(self.roots_edit)
 
         path_grid = QVBoxLayout()
         path_grid.setSpacing(6)
-        self.comfyui_edit = self._path_row(path_grid, "ComfyUI 根目录", "例如：D:\\ComfyUI")
-        self.llama_edit = self._path_row(path_grid, "llama.cpp 目录", "例如：D:\\llama.cpp")
-        self.tools_edit = self._path_row(path_grid, "工具根目录", "例如：D:\\AI 工具（可留空）")
+        self.comfyui_edit = self._path_row(path_grid, "ComfyUI 根目录", "例如：<用户目录>\\ComfyUI")
+        self.llama_edit = self._path_row(path_grid, "llama.cpp 目录", "例如：<用户目录>\\llama.cpp")
+        self.tools_edit = self._path_row(path_grid, "工具根目录", "例如：<用户目录>\\AI 工具（可留空）")
         card.box.addLayout(path_grid)
 
         self.roots_note = label("", "small", wrap=True, selectable=True)
@@ -166,7 +166,7 @@ class ScanPage(BasePage):
         if self.loaded and not self.stale and not force:
             return
         token = self._next_token()
-        self.scan_status.setText("正在读取扫描缓存…")
+        self.scan_status.setText("正在读取上次扫描结果…")
 
         def _work() -> dict[str, Any]:
             return {
@@ -229,7 +229,10 @@ class ScanPage(BasePage):
 
         notices: list[str] = []
         if never:
-            notices.append("尚未扫描本机：点击右上角「扫描本机」开始只读扫描。")
+            notices.append(
+                "尚未扫描本机：点击右上角「扫描本机」开始检测本机模型。"
+                "（本页「扫描模型单元」统计核心扫描器按目录发现的模型文件；「模型库」页的「本机已接入」是自动发现并登记的条目，两处口径不同。）"
+            )
         if inv.get("truncated"):
             reason = inv.get("truncated_reason") or "达到上限"
             notices.append(f"扫描结果被截断（{reason}），可能未覆盖全部模型。")

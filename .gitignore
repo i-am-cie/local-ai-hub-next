@@ -35,6 +35,8 @@ logs/
 # ---- 环境变量（含本地密钥） ----
 .env
 .env.*
+secrets/
+*.pyd
 
 # ---- 运行时数据（本机扫描缓存、设置、远程目录快照） ----
 .local-ai-hub/
@@ -61,3 +63,15 @@ examples/output/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# ---- 内部协作 / 审计留档（不公开分发：含本机路径与硬件画像）----
+00_协作/
+docs/audit-*/
+docs/local-assets-audit.md
+docs/polish-audit.md
+docs/Local-AI-Hub-v0.12.4-软件质量深度评估报告.*
+*.pem
+*.key
+*.pfx
+release_ed25519.key
+license_ed25519.key

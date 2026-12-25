@@ -139,6 +139,49 @@ def test_scan_discovers_ollama_comfyui_and_model_dirs(app_paths, tmp_path, fake_
         container.close()
 
 
+def test_scan_deadline_marks_summary_truncated(app_paths, tmp_path, fake_home, monkeypatch):
+    monkeypatch.setenv("LAH_SCAN_DEADLINE_SECONDS", "0")
+    container = AppContainer(app_paths, hardware=StubHardwareDetector())
+    try:
+        summary = container.discovery.scan()
+        assert summary["truncated"] is True
+    finally:
+        container.close()
+
+
+def test_scan_without_deadline_is_not_truncated(app_paths, tmp_path, fake_home, monkeypatch):
+    monkeypatch.delenv("LAH_SCAN_DEADLINE_SECONDS", raising=False)
+    container = AppContainer(app_paths, hardware=StubHardwareDetector())
+    try:
+        summary = container.discovery.scan()
+        assert summary["truncated"] is False
+    finally:
+        container.close()
+
+
+def test_comfyui_scan_uses_configured_port(app_paths, tmp_path, fake_home, monkeypatch):
+    container = AppContainer(app_paths, hardware=StubHardwareDetector())
+    try:
+        comfy_root = _setup_comfy_root(tmp_path)
+        monkeypatch.setattr(disc_mod, "find_comfyui_roots", lambda paths, extra_roots=None: [comfy_root])
+        probed: list[str] = []
+
+        def fake_http_ok(url, timeout=1.2):
+            probed.append(url)
+            return url == "http://127.0.0.1:8199/system_stats"
+
+        monkeypatch.setattr(disc_mod, "http_ok", fake_http_ok)
+        container.settings.update({"workbench": {"comfyui_port": 8199}})
+        records = container.discovery._scan_comfyui(True, [])
+        assert probed == ["http://127.0.0.1:8199/system_stats"]
+        assert records
+        assert all(record["endpoint"] == "http://127.0.0.1:8199" for record in records)
+        assert all(record["port"] == 8199 for record in records)
+        assert all(record["status"] == "running" for record in records)
+    finally:
+        container.close()
+
+
 def test_classifiers():
     from local_ai_hub.lifecycle.services.discovery import classify_name
 

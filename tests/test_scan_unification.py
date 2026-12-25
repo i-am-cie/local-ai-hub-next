@@ -83,8 +83,7 @@ def _build_tree(tmp_path: Path) -> dict[str, Any]:
     blob.parent.mkdir(parents=True, exist_ok=True)
     blob.write_bytes(b"x" * 32)
     manifest.write_text(
-        '{"layers": [{"mediaType": "application/vnd.ollama.image.model", '
-        '"digest": "sha256:abc123", "size": 32}]}',
+        '{"layers": [{"mediaType": "application/vnd.ollama.image.model", "digest": "sha256:abc123", "size": 32}]}',
         encoding="utf-8",
     )
 

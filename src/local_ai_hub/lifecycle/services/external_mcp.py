@@ -32,6 +32,7 @@ from typing import Any
 
 from local_ai_hub.config import APP_VERSION
 from local_ai_hub.lifecycle.deploy.context import DeployError
+from local_ai_hub.winproc import hidden_subprocess_kwargs
 
 PROTOCOL_VERSION = "2025-03-26"
 CLIENT_INFO = {"name": "local-ai-hub", "version": APP_VERSION}
@@ -40,10 +41,11 @@ TOOL_PREFIX = "ext__"
 DEFAULT_TIMEOUT = 12.0
 CALL_TIMEOUT = 180.0
 MAX_TEXT_CHARS = 8000
-CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 BLENDER_HTTP_PORT = 8765
 BLENDER_SOCKET_PORT = 9876
-BLENDER_MCP_DIRS = (r"D:\AItools\mcp\blender-mcp",)
+#: Generic relative layouts only; machine-specific absolute paths are supplied
+#: through ``LAH_BLENDER_MCP_DIR`` / ``BLENDER_MCP_DIR`` / ``LAH_TOOLS_ROOT``.
+BLENDER_MCP_DIRS: tuple[str, ...] = ()
 UNSAFE_NAME_CHARS = re.compile(r"[^A-Za-z0-9_-]+")
 
 
@@ -585,7 +587,7 @@ class _StdioSession:
                 stderr=subprocess.PIPE,
                 cwd=self.cwd,
                 env=full_env,
-                creationflags=CREATE_NO_WINDOW,
+                **hidden_subprocess_kwargs(),
             )
         except Exception as exc:  # noqa: BLE001
             raise ExternalMcpError(f"无法启动 stdio MCP 服务器 {self.command}：{exc}") from exc
@@ -865,7 +867,12 @@ class ExternalMcpService:
         candidates: list[Path] = []
         if env_dir:
             candidates.append(Path(env_dir))
+        tools_root = os.environ.get("LAH_TOOLS_ROOT")
+        if tools_root:
+            candidates.append(Path(tools_root) / "mcp" / "blender-mcp")
+            candidates.append(Path(tools_root) / "blender-mcp")
         candidates.extend(Path(p) for p in BLENDER_MCP_DIRS)
+        candidates.append(Path.home() / "AItools" / "mcp" / "blender-mcp")
         candidates.append(Path.home() / "blender-mcp")
         for candidate in candidates:
             if candidate.is_dir():
@@ -981,10 +988,14 @@ class ExternalMcpService:
             sid = f"{base_id}_{suffix}"
             suffix += 1
         args_raw = payload.get("args")
-        if isinstance(args_raw, str):
+        if args_raw is None:
+            args = []
+        elif isinstance(args_raw, str):
             args = [a for a in args_raw.replace(",", " ").split() if a]
+        elif isinstance(args_raw, list):
+            args = [str(a) for a in args_raw if str(a).strip()]
         else:
-            args = [str(a) for a in (args_raw or [])]
+            raise ExternalMcpError("args 必须是字符串数组（或空格/逗号分隔的字符串）")
         env_raw = payload.get("env")
         env: dict[str, str] = {}
         if isinstance(env_raw, dict):

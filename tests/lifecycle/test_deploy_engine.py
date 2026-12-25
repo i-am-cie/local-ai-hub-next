@@ -230,6 +230,30 @@ def test_cancel_running_deployment(engine_factory):
         engine.cancel(dep["id"])  # finished already
 
 
+def test_terminal_record_not_misjudged_active_in_popup_window(engine_factory):
+    engine, _ = engine_factory()
+    dep = engine.submit("qwen3-0.6b")
+    wait_for(lambda: engine.get_deployment(dep["id"])["status"] == "succeeded")
+    dep_id = dep["id"]
+
+    # 模拟终态已落库、内存 ``_active`` 条目尚未弹出的窄窗口：必须以存储终态为准，
+    # 不能把已结束部署误判为活跃。
+    with engine._lock:
+        engine._active[dep_id] = {
+            "event": threading.Event(),
+            "model_id": "qwen3-0.6b",
+            "thread": None,
+            "started": time.time(),
+            "paused": False,
+            "task_lock": None,
+            "model_lock": None,
+        }
+    with pytest.raises(DeployError):
+        engine.cancel(dep_id)
+    with pytest.raises(DeployError):
+        engine.pause(dep_id)
+
+
 def test_lifecycle_start_stop_restart_uninstall(engine_factory):
     adapter = FakeOllamaAdapter()
     engine, _ = engine_factory(adapter)

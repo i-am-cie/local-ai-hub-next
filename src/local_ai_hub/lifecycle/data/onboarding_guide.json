@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-20",
+  "updated_at": "2026-12-21",
   "category_names": {
     "text": "文本大模型",
     "image": "图像生成 / 编辑",
@@ -140,37 +140,265 @@
     }
   ],
   "tools": {
+    "cuda": {
+      "name": "NVIDIA CUDA 驱动",
+      "role": "GPU 加速驱动",
+      "description": "NVIDIA 显卡驱动与 CUDA 运行库，所有 GPU 推理的基础。",
+      "install": {
+        "auto": false,
+        "requires_admin": true,
+        "command": "nvidia-smi",
+        "url": "https://www.nvidia.cn/geforce/drivers/",
+        "note": "请到 NVIDIA 官网或笔记本厂商页面更新显卡驱动，完成后点「我已安装，重新检测」。"
+      }
+    },
+    "python": {
+      "name": "Python",
+      "role": "Python 运行时",
+      "description": "平台用它创建隔离的模型虚拟环境并安装依赖。",
+      "install": {
+        "auto": false,
+        "requires_admin": true,
+        "command": "winget install --id Python.Python.3.12 -e",
+        "url": "https://www.python.org/downloads/windows/",
+        "note": "安装时勾选 Add python.exe to PATH，装完点「我已安装，重新检测」。"
+      }
+    },
+    "git": {
+      "name": "Git",
+      "role": "版本控制",
+      "description": "拉取需要源码运行的模型仓库（如 3D 生成项目）。",
+      "install": {
+        "auto": false,
+        "requires_admin": true,
+        "command": "winget install --id Git.Git -e",
+        "url": "https://git-scm.com/download/win",
+        "note": "装完点「我已安装，重新检测」。"
+      }
+    },
+    "ollama": {
+      "name": "Ollama",
+      "role": "文本模型运行时",
+      "description": "用一条命令拉取并运行文本模型，默认监听 127.0.0.1:11434。",
+      "install": {
+        "auto": false,
+        "requires_admin": false,
+        "command": "winget install --id Ollama.Ollama -e",
+        "url": "https://ollama.com/download/windows",
+        "note": "安装后启动 Ollama，再点「我已安装，重新检测」。"
+      }
+    },
+    "comfyui": {
+      "name": "ComfyUI",
+      "role": "图像 / 视频工作流引擎",
+      "description": "用节点工作流驱动图像、视频、超分等模型，默认监听 127.0.0.1:8188（可在「模式与开关 → 工作台配置」修改端口）。",
+      "install": {
+        "auto": false,
+        "requires_admin": false,
+        "command": "",
+        "url": "https://github.com/comfyanonymous/ComfyUI",
+        "note": "可在「工作台」页定位 / 启动，或安装便携版后重新检测。"
+      }
+    },
+    "venv": {
+      "name": "模型隔离虚拟环境",
+      "role": "模型隔离环境",
+      "description": "3D 等 Python 模型各自使用独立虚拟环境，互不污染。",
+      "install": {
+        "auto": true,
+        "requires_admin": false,
+        "command": "",
+        "url": "",
+        "note": "平台在隔离虚拟环境中自动管理依赖，无需手动安装。"
+      }
+    },
     "llama_cpp": {
       "name": "llama.cpp（llama-server）",
       "role": "本地文本模型服务",
-      "description": "把 GGUF 文本模型以 OpenAI 兼容接口跑起来（常见 127.0.0.1:8081），是编程工具与 MCP 调用本地大模型的入口。"
+      "description": "把 GGUF 文本模型以 OpenAI 兼容接口跑起来（常见 127.0.0.1:8081），是编程工具与 MCP 调用本地大模型的入口。",
+      "install": {
+        "auto": false,
+        "requires_admin": false,
+        "command": "",
+        "url": "https://github.com/ggml-org/llama.cpp",
+        "note": "也可改用 Ollama 运行 GGUF 模型；从源码构建 llama-server 后重新检测。"
+      }
     },
     "blender": {
       "name": "Blender",
       "role": "3D 建模与渲染",
-      "description": "开源 3D 创作软件，可用 Python / MCP 脚本化驱动场景、角色与渲染。"
+      "description": "开源 3D 创作软件，可用 Python / MCP 脚本化驱动场景、角色与渲染。",
+      "install": {
+        "auto": false,
+        "requires_admin": false,
+        "command": "",
+        "url": "https://www.blender.org/download/",
+        "note": "可安装到任意目录（例如 <用户目录>\\AItools\\Blender），加入 PATH 后重新检测。"
+      }
     },
     "blender_mcp": {
       "name": "blender-mcp",
       "role": "Blender MCP 桥接",
-      "description": "通过 MCP 让 AI 代理直接操作 Blender：建场景、摆相机、加材质、渲染出图。"
+      "description": "通过 MCP 让 AI 代理直接操作 Blender：建场景、摆相机、加材质、渲染出图。",
+      "install": {
+        "auto": false,
+        "requires_admin": false,
+        "command": "",
+        "url": "https://github.com/ahujasid/blender-mcp",
+        "note": "按仓库说明安装桥接并启动服务，之后在「外部工具」页自动发现。"
+      }
     },
     "ffmpeg": {
       "name": "FFmpeg",
       "role": "音视频处理",
-      "description": "视频拼接、转码、抽帧与音频处理的基础工具。"
+      "description": "视频拼接、转码、抽帧与音频处理的基础工具。",
+      "install": {
+        "auto": false,
+        "requires_admin": true,
+        "command": "winget install --id Gyan.FFmpeg -e",
+        "url": "https://www.gyan.dev/ffmpeg/builds/",
+        "note": "装完点「我已安装，重新检测」。"
+      }
     },
     "node": {
       "name": "Node.js",
       "role": "前端 / 工具运行时",
-      "description": "运行 MCP 服务端与前端构建工具的 JavaScript 运行时。"
+      "description": "运行 MCP 服务端与前端构建工具的 JavaScript 运行时。",
+      "install": {
+        "auto": false,
+        "requires_admin": true,
+        "command": "winget install --id OpenJS.NodeJS.LTS -e",
+        "url": "https://nodejs.org/",
+        "note": "装完点「我已安装，重新检测」。"
+      }
     },
     "comfyui_nodes": {
       "name": "ComfyUI 自定义节点",
       "role": "工作流扩展节点",
-      "description": "扩展 ComfyUI 的能力，例如 H3 运动上下文、漫剧三视图、GGUF 加载与节点管理器。"
+      "description": "扩展 ComfyUI 的能力，例如 H3 运动上下文、漫剧三视图、GGUF 加载与节点管理器。",
+      "install": {
+        "auto": true,
+        "requires_admin": false,
+        "command": "",
+        "url": "",
+        "note": "部署 ComfyUI 模型时由平台自动安装所需扩展节点。"
+      }
     }
   },
+  "purposes": [
+    {
+      "id": "drama",
+      "name": "AI 漫剧全套",
+      "icon": "play",
+      "tagline": "剧本 → 分镜 → 出图 → 视频 → 配音字幕",
+      "description": "从剧本到成片的完整漫剧流水线：文本、图像、视频、超分、配音与 3D 资产配套准备，本机已有的直接复用，缺什么按硬件推荐下载。",
+      "route_id": "drama",
+      "entry": {"key": "drama", "label": "打开 AI 漫剧"},
+      "extra_entries": ["workbench", "models"],
+      "tools": ["ollama", "comfyui", "ffmpeg", "python"],
+      "components": [
+        {"id": "text", "category": "text", "title": "文本大模型", "required": true, "purpose": "写剧本、分镜与提示词，也是智能管家和编程接入的大脑"},
+        {"id": "image", "category": "image", "title": "图像生成 / 编辑", "required": true, "purpose": "角色设定图、场景图与局部改图"},
+        {"id": "video", "category": "video", "title": "视频生成", "required": true, "purpose": "把分镜图变成镜头视频（图生视频 / 参考生视频）"},
+        {"id": "upscale", "category": "upscale", "title": "超分与补帧", "required": false, "purpose": "把低分辨率成片放大到 1080p 并补帧", "manual_hint": "超分 / 补帧模型请从 HF 或魔搭下载 SeedVR2、RealESRGAN、RIFE 等权重放到 ComfyUI 模型目录，本平台会自动扫描识别。"},
+        {"id": "audio", "category": "audio", "title": "配音与字幕", "required": false, "purpose": "语音合成配音与语音转字幕", "manual_hint": "语音模型请按 IndexTTS / CosyVoice / faster-whisper 的官方说明安装，本平台会自动扫描识别。"},
+        {"id": "3d", "category": "3d", "title": "3D 生成", "required": false, "purpose": "生成角色与道具的 3D 资产"},
+        {"id": "blender", "category": "tool", "tool_id": "blender", "title": "Blender", "required": false, "purpose": "3D 建模、摆场景、渲染出图与动画；可由 blender-mcp 脚本化驱动", "manual_hint": "到 blender.org 下载 Blender 便携版（或安装到 <用户目录>\\AItools\\Blender），加入 PATH 后重新检测即可自动识别。"},
+        {"id": "blender_mcp", "category": "tool", "tool_id": "blender_mcp", "title": "blender-mcp", "required": false, "purpose": "把 Blender 暴露为 MCP 工具，让本地智能管家用自然语言驱动 Blender（HTTP 桥 8765 / addon 9876）", "manual_hint": "安装 blender-mcp（默认识别 <用户目录>\\AItools\\mcp\\blender-mcp）并启动 start_blender_mcp.ps1；之后在「外部工具」页自动发现并探测即可。"}
+      ]
+    },
+    {
+      "id": "text_code",
+      "name": "文本对话与编程",
+      "icon": "bot",
+      "tagline": "本地大模型对话、写作、推理与代码生成",
+      "description": "以文本模型为核心：复用本机 GGUF 或下载推荐文本模型，接入编程工具与 MCP 作为下游大脑。",
+      "route_id": "text-coding",
+      "entry": {"key": "coding_tools", "label": "接入编程工具"},
+      "tools": ["python"],
+      "components": [
+        {"id": "text", "category": "text", "title": "文本大模型", "required": true, "purpose": "对话 / 写作 / 代码生成；作为 MCP 下游与编程工具上游"}
+      ]
+    },
+    {
+      "id": "image",
+      "name": "图像生成与编辑",
+      "icon": "image",
+      "tagline": "文生图、图生图与局部重绘",
+      "description": "以图像出图为主：图像生成 / 编辑模型必需，超分模型可选。",
+      "route_id": null,
+      "entry": {"key": "workbench", "label": "打开工作台"},
+      "tools": ["comfyui", "python"],
+      "components": [
+        {"id": "image", "category": "image", "title": "图像生成 / 编辑", "required": true, "purpose": "文生图、图生图与局部重绘"},
+        {"id": "upscale", "category": "upscale", "title": "超分与补帧", "required": false, "purpose": "放大分辨率与补帧", "manual_hint": "超分 / 补帧模型请从 HF 或魔搭下载后放入 ComfyUI 模型目录，本平台会自动扫描识别。"}
+      ]
+    },
+    {
+      "id": "video",
+      "name": "视频生成",
+      "icon": "clapperboard",
+      "tagline": "文生视频 / 图生视频",
+      "description": "以视频出片为主：视频生成模型必需，超分与补帧可选。",
+      "route_id": null,
+      "entry": {"key": "workbench", "label": "打开工作台"},
+      "tools": ["comfyui", "ffmpeg", "python"],
+      "components": [
+        {"id": "video", "category": "video", "title": "视频生成", "required": true, "purpose": "文生视频 / 图生视频"},
+        {"id": "upscale", "category": "upscale", "title": "超分与补帧", "required": false, "purpose": "放大分辨率与补帧", "manual_hint": "超分 / 补帧模型请从 HF 或魔搭下载后放入 ComfyUI 模型目录，本平台会自动扫描识别。"}
+      ]
+    },
+    {
+      "id": "audio",
+      "name": "配音与字幕",
+      "icon": "audio",
+      "tagline": "语音合成配音与语音转字幕",
+      "description": "TTS 配音与 ASR 字幕模型配套准备，用于漫剧 / 短视频的音频工序。",
+      "route_id": null,
+      "entry": {"key": "drama", "label": "打开 AI 漫剧"},
+      "tools": ["ffmpeg", "python"],
+      "components": [
+        {"id": "audio", "category": "audio", "title": "配音与字幕", "required": true, "purpose": "语音合成配音与语音转字幕", "manual_hint": "语音模型请按 IndexTTS / CosyVoice / faster-whisper 的官方说明安装，本平台会自动扫描识别。"}
+      ]
+    },
+    {
+      "id": "3d",
+      "name": "3D 生成",
+      "icon": "box",
+      "tagline": "从图片 / 文字生成 3D 网格与纹理",
+      "description": "3D 生成模型配套准备：模型必需，Blender 与 blender-mcp 可选，用于建模、摆场景与脚本化渲染。",
+      "route_id": null,
+      "entry": {"key": "external_mcp", "label": "打开外部工具"},
+      "tools": ["python", "git", "blender"],
+      "components": [
+        {"id": "3d", "category": "3d", "title": "3D 生成", "required": true, "purpose": "生成 3D 网格与纹理"},
+        {"id": "blender", "category": "tool", "tool_id": "blender", "title": "Blender", "required": false, "purpose": "3D 建模、摆场景与渲染", "manual_hint": "到 blender.org 下载 Blender 便携版（或安装到 <用户目录>\\AItools\\Blender），加入 PATH 后重新检测即可自动识别。"},
+        {"id": "blender_mcp", "category": "tool", "tool_id": "blender_mcp", "title": "blender-mcp", "required": false, "purpose": "让智能管家通过 MCP 用自然语言驱动 Blender", "manual_hint": "安装 blender-mcp（默认识别 <用户目录>\\AItools\\mcp\\blender-mcp）并启动 start_blender_mcp.ps1；之后在「外部工具」页自动发现并探测即可。"}
+      ]
+    },
+    {
+      "id": "light",
+      "name": "轻量体验（低配友好）",
+      "icon": "bolt",
+      "tagline": "先用最轻的一套把流程跑通",
+      "description": "适合 8GB 显存或第一次接触本地 AI：优先选体积小、速度快、能稳定跑起来的模型。",
+      "route_id": "light",
+      "entry": {"key": "assistant", "label": "打开智能管家"},
+      "tools": ["ollama"],
+      "components": [
+        {"id": "text", "category": "text", "title": "文本大模型", "required": true, "purpose": "本地对话与写作，轻量首选"},
+        {"id": "image", "category": "image", "title": "图像生成（可选）", "required": false, "purpose": "轻量文生图"},
+        {"id": "video", "category": "video", "title": "视频生成（可选）", "required": false, "purpose": "轻量图生视频"}
+      ]
+    }
+  ],
+  "tiers": [
+    {"id": "reuse", "name": "仅复用本机已有", "tagline": "不下载新模型，只用本机已有的", "description": "只复用本机扫描到的模型与工具；目录模型一律不纳入推荐。", "policy": {"allow_download": false, "max_size_gb": null, "prefer": "reuse"}},
+    {"id": "light", "name": "轻量省资源", "tagline": "体积小、速度快，低配友好", "description": "优先选择体积小、对显存要求低的可用模型，单模型不超过 8GB。", "policy": {"allow_download": true, "max_size_gb": 8, "prefer": "compact"}},
+    {"id": "balanced", "name": "均衡推荐", "tagline": "画质与速度平衡（默认）", "description": "在可用模型中按契合度、质量与速度综合排序，兼顾画质与运行速度。", "policy": {"allow_download": true, "max_size_gb": null, "prefer": "balanced"}},
+    {"id": "high", "name": "高性能", "tagline": "画质优先，适合显存充裕", "description": "优先高质量模型，排除与硬件勉强契合（tight）的选项，按质量加权排序。", "policy": {"allow_download": true, "max_size_gb": null, "prefer": "quality"}},
+    {"id": "max", "name": "极致榨干", "tagline": "只看质量，尽量给到最好", "description": "包含与硬件勉强契合（tight）的选项，按质量优先排序，尽量把本机性能用满。", "policy": {"allow_download": true, "max_size_gb": null, "prefer": "max"}}
+  ],
   "routes": [
     {
       "id": "drama",
@@ -185,8 +413,8 @@
         {"id": "upscale", "category": "upscale", "title": "超分与补帧", "required": false, "purpose": "把低分辨率成片放大到 1080p 并补帧", "manual_hint": "超分 / 补帧模型请从 HF 或魔搭下载 SeedVR2、RealESRGAN、RIFE 等权重放到 ComfyUI 模型目录，本平台会自动扫描识别。"},
         {"id": "audio", "category": "audio", "title": "配音与字幕", "required": false, "purpose": "语音合成配音与语音转字幕", "manual_hint": "语音模型请按 IndexTTS / CosyVoice / faster-whisper 的官方说明安装，本平台会自动扫描识别。"},
         {"id": "3d", "category": "3d", "title": "3D 生成", "required": false, "purpose": "生成角色与道具的 3D 资产"},
-        {"id": "blender", "category": "tool", "tool_id": "blender", "title": "Blender", "required": false, "purpose": "3D 建模、摆场景、渲染出图与动画；可由 blender-mcp 脚本化驱动", "manual_hint": "到 blender.org 下载 Blender 便携版（或安装到 D:\\AItools\\Blender），加入 PATH 后重新检测即可自动识别。"},
-        {"id": "blender_mcp", "category": "tool", "tool_id": "blender_mcp", "title": "blender-mcp", "required": false, "purpose": "把 Blender 暴露为 MCP 工具，让本地智能管家用自然语言驱动 Blender（HTTP 桥 8765 / addon 9876）", "manual_hint": "安装 blender-mcp（默认识别 D:\\AItools\\mcp\\blender-mcp）并启动 start_blender_mcp.ps1；之后在「外部工具」页自动发现并探测即可。"}
+        {"id": "blender", "category": "tool", "tool_id": "blender", "title": "Blender", "required": false, "purpose": "3D 建模、摆场景、渲染出图与动画；可由 blender-mcp 脚本化驱动", "manual_hint": "到 blender.org 下载 Blender 便携版（或安装到 <用户目录>\\AItools\\Blender），加入 PATH 后重新检测即可自动识别。"},
+        {"id": "blender_mcp", "category": "tool", "tool_id": "blender_mcp", "title": "blender-mcp", "required": false, "purpose": "把 Blender 暴露为 MCP 工具，让本地智能管家用自然语言驱动 Blender（HTTP 桥 8765 / addon 9876）", "manual_hint": "安装 blender-mcp（默认识别 <用户目录>\\AItools\\mcp\\blender-mcp）并启动 start_blender_mcp.ps1；之后在「外部工具」页自动发现并探测即可。"}
       ]
     },
     {
@@ -237,8 +465,8 @@
         {"id": "upscale", "category": "upscale", "title": "超分与补帧", "required": false, "purpose": "放大分辨率与补帧", "manual_hint": "超分 / 补帧模型请从 HF 或魔搭下载后放入 ComfyUI 模型目录，本平台会自动扫描识别。"},
         {"id": "audio", "category": "audio", "title": "配音与字幕", "required": false, "purpose": "语音合成配音与语音转字幕", "manual_hint": "语音模型请按 IndexTTS / CosyVoice / faster-whisper 的官方说明安装，本平台会自动扫描识别。"},
         {"id": "3d", "category": "3d", "title": "3D 生成", "required": false, "purpose": "生成 3D 网格与纹理"},
-        {"id": "blender", "category": "tool", "tool_id": "blender", "title": "Blender", "required": false, "purpose": "3D 建模、摆场景与渲染", "manual_hint": "到 blender.org 下载 Blender 便携版（或安装到 D:\\AItools\\Blender），加入 PATH 后重新检测即可自动识别。"},
-        {"id": "blender_mcp", "category": "tool", "tool_id": "blender_mcp", "title": "blender-mcp", "required": false, "purpose": "让智能管家通过 MCP 用自然语言驱动 Blender", "manual_hint": "安装 blender-mcp（默认识别 D:\\AItools\\mcp\\blender-mcp）并启动 start_blender_mcp.ps1；之后在「外部工具」页自动发现并探测即可。"}
+        {"id": "blender", "category": "tool", "tool_id": "blender", "title": "Blender", "required": false, "purpose": "3D 建模、摆场景与渲染", "manual_hint": "到 blender.org 下载 Blender 便携版（或安装到 <用户目录>\\AItools\\Blender），加入 PATH 后重新检测即可自动识别。"},
+        {"id": "blender_mcp", "category": "tool", "tool_id": "blender_mcp", "title": "blender-mcp", "required": false, "purpose": "让智能管家通过 MCP 用自然语言驱动 Blender", "manual_hint": "安装 blender-mcp（默认识别 <用户目录>\\AItools\\mcp\\blender-mcp）并启动 start_blender_mcp.ps1；之后在「外部工具」页自动发现并探测即可。"}
       ]
     }
   ]

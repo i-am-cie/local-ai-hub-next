@@ -10,20 +10,50 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from local_ai_hub.lifecycle.core.toolchain import find_comfyui_roots  # noqa: F401  (re-exported convenience for tests)
+from local_ai_hub.lifecycle.core.toolchain import (  # noqa: F401  (find_comfyui_roots re-exported for tests)
+    find_comfyui_roots,
+    find_ollama,
+)
 from local_ai_hub.lifecycle.deploy.adapters.base import RuntimeAdapter
 from local_ai_hub.lifecycle.deploy.context import DeployContext, DeployError
 from local_ai_hub.lifecycle.deploy.runner import (
+    format_speed,
     http_json,
     http_ok,
+    port_in_use,
     run_command_checked,
     streaming_download,
     wait_until,
 )
+from local_ai_hub.winproc import hidden_subprocess_kwargs
 
 OLLAMA_DOWNLOAD_URL = "https://ollama.com/download/OllamaSetup.exe"
 OLLAMA_API_TAGS = "/api/tags"
-CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+
+_OLLAMA_PCT_RE = re.compile(r"(\d{1,3})%")
+_OLLAMA_SPEED_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(B|KB|MB|GB)/s", re.IGNORECASE)
+_OLLAMA_SPEED_MULT = {"B": 1.0, "KB": 1024.0, "MB": 1024**2, "GB": 1024**3}
+
+
+def _parse_ollama_pull_line(text: str) -> tuple[int | None, str | None]:
+    """Parse an ``ollama pull`` progress chunk into ``(percent, speed label)``.
+
+    Returns ``(None, None)`` for lines without progress info (e.g.
+    ``pulling manifest``). The speed is normalized through :func:`format_speed`
+    so the UI reuses the same adaptive unit style as HTTP downloads.
+    """
+
+    pct: int | None = None
+    pct_matches = _OLLAMA_PCT_RE.findall(text or "")
+    if pct_matches:
+        pct = int(pct_matches[-1])
+    speed: str | None = None
+    speed_match = _OLLAMA_SPEED_RE.search(text or "")
+    if speed_match:
+        value = float(speed_match.group(1))
+        unit = speed_match.group(2).upper()
+        speed = format_speed(value * _OLLAMA_SPEED_MULT.get(unit, 1.0))
+    return pct, speed
 
 
 def _normalize_model_name(name: str) -> str:
@@ -49,23 +79,44 @@ class OllamaAdapter(RuntimeAdapter):
 
     @staticmethod
     def find_exe() -> str | None:
-        exe = shutil.which("ollama")
+        exe = find_ollama()
         if exe:
             return exe
-        if os.name == "nt":
-            for candidate in (
-                Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama.exe",
-                Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Ollama" / "ollama.exe",
-            ):
+        if os.name != "nt":
+            for candidate in (Path("/usr/local/bin/ollama"), Path("/usr/bin/ollama"), Path.home() / ".ollama" / "bin" / "ollama"):
                 if candidate.is_file():
                     return str(candidate)
-        for candidate in (Path("/usr/local/bin/ollama"), Path("/usr/bin/ollama"), Path.home() / ".ollama" / "bin" / "ollama"):
-            if candidate.is_file():
-                return str(candidate)
         return None
+
+    @staticmethod
+    def _runtime_env_hint() -> str:
+        """Human-readable summary of OLLAMA_HOST / proxy env vars for diagnostics."""
+
+        env_names = ("OLLAMA_HOST", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
+        set_vars = [f"{name}={os.environ[name]}" for name in env_names if os.environ.get(name)]
+        return "运行环境：" + ("；".join(set_vars) if set_vars else "未设置 OLLAMA_HOST 与代理环境变量")
 
     def _api_up(self, port: int) -> bool:
         return http_ok(f"http://127.0.0.1:{port}{OLLAMA_API_TAGS}", timeout=2.0)
+
+    def _model_already_present(self, endpoint: str, model_ref: str) -> bool:
+        """True when the model already shows in the Ollama tag list."""
+
+        try:
+            data = http_json(f"{endpoint}{OLLAMA_API_TAGS}", timeout=8)
+        except Exception:  # noqa: BLE001 - API unreachable; fall through to pull
+            return False
+        names = {_normalize_model_name(m.get("name") or m.get("model") or "") for m in (data or {}).get("models", [])}
+        return _normalize_model_name(model_ref) in names
+
+    @staticmethod
+    def _read_log_tail(log_path: Path, max_lines: int = 6) -> str:
+        try:
+            lines = [ln.strip() for ln in log_path.read_text(encoding="utf-8", errors="replace").splitlines()]
+        except OSError:
+            return ""
+        lines = [ln for ln in lines if ln]
+        return " | ".join(lines[-max_lines:])[:400]
 
     def _ensure_running(self, ctx: DeployContext, exe: str) -> tuple[int, bool]:
         """Ensure ``ollama serve`` is reachable. Returns (port, started_by_us)."""
@@ -77,6 +128,20 @@ class OllamaAdapter(RuntimeAdapter):
         default_port = self._default_port(ctx.model)
         if port != default_port and self._api_up(default_port):
             return default_port, False
+        # Port held by a foreign process while the API is unreachable: starting
+        # `ollama serve` would only produce a bind error ("Only one usage of
+        # each socket address"). Refuse fast instead of waiting out the timeout.
+        env_hint = self._runtime_env_hint()
+        if port_in_use(port):
+            raise DeployError(
+                f"端口 {port} 已被其他进程占用，但 Ollama API 未响应；请关闭占用进程后重试，或更换端口。"
+                f"日志：{ctx.paths.logs_dir / 'ollama-serve.log'}。{env_hint}"
+            )
+        if port != default_port and port_in_use(default_port):
+            raise DeployError(
+                f"默认端口 {default_port} 已被其他进程占用，请关闭占用进程后重试。"
+                f"日志：{ctx.paths.logs_dir / 'ollama-serve.log'}。{env_hint}"
+            )
         env = os.environ.copy()
         env.setdefault("OLLAMA_HOST", f"127.0.0.1:{port}")
         log_path = ctx.paths.logs_dir / "ollama-serve.log"
@@ -84,7 +149,10 @@ class OllamaAdapter(RuntimeAdapter):
         ctx.log(f"已启动 Ollama 服务（PID {pid}，端口 {port}）")
         ok = wait_until(lambda: self._api_up(port), timeout=45.0, interval=0.6, cancel_event=ctx.cancel_event)
         if not ok:
-            raise DeployError(f"Ollama 服务启动超时，请查看日志：{log_path}")
+            tail = self._read_log_tail(log_path)
+            raise DeployError(
+                f"Ollama 服务启动超时，请查看日志：{log_path}。日志末尾：{tail or '（日志为空）'}。{env_hint}"
+            )
         return port, True
 
     # ---------------------------------------------------------- install
@@ -188,18 +256,30 @@ class OllamaAdapter(RuntimeAdapter):
         exe = ctx.stages_data.get("ollama_exe") or self.find_exe()
         if not exe:
             raise DeployError("Ollama 可执行文件不可用")
+        endpoint = self._endpoint(int(ctx.stages_data.get("ollama_port") or self._default_port(ctx.model)))
+        if self._model_already_present(endpoint, model_ref):
+            ctx.log(f"模型 {model_ref} 已存在，跳过拉取")
+            ctx.stages_data["ollama_model_ref"] = model_ref
+            return {"detail": f"{model_ref} 已存在，跳过拉取"}
         ctx.log(f"开始拉取模型：{model_ref}")
-        last = {"pct": -1}
+        last = {"overall": -1, "msg": ""}
 
         def on_chunk(text: str) -> None:
             ctx.log_stream(text)
-            matches = re.findall(r"(\d{1,3})%", text)
-            if matches:
-                pct = int(matches[-1])
-                overall = 8 + int(min(pct, 100) * 0.85)
-                if overall != last["pct"]:
-                    last["pct"] = overall
-                    ctx.progress(overall, f"下载模型 {model_ref} · {pct}%")
+            pct, speed = _parse_ollama_pull_line(text)
+            if pct is None and speed is None:
+                return
+            overall = 8 + int(min(pct, 100) * 0.85) if pct is not None else last["overall"]
+            parts = [f"下载模型 {model_ref}"]
+            if pct is not None:
+                parts.append(f"{pct}%")
+            if speed:
+                parts.append(speed)
+            msg = " · ".join(parts)
+            if overall != last["overall"] or msg != last["msg"]:
+                last["overall"] = overall
+                last["msg"] = msg
+                ctx.progress(overall, msg)
 
         rc, out, err = ctx.runner.run(
             [exe, "pull", model_ref],
@@ -209,7 +289,11 @@ class OllamaAdapter(RuntimeAdapter):
         )
         ctx.flush_stream()
         if rc != 0:
-            raise DeployError(f"Ollama 拉取模型失败（退出码 {rc}）：{(out or err)[-300:]}")
+            tail = (out or err or "").strip()[-300:]
+            raise DeployError(
+                f"Ollama 拉取模型失败（退出码 {rc}，模型 {model_ref}，端点 {endpoint}）：{tail or '（无输出）'}。"
+                f"{self._runtime_env_hint()}。若网络不通或被代理拦截，请检查代理与 OLLAMA_HOST 设置后重试。"
+            )
         ctx.stages_data["ollama_model_ref"] = model_ref
         return {"detail": f"已拉取 {model_ref}"}
 
@@ -271,6 +355,11 @@ class OllamaAdapter(RuntimeAdapter):
             raise DeployError("未找到 Ollama 可执行文件")
         port = int(record.get("port") or 11434)
         if not self._api_up(port):
+            if port_in_use(port):
+                raise DeployError(
+                    f"端口 {port} 已被其他进程占用，但 Ollama API 未响应；请关闭占用进程后重试。"
+                    f"{self._runtime_env_hint()}"
+                )
             env = os.environ.copy()
             env.setdefault("OLLAMA_HOST", f"127.0.0.1:{port}")
             pm.start_background("ollama-serve", [exe, "serve"], cwd=str(paths.work_dir), log_path=str(paths.logs_dir / "ollama-serve.log"), env=env)
@@ -299,12 +388,13 @@ class OllamaAdapter(RuntimeAdapter):
             try:
                 proc = subprocess.run(
                     [exe, "rm", model_ref],
+                    stdin=subprocess.DEVNULL,
                     capture_output=True,
                     text=True,
                     encoding="utf-8",
                     errors="replace",
                     timeout=60,
-                    creationflags=CREATE_NO_WINDOW,
+                    **hidden_subprocess_kwargs(),
                 )
                 if proc.returncode != 0:
                     tail = (proc.stderr or proc.stdout or "").strip()[-200:]

@@ -22,26 +22,111 @@ from pathlib import Path
 from typing import Any, Callable
 
 from local_ai_hub.lifecycle.deploy.context import DeployCancelled, DeployError
+from local_ai_hub.winproc import hidden_subprocess_kwargs
 
-CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 HF_OFFICIAL_ENDPOINT = "https://huggingface.co"
 HF_MIRROR_ENDPOINT = "https://hf-mirror.com"
 _HF_HOSTS = {"huggingface.co", "www.huggingface.co", "hf-mirror.com"}
 
+#: Minimum gap between mid-download progress callbacks (seconds). The window
+#: keeps the UI lively without flooding it with per-byte updates.
+DOWNLOAD_PROGRESS_WINDOW = 0.5
+_SPEED_UNITS = ("B/s", "KB/s", "MB/s", "GB/s")
+
+
+def format_speed(bytes_per_sec: float | int | None) -> str:
+    """Format a byte/second download rate with adaptive units and one decimal.
+
+    ``None`` / zero / negative rates render as ``0 B/s`` so stalled downloads
+    never show a misleading non-zero speed.
+    """
+
+    if bytes_per_sec is None or float(bytes_per_sec) <= 0:
+        return "0 B/s"
+    value = float(bytes_per_sec)
+    unit_idx = 0
+    while value >= 1024.0 and unit_idx < len(_SPEED_UNITS) - 1:
+        value /= 1024.0
+        unit_idx += 1
+    return f"{value:.1f} {_SPEED_UNITS[unit_idx]}"
+
+
+def _mb(num_bytes: float) -> float:
+    return num_bytes / 1024**2
+
+
+def format_eta(seconds: float | None) -> str:
+    """Format remaining download time as a compact Chinese ETA (empty when unknown)."""
+
+    if seconds is None or seconds < 0 or seconds != seconds or seconds == float("inf"):
+        return ""
+    total = int(round(seconds))
+    if total < 1:
+        return "不到 1 秒"
+    if total < 60:
+        return f"{total} 秒"
+    minutes, secs = divmod(total, 60)
+    if minutes < 60:
+        return f"{minutes} 分 {secs:02d} 秒"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours} 小时 {minutes:02d} 分"
+
+
+def _download_progress_message(
+    name: str,
+    downloaded: int,
+    total: int | None,
+    speed: float,
+    eta_seconds: float | None = None,
+) -> str:
+    """Compose the mid-download progress message carrying size + live speed + ETA."""
+
+    dl_mb = _mb(downloaded)
+    if total:
+        text = f"{name} {dl_mb:.1f}/{_mb(total):.1f} MB · {format_speed(speed)}"
+    else:
+        text = f"{name} {dl_mb:.1f} MB · {format_speed(speed)}"
+    eta = format_eta(eta_seconds)
+    if eta:
+        text += f" · 剩余约 {eta}"
+    return text
+
+
+def _known_endpoint(raw: str | None) -> str | None:
+    cleaned = str(raw or "").strip().rstrip("/")
+    if cleaned == HF_MIRROR_ENDPOINT:
+        return HF_MIRROR_ENDPOINT
+    if cleaned == HF_OFFICIAL_ENDPOINT:
+        return HF_OFFICIAL_ENDPOINT
+    return None
+
 
 def hf_endpoint_from_settings(settings: dict[str, Any] | None) -> str:
-    """Return the configured Hugging Face endpoint, falling back to official."""
+    """Return the configured HF endpoint, honoring env ``HF_ENDPOINT``, falling back to official."""
 
-    raw = str(((settings or {}).get("deploy") or {}).get("hf_endpoint") or "").strip().rstrip("/")
-    if raw == HF_MIRROR_ENDPOINT:
-        return HF_MIRROR_ENDPOINT
-    return HF_OFFICIAL_ENDPOINT
+    raw = str(((settings or {}).get("deploy") or {}).get("hf_endpoint") or "")
+    endpoint = _known_endpoint(raw)
+    if endpoint is None:
+        endpoint = _known_endpoint(os.environ.get("HF_ENDPOINT") or "")
+    return endpoint or HF_OFFICIAL_ENDPOINT
+
+
+def hf_endpoint_label(endpoint: str) -> str:
+    """Human-readable label for an HF endpoint, used in download diagnostics."""
+
+    if endpoint == HF_MIRROR_ENDPOINT:
+        return "HF 国内镜像（hf-mirror.com）"
+    if endpoint == HF_OFFICIAL_ENDPOINT:
+        return "Hugging Face 官方"
+    return endpoint
 
 
 def hf_endpoint_candidates(preferred: str) -> list[str]:
     """Preferred endpoint first, then the alternative for automatic fallback."""
 
-    primary = HF_MIRROR_ENDPOINT if str(preferred or "").strip().rstrip("/") == HF_MIRROR_ENDPOINT else HF_OFFICIAL_ENDPOINT
+    primary = (
+        HF_MIRROR_ENDPOINT if str(preferred or "").strip().rstrip("/") == HF_MIRROR_ENDPOINT else HF_OFFICIAL_ENDPOINT
+    )
     other = HF_OFFICIAL_ENDPOINT if primary == HF_MIRROR_ENDPOINT else HF_MIRROR_ENDPOINT
     return [primary, other]
 
@@ -76,9 +161,10 @@ def _terminate_process_tree(proc: subprocess.Popen[Any]) -> None:
         try:
             subprocess.run(
                 ["taskkill", "/PID", str(int(proc.pid)), "/T", "/F"],
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 timeout=10,
-                creationflags=CREATE_NO_WINDOW,
+                **hidden_subprocess_kwargs(),
             )
         except Exception:  # noqa: BLE001 - fall back to direct kill
             pass
@@ -113,12 +199,13 @@ class CommandRunner:
                     cmd,
                     cwd=str(cwd) if cwd else None,
                     env=env,
+                    stdin=subprocess.DEVNULL,
                     capture_output=True,
                     text=True,
                     encoding="utf-8",
                     errors="replace",
                     timeout=timeout,
-                    creationflags=CREATE_NO_WINDOW,
+                    **hidden_subprocess_kwargs(),
                 )
                 return proc.returncode, proc.stdout or "", proc.stderr or ""
             except FileNotFoundError as exc:
@@ -133,7 +220,7 @@ class CommandRunner:
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            creationflags=CREATE_NO_WINDOW,
+            **hidden_subprocess_kwargs(),
         )
         started = time.monotonic()
         chunks: list[str] = []
@@ -238,7 +325,12 @@ def http_ok(url: str, timeout: float = 2.0) -> bool:
         return False
 
 
-def wait_until(predicate: Callable[[], bool], timeout: float = 30.0, interval: float = 0.5, cancel_event: threading.Event | None = None) -> bool:
+def wait_until(
+    predicate: Callable[[], bool],
+    timeout: float = 30.0,
+    interval: float = 0.5,
+    cancel_event: threading.Event | None = None,
+) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if cancel_event is not None and cancel_event.is_set():
@@ -261,10 +353,27 @@ def port_in_use(port: int, host: str = "127.0.0.1") -> bool:
 
 
 def find_free_port(start: int = 8188, host: str = "127.0.0.1", limit: int = 50) -> int:
+    """Bind-probe a loopback port and return the first one that accepts a bind.
+
+    Binding (rather than a connect probe) avoids reporting a port that only
+    looks free in the connect check but fails ``bind`` on EACCES / EADDRINUSE.
+    The socket is released right after the probe; a tiny race window remains,
+    which is acceptable for a local dev service.
+    """
+
+    import socket
+
     for port in range(start, start + limit):
-        if not port_in_use(port, host):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind((host, port))
             return port
-    raise DeployError(f"无法在 {start}-{start + limit} 范围内找到空闲端口")
+        except OSError:
+            continue
+        finally:
+            sock.close()
+    raise DeployError(f"无法在 {start}-{start + limit - 1} 范围内找到空闲端口（host {host}）")
 
 
 def file_sha256(path: Path | str) -> str:
@@ -311,7 +420,14 @@ def _download_once(
             existing = 0  # server ignored Range; restart from scratch
         mode = "ab" if existing > 0 else "wb"
         downloaded = existing
-        last_report = -1
+        # Time-windowed speed tracking: bytes/clock are reset on every report so
+        # the reported rate reflects a recent window rather than the whole run.
+        window_start = time.monotonic()
+        window_base = existing
+        last_report_at = 0.0
+        last_speed = 0.0
+        if on_progress:
+            on_progress(0, f"开始下载 {destination.name}")
         with open(part, mode) as fh:
             while True:
                 if cancel_event is not None and cancel_event.is_set():
@@ -324,12 +440,32 @@ def _download_once(
                     break
                 fh.write(block)
                 downloaded += len(block)
-                if total:
-                    pct = min(99, int(downloaded * 100 / total))
-                    if pct != last_report and (pct % 2 == 0 or pct == 99):
-                        last_report = pct
-                        if on_progress:
-                            on_progress(pct, f"{destination.name} {downloaded / 1024**2:.0f}/{total / 1024**2:.0f} MB")
+                now = time.monotonic()
+                if downloaded < window_base:
+                    # Rolled back (server ignored Range / restarted): re-anchor the
+                    # window so the delta never goes negative.
+                    window_base = downloaded
+                    window_start = now
+                due = last_report_at == 0.0 or (now - last_report_at) >= DOWNLOAD_PROGRESS_WINDOW
+                if due and on_progress:
+                    delta = downloaded - window_base
+                    elapsed = now - window_start
+                    if elapsed > 0:
+                        last_speed = max(0.0, delta) / elapsed
+                    pct = min(99, int(downloaded * 100 / total)) if total else 0
+                    remaining = (total - downloaded) if total else None
+                    eta_seconds = (
+                        (remaining / last_speed) if remaining is not None and remaining > 0 and last_speed > 0 else None
+                    )
+                    on_progress(
+                        pct,
+                        _download_progress_message(
+                            destination.name, downloaded, total, last_speed, eta_seconds=eta_seconds
+                        ),
+                    )
+                    last_report_at = now
+                    window_start = now
+                    window_base = downloaded
     if total and downloaded < total and total > 0:
         raise DeployError(f"下载不完整：{destination.name} 仅得到 {downloaded}/{total} 字节")
     return part

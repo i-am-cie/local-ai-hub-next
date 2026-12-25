@@ -41,6 +41,7 @@ class McpHttpServer:
                 import uvicorn
                 from fastapi import FastAPI
 
+                from ..http_security import install_security
                 from ..lifecycle.api.routes_mcp import router as mcp_router
                 from ..lifecycle.config import APP_NAME, APP_VERSION
             except Exception as exc:  # noqa: BLE001
@@ -49,6 +50,10 @@ class McpHttpServer:
             app = FastAPI(
                 title=f"{APP_NAME} MCP HTTP", version=APP_VERSION, docs_url=None, redoc_url=None, openapi_url=None
             )
+            # Shared Host allowlist / same-origin write guard / security headers.
+            # The bridge defaults to loopback and has no separate token gate;
+            # expose it on the LAN only through the main app's token-protected API.
+            install_security(app)
             app.state.container = self.container
             app.include_router(mcp_router, prefix="/api")
 

@@ -504,11 +504,11 @@ def test_cli_serve_host_guard_and_uvicorn(tmp_path: Path, capsys, monkeypatch) -
     assert tokens[-1] == ""
     capsys.readouterr()
 
-    assert main(["--data-dir", str(tmp_path), "serve", "--host", "0.0.0.0", "--allow-host", "my-pc.local"]) == 0
-    assert runs[-1][0] == "0.0.0.0"
-    assert "my-pc.local" in created[-1] and "0.0.0.0" in created[-1]
-    warning = capsys.readouterr()
-    assert "不能阻止局域网" in warning.err
+    # Non-loopback without a token is now refused at startup (exit 2) instead
+    # of being allowed through with a warning; create_app is never called.
+    assert main(["--data-dir", str(tmp_path), "serve", "--host", "0.0.0.0", "--allow-host", "my-pc.local"]) == 2
+    rejected = capsys.readouterr()
+    assert "令牌" in rejected.err
     assert tokens[-1] == ""
     capsys.readouterr()
 

@@ -1,0 +1,96 @@
+{
+  "kind": "voice_presets",
+  "version": 1,
+  "items": [
+    {
+      "id": "voice-lead-calm-male",
+      "name": "沉稳克制·男主",
+      "gender": "男",
+      "timbre": "低沉克制，语速偏慢，情绪压在字里",
+      "speed": 0.95,
+      "provider": "",
+      "voice_id": ""
+    },
+    {
+      "id": "voice-support-sharp-male",
+      "name": "尖亮讥讽·反派",
+      "gender": "男",
+      "timbre": "音色偏亮，语速快，尾音上扬",
+      "speed": 1.1,
+      "provider": "",
+      "voice_id": ""
+    },
+    {
+      "id": "voice-extra-gentle-female",
+      "name": "清晰温和·女声",
+      "gender": "女",
+      "timbre": "清晰温和，礼貌克制",
+      "speed": 1.0,
+      "provider": "",
+      "voice_id": ""
+    },
+    {
+      "id": "voice-lead-warm-female",
+      "name": "温润坚定·女主",
+      "gender": "女",
+      "timbre": "柔和但有底气，停顿自然，情绪不外放",
+      "speed": 0.98,
+      "provider": "",
+      "voice_id": ""
+    },
+    {
+      "id": "voice-support-steady-female",
+      "name": "干练利落·女配",
+      "gender": "女",
+      "timbre": "语速偏快，咬字清楚，职业感强",
+      "speed": 1.08,
+      "provider": "",
+      "voice_id": ""
+    },
+    {
+      "id": "voice-support-deep-male",
+      "name": "厚重沙哑·长者",
+      "gender": "男",
+      "timbre": "声线偏低，带一点沙哑，节奏沉稳",
+      "speed": 0.9,
+      "provider": "",
+      "voice_id": ""
+    },
+    {
+      "id": "voice-youth-clear",
+      "name": "清亮少年·年轻角色",
+      "gender": "中性",
+      "timbre": "音色清亮，气息轻快，情绪直白",
+      "speed": 1.05,
+      "provider": "",
+      "voice_id": ""
+    },
+    {
+      "id": "voice-narrator-low",
+      "name": "低缓旁白·内心独白",
+      "gender": "中性",
+      "timbre": "贴近耳边的叙述感，语速慢，留白充足",
+      "speed": 0.88,
+      "provider": "",
+      "voice_id": ""
+    },
+    {
+      "id": "voice-villain-soft",
+      "name": "慢条斯理·对手",
+      "gender": "男",
+      "timbre": "声线松弛，尾音拖长，笑意藏在语气里",
+      "speed": 0.92,
+      "provider": "",
+      "voice_id": ""
+    },
+    {
+      "id": "voice-extra-neutral",
+      "name": "中性背景·路人",
+      "gender": "中性",
+      "timbre": "平直自然，情绪中性，适合一次性背景角色",
+      "speed": 1.0,
+      "provider": "",
+      "voice_id": ""
+    }
+  ]
+}

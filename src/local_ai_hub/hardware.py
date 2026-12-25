@@ -25,29 +25,63 @@ from pathlib import Path
 from typing import Any
 
 from .config import discover_python_exe, resolve_python_exe
+from .gpu_catalog import enrich_gpu, format_vram, vendor_label
+from .personalized import build_personal_recommendation
+from .winproc import hidden_subprocess_kwargs
 
 try:  # optional, present in requirements.txt
     import psutil
 except Exception:  # pragma: no cover - exercised only without psutil
     psutil = None
 
-CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 PROBE_TIMEOUT = 4.0
 logger = logging.getLogger("local_ai_hub.hardware")
 
 
+def _is_windows() -> bool:
+    """Checked at call time so tests can monkeypatch ``os.name``."""
+
+    return os.name == "nt"
+
+
+# A 32-bit AdapterRAM value wraps past 4 GB; treat values at/above this as
+# unreliable (the 64-bit registry qwMemorySize is the trusted source).
+_ADAPTER_RAM_CAP_BYTES = 4 * 1024**3 * 0.99
+
+
+def _decode_bytes(data: bytes | None) -> str:
+    """Decode captured bytes tolerantly: UTF-8 first, then legacy cp936/GBK."""
+
+    if not data:
+        return ""
+    for encoding in ("utf-8", "cp936", "gbk"):
+        try:
+            return data.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return data.decode("utf-8", errors="replace")
+
+
 def _run(cmd: list[str], timeout: float = PROBE_TIMEOUT) -> tuple[int, str, str]:
+    """Run a probe command without ever raising or popping a console window."""
+
     try:
         proc = subprocess.run(
             cmd,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             timeout=timeout,
-            creationflags=CREATE_NO_WINDOW,
+            **hidden_subprocess_kwargs(),
         )
-        return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
+        return proc.returncode, _decode_bytes(proc.stdout).strip(), _decode_bytes(proc.stderr).strip()
+    except FileNotFoundError:
+        return -1, "", "command not found"
+    except subprocess.TimeoutExpired:
+        return -1, "", "probe timeout"
+    except OSError as exc:
+        # Permission denied / bad executable / path with non-ASCII characters all
+        # degrade to an empty probe instead of crashing the snapshot.
+        return -1, "", f"os error: {exc}"
     except Exception as exc:  # noqa: BLE001 - probe failures are non-fatal
         return -1, "", str(exc)
 
@@ -178,14 +212,70 @@ def _fill_nvidia_metrics(smi: str, gpus: list[dict[str, Any]]) -> None:
                 gpu["utilization_percent"] = _to_float(row[1])
 
 
+# Integrated / shared-memory adapters (Intel UHD/Iris/Arc iGPU, AMD Radeon
+# Vega/Radeon(TM) Graphics) borrow system RAM; their reported "memory" is not a
+# discrete VRAM budget and must not be counted as a standalone GPU capacity.
+_INTEGRATED_PATTERNS = re.compile(
+    r"intel\(r\).*(uhd|hd\s*graphics|iris|graphics|arc)|"
+    r"radeon\(tm\)\s*graphics|radeon\s*graphics|radeon\s*vega|"
+    r"radeon\s*(610|630|740|760|810|820|830|840|850|860|870|880|890)\b",
+    re.I,
+)
+
+
+def _is_integrated_gpu(name: str) -> bool:
+    low = (name or "").lower()
+    if not low:
+        return False
+    if "intel" in low and re.search(r"uhd|hd graphics|iris|graphics", low):
+        return True
+    if "amd" in low or "radeon" in low:
+        return bool(_INTEGRATED_PATTERNS.search(low))
+    return False
+
+
+def _nvidia_smi_candidates() -> list[Path]:
+    """Known on-disk nvidia-smi locations, in probe order.
+
+    ``nvidia-smi`` is often not on PATH on consumer laptops; the driver copies
+    it to System32 (or the NVSMI sidecar folder) and keeps the original in the
+    DriverStore repository.  Each candidate is existence-checked by the caller.
+    """
+
+    system_root = Path(os.environ.get("SYSTEMROOT") or r"C:\Windows")
+    candidates: list[Path] = []
+    which = shutil.which("nvidia-smi")
+    if which:
+        candidates.append(Path(which))
+    if _is_windows():
+        candidates.extend(
+            [
+                system_root / "System32" / "nvidia-smi.exe",
+                Path(r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe"),
+            ]
+        )
+        repo_root = system_root / "System32" / "DriverStore" / "FileRepository"
+        try:
+            if repo_root.is_dir():
+                # The NVIDIA driver infix varies by release (nv_dispi.inf_*,
+                # nvmi.inf_*); match any repository folder that ships the exe.
+                for repo in repo_root.iterdir():
+                    exe = repo / "nvidia-smi.exe"
+                    if exe.is_file():
+                        candidates.append(exe)
+        except OSError:
+            pass
+    return list(dict.fromkeys(candidates))
+
+
 def _nvidia_smi_path() -> str | None:
-    smi = shutil.which("nvidia-smi")
-    if not smi and os.name == "nt":
-        system_root = os.environ.get("SYSTEMROOT") or r"C:\Windows"
-        candidate = Path(system_root) / "System32" / "nvidia-smi.exe"
-        if candidate.exists():
-            smi = str(candidate)
-    return smi
+    for candidate in _nvidia_smi_candidates():
+        try:
+            if candidate.is_file():
+                return str(candidate)
+        except OSError:
+            continue
+    return None
 
 
 def _detect_nvidia() -> tuple[list[dict[str, Any]], str | None]:
@@ -381,13 +471,18 @@ def _detect_other_gpus() -> list[dict[str, Any]]:
                     "source": "system_profiler",
                 }
             )
-    elif os.name == "nt":
+    elif _is_windows():
         reg_key = r"HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+        # Force UTF-8 stdout so non-ASCII adapter names survive the pipe;
+        # -NoProfile avoids loading a user profile that may hang or fail without
+        # an interactive shell, and -NonInteractive blocks any prompt.
         script = (
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+            "$OutputEncoding = [System.Text.Encoding]::UTF8; "
             "$gpus = Get-CimInstance Win32_VideoController | Select-Object Name,AdapterRAM,DriverVersion; "
             f"$keys = Get-ChildItem '{reg_key}' -ErrorAction SilentlyContinue; "
             "$out = foreach ($g in $gpus) { "
-            "$mem = [uint64]$g.AdapterRAM; $src = 'adapter_ram'; "
+            "$mem = [uint64]($g.AdapterRAM -as [uint64]); $src = 'adapter_ram'; "
             "$k = $keys | Where-Object { $_.GetValue('DriverDesc') -eq $g.Name } | Select-Object -First 1; "
             "if ($k) { $qw = $k.GetValue('HardwareInformation.qwMemorySize'); "
             "if ($qw) { $mem = [uint64]$qw; $src = 'registry' } }; "
@@ -397,7 +492,10 @@ def _detect_other_gpus() -> list[dict[str, Any]]:
         exe = shutil.which("powershell") or shutil.which("pwsh")
         if not exe:
             return gpus
-        rc, out, _ = _run([exe, "-NoProfile", "-NonInteractive", "-Command", script], timeout=6.0)
+        rc, out, _ = _run(
+            [exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+            timeout=8.0,
+        )
         if rc != 0 or not out:
             return gpus
         try:
@@ -414,14 +512,24 @@ def _detect_other_gpus() -> list[dict[str, Any]]:
             if re.search(r"virtual|remote|parsec|todesk|basic display", low):
                 continue
             vendor = gpu_vendor(name)
-            ram = _to_float(item.get("MemoryBytes")) or 0.0
+            integrated = _is_integrated_gpu(name)
+            ram = _to_float(item.get("MemoryBytes"))
             source = str(item.get("MemorySource") or "unknown")
-            # A 32-bit AdapterRAM value at/above 4 GB is wrapped and untrustworthy.
-            if source == "adapter_ram" and ram >= 4 * 1024**3 * 0.99:
+            # Integrated adapters share system RAM; do not treat that shared
+            # pool as a discrete VRAM budget.  A 32-bit AdapterRAM value at/above
+            # 4 GB is wrapped and untrustworthy.
+            if integrated:
+                vram_total = None
+                source = "shared_system_memory"
+            elif ram is None or ram <= 0:
+                vram_total = None
+                if source == "adapter_ram":
+                    source = "adapter_ram_empty"
+            elif source == "adapter_ram" and ram >= _ADAPTER_RAM_CAP_BYTES:
                 vram_total = None
                 source = "adapter_ram_capped"
             else:
-                vram_total = round(ram / 1024**3, 1) if ram else None
+                vram_total = round(ram / 1024**3, 1)
             gpus.append(
                 {
                     "index": idx,
@@ -433,6 +541,8 @@ def _detect_other_gpus() -> list[dict[str, Any]]:
                     "driver_version": item.get("DriverVersion"),
                     "temperature_c": None,
                     "utilization_percent": None,
+                    "integrated": integrated,
+                    "unified_memory": integrated,
                     "memory_source": source,
                     "source": "win32_videocontroller",
                 }
@@ -739,7 +849,13 @@ def _safe_call(func: Callable[[], Any], default: Any, label: str | None = None) 
 
 
 def _vendor_backend(vendor: Any) -> str:
-    """Map a GPU vendor to its most likely local inference backend."""
+    """Map a GPU vendor to its most likely local inference backend label.
+
+    This is a *detected candidate* tag on the GPU record; the actual deploy
+    route is decided by the accelerator block (``backend``/``has_cuda``).  On
+    Windows the product ships no working ROCm/XPU one-click chain, so AMD/Intel
+    degrade to the CPU route even though the vendor tag stays ``rocm``/``xpu``.
+    """
 
     value = str(vendor or "").strip().lower()
     if value == "nvidia":
@@ -807,8 +923,13 @@ def detect_hardware() -> dict[str, Any]:
         gpus, cuda_version = nvidia_future.result()
     if not gpus:
         gpus = _safe_call(_detect_other_gpus, [], "other_gpus")
+    os_platform = platform.system() or "Unknown"
+    enriched_gpus: list[dict[str, Any]] = []
     for gpu in gpus:
-        gpu["backend"] = _vendor_backend(gpu.get("vendor"))
+        item = enrich_gpu(gpu, platform_name=os_platform)
+        item["backend"] = _vendor_backend(item.get("vendor"))
+        enriched_gpus.append(item)
+    gpus = enriched_gpus
     # Prefer a CUDA card, then the card with the most *free* VRAM (a busy
     # display card is a poor primary target), then total VRAM as fallback.
     primary = (
@@ -825,7 +946,11 @@ def detect_hardware() -> dict[str, Any]:
     )
     vram = float(primary.get("vram_total_gb") or 0.0) if primary else 0.0
     ram = float(memory.get("total_gb") or 0.0)
+    nvidia_present = any(g.get("vendor") == "nvidia" for g in gpus)
     has_cuda = any(g.get("vendor") == "nvidia" and float(g.get("vram_total_gb") or 0) > 0 for g in gpus)
+    # A NVIDIA adapter that nvidia-smi cannot read (missing/too-old driver,
+    # broken install) is present but CUDA is not usable on it.
+    nvidia_driver_broken = nvidia_present and not has_cuda
     primary_vendor = primary.get("vendor") if primary else None
     backends: list[str] = []
     if has_cuda:
@@ -839,22 +964,52 @@ def detect_hardware() -> dict[str, Any]:
     multi_gpu = _summarize_multi_gpu(gpus, vram)
 
     data_disk = max(disks, key=lambda d: d.get("free_gb", 0)) if disks else None
-    other_backends = [b for b in backends if b not in {"cuda", "cpu"}]
+    why: list[str] = []
     if has_cuda:
+        compatibility = "supported"
+        compatibility_label = "CUDA 加速可用"
+        if len(gpus) > 1:
+            backend_note = f"检测到 {len(gpus)} 张显卡，规划按主卡 {vram:g} GB 显存计算（不直接相加多卡显存）"
+            why.append(backend_note)
+        else:
+            backend_note = None
+            why.append(f"主卡 {vram:g} GB 显存，可走 NVIDIA CUDA 路线")
+    elif nvidia_driver_broken:
+        compatibility = "degraded"
+        compatibility_label = "NVIDIA 驱动不可用 · 降级 CPU"
         backend_note = (
-            f"检测到 {len(gpus)} 张显卡，规划按主卡 {vram:g} GB 显存计算（不直接相加多卡显存）"
-            if len(gpus) > 1
-            else None
+            "检测到 NVIDIA 显卡但驱动不可用或版本过低（nvidia-smi 无可用读数），"
+            "CUDA 路线暂不可用，先按 CPU 模式处理；可在安装/更新 NVIDIA 驱动后重试"
         )
+        why.append(backend_note)
     elif primary_vendor == "apple":
+        compatibility = "degraded"
+        compatibility_label = "非 CUDA · 可降级运行"
         backend_note = (
             "检测到 Apple 统一内存 GPU（Metal 候选），当前部署链路仅支持 NVIDIA CUDA，规划按 CPU/统一内存保守处理"
         )
+        why.append(backend_note)
     elif primary_vendor:
-        extra = f"（{'/'.join(other_backends)} 候选）" if other_backends else ""
-        backend_note = f"检测到 {primary_vendor} 显卡{extra}，当前部署链路仅支持 NVIDIA CUDA，规划按 CPU 模式保守处理"
+        compatibility = "degraded"
+        compatibility_label = "非 CUDA · 可降级运行"
+        primary_info = primary or {}
+        integrated = bool(primary_info.get("integrated") or primary_info.get("unified_memory"))
+        kind = "核显（共享内存）" if integrated else "显卡"
+        if _is_windows():
+            backend_note = (
+                f"检测到 {primary_vendor} {kind}；当前部署链路仅支持 NVIDIA CUDA，"
+                "Windows 下不提供 ROCm/XPU 一键部署，规划按 CPU 模式保守处理"
+            )
+        else:
+            backend_note = f"检测到 {primary_vendor} {kind}，当前部署链路仅支持 NVIDIA CUDA，规划按 CPU 模式保守处理"
+        why.append(backend_note)
     else:
+        compatibility = "degraded"
+        compatibility_label = "纯 CPU · 可降级运行"
         backend_note = "未检测到 NVIDIA CUDA GPU，规划按 CPU 模式处理"
+        why.append(backend_note)
+    raw_primary_ident = primary.get("gpu_catalog") if primary else None
+    primary_ident: dict[str, Any] = raw_primary_ident if isinstance(raw_primary_ident, dict) else {}
     accelerator = {
         "has_cuda": has_cuda,
         "cuda_supported": has_cuda,
@@ -862,12 +1017,23 @@ def detect_hardware() -> dict[str, Any]:
         "backends": backends,
         "multi_gpu": multi_gpu,
         "vendor": primary_vendor,
+        "gpu_id": primary_ident.get("id"),
+        "gpu_model": primary_ident.get("model_name"),
+        "architecture": primary_ident.get("architecture"),
+        "gpu_type": primary_ident.get("type"),
+        "catalog_backend": primary_ident.get("backend"),
         "vram_total_gb": round(vram, 2),
         "vram_free_gb": primary.get("vram_free_gb") if primary else None,
         "cuda_version": cuda_version if has_cuda else None,
         "driver_version": primary.get("driver_version") if primary else None,
         "primary_gpu": primary.get("name") if primary else None,
         "note": backend_note,
+        # Additive compatibility fields: existing consumers keep reading the
+        # keys above; the new level/why describe supported vs degraded.
+        "compatibility": compatibility,
+        "compatibility_label": compatibility_label,
+        "why": why,
+        "nvidia_driver_broken": nvidia_driver_broken,
     }
     if has_cuda and vram > 0:
         rounded_vram = int(round(vram))
@@ -887,10 +1053,38 @@ def detect_hardware() -> dict[str, Any]:
     else:
         profile_label = "CPU 级"
 
+    primary_integrated = bool(primary and (primary.get("integrated") or primary.get("unified_memory")))
+    if has_cuda:
+        profile_backend_label = "CUDA"
+    elif not primary:
+        profile_backend_label = "CPU 兜底"
+    elif primary_vendor == "apple":
+        profile_backend_label = "MPS（Metal 统一内存）"
+    elif primary_integrated:
+        profile_backend_label = "CPU 兜底（核显共享内存）"
+    elif primary_vendor == "amd":
+        profile_backend_label = "ROCm（Windows 需降级/CPU 兜底）" if os_platform == "Windows" else "ROCm"
+    elif primary_vendor == "intel":
+        profile_backend_label = "Vulkan / oneAPI（需配置）"
+    else:
+        profile_backend_label = f"{vendor_label(str(primary_vendor or ''))} · CPU 兜底"
+    if primary and (primary.get("unified_memory") or primary_vendor == "apple"):
+        detected_vram = f"统一内存 {ram:.1f} GB"
+    elif primary_integrated:
+        detected_vram = "核显（共享内存）"
+    elif not primary:
+        detected_vram = "无独立显卡"
+    else:
+        detected_vram = f"{format_vram(vram)} 显存"
+    detected_line = (
+        f"检测到：{primary.get('name') if primary else '未检测到独立 GPU'} · {detected_vram} · "
+        f"{ram:.1f} GB 内存 · {cpu.get('model') or '未知处理器'} · {profile_backend_label}"
+    )
+
     snapshot = {
         "captured_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "hostname": socket.gethostname(),
-        "os": platform.system() or "Unknown",
+        "os": os_platform,
         "os_version": platform.version() or platform.release() or "",
         "architecture": platform.machine() or "",
         "python_version": platform.python_version(),
@@ -910,8 +1104,17 @@ def detect_hardware() -> dict[str, Any]:
                 f"{accelerator['primary_gpu'] or '未检测到独立 GPU'} · "
                 f"{vram:.1f} GB 显存 · {ram:.1f} GB 内存 · {cpu['model']}"
             ),
+            "gpu_name": primary.get("name") if primary else None,
+            "gpu_model": primary_ident.get("model_name"),
+            "architecture": primary_ident.get("architecture"),
+            "gpu_type": primary_ident.get("type"),
+            "backend": "cuda" if has_cuda else "cpu",
+            "catalog_backend": primary_ident.get("backend"),
+            "backend_label": profile_backend_label,
+            "detected_line": detected_line,
         },
     }
+    snapshot["personalized"] = build_personal_recommendation(snapshot)
     logger.info(
         "hardware probe finished in %.1f ms: gpus=%d backend=%s primary=%s",
         (time.perf_counter() - started) * 1000,

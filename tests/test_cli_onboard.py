@@ -8,6 +8,9 @@ from local_ai_hub import cli
 
 
 class _FakeOnboarding:
+    _purposes: list[str] = []
+    _tier = ""
+
     def state(self):
         return {
             "status": "not_started",
@@ -17,6 +20,12 @@ class _FakeOnboarding:
             "steps": ["硬件体检", "本机检测", "选择路线", "挑选组件", "安装部署", "完成接入"],
             "choices": {},
             "should_auto_start": True,
+            "purposes": list(self._purposes),
+            "tier": self._tier,
+            "tier_choice": self._tier,
+            "tier_auto": True,
+            "recommended_tier_id": "balanced",
+            "next_steps": [],
         }
 
     def reset(self):
@@ -76,9 +85,9 @@ class _FakeOnboarding:
             }
         ]
 
-    def plan(self, route_id):
+    def plan(self, route_id=None, *, detected=None, purpose_ids=None):
         return {
-            "route": {"id": route_id, "name": "AI 漫剧创作全套"},
+            "route": {"id": route_id or "drama", "name": "AI 漫剧创作全套"},
             "components": [
                 {
                     "id": "text",
@@ -128,8 +137,51 @@ class _FakeOnboarding:
     def set_route(self, route_id):
         return self.state()
 
-    def deploy(self, route_id):
+    def deploy(self, route_id=None, *, component_id=None, purpose_ids=None):
         return {"created": [], "skipped": [{"name": "Qwen4-35B", "reason": "本机已安装，直接复用"}], "errors": []}
+
+    def set_purposes(self, purpose_ids, tier=None):
+        type(self)._purposes = list(purpose_ids)
+        if tier is not None:
+            type(self)._tier = tier
+        return self.state()
+
+    def set_tier(self, tier):
+        type(self)._tier = tier or ""
+        return self.state()
+
+    def set_choice(self, component_id, option_key):
+        return self.state()
+
+    def complete(self, route_id=None, *, force=False):
+        return self.state()
+
+    def verify(self):
+        return {"verified": True, "items": [], "blocking": [], "plan_id": "fake"}
+
+    def cancel_deployments(self, component_id=None):
+        return {"cancelled": [], "errors": []}
+
+    def pause_deployments(self, component_id=None):
+        return {"paused": [], "errors": []}
+
+    def save_plan(self):
+        return {"plan": {"plan_id": "fake"}}
+
+    def export_plan(self):
+        return {"plan": {"plan_id": "fake", "selected_purpose_ids": list(self._purposes)}}
+
+    def saved_plan(self):
+        return None
+
+    def import_plan(self, payload):
+        return self.state()
+
+    def restore_plan(self):
+        return self.state()
+
+    def recheck_tools(self, tool_id=None):
+        return {"resolved": [], "still_missing": [], "tools": [], "plan": None}
 
 
 class _FakeContainer:
@@ -193,3 +245,102 @@ def test_cli_onboard_routes_plan_deploy_state(tmp_path, capsys, monkeypatch):
     # plan/deploy without --route is a clear usage error (exit code 2).
     assert cli.main(["--data-dir", str(tmp_path), "onboard", "plan"]) == 2
     assert "--route" in capsys.readouterr().err
+
+
+def test_cli_onboard_v2_actions(tmp_path, capsys, monkeypatch):
+    _patch_container(monkeypatch)
+
+    assert (
+        cli.main(
+            [
+                "--data-dir",
+                str(tmp_path),
+                "onboard",
+                "purposes",
+                "--purposes",
+                "drama,image",
+                "--tier",
+                "light",
+                "--json",
+            ]
+        )
+        == 0
+    )
+    state = json.loads(capsys.readouterr().out)
+    assert state["purposes"] == ["drama", "image"]
+
+    assert cli.main(["--data-dir", str(tmp_path), "onboard", "tier", "--tier", "high", "--json"]) == 0
+    state = json.loads(capsys.readouterr().out)
+    assert state["tier"] == "high"
+
+    assert cli.main(["--data-dir", str(tmp_path), "onboard", "plan", "--purposes", "drama", "--json"]) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["route"]["id"] == "drama"
+
+    # 选过用途后，plan / deploy 可以不带 --route/--purposes，直接沿用已选用途。
+    assert cli.main(["--data-dir", str(tmp_path), "onboard", "plan", "--json"]) == 0
+    auto_plan = json.loads(capsys.readouterr().out)
+    assert auto_plan["route"]["id"] == "drama"
+    assert cli.main(["--data-dir", str(tmp_path), "onboard", "deploy", "--json"]) == 0
+    assert "created" in json.loads(capsys.readouterr().out)
+
+    assert cli.main(["--data-dir", str(tmp_path), "onboard", "verify", "--json"]) == 0
+    verify = json.loads(capsys.readouterr().out)
+    assert "verified" in verify and "blocking" in verify
+
+    assert cli.main(["--data-dir", str(tmp_path), "onboard", "cancel", "--component", "text", "--json"]) == 0
+    assert "cancelled" in json.loads(capsys.readouterr().out)
+
+    assert cli.main(["--data-dir", str(tmp_path), "onboard", "pause", "--component", "text", "--json"]) == 0
+    assert "paused" in json.loads(capsys.readouterr().out)
+
+    # save / restore keep the persisted snapshot; legacy aliases still work.
+    assert cli.main(["--data-dir", str(tmp_path), "onboard", "save-plan", "--json"]) == 0
+    saved = json.loads(capsys.readouterr().out)
+    assert saved["plan"]["plan_id"]
+
+    assert cli.main(["--data-dir", str(tmp_path), "onboard", "restore", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "not_started"
+
+    assert cli.main(["--data-dir", str(tmp_path), "onboard", "recheck", "--tool", "ollama", "--json"]) == 0
+    recheck = json.loads(capsys.readouterr().out)
+    assert "resolved" in recheck and "still_missing" in recheck
+
+    assert cli.main(["--data-dir", str(tmp_path), "onboard", "complete", "--force", "--json"]) == 0
+    completed = json.loads(capsys.readouterr().out)
+    assert completed["status"] == "not_started"  # fake service echoes the state dict
+
+
+def test_cli_onboard_export_import_roundtrip_chinese_dir(tmp_path, capsys, monkeypatch):
+    _patch_container(monkeypatch)
+    work = tmp_path / "中文目录"
+    work.mkdir()
+    out_file = work / "计划.json"
+
+    assert (
+        cli.main(
+            [
+                "--data-dir",
+                str(tmp_path),
+                "onboard",
+                "purposes",
+                "--purposes",
+                "image,video",
+                "--tier",
+                "balanced",
+                "--json",
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+
+    assert cli.main(["--data-dir", str(tmp_path), "onboard", "export", "--out", str(out_file), "--json"]) == 0
+    exported = json.loads(capsys.readouterr().out)
+    assert exported["plan"]["plan_id"]
+    on_disk = json.loads(out_file.read_text(encoding="utf-8"))
+    assert on_disk["plan"]["selected_purpose_ids"] == ["image", "video"]
+
+    assert cli.main(["--data-dir", str(tmp_path), "onboard", "import", "--in", str(out_file), "--json"]) == 0
+    imported = json.loads(capsys.readouterr().out)
+    assert imported["purposes"] == ["image", "video"]

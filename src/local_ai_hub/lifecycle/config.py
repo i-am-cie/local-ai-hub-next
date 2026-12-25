@@ -12,7 +12,13 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from local_ai_hub.config import APP_VERSION
+from local_ai_hub.config import (
+    APP_VERSION,  # noqa: F401 - re-exported by lifecycle submodules
+    default_data_dir,
+    ensure_data_dir,
+    migrate_legacy_data,
+    resolve_data_dir,
+)
 
 APP_NAME = "Local AI Hub"
 SCHEMA_VERSION = 1
@@ -28,12 +34,12 @@ def _default_data_dir(root_path: Path) -> Path:
 
     In a packaged EXE the bundle directory is read-only/temporary, so keep user
     data (SQLite, settings, logs, generated outputs, downloaded models) in the
-    per-user application data folder. Source runs keep using ``<repo>/data``.
+    per-user application data folder — the same default the core config uses.
+    Source runs keep using ``<repo>/data``.
     """
 
     if IS_FROZEN:
-        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-        return (Path(base) / "LocalAIHub" / "data").resolve()
+        return default_data_dir()
     return (root_path / "data").resolve()
 
 
@@ -59,15 +65,16 @@ class AppPaths:
     static_dir: Path
 
     @classmethod
-    def resolve(cls, root: Path | str | None = None, data_dir: Path | str | None = None) -> "AppPaths":
+    def resolve(cls, root: Path | str | None = None, data_dir: Path | str | None = None) -> AppPaths:
         root_path = Path(root).resolve() if root else PROJECT_ROOT
         if data_dir is not None:
-            data_path = Path(data_dir).expanduser().resolve()
+            data_path = resolve_data_dir(data_dir)
         else:
             env_dir = os.environ.get("LAH_DATA_DIR")
-            data_path = Path(env_dir).expanduser().resolve() if env_dir else _default_data_dir(root_path)
+            data_path = resolve_data_dir(env_dir) if env_dir else _default_data_dir(root_path)
 
-        data_path.mkdir(parents=True, exist_ok=True)
+        ensure_data_dir(data_path)
+        migrate_legacy_data(data_path)
         paths = cls(
             root=root_path,
             data_dir=data_path,

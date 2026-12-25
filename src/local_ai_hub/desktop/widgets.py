@@ -8,8 +8,19 @@ from datetime import datetime
 from functools import lru_cache
 from typing import Any
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QCursor, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QCursor,
+    QIcon,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QRadialGradient,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -26,7 +37,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .theme import COLORS, repolish
+from . import motion
+from .theme import COLORS, accent_for, repolish
 
 CATEGORY_LABEL = {
     "text": "文本生成",
@@ -147,7 +159,12 @@ def fmt_elapsed(ms: Any) -> str:
 
 def fit_meta(fit: dict[str, Any] | None, fallback_tone: str = "gray") -> tuple[str, str]:
     fit = fit or {}
-    label, tone = FIT_META.get(str(fit.get("fit") or ""), (str(fit.get("fit") or "未知"), fallback_tone))
+    raw_fit = str(fit.get("fit") or "")
+    if not raw_fit and not fit.get("fit_label"):
+        # Missing hardware/fit information must never be presented as a
+        # positive fit; show an explicit "unconfirmed" label instead.
+        return "适配未确认", ("red" if fit.get("usable") is False else "gray")
+    label, tone = FIT_META.get(raw_fit, (str(fit.get("fit") or "适配未确认"), fallback_tone))
     if fit.get("fit_label"):
         label = str(fit["fit_label"])
     if fit.get("usable") is False:
@@ -235,8 +252,14 @@ def copy_to_clipboard(text: str) -> None:
 
 
 # --------------------------------------------------------------------------- icons
-@lru_cache(maxsize=128)
-def make_icon(name: str, color: str = "#8b9bb0", size: int = 18) -> QIcon:
+def make_icon(name: str, color: str | None = None, size: int = 18) -> QIcon:
+    """Draw a theme-colored line icon (resolves the current palette on every call)."""
+
+    return _make_icon_cached(name, color or COLORS["muted_fg"], size)
+
+
+@lru_cache(maxsize=256)
+def _make_icon_cached(name: str, color: str, size: int = 18) -> QIcon:
     """Draw small line icons with QPainter (no emoji / external assets)."""
 
     pm = QPixmap(size * 2, size * 2)
@@ -396,6 +419,45 @@ def make_icon(name: str, color: str = "#8b9bb0", size: int = 18) -> QIcon:
         p.drawLine(px(11.5), px(2.5), px(11.5), px(6.5))
         p.drawRoundedRect(px(4.5), px(6.5), px(9), px(4.5), 2, 2)
         p.drawLine(px(9), px(11), px(9), px(15.5))
+    elif name in {"sun", "light"}:
+        p.drawEllipse(px(6), px(6), px(6), px(6))
+        for x1, y1, x2, y2 in (
+            (9, 1.5, 9, 3.6),
+            (9, 14.4, 9, 16.5),
+            (1.5, 9, 3.6, 9),
+            (14.4, 9, 16.5, 9),
+            (3.7, 3.7, 5.2, 5.2),
+            (12.8, 12.8, 14.3, 14.3),
+            (3.7, 14.3, 5.2, 12.8),
+            (12.8, 5.2, 14.3, 3.7),
+        ):
+            p.drawLine(px(x1), px(y1), px(x2), px(y2))
+    elif name in {"moon", "dark"}:
+        path = QPainterPath()
+        path.addEllipse(px(3), px(2.5), px(12), px(12))
+        cut = QPainterPath()
+        cut.addEllipse(px(6.6), px(0.6), px(11), px(11))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(QColor(color)))
+        p.drawPath(path.subtracted(cut))
+    elif name in {"rss", "community", "news"}:
+        # RSS-style icon: one dot + two broadcast arcs.
+        dot(4.6, 13.4, 1.6)
+        p.drawArc(px(1), px(9.8), px(7.2), px(7.2), 0, 90 * 16)
+        p.drawArc(px(1), px(5.2), px(11.8), px(11.8), 0, 90 * 16)
+    elif name in {"film", "clapper"}:
+        # 场记板：板身 + 顶部夹板斜纹
+        p.drawRoundedRect(px(3), px(5), px(12), px(9.5), 1.5, 1.5)
+        p.drawLine(px(3), px(7.5), px(15), px(7.5))
+        p.drawPolyline(
+            [
+                QPoint(px(3.5), px(4.5)),
+                QPoint(px(6), px(3)),
+                QPoint(px(8.5), px(4.5)),
+                QPoint(px(11), px(3)),
+                QPoint(px(14.5), px(4.5)),
+            ]
+        )
     else:
         p.drawRoundedRect(px(3), px(3), px(12), px(12), 3, 3)
         dot(9, 9, 1.6)
@@ -404,7 +466,7 @@ def make_icon(name: str, color: str = "#8b9bb0", size: int = 18) -> QIcon:
 
 
 class BrandMark(QWidget):
-    """Vector brand mark: lime N on dark rounded tile with a cyan dot."""
+    """Vector brand mark (v0.15.2): light tile + minimal soft node cluster."""
 
     def __init__(self, size: int = 36, parent: QWidget | None = None):
         super().__init__(parent)
@@ -415,28 +477,60 @@ class BrandMark(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         s = float(self._size)
+        p.scale(s / 1024.0, s / 1024.0)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor("#0c121d"))
-        p.drawRoundedRect(0, 0, self.width(), self.height(), s * 0.27, s * 0.27)
-        pen = QPen(
-            QColor(COLORS["accent"]),
-            max(2.0, s * 0.15),
-            Qt.PenStyle.SolidLine,
-            Qt.PenCapStyle.RoundCap,
-            Qt.PenJoinStyle.RoundJoin,
-        )
-        p.setPen(pen)
-        p.drawPolyline(
-            [
-                QPoint(int(s * 0.31), int(s * 0.70)),
-                QPoint(int(s * 0.31), int(s * 0.34)),
-                QPoint(int(s * 0.63), int(s * 0.68)),
-                QPoint(int(s * 0.63), int(s * 0.34)),
-            ]
-        )
+
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(48, 48, 928, 928), 226, 226)
+        glow = QRadialGradient(QPointF(330, 300), 760)
+        glow.setColorAt(0.0, QColor(255, 255, 255, 210))
+        glow.setColorAt(0.55, QColor(255, 255, 255, 40))
+        glow.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.fillPath(path, glow)
+
+        grad = QLinearGradient(96, 60, 940, 976)
+        grad.setColorAt(0.0, QColor(COLORS["brand_bg_top"]))
+        grad.setColorAt(0.52, QColor(COLORS["brand_bg_mid"]))
+        grad.setColorAt(1.0, QColor(COLORS["brand_bg_bottom"]))
+        p.setOpacity(0.78)
+        p.fillPath(path, grad)
+        p.setOpacity(1.0)
+        shade = QLinearGradient(0, 540, 0, 976)
+        shade.setColorAt(0.0, QColor(205, 224, 255, 0))
+        shade.setColorAt(1.0, QColor(205, 224, 255, 90))
+        p.fillPath(path, shade)
+
+        p.setPen(QPen(QColor(COLORS["brand_border"]), 12))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(path)
+        hi = QPainterPath()
+        hi.addRoundedRect(QRectF(68, 68, 888, 888), 208, 208)
+        p.setPen(QPen(QColor(255, 255, 255, 170), 8))
+        p.drawPath(hi)
+
+        halo = QRadialGradient(QPointF(512, 512), 360)
+        halo.setColorAt(0.0, QColor(120, 170, 255, 48))
+        halo.setColorAt(1.0, QColor(120, 170, 255, 0))
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(COLORS["cyan"]))
-        p.drawEllipse(int(s * 0.73), int(s * 0.24), int(s * 0.13), int(s * 0.13))
+        p.setBrush(halo)
+        p.drawEllipse(QPointF(512, 512), 360, 360)
+
+        def soft_circle(cx: float, cy: float, radius: float, light_key: str, deep_key: str) -> None:
+            deep = QColor(COLORS[deep_key])
+            rg = QRadialGradient(QPointF(cx - radius * 0.32, cy - radius * 0.36), radius * 1.45)
+            rg.setColorAt(0.0, QColor(COLORS[light_key]))
+            rg.setColorAt(0.62, deep)
+            rg.setColorAt(1.0, deep.darker(108))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(rg)
+            p.drawEllipse(QPointF(cx, cy), radius, radius)
+
+        soft_circle(742, 310, 102, "brand_cyan_light", "brand_cyan")
+        soft_circle(282, 714, 102, "brand_lavender_light", "brand_lavender")
+        soft_circle(512, 512, 208, "brand_blue_light", "brand_blue")
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(255, 255, 255, 96))
+        p.drawEllipse(QPointF(446, 444), 64, 64)
         p.end()
 
 
@@ -449,7 +543,7 @@ class RingMeter(QWidget):
         value_text: str = "—",
         note: str = "",
         percent: float = 0.0,
-        color: str = "#5eeaff",
+        color: str | None = None,
         parent: QWidget | None = None,
     ):
         super().__init__(parent)
@@ -457,7 +551,8 @@ class RingMeter(QWidget):
         self._value_text = value_text
         self._note = note
         self._percent = max(0.0, min(100.0, float(percent)))
-        self._color = color
+        self._color_raw = color or COLORS["cyan"]
+        self._color = accent_for(self._color_raw)
         self.setFixedSize(112, 132)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
 
@@ -470,7 +565,12 @@ class RingMeter(QWidget):
         if label is not None:
             self._label = label
         if color is not None:
-            self._color = color
+            self._color_raw = color
+            self._color = accent_for(color)
+        self.update()
+
+    def refresh_theme(self) -> None:
+        self._color = accent_for(self._color_raw)
         self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
@@ -478,7 +578,7 @@ class RingMeter(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         cx, cy, radius = self.width() / 2.0, 50.0, 38.0
         rect = QRect(int(cx - radius), int(cy - radius), int(radius * 2), int(radius * 2))
-        pen = QPen(QColor("#1b2a3a"), 5.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        pen = QPen(QColor(COLORS["ring_track"]), 5.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
         p.setPen(pen)
         p.drawArc(rect, 0, 360 * 16)
         active = QPen(QColor(self._color), 5.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
@@ -574,7 +674,201 @@ class FlowLayout(QLayout):
         return y + line_height - rect.y() + margins.bottom()
 
 
+class ResponsiveGrid(QWidget):
+    """Equal-width card grid that drops columns when the available width shrinks.
+
+    A plain ``QGridLayout`` of cards forces the whole page wider than a small
+    window (cards get clipped at the right edge because horizontal scrolling is
+    disabled).  This widget recomputes the column count on every resize from the
+    widest card's minimum width and re-flows the same card instances, so a
+    4-across row becomes 2x2 (or a single column) on narrow windows.
+    """
+
+    def __init__(
+        self,
+        widgets: Iterable[QWidget] | None = None,
+        *,
+        max_cols: int = 4,
+        min_col_width: int = 240,
+        spacing: int = 12,
+        col_options: Iterable[int] | None = None,
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self._widgets: list[QWidget] = list(widgets or [])
+        self._max_cols = max(1, int(max_cols))
+        self._min_col_width = max(40, int(min_col_width))
+        self._spacing = max(0, int(spacing))
+        raw_cols = col_options or range(1, self._max_cols + 1)
+        options = sorted({max(1, min(self._max_cols, int(c))) for c in raw_cols}, reverse=True)
+        self._options = options or [1]
+        self._cols = 0
+        self._grid = QGridLayout(self)
+        self._grid.setContentsMargins(0, 0, 0, 0)
+        self._grid.setHorizontalSpacing(self._spacing)
+        self._grid.setVerticalSpacing(self._spacing)
+        # Width is always dictated by the parent column (never by the card row).
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._relayout(min(self._max_cols, max(1, len(self._widgets))))
+
+    # -- public API -------------------------------------------------------
+    def widgets(self) -> list[QWidget]:
+        return list(self._widgets)
+
+    def columns(self) -> int:
+        return self._cols
+
+    def columns_for_width(self, width: int) -> int:
+        count = len(self._widgets)
+        if count <= 0:
+            return 1
+        need = 0
+        for widget in self._widgets:
+            widget.ensurePolished()
+            need = max(need, widget.minimumSizeHint().width())
+        unit = max(need, self._min_col_width, 1)
+        for cols in self._options:
+            cc = min(cols, count)
+            if cc * unit + (cc - 1) * self._spacing <= width:
+                return cc
+        return 1
+
+    # -- Qt overrides -------------------------------------------------------
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        cols = self.columns_for_width(self.width())
+        if cols != self._cols:
+            self._relayout(cols)
+        super().resizeEvent(event)
+
+    # -- internals ----------------------------------------------------------
+    def _relayout(self, cols: int) -> None:
+        cols = max(1, int(cols))
+        self._cols = cols
+        grid = self._grid
+        while grid.count():
+            grid.takeAt(0)
+        for col in range(len(self._widgets) + 1):
+            grid.setColumnStretch(col, 1 if col < cols else 0)
+            grid.setColumnMinimumWidth(col, 0)
+        for idx, widget in enumerate(self._widgets):
+            row, col = divmod(idx, cols)
+            grid.addWidget(widget, row, col)
+            widget.show()
+        self.updateGeometry()
+
+
+class AdaptiveRow(QWidget):
+    """Primary block + secondary block side by side, stacked when space runs out."""
+
+    def __init__(
+        self,
+        primary: QWidget,
+        secondary: QWidget,
+        *,
+        stack_below: int = 900,
+        spacing: int = 16,
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self._primary = primary
+        self._secondary = secondary
+        self._stack_below = max(0, int(stack_below))
+        self._grid = QGridLayout(self)
+        self._grid.setContentsMargins(0, 0, 0, 0)
+        self._grid.setHorizontalSpacing(spacing)
+        self._grid.setVerticalSpacing(spacing)
+        self._stacked: bool | None = None
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._apply(True)
+
+    def is_stacked(self) -> bool:
+        return bool(self._stacked)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        width = self.width()
+        need = (
+            self._primary.minimumSizeHint().width()
+            + self._secondary.minimumSizeHint().width()
+            + self._grid.horizontalSpacing()
+        )
+        stacked = width < need or (self._stack_below > 0 and width < self._stack_below)
+        self._apply(stacked)
+        super().resizeEvent(event)
+
+    def _apply(self, stacked: bool) -> None:
+        if self._stacked == stacked:
+            return
+        self._stacked = stacked
+        grid = self._grid
+        while grid.count():
+            grid.takeAt(0)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 0)
+        if stacked:
+            grid.addWidget(self._primary, 0, 0)
+            grid.addWidget(self._secondary, 1, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        else:
+            grid.addWidget(self._primary, 0, 0)
+            grid.addWidget(self._secondary, 0, 1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
+        self._primary.show()
+        self._secondary.show()
+        self.updateGeometry()
+
+
 # --------------------------------------------------------------------------- basic widgets
+class ElidedLabel(QLabel):
+    """Single-line label that shows ``…`` instead of forcing its row wider.
+
+    ``text()`` always returns the full string (so callers and tests keep
+    seeing the complete subtitle); the visible glyphs are elided from the right
+    to the current width, and the full text is exposed as a tooltip.
+    """
+
+    def __init__(self, text: str = "", role: str | None = None, parent: QWidget | None = None):
+        super().__init__("", parent)
+        self._full_text = str(text or "")
+        if role:
+            self.setProperty("role", role)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setMinimumWidth(0)
+        self._refresh_elide()
+
+    def full_text(self) -> str:
+        return self._full_text
+
+    def setText(self, text: str) -> None:  # noqa: N802
+        self._full_text = str(text or "")
+        self._refresh_elide()
+
+    def text(self) -> str:
+        return self._full_text
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(0, super().sizeHint().height())
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return QSize(0, super().minimumSizeHint().height())
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._refresh_elide()
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self._refresh_elide()
+
+    def _refresh_elide(self) -> None:
+        width = self.width()
+        if width <= 0 or not self._full_text:
+            QLabel.setText(self, self._full_text)
+            self.setToolTip("")
+            return
+        elided = self.fontMetrics().elidedText(self._full_text, Qt.TextElideMode.ElideRight, max(0, width - 2))
+        QLabel.setText(self, elided)
+        self.setToolTip(self._full_text if elided != self._full_text else "")
+
+
 def label(text: str = "", role: str | None = None, *, wrap: bool = False, selectable: bool = False) -> QLabel:
     lbl = QLabel(text)
     if role:
@@ -585,6 +879,50 @@ def label(text: str = "", role: str | None = None, *, wrap: bool = False, select
     if selectable:
         lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     return lbl
+
+
+#: Screen-reader labels for icon-only buttons; keys match the icon names
+#: accepted by :func:`make_icon`.
+ICON_ACCESSIBLE_NAMES: dict[str, str] = {
+    "overview": "总览",
+    "dashboard": "总览",
+    "layers": "档位",
+    "tiers": "档位",
+    "catalog": "模型目录",
+    "box": "模型目录",
+    "scan": "扫描",
+    "radar": "扫描",
+    "sync": "同步",
+    "cloud": "同步",
+    "settings": "设置",
+    "sliders": "设置",
+    "refresh": "刷新",
+    "search": "搜索",
+    "copy": "复制",
+    "folder": "打开目录",
+    "external": "打开外部链接",
+    "check": "确认",
+    "play": "播放",
+    "export": "导出",
+    "bolt": "启动",
+    "info": "信息",
+    "deploy": "部署",
+    "rocket": "部署",
+    "database": "数据库",
+    "terminal": "终端",
+    "bot": "助手",
+    "book": "文档",
+    "plug": "连接",
+    "sun": "浅色模式",
+    "light": "浅色模式",
+    "moon": "深色模式",
+    "dark": "深色模式",
+    "film": "漫剧",
+    "clapper": "漫剧",
+    "rss": "社区动态",
+    "community": "社区动态",
+    "news": "社区动态",
+}
 
 
 def make_button(
@@ -604,12 +942,45 @@ def make_button(
         btn.setCheckable(True)
     btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
     if icon_name:
-        color = COLORS["on_accent"] if variant in {"primary", "dangerSolid"} else COLORS["muted_fg"]
+        btn.setProperty("iconName", icon_name)
+        color = button_icon_color(btn)
         btn.setIcon(make_icon(icon_name, color))
         btn.setIconSize(QSize(15, 15))
+    # Explicit accessible name so screen readers announce icon-only buttons.
+    accessible = text.strip() if text else ICON_ACCESSIBLE_NAMES.get(icon_name or "")
+    if accessible:
+        btn.setAccessibleName(accessible)
     if tooltip:
         btn.setToolTip(tooltip)
+    # Mouse clicks must not leave a focus square on any button/pill/nav item.
+    btn.clicked.connect(btn.clearFocus)
     return btn
+
+
+def button_icon_color(btn: QPushButton) -> str:
+    """Resolve the icon color for a button under the active theme."""
+
+    variant = str(btn.property("variant") or "")
+    if variant == "primary":
+        return COLORS["on_accent"]
+    if variant == "dangerSolid":
+        return COLORS["on_danger"]
+    if btn.isCheckable() and btn.isChecked() and (btn.property("nav") == "true" or btn.property("pill") == "true"):
+        return COLORS["accent"]
+    return COLORS["muted_fg"]
+
+
+def refresh_button_icons(root: QWidget) -> None:
+    """Redraw icons of every ``make_button(..., icon_name=...)`` button in ``root``."""
+
+    for btn in root.findChildren(QPushButton):
+        icon_name = btn.property("iconName")
+        if not icon_name:
+            continue
+        color = button_icon_color(btn)
+        if btn.property("nav") == "true" or btn.property("pill") == "true":
+            color = COLORS["accent"] if btn.isChecked() else COLORS["muted_fg"]
+        btn.setIcon(make_icon(str(icon_name), color))
 
 
 def pill_button(text: str) -> QPushButton:
@@ -617,6 +988,7 @@ def pill_button(text: str) -> QPushButton:
     btn.setCheckable(True)
     btn.setProperty("pill", "true")
     btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+    btn.clicked.connect(btn.clearFocus)
     return btn
 
 
@@ -634,8 +1006,8 @@ class Card(QFrame):
         *,
         flat: bool = False,
         object_name: str | None = None,
-        margins: tuple[int, int, int, int] = (16, 14, 16, 14),
-        spacing: int = 10,
+        margins: tuple[int, int, int, int] = (16, 16, 16, 16),
+        spacing: int = 12,
     ):
         super().__init__(parent)
         self.setObjectName(object_name or ("cardFlat" if flat else "card"))
@@ -665,12 +1037,18 @@ def badge(text: str, tone: str = "gray") -> Badge:
 
 
 class ProgressBar(QProgressBar):
+    """Thin progress bar with a restrained flowing highlight while active."""
+
     def __init__(self, value: int | float = 0, tone: str = "lime", parent: QWidget | None = None):
         super().__init__(parent)
         self.setRange(0, 100)
         self.setTextVisible(False)
         self.setFixedHeight(7)
         self.setProperty("tone", tone)
+        self._flow_phase = 0.0
+        self._flow_timer = QTimer(self)
+        self._flow_timer.setInterval(60)
+        self._flow_timer.timeout.connect(self._tick_flow)
         self.set_value(value, tone)
 
     def set_value(self, value: Any, tone: str | None = None) -> None:
@@ -682,6 +1060,177 @@ class ProgressBar(QProgressBar):
         if tone is not None and self.property("tone") != tone:
             self.setProperty("tone", tone)
             repolish(self)
+        self._sync_flow()
+
+    def _is_flowing(self) -> bool:
+        if not motion.active() or not self.isVisible():
+            return False
+        if self.maximum() == self.minimum():
+            return True
+        if self.maximum() <= self.minimum():
+            return False
+        return self.value() > self.minimum() and self.value() < self.maximum()
+
+    def _sync_flow(self) -> None:
+        if self._is_flowing():
+            if not self._flow_timer.isActive():
+                self._flow_timer.start()
+        elif self._flow_timer.isActive():
+            self._flow_timer.stop()
+
+    def _tick_flow(self) -> None:
+        if not self._is_flowing():
+            self._flow_timer.stop()
+            return
+        self._flow_phase = (self._flow_phase + 0.045) % 1.0
+        self.update()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._sync_flow()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        self._flow_timer.stop()
+        super().hideEvent(event)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        if not motion.active() or self.width() <= 2 or self.height() <= 0:
+            return
+        busy = self.maximum() == self.minimum()
+        if not busy and (self.maximum() <= self.minimum() or self.value() >= self.maximum()):
+            return
+        try:
+            ratio = (
+                1.0
+                if busy
+                else max(0.0, min(1.0, (self.value() - self.minimum()) / max(1, self.maximum() - self.minimum())))
+            )
+            if ratio <= 0.01:
+                return
+            chunk_w = self.width() * ratio
+            band_w = max(24.0, min(self.width() * 0.3, 90.0))
+            travel = chunk_w + band_w * 2
+            x = -band_w + self._flow_phase * travel
+            grad = QLinearGradient(x, 0, x + band_w, 0)
+            grad.setColorAt(0.0, QColor(255, 255, 255, 0))
+            grad.setColorAt(0.5, QColor(255, 255, 255, 44))
+            grad.setColorAt(1.0, QColor(255, 255, 255, 0))
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setClipRect(QRectF(0, 0, chunk_w, float(self.height())))
+            p.fillRect(QRectF(x, 0, band_w, float(self.height())), grad)
+            p.end()
+        except Exception:  # noqa: BLE001 - decorative only
+            pass
+
+
+class BreathingDot(QWidget):
+    """Small soft breathing dot used for idle / waiting states."""
+
+    def __init__(self, size: int = 10, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._dot = max(6, int(size))
+        self.setFixedSize(self._dot, self._dot)
+        self._phase = 0.0
+        self._timer = QTimer(self)
+        self._timer.setInterval(70)
+        self._timer.timeout.connect(self._tick)
+
+    def _tick(self) -> None:
+        if not motion.active():
+            self._timer.stop()
+            self.update()
+            return
+        self._phase = (self._phase + 0.07) % 1.0
+        self.update()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if motion.active() and not self._timer.isActive():
+            self._timer.start()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        self._timer.stop()
+        super().hideEvent(event)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        del event
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        color = QColor(COLORS["accent"])
+        if motion.active():
+            # 0.35 .. 1.0 smooth sine breathing.
+            import math
+
+            strength = 0.5 + 0.5 * math.sin(self._phase * 6.283185)
+            color.setAlpha(int(90 + 150 * strength))
+        else:
+            color.setAlpha(180)
+        p.setBrush(color)
+        pad = 1.0
+        p.drawEllipse(QRectF(pad, pad, self._dot - 2 * pad, self._dot - 2 * pad))
+        p.end()
+
+
+class ShimmerLabel(QLabel):
+    """Single-line muted status text with a slow soft highlight sweep."""
+
+    def __init__(self, text: str = "", parent: QWidget | None = None):
+        super().__init__(text, parent)
+        self._phase = 0.0
+        self._timer = QTimer(self)
+        self._timer.setInterval(70)
+        self._timer.timeout.connect(self._tick)
+
+    def _tick(self) -> None:
+        if not motion.active():
+            self._timer.stop()
+            self.update()
+            return
+        self._phase = (self._phase + 0.035) % 1.0
+        self.update()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if motion.active() and not self._timer.isActive():
+            self._timer.start()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        self._timer.stop()
+        super().hideEvent(event)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        if not motion.active():
+            return
+        text = self.text()
+        if not text or self.width() <= 2:
+            return
+        try:
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            fm = self.fontMetrics()
+            rect = self.contentsRect()
+            baseline = rect.top() + (rect.height() + fm.ascent() - fm.descent()) / 2
+            path = QPainterPath()
+            path.addText(QPointF(rect.left(), baseline), self.font(), text)
+            sweep_w = max(42.0, min(120.0, rect.width() * 0.5))
+            x = rect.left() - sweep_w + self._phase * (rect.width() + sweep_w * 2)
+            grad = QLinearGradient(x, 0, x + sweep_w, 0)
+            accent = QColor(COLORS["accent"])
+            grad.setColorAt(0.0, QColor(accent.red(), accent.green(), accent.blue(), 0))
+            grad.setColorAt(0.5, QColor(accent.red(), accent.green(), accent.blue(), 95))
+            grad.setColorAt(1.0, QColor(accent.red(), accent.green(), accent.blue(), 0))
+            p.setClipRect(rect)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QBrush(grad))
+            p.drawPath(path)
+            p.end()
+        except Exception:  # noqa: BLE001 - decorative only
+            pass
 
 
 class ToggleSwitch(QWidget):
@@ -719,11 +1268,11 @@ class ToggleSwitch(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
         if not self.isEnabled():
-            track, thumb = QColor("#1b2a3a"), QColor("#3a4c62")
+            track, thumb = QColor(COLORS["toggle_disabled_track"]), QColor(COLORS["toggle_disabled_thumb"])
         elif self._checked:
             track, thumb = QColor(COLORS["accent"]), QColor(COLORS["on_accent"])
         else:
-            track, thumb = QColor("#26384d"), QColor("#8b9bb0")
+            track, thumb = QColor(COLORS["toggle_off_track"]), QColor(COLORS["toggle_off_thumb"])
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(track)
         p.drawRoundedRect(0, 0, w, h, h / 2, h / 2)
@@ -746,12 +1295,13 @@ class StatCard(Card):
         accent: str | None = None,
         parent: QWidget | None = None,
     ):
-        super().__init__(parent, object_name="card", margins=(16, 13, 16, 13), spacing=4)
+        super().__init__(parent, object_name="card", margins=(16, 16, 16, 16), spacing=4)
         self.title_label = label(title, "muted")
         self.value_label = label(value, "kpiValue")
         self.foot_label = label(foot, "small", wrap=True)
+        self._accent_raw: str | None = accent
         if accent:
-            self.value_label.setStyleSheet(f"color: {accent};")
+            self.value_label.setStyleSheet(f"color: {accent_for(accent)};")
         self.box.addWidget(self.title_label)
         self.box.addWidget(self.value_label)
         self.box.addWidget(self.foot_label)
@@ -760,6 +1310,10 @@ class StatCard(Card):
         self.value_label.setText(str(value))
         self.foot_label.setText(str(foot))
 
+    def refresh_theme(self) -> None:
+        if self._accent_raw:
+            self.value_label.setStyleSheet(f"color: {accent_for(self._accent_raw)};")
+
 
 def info_grid(pairs: Iterable[tuple[str, str]], columns: int = 2) -> QWidget:
     """Simple key/value grid; long values are selectable and wrap."""
@@ -767,8 +1321,8 @@ def info_grid(pairs: Iterable[tuple[str, str]], columns: int = 2) -> QWidget:
     wrap = QWidget()
     grid = QGridLayout(wrap)
     grid.setContentsMargins(0, 0, 0, 0)
-    grid.setHorizontalSpacing(14)
-    grid.setVerticalSpacing(7)
+    grid.setHorizontalSpacing(16)
+    grid.setVerticalSpacing(8)
     items = list(pairs)
     for idx, (key, value) in enumerate(items):
         row = idx // columns
@@ -786,7 +1340,7 @@ def info_grid(pairs: Iterable[tuple[str, str]], columns: int = 2) -> QWidget:
 class ScrollPage(QWidget):
     """A page with a vertical scroll area; call ``clear()`` then fill ``body``."""
 
-    def __init__(self, parent: QWidget | None = None, margins: tuple[int, int, int, int] = (24, 18, 24, 32)):
+    def __init__(self, parent: QWidget | None = None, margins: tuple[int, int, int, int] = (24, 20, 24, 32)):
         super().__init__(parent)
         self.setObjectName("pageRoot")
         outer = QVBoxLayout(self)
@@ -799,7 +1353,7 @@ class ScrollPage(QWidget):
         self.content.setObjectName("scrollBody")
         self.body = QVBoxLayout(self.content)
         self.body.setContentsMargins(*margins)
-        self.body.setSpacing(14)
+        self.body.setSpacing(16)
         self.scroll_area.setWidget(self.content)
         outer.addWidget(self.scroll_area)
         # Backwards-compatible alias used by restored lifecycle pages.
@@ -879,10 +1433,10 @@ def card_title(text: str, right: QWidget | None = None) -> QWidget:
 def section_header(title: str, subtitle: str = "", right: QWidget | None = None) -> QWidget:
     row = QWidget()
     lay = QHBoxLayout(row)
-    lay.setContentsMargins(0, 4, 0, 0)
-    lay.setSpacing(10)
+    lay.setContentsMargins(0, 8, 0, 0)
+    lay.setSpacing(12)
     col = QVBoxLayout()
-    col.setSpacing(2)
+    col.setSpacing(4)
     col.addWidget(label(title, "h2"))
     if subtitle:
         col.addWidget(label(subtitle, "small", wrap=True))
@@ -895,10 +1449,10 @@ def section_header(title: str, subtitle: str = "", right: QWidget | None = None)
 def page_header(title: str, subtitle: str = "", actions: QWidget | None = None) -> QWidget:
     row = QWidget()
     lay = QHBoxLayout(row)
-    lay.setContentsMargins(0, 0, 0, 2)
-    lay.setSpacing(12)
+    lay.setContentsMargins(0, 0, 0, 4)
+    lay.setSpacing(16)
     col = QVBoxLayout()
-    col.setSpacing(3)
+    col.setSpacing(4)
     col.addWidget(label(title, "h1"))
     if subtitle:
         col.addWidget(label(subtitle, "muted", wrap=True))
@@ -910,7 +1464,7 @@ def page_header(title: str, subtitle: str = "", actions: QWidget | None = None) 
 
 def chips(items: Iterable[str], tone: str = "gray") -> QWidget:
     wrap = QWidget()
-    flow = FlowLayout(wrap, margin=0, h_spacing=6, v_spacing=6)
+    flow = FlowLayout(wrap, margin=0, h_spacing=8, v_spacing=8)
     for text in items:
         if str(text).strip():
             flow.addWidget(badge(clean_inline(text), tone))
@@ -920,6 +1474,7 @@ def chips(items: Iterable[str], tone: str = "gray") -> QWidget:
 __all__ = [
     "Badge",
     "BrandMark",
+    "BreathingDot",
     "CATEGORY_LABEL",
     "CATEGORY_SHORT",
     "CATEGORY_TONE",
@@ -931,6 +1486,7 @@ __all__ = [
     "RingMeter",
     "STATUS_META",
     "ScrollPage",
+    "ShimmerLabel",
     "StatCard",
     "TIER_LABEL",
     "ToggleSwitch",

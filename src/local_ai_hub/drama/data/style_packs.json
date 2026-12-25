@@ -1,0 +1,87 @@
+{
+  "kind": "style_packs",
+  "version": 1,
+  "items": [
+    {
+      "id": "cinematic-real",
+      "name": "写实电影感",
+      "description": "自然光影、浅景深、克制的色彩，适合都市逆袭与现实题材短剧。",
+      "aspect_ratio": "16:9",
+      "resolution": [960, 540],
+      "palette": "冷青灰为主，暖色只点在高光与情绪转折处",
+      "positive": "电影剧照质感，写实光影，浅景深，细腻皮肤质感，协调低饱和配色",
+      "negative": "卡通，3D 渲染，过曝，廉价滤镜，塑料感皮肤，水印，文字乱码",
+      "notes": "画面语义以中文为主，结构标签按工作流规范写。"
+    },
+    {
+      "id": "guofeng-ink",
+      "name": "国风工笔",
+      "description": "工笔重彩与水墨留白结合，适合古风权谋、仙侠题材。",
+      "aspect_ratio": "9:16",
+      "resolution": [540, 960],
+      "palette": "黛青、赭石、米白宣纸底",
+      "positive": "国风工笔插画，宣纸质感，留白构图，线条细腻，淡彩晕染",
+      "negative": "现代服饰，霓虹灯，照片质感，水印，文字乱码"
+    },
+    {
+      "id": "anime-cell",
+      "name": "赛璐璐动画",
+      "description": "清晰描线加赛璐璐平涂，适合青春与校园题材。",
+      "aspect_ratio": "16:9",
+      "resolution": [960, 540],
+      "palette": "明亮通透，天蓝与暖橙撞色",
+      "positive": "二维动画赛璐璐风格，干净描线，平涂上色，通透光感，角色表情生动",
+      "negative": "写实照片，厚涂油画，3D 建模感，水印，文字乱码"
+    },
+    {
+      "id": "suspense-noir",
+      "name": "悬疑暗调",
+      "description": "高反差明暗、雨夜与阴影，适合推理、反转题材。",
+      "aspect_ratio": "16:9",
+      "resolution": [960, 540],
+      "palette": "墨蓝与灰黑，门缝灯、屏幕光作为冷光源",
+      "positive": "悬疑电影质感，高反差明暗，阴影层次丰富，雨夜反光，克制的黑色电影构图",
+      "negative": "明亮柔和，卡通平涂，过曝，廉价霓虹，水印，文字乱码"
+    },
+    {
+      "id": "campus-bright",
+      "name": "校园明亮",
+      "description": "晴天柔光、干净校服与操场，适合青春群像。",
+      "aspect_ratio": "9:16",
+      "resolution": [540, 960],
+      "palette": "校服白蓝、树影嫩绿，暖阳偏金黄",
+      "positive": "清新校园插画，晴天柔光，线条轻快，画面通透，青春感强",
+      "negative": "昏暗压抑，写实皮肤纹理，3D 感，水印，文字乱码"
+    },
+    {
+      "id": "scifi-ruin",
+      "name": "末世废墟",
+      "description": "锈蚀建筑、雾尘与冷光，适合科幻觉醒、生存题材。",
+      "aspect_ratio": "16:9",
+      "resolution": [960, 540],
+      "palette": "锈红、灰绿与冷青，天空压灰",
+      "positive": "末世科幻场景，锈蚀质感，雾气尘光，废墟层次，冷峻电影色调",
+      "negative": "鲜艳卡通，干净家居感，过曝，水印，文字乱码"
+    },
+    {
+      "id": "sweet-warm",
+      "name": "甜宠暖调",
+      "description": "暖黄柔光、近距离反应镜头，适合情感甜宠。",
+      "aspect_ratio": "9:16",
+      "resolution": [540, 960],
+      "palette": "奶油黄、浅粉与米白，光线柔和",
+      "positive": "暖调治愈插画，柔光氛围，面部自然红润，画面干净温柔",
+      "negative": "冷硬光影，夸张丑化，3D 塑料感，水印，文字乱码"
+    },
+    {
+      "id": "folklore-night",
+      "name": "民俗夜谈",
+      "description": "旧宅灯笼、雾面青瓦与克制的幽暗感，适合民俗怪谈；不做猎奇血腥展示。",
+      "aspect_ratio": "9:16",
+      "resolution": [540, 960],
+      "palette": "青灰夜色、暗红烛灯，纸白留边",
+      "positive": "民俗志怪插画，旧宅灯笼，雾气弥漫，幽暗压抑，线条古朴",
+      "negative": "现代街景，血腥伤口，猎奇特写，水印，文字乱码"
+    }
+  ]
+}

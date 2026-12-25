@@ -150,7 +150,7 @@ def default_adapters() -> dict[str, RuntimeAdapter]:
 
 ### 3.1 追加默认扫描根目录
 
-编辑 `app/services/discovery.py` 的 `DEFAULT_MODEL_ROOTS`（`(路径, 标签)` 列表），或让用户在复杂模式中开启 `custom_scan_roots` 后通过设置追加 `scan.extra_roots`。`DiscoveryService.roots()` 会把默认根与已启用的额外根合并返回（附带 `exists` 状态）。
+编辑 `app/services/discovery.py` 的 `DEFAULT_MODEL_ROOTS`（`(路径, 标签)` 列表），或让用户在专业模式中开启 `custom_scan_roots` 后通过设置追加 `scan.extra_roots`。`DiscoveryService.roots()` 会把默认根与已启用的额外根合并返回（附带 `exists` 状态）。
 
 ### 3.2 新增一类发现器
 

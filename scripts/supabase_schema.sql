@@ -41,6 +41,9 @@ drop policy if exists "authenticated: 只读已启用目录" on public.model_cat
 -- -----------------------------------------------------------------------------
 revoke all privileges on table public.model_catalog from anon, authenticated;
 grant select on table public.model_catalog to anon, authenticated;
+-- 部分新项目（尤其使用新版 API Keys 时）不会自动给 service_role 授权，
+-- 发布脚本使用 service_role 做 UPSERT，必须显式授予表级全权。
+grant all privileges on table public.model_catalog to service_role;
 
 create policy "anon: 只读已启用目录"
     on public.model_catalog
@@ -85,3 +88,92 @@ create trigger model_catalog_set_updated_at
     before update on public.model_catalog
     for each row
     execute function public.set_model_catalog_updated_at();
+
+-- =============================================================================
+-- 软件本体发布表：public.app_release
+--
+-- Local AI Hub 客户端通过 PostgREST 读取 id='latest'（channel）且 enabled=true
+-- 的一行，得到最新软件版本信息；与 GitHub Releases 一起作为「软件更新」双源。
+-- 字段：
+--   id           渠道标识，默认 'latest'（客户端 online.app_update.channel）
+--   version      最新版本号字符串（如 '0.12.0'），客户端按语义版本比较
+--   notes        更新说明（Markdown/纯文本，客户端截断到 12000 字）
+--   download_url 安装包 https 下载地址（仅允许 https；GitHub / *.supabase.co / 白名单主机）
+--   sha256       安装包 SHA-256（64 位十六进制；留空表示未提供，客户端下载后校验状态为「未提供」）
+--   size_bytes   安装包字节数（可选，用于界面显示下载大小）
+--   asset_name   安装包文件名（可选，例如 LocalAIHub.exe 或 LocalAIHub-0.12.0.exe）
+--   release_url  Release 页面地址（可选，https）
+--   published_at 发布时间，默认 now()
+--   enabled      是否对外可见；anon/authenticated 只能读到 enabled = true 的条目
+-- 发布方式：scripts/publish_release.py（使用 service_role / sb_secret_ 密钥 UPSERT）
+-- =============================================================================
+create table if not exists public.app_release (
+    id           text primary key default 'latest',
+    version      text not null,
+    notes        text not null default '',
+    download_url text not null default '',
+    sha256       text,
+    size_bytes   bigint,
+    asset_name   text,
+    release_url  text,
+    title        text,
+    prerelease   boolean not null default false,
+    published_at timestamptz not null default now(),
+    enabled      boolean not null default true,
+    created_at   timestamptz not null default now(),
+    updated_at   timestamptz not null default now()
+);
+
+-- 兼容旧表：若之前手工建过缺列的 app_release，补齐可选列（幂等）。
+alter table public.app_release add column if not exists notes text not null default '';
+alter table public.app_release add column if not exists download_url text not null default '';
+alter table public.app_release add column if not exists sha256 text;
+alter table public.app_release add column if not exists size_bytes bigint;
+alter table public.app_release add column if not exists asset_name text;
+alter table public.app_release add column if not exists release_url text;
+alter table public.app_release add column if not exists title text;
+alter table public.app_release add column if not exists prerelease boolean not null default false;
+alter table public.app_release add column if not exists published_at timestamptz not null default now();
+alter table public.app_release add column if not exists enabled boolean not null default true;
+alter table public.app_release add column if not exists created_at timestamptz not null default now();
+alter table public.app_release add column if not exists updated_at timestamptz not null default now();
+
+alter table public.app_release enable row level security;
+
+drop policy if exists "anon: 只读已启用版本" on public.app_release;
+drop policy if exists "authenticated: 只读已启用版本" on public.app_release;
+
+-- 与 model_catalog 相同：显式回收写权限、只授予 SELECT；RLS 仅暴露 enabled=true 的记录；
+-- 新版 Supabase 项目不会自动给 service_role 授权，发布脚本需要显式表级全权。
+revoke all privileges on table public.app_release from anon, authenticated;
+grant select on table public.app_release to anon, authenticated;
+grant all privileges on table public.app_release to service_role;
+
+create policy "anon: 只读已启用版本"
+    on public.app_release
+    for select
+    to anon
+    using (enabled = true);
+
+create policy "authenticated: 只读已启用版本"
+    on public.app_release
+    for select
+    to authenticated
+    using (enabled = true);
+
+create or replace function public.set_app_release_updated_at()
+returns trigger
+language plpgsql
+as $$
+begin
+    new.updated_at = now();
+    return new;
+end;
+$$;
+
+drop trigger if exists app_release_set_updated_at on public.app_release;
+
+create trigger app_release_set_updated_at
+    before update on public.app_release
+    for each row
+    execute function public.set_app_release_updated_at();

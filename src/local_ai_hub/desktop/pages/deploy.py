@@ -5,8 +5,9 @@ from __future__ import annotations
 from typing import Any
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
+from ..base import BasePage
 from ..dialogs import DeploymentDetailDialog
 from ..widgets import (
     Card,
@@ -23,6 +24,15 @@ from ..widgets import (
 from ..workers import run_task
 
 ACTIVE_STATUSES = {"queued", "running"}
+
+
+def _current_stage_detail(dep: dict[str, Any]) -> str:
+    """Detail text of the stage currently running (carries size / speed text)."""
+
+    stages = dep.get("stages") or []
+    current = dep.get("current_stage")
+    cur = next((s for s in stages if s.get("id") == current), None)
+    return str(cur.get("detail") or "") if cur else ""
 
 
 class DeployPage(ScrollPage):
@@ -74,6 +84,7 @@ class DeployPage(ScrollPage):
                         d.get("status"),
                         d.get("progress"),
                         d.get("current_stage"),
+                        _current_stage_detail(d),
                         d.get("error"),
                         d.get("finished_at"),
                     )
@@ -152,7 +163,7 @@ class DeployPage(ScrollPage):
 
         progress = int(dep.get("progress") or 0)
         prow = QHBoxLayout()
-        prow.setSpacing(10)
+        prow.setSpacing(12)
         tone = {"running": "blue", "succeeded": "green", "failed": "red", "cancelled": "gray", "paused": "amber"}.get(status, "blue")
         bar = ProgressBar(progress, tone)
         prow.addWidget(bar, 1)
@@ -193,10 +204,10 @@ class DeployPage(ScrollPage):
         if status in ACTIVE_STATUSES:
             if status == "running":
                 pause_btn = make_button("暂停", "secondary", size="sm")
-                pause_btn.clicked.connect(lambda _=False, did=str(dep.get("id")): self._pause(str(did)))
+                pause_btn.clicked.connect(lambda _=False, did=str(dep.get("id")), b=pause_btn: self._pause(str(did), b))
                 bottom.addWidget(pause_btn)
             cancel_btn = make_button("取消部署", "danger", size="sm")
-            cancel_btn.clicked.connect(lambda _=False, did=str(dep.get("id")): self._cancel(str(did)))
+            cancel_btn.clicked.connect(lambda _=False, did=str(dep.get("id")), b=cancel_btn: self._cancel(str(did), b))
             bottom.addWidget(cancel_btn)
         elif status in {"failed", "cancelled", "paused"}:
             if status == "failed":
@@ -205,7 +216,7 @@ class DeployPage(ScrollPage):
                 bottom.addWidget(logs_btn)
             resume_text = "继续部署" if status == "paused" else "重试部署"
             resume_btn = make_button(resume_text, "primary", size="sm")
-            resume_btn.clicked.connect(lambda _=False, did=str(dep.get("id")): self._resume(str(did)))
+            resume_btn.clicked.connect(lambda _=False, did=str(dep.get("id")), b=resume_btn: self._resume(str(did), b))
             bottom.addWidget(resume_btn)
             cleanup_btn = make_button("清理未完成文件", "secondary", size="sm")
             cleanup_btn.clicked.connect(lambda _=False, did=str(dep.get("id")): self._cleanup(str(did)))
@@ -218,21 +229,27 @@ class DeployPage(ScrollPage):
         dlg.exec()
         self.refresh()
 
-    def _pause(self, dep_id: str) -> None:
+    def _pause(self, dep_id: str, button: QPushButton | None = None) -> None:
+        BasePage.set_button_busy(button, True, "暂停中…")
         try:
             self.container.engine.pause(dep_id)
             self.ctx.toast("已发送暂停请求，断点已保留", "success")
         except Exception as exc:  # noqa: BLE001
             self.ctx.toast(f"暂停失败：{exc}", "error")
+        finally:
+            BasePage.set_button_busy(button, False)
         self.refresh()
 
-    def _resume(self, dep_id: str) -> None:
+    def _resume(self, dep_id: str, button: QPushButton | None = None) -> None:
+        BasePage.set_button_busy(button, True, "续传中…")
         try:
             new_dep = self.container.engine.resume(dep_id)
             new_id = new_dep.get("id") if isinstance(new_dep, dict) else ""
             self.ctx.toast(f"已创建续传任务{('：' + str(new_id)) if new_id else ''}", "success")
         except Exception as exc:  # noqa: BLE001
             self.ctx.toast(f"无法继续部署：{exc}", "error", 4200)
+        finally:
+            BasePage.set_button_busy(button, False)
         self.refresh()
 
     def _cleanup(self, dep_id: str) -> None:
@@ -245,12 +262,15 @@ class DeployPage(ScrollPage):
             self.ctx.toast(f"清理失败：{exc}", "error")
         self.refresh()
 
-    def _cancel(self, dep_id: str) -> None:
+    def _cancel(self, dep_id: str, button: QPushButton | None = None) -> None:
         if not self.ctx.confirm("取消部署", f"确定取消部署任务 {dep_id} 吗？当前下载/安装子进程会被终止。", "取消部署", danger=True):
             return
+        BasePage.set_button_busy(button, True, "取消中…")
         try:
             self.container.engine.cancel(dep_id)
             self.ctx.toast("已发送取消请求", "success")
         except Exception as exc:  # noqa: BLE001
             self.ctx.toast(f"取消失败：{exc}", "error")
+        finally:
+            BasePage.set_button_busy(button, False)
         self.refresh()

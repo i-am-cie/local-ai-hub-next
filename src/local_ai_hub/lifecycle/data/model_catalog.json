@@ -2481,7 +2481,14 @@
           ],
           "entry": "python gradio_app.py",
           "port": 7860,
-          "health_path": "/"
+          "health_path": "/",
+          "python_min": "3.9",
+          "python_max": "3.10",
+          "supported_pythons": [
+            "3.10"
+          ],
+          "compat_status": "restricted",
+          "compat_note": "上游 requirements 钉死 numpy==1.22.3，仅提供至 CPython 3.10 的轮子；一键部署需 Python 3.10（3.9 可尝试）。本机无 3.10 解释器时，依赖安装阶段将失败，请先安装 Python 3.10 或按上游说明手动配置。"
         }
       },
       "workbench": {
@@ -2562,9 +2569,21 @@
             "*.yaml",
             "*.txt"
           ],
+          "extra_packages": [
+            "scikit-image"
+          ],
           "entry": "python gradio_app.py --low_vram_mode",
           "port": 7860,
-          "health_path": "/"
+          "health_path": "/",
+          "python_min": "3.10",
+          "python_max": "3.12",
+          "supported_pythons": [
+            "3.10",
+            "3.11",
+            "3.12"
+          ],
+          "compat_status": "restricted",
+          "compat_note": "上游 requirements 漏装 scikit-image，目录已自动补充安装；建议 Python 3.10–3.12，3.13/3.14 部分 ML 依赖（如 PyTorch）暂无官方轮子，可能安装失败。"
         }
       },
       "workbench": {
@@ -2643,6 +2662,8 @@
             "*.pt",
             "*.json"
           ],
+          "deployable": false,
+          "note": "上游仅提供 Jupyter Notebook 示例（shap_e/examples/*.ipynb），无可常驻 Web 服务入口，暂不支持一键部署",
           "entry": "python -m shap_e.examples",
           "port": 7860,
           "health_path": "/"
@@ -2720,7 +2741,9 @@
           ],
           "entry": "python app.py",
           "port": 7860,
-          "health_path": "/"
+          "health_path": "/",
+          "compat_status": "restricted",
+          "compat_note": "上游依赖包含多个需本地编译的 CUDA 扩展（含 kaolin 等），在消费级 Windows 机器上一键部署成功率低；若依赖安装失败，请按上游 README 手动配置编译环境。"
         }
       },
       "workbench": {

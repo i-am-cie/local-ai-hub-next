@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import threading
 from typing import Any
 
 from local_ai_hub.benchmark import model_specs
+from local_ai_hub.drama import DramaService
 from local_ai_hub.lifecycle.config import AppPaths, get_paths
 from local_ai_hub.lifecycle.core.catalog import ModelCatalog
 from local_ai_hub.lifecycle.core.hardware import HardwareDetector, HardwareSnapshot, pick_data_disk
@@ -18,14 +20,17 @@ from local_ai_hub.lifecycle.deploy.process_manager import ProcessManager
 from local_ai_hub.lifecycle.deploy.runner import CommandRunner
 from local_ai_hub.lifecycle.services.assistant import AssistantService
 from local_ai_hub.lifecycle.services.coding_tools import CodingToolsService
+from local_ai_hub.lifecycle.services.community import CommunityService
 from local_ai_hub.lifecycle.services.discovery import DiscoveryService
 from local_ai_hub.lifecycle.services.external_mcp import ExternalMcpService
 from local_ai_hub.lifecycle.services.mcp import McpServer
 from local_ai_hub.lifecycle.services.onboarding import OnboardingService
 from local_ai_hub.lifecycle.services.settings_service import SettingsService
 from local_ai_hub.lifecycle.services.skill_registry import SkillRegistryService
+from local_ai_hub.lifecycle.services.storage import StorageService
 from local_ai_hub.lifecycle.services.tools import ToolRegistry
 from local_ai_hub.lifecycle.services.workbench import WorkbenchService
+from local_ai_hub.lifecycle.services.works import WorksService
 
 
 class AppContainer:
@@ -67,8 +72,12 @@ class AppContainer:
         self._plan: dict[str, Any] | None = None
         self.discovery = DiscoveryService(self.paths, self.store, self.settings)
         self.workbench = WorkbenchService(self.paths, self.store, self.settings, self.catalog)
+        self.works = WorksService(self)
+        self.community = CommunityService(self)
+        self.storage = StorageService(self.paths, self)
         self.coding_tools = CodingToolsService(self.paths, self.store, self.settings)
         self.external_mcp = ExternalMcpService(self.paths, self.settings)
+        self.drama = DramaService(self)
         self.tools = ToolRegistry(self)
         self.mcp = McpServer(self, registry=self.tools)
         self.assistant = AssistantService(self)
@@ -143,7 +152,9 @@ class AppContainer:
             "stats": self.catalog.stats(),
             "fits": fits,
             "hardware_tier": hw.tier,
-            "hardware_tier_label": hw.tier_label,
+            "hardware_tier_label": str(((hw.personalized or {}).get("tier") or {}).get("label") or hw.tier_label),
+            "personalized": hw.personalized,
+            "detected_line": hw.detected_line,
             "selection_summary": self.catalog.data.get("selection_summary") or "",
             "research_checked_at": self.catalog.data.get("research_checked_at") or "",
             "research_sources": self.catalog.data.get("research_sources") or [],
@@ -193,16 +204,18 @@ class AppContainer:
             "mode": self.settings.get().get("mode"),
             "tier": hw.tier,
             "tier_label": hw.tier_label,
+            "personalized": hw.personalized,
+            "detected_line": hw.detected_line,
         }
 
     def close(self) -> None:
+        # 关闭顺序：先停部署引擎（等待 worker 落终态、回收托管子进程），
+        # 确认没有后台写入后再关闭持久化存储；存储关闭失败不阻断退出。
         try:
             self.engine.shutdown()
         finally:
-            try:
+            with contextlib.suppress(Exception):
                 self.store.close()
-            except Exception:  # noqa: BLE001
-                pass
 
 
 _container: AppContainer | None = None

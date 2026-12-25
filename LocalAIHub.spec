@@ -1,8 +1,12 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec: native Windows desktop EXE (onefile, windowed, no WebUI).
+"""PyInstaller spec: native Windows desktop EXE (onedir, windowed, no WebUI).
+
+The main distribution is an onedir bundle (``dist\LocalAIHub\LocalAIHub.exe``
+plus shared runtime files under ``_internal``) wrapped by the Inno Setup
+installer. Onefile is intentionally no longer built as the primary artifact.
 
 Build with:
-    .\\venv\\Scripts\\python.exe -m PyInstaller --noconfirm --clean LocalAIHub.spec
+    .\\.venv\\Scripts\\python.exe -m PyInstaller --noconfirm --clean LocalAIHub.spec
 or run .\\scripts\\build_desktop.ps1
 """
 
@@ -17,6 +21,8 @@ datas = [
     (str(PKG / "data"), "local_ai_hub/data"),
     (str(PKG / "assets"), "local_ai_hub/assets"),
     (str(PKG / "lifecycle" / "data"), "local_ai_hub/lifecycle/data"),
+    (str(PKG / "drama" / "data"), "local_ai_hub/drama/data"),
+    (str(PKG / "static"), "local_ai_hub/static"),
     (str(ROOT / "skills"), "skills"),
     (str(ROOT / "design-system"), "design-system"),
 ]
@@ -24,6 +30,7 @@ datas = [
 hiddenimports = (
     collect_submodules("local_ai_hub.desktop")
     + collect_submodules("local_ai_hub.lifecycle")
+    + collect_submodules("local_ai_hub.drama")
     + [
         "uvicorn.logging",
         "uvicorn.loops.auto",
@@ -46,19 +53,45 @@ a = Analysis(
         "tkinter",
         "pytest",
         "_pytest",
+        "mypy",
+        "mypy.ast_serialize",
+        "ast_serialize",
     ],
     noarchive=False,
     optimize=0,
 )
+
+# Keep the bundle self-contained and immune to third-party DLLs injected via the
+# build machine's PATH (for example Anaconda's ICU 73 / OpenSSL).  On Windows 11
+# Qt 6.12 binds to the built-in System32 icuuc.dll; shadowing it with an older
+# PATH copy makes frozen QtCore fail with "procedure could not be found".
+_EXCLUDED_BINARY_PREFIXES = ("api-ms-win-", "icu")
+_EXCLUDED_BINARY_NAMES = {
+    "ucrtbase.dll",
+    "libcrypto-3-x64.dll",
+    "libssl-3-x64.dll",
+}
+
+
+def _is_polluted_binary(entry):
+    name = str(entry[0]).replace("\\", "/").rsplit("/", 1)[-1].lower()
+    src = str(entry[1] or "").replace("\\", "/").lower()
+    if "\\anaconda\\" in src or "/anaconda/" in src:
+        return True
+    if name in _EXCLUDED_BINARY_NAMES:
+        return True
+    return name.startswith(_EXCLUDED_BINARY_PREFIXES) and name.endswith(".dll")
+
+
+a.binaries = [entry for entry in a.binaries if not _is_polluted_binary(entry)]
 
 pyz = PYZ(a.pure)
 
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     [],
+    exclude_binaries=True,
     name="LocalAIHub",
     debug=False,
     bootloader_ignore_signals=False,
@@ -74,4 +107,14 @@ exe = EXE(
     entitlements_file=None,
     icon=str(PKG / "assets" / "app.ico"),
     version=str(ROOT / "LocalAIHub.version.txt"),
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    name="LocalAIHub",
 )

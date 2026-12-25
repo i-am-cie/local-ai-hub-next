@@ -45,9 +45,7 @@ CATEGORY_ORDER: tuple[str, ...] = (
 )
 
 #: Weight extensions recognised by both scanners.
-WEIGHT_EXT: frozenset[str] = frozenset(
-    {".gguf", ".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".onnx"}
-)
+WEIGHT_EXT: frozenset[str] = frozenset({".gguf", ".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".onnx"})
 
 # --------------------------------------------------------------------- hints
 #: Lowercase substring hints, merged from both scanners. Order matters:

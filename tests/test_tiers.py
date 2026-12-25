@@ -882,7 +882,7 @@ def test_placeholder_values_cover_python_exe_bat_and_quoted_paths() -> None:
             "model_root": "D:/Tools",
             "tools_root": "D:/Tools",
             "llama_cpp_dir": "D:/llama",
-            "comfyui_dir": "D:/ComfyUI",
+            "comfyui_dir": "C:/AI/ComfyUI",
             "python": "C:/Program Files/Python/python.exe",
             "platform": "windows",
         },

@@ -1,0 +1,388 @@
+{
+  "kind": "workflow_packs",
+  "version": 1,
+  "items": [
+    {
+      "id": "comfyui-qwen-image",
+      "name": "Qwen-Image 文生图（关键帧）",
+      "stage": "keyframe",
+      "engine": "comfyui",
+      "description": "把镜头中文提示词与角色参考图送入 ComfyUI 文生图 / 图生图工作流，输出 960x540 关键帧。",
+      "models": [
+        "Qwen-Image 2.1 INT8"
+      ],
+      "prompt_tokens": [
+        "prompt",
+        "negative_prompt",
+        "width",
+        "height",
+        "seed"
+      ],
+      "workflow_format": "api",
+      "workflow": {
+        "1": {
+          "class_type": "CheckpointLoaderSimple",
+          "inputs": {
+            "ckpt_name": "__CHECKPOINT__"
+          }
+        },
+        "2": {
+          "class_type": "CLIPTextEncode",
+          "inputs": {
+            "text": "{{prompt}}",
+            "clip": [
+              "1",
+              1
+            ]
+          }
+        },
+        "3": {
+          "class_type": "CLIPTextEncode",
+          "inputs": {
+            "text": "{{negative_prompt}}",
+            "clip": [
+              "1",
+              1
+            ]
+          }
+        },
+        "4": {
+          "class_type": "EmptyLatentImage",
+          "inputs": {
+            "width": "{{width}}",
+            "height": "{{height}}",
+            "batch_size": 1
+          }
+        },
+        "5": {
+          "class_type": "KSampler",
+          "inputs": {
+            "seed": "{{seed}}",
+            "steps": 25,
+            "cfg": 7.0,
+            "sampler_name": "dpmpp_2m",
+            "scheduler": "karras",
+            "denoise": 1.0,
+            "model": [
+              "1",
+              0
+            ],
+            "positive": [
+              "2",
+              0
+            ],
+            "negative": [
+              "3",
+              0
+            ],
+            "latent_image": [
+              "4",
+              0
+            ]
+          }
+        },
+        "6": {
+          "class_type": "VAEDecode",
+          "inputs": {
+            "samples": [
+              "5",
+              0
+            ],
+            "vae": [
+              "1",
+              2
+            ]
+          }
+        },
+        "7": {
+          "class_type": "SaveImage",
+          "inputs": {
+            "filename_prefix": "lah-keyframe",
+            "images": [
+              "6",
+              0
+            ]
+          }
+        }
+      },
+      "note": "内置标准核心节点 API 图；__CHECKPOINT__ 由本机检出的关键帧模型填充，未解析到模型时 dry-run 会在模型引用处告警。"
+    },
+    {
+      "id": "comfyui-minimax-i2v",
+      "name": "MiniMax H3 图生视频（镜头）",
+      "stage": "video",
+      "engine": "comfyui",
+      "description": "以关键帧为首帧，按运镜与动作提示生成 4 秒左右镜头视频。",
+      "models": [
+        "MiniMax H3 Ref2VA 33B INT8"
+      ],
+      "prompt_tokens": [
+        "prompt",
+        "image",
+        "frames",
+        "fps",
+        "seed"
+      ],
+      "workflow_format": "ref",
+      "workflow": null,
+      "workflow_ref": {
+        "path": "blueprints/Image to Video (MiniMax H3).json",
+        "origin": "blueprint"
+      },
+      "model_fallbacks": {
+        "minimax_h3_fl2va_pruned_int8_convrot.safetensors": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+        "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors": "minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors"
+      },
+      "note": "优先绑定本机 ComfyUI blueprints 中的 MiniMax H3 蓝图；外机未安装蓝图时自动使用随包内置的核心节点兜底图（可校验、可执行基础缩放转存，真实 H3 生成需安装对应自定义节点与权重），并保留 H3 权重回退映射；缺模型/节点时 dry-run 会列出。",
+      "fallback_workflow": {
+        "1": {
+          "class_type": "LoadImage",
+          "inputs": {
+            "image": "{{image}}"
+          }
+        },
+        "2": {
+          "class_type": "ImageScale",
+          "inputs": {
+            "upscale_method": "lanczos",
+            "width": "{{width}}",
+            "height": "{{height}}",
+            "crop": "center",
+            "image": [
+              "1",
+              0
+            ]
+          }
+        },
+        "3": {
+          "class_type": "SaveImage",
+          "inputs": {
+            "filename_prefix": "lah-i2v-fallback",
+            "images": [
+              "2",
+              0
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "comfyui-seedvr2-upscale",
+      "name": "SeedVR2 7B(int8) 超分",
+      "stage": "upscale",
+      "engine": "comfyui",
+      "description": "默认超分策略：960x540 出片 x2 升到 1920x1080。",
+      "models": [
+        "SeedVR2 7B INT8"
+      ],
+      "prompt_tokens": [
+        "image",
+        "target_width",
+        "target_height"
+      ],
+      "workflow_format": "ref",
+      "workflow": null,
+      "workflow_ref": {
+        "path": "blueprints/Upscale Video (SeedVR2 3B Int8).json",
+        "origin": "blueprint"
+      },
+      "model_fallbacks": {
+        "seedvr2_3b_int8_convrot.safetensors": "seedvr2_7b_int8_convrot.safetensors"
+      },
+      "note": "优先绑定本机 ComfyUI blueprints 中的 SeedVR2 超分蓝图；外机未安装蓝图时自动使用随包内置的核心节点兜底图（Lanczos 缩放，真实 SeedVR2 7B 超分需安装对应节点与权重），并保留 3B→7B 权重回退；缺模型时 dry-run 会列出。",
+      "fallback_workflow": {
+        "1": {
+          "class_type": "LoadImage",
+          "inputs": {
+            "image": "{{image}}"
+          }
+        },
+        "2": {
+          "class_type": "ImageScale",
+          "inputs": {
+            "upscale_method": "lanczos",
+            "width": "{{target_width}}",
+            "height": "{{target_height}}",
+            "crop": "disabled",
+            "image": [
+              "1",
+              0
+            ]
+          }
+        },
+        "3": {
+          "class_type": "SaveImage",
+          "inputs": {
+            "filename_prefix": "lah-upscale-fallback",
+            "images": [
+              "2",
+              0
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "comfyui-whitebox-previs",
+      "name": "白模预演（动作示意）",
+      "stage": "whitebox",
+      "engine": "comfyui",
+      "description": "方块人白模 + 运镜箭头的预演画面，确认节奏与走位后再进入出图。",
+      "models": [],
+      "prompt_tokens": [
+        "prompt",
+        "frames",
+        "width",
+        "height"
+      ],
+      "workflow_format": "api",
+      "workflow": {
+        "1": {
+          "class_type": "EmptyImage",
+          "inputs": {
+            "width": "{{width}}",
+            "height": "{{height}}",
+            "batch_size": 1
+          }
+        },
+        "2": {
+          "class_type": "SaveImage",
+          "inputs": {
+            "filename_prefix": "lah-whitebox",
+            "images": [
+              "1",
+              0
+            ]
+          }
+        }
+      },
+      "note": "内置最小占位 API 图；带方块人/运镜箭头的完整白模需 Drama3Panel 自定义节点，未安装时流水线回退到内置 SVG 占位分镜。"
+    },
+    {
+      "id": "comfyui-indextts-voice",
+      "name": "IndexTTS 配音（对白与旁白）",
+      "stage": "voice",
+      "engine": "local_tts",
+      "description": "按对白与内心独白行生成配音，带音色、情感与语速设定，输出单句音频片段。",
+      "models": [
+        "IndexTTS 2.5"
+      ],
+      "prompt_tokens": [
+        "prompt",
+        "voice_id",
+        "provider",
+        "speed",
+        "emotion"
+      ],
+      "workflow_format": "none",
+      "workflow": null,
+      "workflow_ref": null,
+      "note": "配音不经 ComfyUI 工作流：登记本机 IndexTTS / CosyVoice 本地项目或 OpenAI 兼容 /audio/speech 端点后，由 TTS 适配器合成；未登记时生成配音清单占位。"
+    },
+    {
+      "id": "local-flux-image",
+      "name": "本地 FLUX 图像（角色设定）",
+      "stage": "assets",
+      "engine": "comfyui",
+      "description": "角色三视图与场景资产设定稿生成，配合参考图保持跨镜头一致。",
+      "models": [
+        "FLUX.1 dev INT8"
+      ],
+      "prompt_tokens": [
+        "prompt",
+        "negative_prompt",
+        "width",
+        "height",
+        "reference_image"
+      ],
+      "workflow_format": "api",
+      "workflow": {
+        "1": {
+          "class_type": "CheckpointLoaderSimple",
+          "inputs": {
+            "ckpt_name": "__CHECKPOINT__"
+          }
+        },
+        "2": {
+          "class_type": "CLIPTextEncode",
+          "inputs": {
+            "text": "{{prompt}}",
+            "clip": [
+              "1",
+              1
+            ]
+          }
+        },
+        "3": {
+          "class_type": "CLIPTextEncode",
+          "inputs": {
+            "text": "{{negative_prompt}}",
+            "clip": [
+              "1",
+              1
+            ]
+          }
+        },
+        "4": {
+          "class_type": "EmptyLatentImage",
+          "inputs": {
+            "width": "{{width}}",
+            "height": "{{height}}",
+            "batch_size": 1
+          }
+        },
+        "5": {
+          "class_type": "KSampler",
+          "inputs": {
+            "seed": "{{seed}}",
+            "steps": 25,
+            "cfg": 7.0,
+            "sampler_name": "dpmpp_2m",
+            "scheduler": "karras",
+            "denoise": 1.0,
+            "model": [
+              "1",
+              0
+            ],
+            "positive": [
+              "2",
+              0
+            ],
+            "negative": [
+              "3",
+              0
+            ],
+            "latent_image": [
+              "4",
+              0
+            ]
+          }
+        },
+        "6": {
+          "class_type": "VAEDecode",
+          "inputs": {
+            "samples": [
+              "5",
+              0
+            ],
+            "vae": [
+              "1",
+              2
+            ]
+          }
+        },
+        "7": {
+          "class_type": "SaveImage",
+          "inputs": {
+            "filename_prefix": "lah-asset",
+            "images": [
+              "6",
+              0
+            ]
+          }
+        }
+      },
+      "note": "内置标准核心节点 API 图；__CHECKPOINT__ 由本机检出的资产模型填充。"
+    }
+  ]
+}

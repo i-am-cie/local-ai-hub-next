@@ -947,7 +947,7 @@ async function saveSupabase(event) {
     $('#sb-clear-key').checked = false;
     $('#sb-clear-url').checked = false;
     $('#sb-url').value = res.url || '';
-    state.syncResult = { status: 'saved', updated: false, message: 'Supabase 配置已保存到本地（~/.local-ai-hub/settings.json，anon key 不会回显）。现在可以点击「立即拉取最新目录」。' };
+    state.syncResult = { status: 'saved', updated: false, message: 'Supabase 配置已保存到本地数据目录的 settings.json（anon key 不会回显）。现在可以点击「立即拉取最新目录」。' };
     renderSync();
     renderSidebar();
     renderDashboard();

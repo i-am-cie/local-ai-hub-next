@@ -109,6 +109,29 @@ RECOMMENDATION_STRATEGIES: dict[str, dict[str, Any]] = {
 _FIT_SCORE = {"ideal": 1.0, "good": 0.82, "tight": 0.6, "extreme": 0.34, "insufficient": 0.0}
 _STABILITY_SCORE = {"ideal": 1.0, "good": 0.9, "tight": 0.66, "extreme": 0.3, "insufficient": 0.0}
 
+# Fit -> coarse compatibility level (supported / degraded / unsupported). The
+# recommender owns the authoritative CPU-only vs CUDA distinction; this map is a
+# convenience for strategy-level badges and stays backward compatible.
+COMPATIBILITY_FOR_FIT = {
+    "ideal": "supported",
+    "good": "supported",
+    "tight": "degraded",
+    "extreme": "degraded",
+    "insufficient": "unsupported",
+}
+COMPATIBILITY_LABELS = {
+    "supported": "可直接运行",
+    "degraded": "可降级运行",
+    "unsupported": "当前硬件不满足",
+}
+
+
+def compatibility_for_fit(fit: dict[str, Any] | None) -> str:
+    """Return the coarse compatibility level for a fit result dict."""
+
+    fit_key = str((fit or {}).get("fit") or "insufficient")
+    return COMPATIBILITY_FOR_FIT.get(fit_key, "unsupported")
+
 
 def normalize_strategy(strategy: str | None) -> str:
     """Return a valid strategy id, falling back to ``balanced``."""

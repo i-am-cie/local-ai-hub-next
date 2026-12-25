@@ -1,0 +1,51 @@
+{
+  "schema": "local-ai-hub.drama.template_pack",
+  "schema_version": 1,
+  "exported_at": "2026-12-21T10:00:00+08:00",
+  "kinds": {
+    "style_packs": [
+      {
+        "id": "sty-neon-night",
+        "name": "霓虹夜巷",
+        "description": "雨夜街巷、霓虹反光与高反差轮廓，适合都市悬疑与夜景情绪戏。",
+        "aspect_ratio": "16:9",
+        "resolution": [960, 540],
+        "palette": "青蓝夜色与暖橙霓虹对冲，路面水光反射",
+        "positive": "电影夜景质感，霓虹反光，雨后湿润路面，高反差轮廓，浅景深，克制低饱和",
+        "negative": "白天强光，卡通平涂，过曝，廉价滤镜，塑料感皮肤，水印，文字乱码",
+        "notes": "示例自定义风格包：画面语义以中文为主，可在此基础上调整配色与正负向词。"
+      }
+    ],
+    "workflow_packs": [
+      {
+        "id": "wf-example-keyframe-skeleton",
+        "name": "示例·关键帧工作流骨架",
+        "stage": "keyframe",
+        "engine": "comfyui",
+        "description": "示例骨架：把镜头中文提示词、负面词与尺寸送入 ComfyUI 文生图节点；节点连线为占位结构，需按本机模型与节点版本替换后真实运行。",
+        "models": ["Qwen-Image 2.1 INT8（示例占位）"],
+        "prompt_tokens": ["prompt", "negative_prompt", "width", "height", "seed"],
+        "workflow": {
+          "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "example-model.safetensors"}},
+          "2": {"class_type": "CLIPTextEncode", "inputs": {"text": "{{prompt}}", "clip": ["1", 1]}},
+          "3": {"class_type": "CLIPTextEncode", "inputs": {"text": "{{negative_prompt}}", "clip": ["1", 1]}},
+          "4": {"class_type": "EmptyLatentImage", "inputs": {"width": "{{width}}", "height": "{{height}}", "batch_size": 1}},
+          "5": {"class_type": "KSampler", "inputs": {"seed": "{{seed}}", "steps": 20, "cfg": 7.0, "sampler_name": "euler", "scheduler": "normal", "positive": ["2", 0], "negative": ["3", 0], "latent_image": ["4", 0]}},
+          "6": {"class_type": "VAEDecode", "inputs": {"samples": ["5", 0], "vae": ["1", 2]}},
+          "7": {"class_type": "SaveImage", "inputs": {"images": ["6", 0], "filename_prefix": "drama_example"}}
+        },
+        "note": "本包为示例骨架：workflow 内节点名与模型名需按本机 ComfyUI 实际情况替换；占位符由流水线按镜头自动填充。未替换前，流水线只会生成占位预览。"
+      }
+    ],
+    "action_templates": [
+      {
+        "id": "act-example-rain-step",
+        "name": "示例·雨中缓步",
+        "category": "情绪",
+        "motion": "人物在雨幕中缓步向前两步，肩背放松，衣发被雨打湿，镜头固定轻微下摇。",
+        "frames": 8,
+        "prompt_hint": "方块人正面缓步，雨滴斜落线条背景，脚步位置以箭头标出。"
+      }
+    ]
+  }
+}

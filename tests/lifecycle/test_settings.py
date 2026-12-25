@@ -42,7 +42,7 @@ def test_update_persists_across_instances(app_paths):
             "assistant": {"model_uid": "managed:qwen3-8b", "temperature": 0.3, "max_steps": 6},
             "scan": {"extra_roots": ["D:/models", "  "]},
             "deploy": {"port_start": 19000, "hf_endpoint": "https://hf-mirror.com"},
-            "workbench": {"comfyui_dir": "  D:/ComfyUI/ComfyUI_windows_portable/ComfyUI  ", "comfyui_port": 8190},
+            "workbench": {"comfyui_dir": "  C:/AI/ComfyUI/ComfyUI_windows_portable/ComfyUI  ", "comfyui_port": 8190},
         }
     )
     reloaded = SettingsService(app_paths.settings_file).get()
@@ -52,7 +52,7 @@ def test_update_persists_across_instances(app_paths):
     assert reloaded["scan"]["extra_roots"] == ["D:/models"]
     assert reloaded["deploy"]["port_start"] == 19000
     assert reloaded["deploy"]["hf_endpoint"] == "https://hf-mirror.com"
-    assert reloaded["workbench"]["comfyui_dir"] == "D:/ComfyUI/ComfyUI_windows_portable/ComfyUI"
+    assert reloaded["workbench"]["comfyui_dir"] == "C:/AI/ComfyUI/ComfyUI_windows_portable/ComfyUI"
     assert reloaded["workbench"]["comfyui_port"] == 8190
     assert reloaded["workbench"]["comfyui_autostart"] is True
 
@@ -67,7 +67,7 @@ def test_update_persists_across_instances(app_paths):
         ({"assistant": {"max_steps": 99}}, "max_steps"),
         ({"scan": {"extra_roots": "D:/x"}}, "list of strings"),
         ({"deploy": {"port_start": 80}}, "port_start"),
-        ({"deploy": {"hf_endpoint": "https://evil.example"}}, "hf_endpoint must be one of"),
+        ({"deploy": {"hf_endpoint": "ftp://evil.example.com"}}, "hf_endpoint"),
         ({"workbench": {"comfyui_port": 80}}, "comfyui_port"),
         ({"workbench": {"comfyui_autostart": "yes"}}, "comfyui_autostart"),
         ({"coding_tools": {"server_url": "ftp://bad"}}, "server_url"),

@@ -51,6 +51,9 @@ class FakeCtx:
     def navigate(self, key: str, params: dict | None = None) -> None:
         pass
 
+    def confirm(self, title: str, body: str, confirm_text: str = "确认") -> bool:
+        return True
+
 
 def test_external_mcp_page_add_probe_call_block_and_remove(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(ExternalMcpService, "blender_mcp_dir", staticmethod(lambda: None))
@@ -77,10 +80,12 @@ def test_external_mcp_page_add_probe_call_block_and_remove(qapp, tmp_path, monke
         page._add_server()
         wait_until(
             qapp,
-            lambda: page._overview.get("counts", {}).get("servers") == 1
-            and page._overview["counts"]["online"] == 1
-            and page._overview["counts"]["tools"] == 4
-            and not page._busy,
+            lambda: (
+                page._overview.get("counts", {}).get("servers") == 1
+                and page._overview["counts"]["online"] == 1
+                and page._overview["counts"]["tools"] == 4
+                and not page._busy
+            ),
         )
         server = page._overview["servers"][0]
         assert server["id"] == "fake_mcp" and server["status"] == "online"

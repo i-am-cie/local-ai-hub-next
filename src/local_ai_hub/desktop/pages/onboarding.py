@@ -1,18 +1,31 @@
-"""环境引导页：首次启动的分步向导（硬件体检 → 本机检测 → 选择路线 → 挑选组件 → 安装部署 → 完成接入）。"""
+"""环境引导页：首启分步向导（硬件体检 → 本机检测 → 用途与档位 → 推荐清单 → 一键安装 → 开始使用）。
+
+页面只通过 ``self.onboarding``（契约 §5 的 OnboardingService 方法）与 ``self.container``
+交互，不依赖核心实现的私有属性。
+"""
 
 from __future__ import annotations
 
 import contextlib
+import json
 from typing import Any
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QVBoxLayout,
+    QWidget,
+)
 
-from ..theme import COLORS
+from ..hardware_advice import PersonalizedAdviceCard
 from ..widgets import (
     Card,
     FlowLayout,
     ProgressBar,
+    ResponsiveGrid,
     ScrollPage,
     StatCard,
     badge,
@@ -24,6 +37,14 @@ from ..widgets import (
     make_button,
 )
 from ..workers import run_task
+from .simple import friendly_error
+
+# v0.15.0 简单模式极简向导：三张人话用途卡片，id 对应后端引导用途（guide purposes）。
+SIMPLE_PURPOSE_CARDS: list[tuple[str, str, str]] = [
+    ("text_code", "和 AI 聊天", "写文案、问问题、翻译、出主意，像跟朋友聊天一样。"),
+    ("image", "画一张图", "用一句话描述想要的画面，AI 帮你画出来。"),
+    ("drama", "做 AI 漫剧", "写一句想法、选个题材，一步步带你做出漫剧。"),
+]
 
 STAGE_TITLES = {
     "preflight": "环境预检",
@@ -41,9 +62,12 @@ DEPLOY_STATUS_META = {
     "succeeded": ("已完成", "green"),
     "failed": ("失败", "red"),
     "cancelled": ("已取消", "gray"),
+    "paused": ("已暂停", "amber"),
     "missing": ("记录丢失", "gray"),
 }
 ACTIVE_STATUSES = {"queued", "running"}
+PAUSABLE_STATUSES = {"queued", "running", "paused"}
+CANCELABLE_STATUSES = {"queued", "running", "paused"}
 
 COMPONENT_STATUS_META = {
     "ready": ("本机已就绪", "green"),
@@ -55,7 +79,36 @@ COMPONENT_STATUS_META = {
 
 FIT_TONE = {"ideal": "green", "good": "cyan", "tight": "amber", "insufficient": "red"}
 
-STEP_VIEWS = ("welcome", "detect", "route", "components", "install", "finish")
+COMPAT_TONE = {
+    "supported": "green",
+    "degraded": "amber",
+    "unsupported": "red",
+    "local": "green",
+    "manual": "gray",
+    "none": "gray",
+}
+
+FIT_META_LABEL = {
+    "ideal": "全量驻留",
+    "good": "可运行 · 需卸载",
+    "tight": "勉强可运行",
+    "insufficient": "硬件不满足",
+}
+
+# 完成页直达入口刷新时需要标记为过期的页面。
+STALE_KEYS = (
+    "dashboard",
+    "models",
+    "workbench",
+    "drama",
+    "coding_tools",
+    "assistant",
+    "deploy",
+    "mcp",
+    "external_mcp",
+)
+
+STEP_VIEWS = ("welcome", "detect", "purpose", "plan", "install", "finish")
 
 
 class OnboardingPage(ScrollPage):
@@ -77,11 +130,17 @@ class OnboardingPage(ScrollPage):
         self._plan: dict[str, Any] | None = None
         self._deploy_status: list[dict[str, Any]] = []
         self._deploy_result: dict[str, Any] | None = None
+        self._verify: dict[str, Any] | None = None
         self._busy_action: str | None = None
         self._restore_scroll: int | None = None
+        self._recheck_toast_pending = False
         self._poll = QTimer(self)
         self._poll.setInterval(1500)
         self._poll.timeout.connect(self._poll_deployments)
+        # v0.15.0 简单模式极简向导内部状态。
+        self._simple_phase: str = "purpose"
+        self._simple_purposes: dict[str, bool] = {"text_code": True, "image": True, "drama": False}
+        self._simple_busy = False
 
     # ------------------------------------------------------------------ lifecycle
     def on_show(self, params: dict[str, Any] | None = None) -> None:
@@ -109,58 +168,50 @@ class OnboardingPage(ScrollPage):
         self._token += 1
         token = self._token
         if not self._loaded and not quiet:
-            self.loading("正在检测本机硬件与已安装的 AI 资产…")
+            self._render_loading_skeleton()
 
         def _work() -> dict[str, Any]:
             ob = self.onboarding
             state = ob.state()
-            if step is not None:
-                value = max(0, min(len(state.get("steps") or STEP_VIEWS) - 1, int(step)))
-                state = ob.set_step(value)
-                detected = ob.detect(refresh=force_detect)
-                routes = ob.routes(detected)
-                plan = None
-                if state.get("route_id"):
-                    with contextlib.suppress(Exception):
-                        plan = ob.plan(state["route_id"], detected=detected)
-                return {
-                    "state": state,
-                    "detected": detected,
-                    "routes": routes,
-                    "plan": plan,
-                    "deploy_status": ob.deployment_status(),
-                    "step": value,
-                }
-            if not self._loaded:
-                status = state.get("status")
-                saved_step = int(state.get("step") or 0)
-                self._pending_step = saved_step if status in {"in_progress", "completed"} else 0
             detected = ob.detect(refresh=force_detect)
-            routes = ob.routes(detected)
-            plan = None
-            if state.get("route_id"):
+            routes: list[dict[str, Any]] = []
+            with contextlib.suppress(Exception):
+                routes = ob.routes(detected) or []
+            plan: dict[str, Any] | None = None
+            with contextlib.suppress(Exception):
+                plan = ob.plan(detected=detected)
+            deploy_status: list[dict[str, Any]] = []
+            with contextlib.suppress(Exception):
+                deploy_status = ob.deployment_status() or []
+            target_step: int | None = None
+            if step is not None:
+                target_step = max(0, min(len(STEP_VIEWS) - 1, int(step)))
                 with contextlib.suppress(Exception):
-                    plan = ob.plan(state["route_id"], detected=detected)
+                    state = ob.set_step(target_step)
             return {
                 "state": state,
                 "detected": detected,
                 "routes": routes,
                 "plan": plan,
-                "deploy_status": ob.deployment_status(),
+                "deploy_status": deploy_status,
+                "step": target_step,
             }
 
         def _ok(data: dict[str, Any]) -> None:
             self._loading = False
             if token != self._token:
                 return
-            if "step" in data:
+            if data.get("step") is not None:
                 self._step = int(data["step"])
                 self._restore_scroll = None
             elif not self._loaded:
-                self._step = int(getattr(self, "_pending_step", 0))
+                self._step = self._restore_step(data.get("state") or {})
             self._apply(data)
             self._loaded = True
             self._render()
+            if self._recheck_toast_pending:
+                self._recheck_toast_pending = False
+                self.ctx.toast(self._machine_toast_text(), "info", 2800)
             if self._step == 4 and self._has_active_deploys():
                 self._poll.start()
             else:
@@ -177,12 +228,521 @@ class OnboardingPage(ScrollPage):
 
         run_task(_work, on_ok=_ok, on_err=_err)
 
+    def _render_loading_skeleton(self) -> None:
+        """First-launch loading view: progress bar + skeleton bars instead of a lone grey line.
+
+        The first detect scans the hardware and the model library, which can take a
+        few seconds on cold start; show what is happening so the window never looks
+        blank/frozen.
+        """
+
+        if self._is_simple():
+            self.clear()
+            hero = Card(object_name="hero", margins=(24, 20, 24, 20), spacing=8)
+            hero.box.addWidget(label("正在为你准备…", "heroTitle", wrap=True))
+            hero.box.addWidget(label("先看看这台电脑上已经有什么，马上就好。", "muted", wrap=True))
+            self.body.addWidget(hero)
+            self.body.addStretch(1)
+            return
+
+        self.clear()
+        hero = Card(object_name="hero", margins=(24, 20, 24, 20), spacing=8)
+        hero.box.addWidget(label("正在为你准备首启体检…", "heroTitle", wrap=True))
+        hero.box.addWidget(label("正在检测本机硬件与已安装的 AI 资产…", "muted", wrap=True))
+        hero.box.addWidget(label("全程只做检测：不会修改文件，也不会自动下载或安装任何内容。", "small", wrap=True))
+        self.body.addWidget(hero)
+
+        card = Card(margins=(16, 16, 16, 16), spacing=12)
+        card.box.addWidget(label("检测进行中", "h2"))
+        bar = ProgressBar(0, "lime")
+        bar.setObjectName("skeletonProgress")
+        bar.setRange(0, 0)  # indeterminate: busy animation, no fake percentage
+        bar.setTextVisible(False)
+        bar.setFixedHeight(8)
+        card.box.addWidget(bar)
+        for num, text in (
+            ("①", "识别显卡、显存、内存与数据盘"),
+            ("②", "扫描已安装的模型（ComfyUI、Ollama、HuggingFace、llama.cpp 与本地模型目录）"),
+            ("③", "检测工具链（Python、Git、FFmpeg、Blender 等）"),
+        ):
+            row = QWidget()
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(0, 0, 0, 0)
+            rl.setSpacing(8)
+            rl.addWidget(label(num, "h3"), 0, Qt.AlignmentFlag.AlignTop)
+            rl.addWidget(label(text, "muted", wrap=True), 1)
+            card.box.addWidget(row)
+        # Placeholder bars hint at the content that will appear once detection finishes.
+        for ratio in (92, 74, 56):
+            line = QWidget()
+            ll = QHBoxLayout(line)
+            ll.setContentsMargins(0, 0, 0, 0)
+            ll.setSpacing(0)
+            skeleton = QFrame()
+            skeleton.setObjectName("skeletonBar")
+            skeleton.setFixedHeight(10)
+            ll.addWidget(skeleton, ratio)
+            ll.addStretch(100 - ratio)
+            card.box.addWidget(line)
+        card.box.addWidget(
+            label(
+                "首次检测会逐目录扫描模型文件，通常只需几秒，模型较多时稍久；请稍候，无需重复点击。",
+                "small",
+                wrap=True,
+            )
+        )
+        self.body.addWidget(card)
+        self.body.addStretch(1)
+
+    def _restore_step(self, state: dict[str, Any]) -> int:
+        status = str(state.get("status") or "not_started")
+        saved = int(state.get("step") or 0)
+        if status in {"in_progress", "completed"}:
+            return max(0, min(len(STEP_VIEWS) - 1, saved))
+        return 0
+
     def _apply(self, data: dict[str, Any]) -> None:
         self._state = data.get("state") or {}
         self._detected = data.get("detected")
         self._routes = data.get("routes") or []
         self._plan = data.get("plan")
         self._deploy_status = data.get("deploy_status") or []
+        saved_purposes = [str(p) for p in (self._state.get("purposes") or [])]
+        if saved_purposes:
+            for pid, _title, _desc in SIMPLE_PURPOSE_CARDS:
+                self._simple_purposes[pid] = pid in saved_purposes
+
+    def _is_simple(self) -> bool:
+        """简单模式走极简向导；只有显式 complex 才保留原 6 步技术向导。"""
+
+        if self.container is None:
+            return True
+        try:
+            mode = str(self.container.settings.get().get("mode") or "simple")
+        except Exception:  # noqa: BLE001
+            return True
+        return mode != "complex"
+
+    def _reload_plan(self, *, quiet: bool = True) -> None:
+        """Inline refresh of state + plan + deployments without a full detect."""
+
+        if self._loading:
+            return
+        self._loading = True
+        self._token += 1
+        token = self._token
+
+        def _work() -> dict[str, Any]:
+            ob = self.onboarding
+            state = ob.state()
+            plan: dict[str, Any] | None = None
+            with contextlib.suppress(Exception):
+                plan = ob.plan()
+            deploy_status: list[dict[str, Any]] = []
+            with contextlib.suppress(Exception):
+                deploy_status = ob.deployment_status() or []
+            return {"state": state, "plan": plan, "deploy_status": deploy_status}
+
+        def _ok(data: dict[str, Any]) -> None:
+            self._loading = False
+            if token != self._token:
+                return
+            self._apply(data)
+            self._render()
+
+        def _err(message: str) -> None:
+            self._loading = False
+            if token != self._token:
+                return
+            self.ctx.toast(f"刷新推荐清单失败：{message}", "error", 3200)
+
+        run_task(_work, on_ok=_ok, on_err=_err)
+
+    # ------------------------------------------------------------------ derived accessors
+    def _compat_summary(self) -> dict[str, Any]:
+        return (self._detected or {}).get("compatibility") or {}
+
+    def _compat_badge(self) -> QWidget | None:
+        compat = self._compat_summary()
+        label_text = str(compat.get("label") or "").strip()
+        if not label_text:
+            return None
+        return badge(label_text, "green" if compat.get("level") == "supported" else "amber")
+
+    def _state_purposes(self) -> list[str]:
+        return [str(p) for p in (self._state.get("purposes") or [])]
+
+    def _plan_purposes(self) -> list[dict[str, Any]]:
+        plan = self._plan or {}
+        purposes = plan.get("purposes")
+        if isinstance(purposes, list) and purposes:
+            return purposes
+        # 旧服务回退：从 onboarding.purposes() 读取。
+        with contextlib.suppress(Exception):
+            fetched = self.onboarding.purposes()
+            if isinstance(fetched, list):
+                return fetched
+        return []
+
+    def _tier_defs(self) -> list[dict[str, Any]]:
+        plan = self._plan or {}
+        tiers = plan.get("tiers")
+        if isinstance(tiers, list) and tiers:
+            return tiers
+        return []
+
+    def _purpose_names(self) -> dict[str, str]:
+        """Map purpose id → human-readable Chinese name for display (never show raw ids)."""
+
+        names: dict[str, str] = {}
+        for purpose in self._plan_purposes():
+            if isinstance(purpose, dict) and purpose.get("id"):
+                names[str(purpose["id"])] = str(purpose.get("name") or purpose["id"])
+        return names
+
+    # ------------------------------------------- purpose step: real detection state
+    def _detection(self) -> dict[str, Any]:
+        """Machine-level detection summary (service ``detect_summary`` or derived fallback)."""
+
+        plan = self._plan or {}
+        det = plan.get("detection")
+        if isinstance(det, dict) and det:
+            return det
+        state_det = self._state.get("detection")
+        if isinstance(state_det, dict) and state_det:
+            return state_det
+        raw = self._detected or {}
+        tools = [t for t in (raw.get("tools") or []) if isinstance(t, dict)]
+        models = [m for m in (raw.get("models") or []) if isinstance(m, dict)]
+        cats = [c for c in (raw.get("categories") or []) if isinstance(c, dict)]
+        return {
+            "models_categories_ready": len(cats),
+            "models_count": len(models),
+            "models_size_gb": round(sum(float(m.get("size_gb") or 0.0) for m in models), 2),
+            "tools_ready": sum(1 for t in tools if t.get("status") == "ready"),
+            "tools_total": len(tools),
+            "missing_tools": [
+                {"id": t.get("id"), "name": t.get("name") or t.get("id"), "status": t.get("status") or "missing"}
+                for t in tools
+                if t.get("status") != "ready"
+            ],
+        }
+
+    def _machine_toast_text(self) -> str:
+        det = self._detection()
+        missing = [
+            str(m.get("id") or m.get("name") or "") for m in (det.get("missing_tools") or []) if isinstance(m, dict)
+        ]
+        text = (
+            f"检测完成：模型类 {int(det.get('models_categories_ready') or 0)} 类已就绪 · "
+            f"工具 {int(det.get('tools_ready') or 0)}/{int(det.get('tools_total') or 0)} 就绪"
+        )
+        if missing:
+            text += "；未安装：" + "、".join(m for m in missing if m)
+        return text
+
+    def _recheck_machine(self) -> None:
+        """「重新检测本机」：强制重新探测工具与模型，刷新本页与推荐清单。"""
+
+        if self._loading:
+            return
+        self._recheck_toast_pending = True
+        self._load(step=self._step, force_detect=True, quiet=True)
+
+    def _tool_row_map(self, purpose: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        rows: dict[str, dict[str, Any]] = {}
+        for row in purpose.get("tool_status") or []:
+            if isinstance(row, dict) and row.get("id"):
+                rows[str(row["id"])] = row
+        return rows
+
+    def _tool_badge(self, purpose: dict[str, Any], tool_id: Any) -> QWidget:
+        """Tool badge showing real detection state (never a bare id-only gray chip)."""
+
+        tid = str(tool_id)
+        row = self._tool_row_map(purpose).get(tid)
+        if row is None:
+            raw_tool = next(
+                (
+                    t
+                    for t in ((self._detected or {}).get("tools") or [])
+                    if isinstance(t, dict) and str(t.get("id")) == tid
+                ),
+                None,
+            )
+            if raw_tool is None:
+                item = badge(f"? {tid} 未检测", "gray")
+                item.setToolTip("本机检测结果里没有该工具的记录，可点「重新检测本机」刷新。")
+                return item
+            row = {
+                "id": tid,
+                "name": raw_tool.get("name") or tid,
+                "status": raw_tool.get("status") or "unknown",
+                "path": raw_tool.get("path") or "",
+                "version": raw_tool.get("version") or "",
+                "detail": raw_tool.get("detail") or raw_tool.get("install_hint") or "",
+                "install": {},
+            }
+        status = str(row.get("status") or "unknown")
+        if status == "ready":
+            item = badge(f"✓ {tid} 已检测", "green")
+            tip_bits = [str(row.get("name") or tid)]
+            if row.get("version"):
+                tip_bits.append(f"版本 {row.get('version')}")
+            if row.get("path"):
+                tip_bits.append(str(row.get("path")))
+            if row.get("detail"):
+                tip_bits.append(str(row.get("detail")))
+            item.setToolTip(" · ".join(tip_bits))
+            return item
+        if status == "warn":
+            item = badge(f"! {tid} 有告警", "amber")
+            item.setToolTip(str(row.get("detail") or "检测到该工具但有告警，可点「重新检测本机」或到诊断页查看。"))
+            return item
+        install = row.get("install") or {}
+        item = badge(f"! {tid} 未安装", "amber")
+        tip_bits = [
+            x
+            for x in (
+                str(row.get("detail") or ""),
+                str(install.get("command") or ""),
+                str(install.get("url") or ""),
+                str(install.get("note") or ""),
+            )
+            if x
+        ]
+        item.setToolTip("\n".join(tip_bits) or "未检测到该工具。")
+        return item
+
+    def _component_state(self, comp: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        """Normalized real detection state for a purpose component.
+
+        Uses the service-provided status when present; for older payloads / stubs
+        it infers from live detection (local model / installed tool) instead of
+        guessing from ``required``.
+        """
+
+        status = str(comp.get("status") or "")
+        if status in {"ready", "ready_tool", "deploy", "manual", "missing_tool", "unavailable"}:
+            return status, comp
+        detected = self._detected or {}
+        cid = str(comp.get("id") or "")
+        tool_id = str(comp.get("tool_id") or "")
+        if tool_id:
+            tool = next(
+                (t for t in (detected.get("tools") or []) if isinstance(t, dict) and str(t.get("id")) == tool_id),
+                None,
+            )
+            if tool is not None and tool.get("status") == "ready":
+                return "ready_tool", {
+                    "reuse_name": tool.get("name") or tool_id,
+                    "detail": " · ".join(x for x in (str(tool.get("path") or ""), str(tool.get("detail") or "")) if x),
+                }
+            return "missing_tool", {"detail": str((tool or {}).get("detail") or "")}
+        models = [
+            m
+            for m in (detected.get("models") or [])
+            if isinstance(m, dict) and str(m.get("category") or "") == cid and m.get("standalone", True)
+        ]
+        if models:
+            best = models[0]
+            return "ready", {
+                "reuse_name": best.get("name") or "",
+                "detail": f"复用本机 · {best.get('name')}",
+                "size_gb": best.get("size_gb"),
+            }
+        tool = next(
+            (t for t in (detected.get("tools") or []) if isinstance(t, dict) and str(t.get("id")) == cid),
+            None,
+        )
+        if tool is not None:
+            if tool.get("status") == "ready":
+                return "ready_tool", {
+                    "reuse_name": tool.get("name") or cid,
+                    "detail": " · ".join(x for x in (str(tool.get("path") or ""), str(tool.get("detail") or "")) if x),
+                }
+            return "missing_tool", {"detail": str(tool.get("detail") or "")}
+        return "unknown", {}
+
+    def _component_badge(self, comp: dict[str, Any]) -> QWidget:
+        status, info = self._component_state(comp)
+        title = str(comp.get("title") or comp.get("id") or "")
+        required = bool(comp.get("required"))
+        optional = "" if required else "（可选）"
+        if status == "ready":
+            text, tone = f"✓ {title} · 本机已就绪（复用本机）{optional}", "green"
+        elif status == "ready_tool":
+            text, tone = f"✓ {title} · 本机已安装（复用本机）{optional}", "green"
+        elif status == "deploy":
+            text, tone = f"↓ {title} · 待一键部署{optional}", "cyan"
+        elif status == "missing_tool":
+            text = f"! {title} · 未安装" + ("（可选）" if not required else "（需手动安装）")
+            tone = "amber"
+        elif status == "manual":
+            text, tone = f"! {title} · 需手动安装{optional}", "amber"
+        elif status == "unavailable":
+            text, tone = f"! {title} · 暂无可用方案{optional}", "amber"
+        else:
+            text, tone = f"? {title} · 待检测{optional}", "gray"
+        item = badge(text, tone)
+        detail = str(info.get("detail") or "")
+        if status == "missing_tool":
+            install = (info if info is not comp else comp).get("install") or {}
+            extra = "；".join(str(x) for x in (install.get("command"), install.get("url"), install.get("note")) if x)
+            if extra:
+                detail = (detail + "\n" if detail else "") + extra
+        if detail:
+            item.setToolTip(detail)
+        return item
+
+    def _purpose_summary(self, purpose: dict[str, Any]) -> dict[str, Any]:
+        summary = purpose.get("summary")
+        if isinstance(summary, dict) and summary:
+            return summary
+        comps = [c for c in (purpose.get("components") or []) if isinstance(c, dict)]
+        states = [self._component_state(c) for c in comps]
+        ready = [c for c, (s, _) in zip(comps, states, strict=False) if s in {"ready", "ready_tool"}]
+        deploy_rows = [(c, info) for c, (s, info) in zip(comps, states, strict=False) if s == "deploy"]
+        tools = [t for t in (purpose.get("tool_status") or []) if isinstance(t, dict)]
+        return {
+            "components_total": len(comps),
+            "components_ready": len(ready),
+            "reuse_count": len(ready),
+            "deploy_count": len(deploy_rows),
+            "download_gb": round(sum(float((info or {}).get("size_gb") or 0.0) for _, info in deploy_rows), 2),
+            "tools_total": len(tools),
+            "tools_ready": sum(1 for t in tools if t.get("status") == "ready"),
+            "missing_tools": [str(t.get("id")) for t in tools if t.get("status") != "ready"],
+            "ready_titles": [str(c.get("title") or c.get("id") or "") for c in ready],
+        }
+
+    def _purpose_legend_card(self) -> QWidget:
+        det = self._detection()
+        card = Card(object_name="cardFlat", margins=(16, 12, 16, 12), spacing=6)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        top.addWidget(label("本机检测", "h3"))
+        top.addStretch(1)
+        recheck_btn = make_button("重新检测本机", "secondary", size="xs", icon_name="refresh")
+        recheck_btn.clicked.connect(self._recheck_machine)
+        top.addWidget(recheck_btn)
+        card.box.addLayout(top)
+        models_ready = int(det.get("models_categories_ready") or 0)
+        models_count = int(det.get("models_count") or 0)
+        models_size = det.get("models_size_gb")
+        bits = [f"模型类 {models_ready} 类已就绪"]
+        if models_count:
+            suffix = f"（{models_count} 项"
+            if models_size:
+                suffix += f" · {fmt_gb(models_size, 1)}"
+            suffix += "）"
+            bits[-1] += suffix
+        bits.append(f"工具 {int(det.get('tools_ready') or 0)}/{int(det.get('tools_total') or 0)} 就绪")
+        # Own full-width row: a wrapping label next to title + button gets squeezed to width 0.
+        card.box.addWidget(label(" · ".join(bits), "small", wrap=True))
+
+        missing = [
+            str(m.get("id") or m.get("name") or "") for m in (det.get("missing_tools") or []) if isinstance(m, dict)
+        ]
+        missing = [m for m in missing if m]
+        if missing:
+            card.box.addWidget(
+                label(
+                    "未安装工具："
+                    + "、".join(missing)
+                    + "（不会影响已有模型的复用；缺少的工具会在安装步骤给出安装指引）",
+                    "small",
+                    wrap=True,
+                )
+            )
+
+        purposes = self._plan_purposes()
+        selected_ids = set(self._state_purposes()) | {str(p.get("id")) for p in purposes if p.get("selected")}
+        selected = [p for p in purposes if str(p.get("id")) in selected_ids]
+        if selected:
+            rank = {
+                "ready": 0,
+                "ready_tool": 0,
+                "deploy": 1,
+                "unknown": 2,
+                "missing_tool": 3,
+                "manual": 3,
+                "unavailable": 3,
+            }
+            merged: dict[str, str] = {}
+            for purpose in selected:
+                for comp in purpose.get("components") or []:
+                    if not isinstance(comp, dict):
+                        continue
+                    cid = str(comp.get("id") or "")
+                    st, _ = self._component_state(comp)
+                    if cid not in merged or rank.get(st, 2) < rank.get(merged[cid], 2):
+                        merged[cid] = st
+            reuse_n = sum(1 for s in merged.values() if s in {"ready", "ready_tool"})
+            deploy_n = sum(1 for s in merged.values() if s == "deploy")
+            if reuse_n or deploy_n:
+                chips_host = QWidget()
+                chips_row = FlowLayout(chips_host, margin=0, h_spacing=6, v_spacing=6)
+                if reuse_n:
+                    chips_row.addWidget(badge(f"✓ 将复用本机已有 {reuse_n} 项，无需下载", "green"))
+                if deploy_n:
+                    chips_row.addWidget(badge(f"↓ 待一键部署 {deploy_n} 项", "cyan"))
+                card.box.addWidget(chips_host)
+
+        card.box.addWidget(
+            label(
+                "图例：✓ 本机已就绪 / 已安装（直接复用，不下载） · ↓ 待一键部署（安装时自动下载） · "
+                "! 未安装或需手动处理 · （可选）= 非必需项",
+                "small",
+                wrap=True,
+            )
+        )
+        return card
+
+    def _recommended_tier(self) -> dict[str, Any]:
+        plan = self._plan or {}
+        rec = plan.get("recommended_tier") or self._state.get("recommended_tier") or {}
+        return rec if isinstance(rec, dict) else {}
+
+    def _tier_auto(self) -> bool:
+        return bool(self._state.get("tier_auto", True))
+
+    def _tier_choice(self) -> str:
+        return str(self._state.get("tier_choice") or self._state.get("tier") or "")
+
+    def _plan_models(self) -> list[dict[str, Any]]:
+        plan = self._plan or {}
+        models = (plan.get("recommendations") or {}).get("models")
+        if isinstance(models, list):
+            return models
+        # 旧服务回退：直接使用 plan.components。
+        return [dict(c) for c in (plan.get("components") or [])]
+
+    def _plan_tools(self) -> list[dict[str, Any]]:
+        plan = self._plan or {}
+        tools = (plan.get("recommendations") or {}).get("tools")
+        if isinstance(tools, list):
+            return tools
+        return list((self._detected or {}).get("tools") or [])
+
+    def _plan_deps(self) -> list[dict[str, Any]]:
+        plan = self._plan or {}
+        deps = (plan.get("recommendations") or {}).get("dependencies")
+        return deps if isinstance(deps, list) else []
+
+    def _plan_reuse(self) -> list[dict[str, Any]]:
+        plan = self._plan or {}
+        reuse = (plan.get("recommendations") or {}).get("reuse")
+        return reuse if isinstance(reuse, list) else []
+
+    def _plan_skipped(self) -> list[dict[str, Any]]:
+        plan = self._plan or {}
+        skipped = (plan.get("recommendations") or {}).get("skipped")
+        return skipped if isinstance(skipped, list) else []
+
+    def _next_steps(self) -> list[dict[str, Any]]:
+        steps = self._state.get("next_steps") or (self._plan or {}).get("next_steps") or []
+        return steps if isinstance(steps, list) else []
 
     def _rerender_keep_scroll(self) -> None:
         bar = self.scroll_area.verticalScrollBar()
@@ -192,7 +752,7 @@ class OnboardingPage(ScrollPage):
     def _has_active_deploys(self) -> bool:
         return any(d.get("status") in ACTIVE_STATUSES for d in self._deploy_status)
 
-    # ------------------------------------------------------------------ actions
+    # ------------------------------------------------------------------ generic actions
     def _go_step(self, step: int) -> None:
         self._restore_scroll = None
         self._load(step=step, quiet=True)
@@ -206,12 +766,16 @@ class OnboardingPage(ScrollPage):
         self._go_step(1)
 
     def _skip(self) -> None:
-        if not self.ctx.confirm("跳过引导", "之后可以随时从左侧「环境引导」重新打开这个向导。确定跳过吗？", "跳过"):
+        if not self.ctx.confirm(
+            "跳过引导",
+            "之后可以随时从「设置」页重新打开这个向导。确定跳过吗？",
+            "跳过",
+        ):
             return
         with contextlib.suppress(Exception):
             self.onboarding.skip()
-        self.ctx.toast("已跳过引导，可随时从左侧「环境引导」重新开始", "info", 2600)
-        self.ctx.navigate("dashboard")
+        self.ctx.toast("已跳过引导，可随时从「设置」页重新开始", "info", 2600)
+        self.ctx.navigate("workbench")
 
     def _restart(self) -> None:
         if not self.ctx.confirm(
@@ -223,10 +787,13 @@ class OnboardingPage(ScrollPage):
         with contextlib.suppress(Exception):
             self.onboarding.reset()
         self._deploy_result = None
+        self._verify = None
         self._restore_scroll = None
         self._go_step(0)
 
     def _choose_route(self, route_id: str) -> None:
+        """旧路线入口（兼容旧测试与旧服务）。"""
+
         try:
             self.onboarding.set_route(route_id)
         except Exception as exc:  # noqa: BLE001
@@ -243,8 +810,43 @@ class OnboardingPage(ScrollPage):
         except Exception as exc:  # noqa: BLE001
             self.ctx.toast(f"保存选择失败：{exc}", "error", 3200)
             return
-        self._load(quiet=True)
+        self._reload_plan()
 
+    # ------------------------------------------------------------------ purpose / tier actions
+    def _toggle_purpose(self, purpose_id: str) -> None:
+        current = self._state_purposes()
+        if purpose_id in current:
+            current.remove(purpose_id)
+        else:
+            current.append(purpose_id)
+        try:
+            self.onboarding.set_purposes(current)
+        except Exception as exc:  # noqa: BLE001
+            self.ctx.toast(f"无法更新用途：{exc}", "error", 3200)
+            return
+        self.ctx.toast("已更新推荐清单", "success", 1800)
+        self._reload_plan()
+
+    def _select_tier(self, tier_id: str) -> None:
+        try:
+            self.onboarding.set_tier(tier_id)
+        except Exception as exc:  # noqa: BLE001
+            self.ctx.toast(f"无法选择档位：{exc}", "error", 3200)
+            return
+        self.ctx.toast("已按新档位刷新推荐清单", "success", 1800)
+        self._reload_plan()
+
+    def _select_auto_tier(self) -> None:
+        """跟随推荐（自动）：把档位交回硬件推荐。"""
+
+        try:
+            self.onboarding.set_tier(None)
+        except Exception as exc:  # noqa: BLE001
+            self.ctx.toast(f"无法切换自动档位：{exc}", "error", 3200)
+            return
+        self._reload_plan()
+
+    # ------------------------------------------------------------------ install actions
     def _start_install(self) -> None:
         if self._busy_action:
             return
@@ -255,21 +857,22 @@ class OnboardingPage(ScrollPage):
 
         def _work() -> dict[str, Any]:
             ob = self.onboarding
-            state = ob.set_step(4)
-            result = ob.deploy(state.get("route_id") or None)
+            with contextlib.suppress(Exception):
+                ob.set_step(4)
+            result = ob.deploy()
             detected = ob.detect()
-            routes = ob.routes(detected)
-            plan = None
-            latest = ob.state()
-            if latest.get("route_id"):
-                with contextlib.suppress(Exception):
-                    plan = ob.plan(latest["route_id"], detected=detected)
+            plan: dict[str, Any] | None = None
+            with contextlib.suppress(Exception):
+                plan = ob.plan()
+            state = ob.state()
+            deploy_status: list[dict[str, Any]] = []
+            with contextlib.suppress(Exception):
+                deploy_status = ob.deployment_status() or []
             return {
-                "state": latest,
+                "state": state,
                 "detected": detected,
-                "routes": routes,
                 "plan": plan,
-                "deploy_status": ob.deployment_status(),
+                "deploy_status": deploy_status,
                 "result": result,
                 "step": 4,
             }
@@ -306,19 +909,179 @@ class OnboardingPage(ScrollPage):
 
         run_task(_work, on_ok=_ok, on_err=_err)
 
-    def _finish(self) -> None:
+    def _retry_component(self, component_id: str) -> None:
+        if self._busy_action:
+            return
+        self._busy_action = "retry"
+        self._token += 1
+        token = self._token
+
+        def _work() -> dict[str, Any]:
+            return self.onboarding.deploy(component_id=component_id)
+
+        def _ok(result: dict[str, Any]) -> None:
+            self._busy_action = None
+            if token != self._token:
+                return
+            self._deploy_result = result or {}
+            self._reload_plan()
+
+        def _err(message: str) -> None:
+            self._busy_action = None
+            self.ctx.toast(f"重试失败：{message}", "error", 3200)
+
+        run_task(_work, on_ok=_ok, on_err=_err)
+
+    def _cancel_component(self, component_id: str) -> None:
+        try:
+            self.onboarding.cancel_deployments(component_id)
+        except Exception as exc:  # noqa: BLE001
+            self.ctx.toast(f"取消部署失败：{exc}", "error", 3200)
+            return
+        self.ctx.toast("已取消该部署任务", "info", 2000)
+        self._reload_plan()
+
+    def _pause_component(self, component_id: str) -> None:
+        try:
+            self.onboarding.pause_deployments(component_id)
+        except Exception as exc:  # noqa: BLE001
+            self.ctx.toast(f"暂停部署失败：{exc}", "error", 3200)
+            return
+        self.ctx.toast("已暂停该部署任务", "info", 2000)
+        self._reload_plan()
+
+    def _recheck_tool(self, tool_id: str) -> None:
+        try:
+            result = self.onboarding.recheck_tools(tool_id)
+        except Exception as exc:  # noqa: BLE001
+            self.ctx.toast(f"重新检测失败：{exc}", "error", 3200)
+            return
+        resolved = result.get("resolved") or []
+        still_missing = result.get("still_missing") or []
+        if resolved:
+            self.ctx.toast(f"已检测到：{'、'.join(str(t) for t in resolved)}", "success", 2200)
+        elif still_missing:
+            self.ctx.toast("仍有工具未检测到，请按指引安装后再试", "warn", 2600)
+        else:
+            self.ctx.toast("工具检测完成", "info", 1800)
+        self._reload_plan()
+
+    def _verify_all(self) -> None:
+        if self._busy_action:
+            return
+        self._busy_action = "verify"
+        self._token += 1
+        token = self._token
+
+        def _work() -> dict[str, Any]:
+            return self.onboarding.verify()
+
+        def _ok(result: dict[str, Any]) -> None:
+            self._busy_action = None
+            if token != self._token:
+                return
+            self._verify = result or {}
+            self._render()
+
+        def _err(message: str) -> None:
+            self._busy_action = None
+            self.ctx.toast(f"验证失败：{message}", "error", 3200)
+
+        run_task(_work, on_ok=_ok, on_err=_err)
+
+    # ------------------------------------------------------------------ plan save / export / import / restore
+    def _plan_export_path(self) -> str:
+        data_dir = ""
+        with contextlib.suppress(Exception):
+            data_dir = str(self.container.paths.data_dir or "")
+        return data_dir
+
+    def _save_plan(self) -> None:
+        try:
+            self.onboarding.save_plan()
+        except Exception as exc:  # noqa: BLE001
+            self.ctx.toast(f"保存计划失败：{exc}", "error", 3200)
+            return
+        self.ctx.toast("计划已保存", "success", 2000)
+        self._reload_plan()
+
+    def _export_plan(self) -> None:
+        try:
+            payload = self.onboarding.export_plan()
+        except Exception as exc:  # noqa: BLE001
+            self.ctx.toast(f"导出计划失败：{exc}", "error", 3200)
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "导出引导计划",
+            self._plan_export_path(),
+            "JSON 计划 (*.json)",
+        )
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, ensure_ascii=False, indent=2)
+        except OSError as exc:
+            self.ctx.toast(f"写入文件失败：{exc}", "error", 3200)
+            return
+        self.ctx.toast(f"计划已导出：{path}", "success", 2400)
+
+    def _import_plan(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "导入引导计划",
+            self._plan_export_path(),
+            "JSON 计划 (*.json)",
+        )
+        if not path:
+            return
+        try:
+            with open(path, encoding="utf-8") as fh:
+                payload = json.load(fh)
+        except (OSError, json.JSONDecodeError) as exc:
+            self.ctx.toast(f"计划文件读取失败：{exc}", "error", 3200)
+            return
+        try:
+            self.onboarding.import_plan(payload)
+        except Exception as exc:  # noqa: BLE001
+            self.ctx.toast(f"导入计划失败：{exc}", "error", 3200)
+            return
+        self.ctx.toast("计划已导入，已按计划恢复用途与档位", "success", 2200)
+        self._reload_plan()
+
+    def _restore_plan(self) -> None:
+        try:
+            self.onboarding.restore_plan()
+        except Exception as exc:  # noqa: BLE001
+            self.ctx.toast(f"恢复计划失败：{exc}", "error", 3200)
+            return
+        self.ctx.toast("已恢复上次保存的计划", "success", 2000)
+        self._reload_plan()
+
+    # ------------------------------------------------------------------ finish actions
+    def _finish(self, *, force: bool = False) -> None:
         route_id = str(self._state.get("route_id") or "") or None
         try:
-            self.onboarding.complete(route_id)
-        except Exception as exc:  # noqa: BLE001
-            self.ctx.toast(f"完成引导失败：{exc}", "error", 3200)
+            self.onboarding.complete(route_id, force=force)
+        except Exception as exc:  # noqa: BLE001 — 400 / 校验失败把 detail 抛到 toast
+            self.ctx.toast(f"完成引导失败：{exc}", "error", 3600)
             return
         self.ctx.toast("引导完成：环境已就绪，开始使用吧", "success", 2800)
-        for key in ("dashboard", "workbench", "models", "coding_tools", "assistant", "deploy"):
+        for key in STALE_KEYS:
             if hasattr(self.ctx, "mark_stale"):
                 self.ctx.mark_stale(key)
-        self.ctx.navigate("dashboard")
+        self._reload_plan()
+        # v0.14.0: after first-run setup finishes, land directly on the workbench.
+        self.ctx.navigate("workbench")
 
+    def _start_using(self, key: str) -> None:
+        self.ctx.navigate(key)
+        for stale in STALE_KEYS:
+            if hasattr(self.ctx, "mark_stale"):
+                self.ctx.mark_stale(stale)
+
+    # ------------------------------------------------------------------ polling
     def _poll_deployments(self) -> None:
         if self._polling:
             return
@@ -329,17 +1092,39 @@ class OnboardingPage(ScrollPage):
 
         def _ok(status: list[dict[str, Any]]) -> None:
             self._polling = False
+            status = status or []
             if status != self._deploy_status:
                 self._deploy_status = status
-                if self._step == 4:
+                if self._is_simple() and self._simple_phase == "progress":
+                    self._render()
+                elif self._step == 4:
                     self._rerender_keep_scroll()
             if not self._has_active_deploys():
                 self._poll.stop()
+                if self._is_simple():
+                    self._simple_maybe_finish()
+                # 全部成功 / 验证通过后自动进入完成页。
+                elif self._step == 4:
+                    self._maybe_auto_finish(status)
 
         def _err(_message: str) -> None:
             self._polling = False
 
         run_task(_work, on_ok=_ok, on_err=_err)
+
+    def _maybe_auto_finish(self, status: list[dict[str, Any]]) -> None:
+        plan = self._plan or {}
+        verified = bool(plan.get("verified"))
+        if self._verify is not None:
+            verified = bool(self._verify.get("verified"))
+        if verified:
+            self._go_step(5)
+            return
+        pending = [d for d in status if d.get("status") in {"queued", "running", "paused"}]
+        failed = [d for d in status if d.get("status") == "failed"]
+        succeeded = [d for d in status if d.get("status") == "succeeded"]
+        if not pending and not failed and succeeded:
+            self._go_step(5)
 
     # ------------------------------------------------------------------ footer
     def _next_spec(self) -> tuple[str, bool]:
@@ -347,18 +1132,18 @@ class OnboardingPage(ScrollPage):
         if step == 0:
             return "开始检测本机 →", True
         if step == 1:
-            return "下一步：选择路线 →", True
+            return "下一步：用途与档位 →", True
         if step == 2:
-            return "下一步：挑选组件 →", bool(self._state.get("route_id"))
+            return "下一步：推荐清单 →", bool(self._state_purposes())
         if step == 3:
             totals = (self._plan or {}).get("totals") or {}
             pending = int(totals.get("deploy") or 0)
             if pending:
-                return f"开始安装（{pending} 项）→", not self._loading
-            return "下一步：完成接入 →", bool(self._plan)
+                return f"一键安装（{pending} 项）→", not self._loading
+            return "下一步：一键安装 →", bool(self._plan)
         if step == 4:
-            return "下一步：完成接入 →", True
-        return "完成引导，进入总览", True
+            return "下一步：开始使用 →", True
+        return "完成引导", True
 
     def _on_next(self) -> None:
         step = self._step
@@ -399,8 +1184,20 @@ class OnboardingPage(ScrollPage):
         return card
 
     # ------------------------------------------------------------------ render
+    def on_theme_changed(self) -> None:
+        """Re-render the current step so inline-painted accents use the new palette."""
+
+        if not hasattr(self, "body"):
+            return
+        bar = self.scroll_area.verticalScrollBar()
+        self._restore_scroll = bar.value()
+        self._render()
+
     def _render(self) -> None:
         self.clear()
+        if self._is_simple():
+            self._render_simple()
+            return
         self.body.addWidget(self._build_stepper())
         builder = getattr(self, f"_view_{STEP_VIEWS[self._step]}", self._view_welcome)
         builder()
@@ -413,6 +1210,213 @@ class OnboardingPage(ScrollPage):
         else:
             bar.setValue(0)
 
+    # ------------------------------------------------------- simple-mode wizard
+    def _render_simple(self) -> None:
+        if self._simple_phase == "progress":
+            self._simple_view_progress()
+        else:
+            self._simple_view_purpose()
+        self.body.addStretch(1)
+        bar = self.scroll_area.verticalScrollBar()
+        if self._restore_scroll is not None:
+            bar.setValue(self._restore_scroll)
+            self._restore_scroll = None
+        else:
+            bar.setValue(0)
+
+    def _simple_toggle(self, pid: str) -> None:
+        self._simple_purposes[pid] = not self._simple_purposes.get(pid, False)
+        self._render()
+
+    def _simple_selected(self) -> list[str]:
+        return [pid for pid, _title, _desc in SIMPLE_PURPOSE_CARDS if self._simple_purposes.get(pid)]
+
+    def _simple_view_purpose(self) -> None:
+        hero = Card(object_name="hero", margins=(24, 20, 24, 20), spacing=8)
+        hero.box.addWidget(label("你想用电脑做什么？", "heroTitle", wrap=True))
+        hero.box.addWidget(label("勾选你想做的事，可以多选；剩下的准备工作我们帮你完成。", "muted", wrap=True))
+        self.body.addWidget(hero)
+        advice = (self._detected or {}).get("personalized") or self._state.get("personalized") or {}
+        if isinstance(advice, dict) and advice:
+            self.body.addWidget(PersonalizedAdviceCard(advice, simple=True))
+
+        cards = [self._simple_purpose_card(pid, title, desc) for pid, title, desc in SIMPLE_PURPOSE_CARDS]
+        self.body.addWidget(ResponsiveGrid(cards, max_cols=3, min_col_width=260, spacing=14, col_options=(3, 2, 1)))
+
+        actions = Card(margins=(16, 12, 16, 12), spacing=6)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        skip = make_button("以后再说（跳过）", "ghost", size="sm")
+        skip.clicked.connect(self._simple_skip)
+        row.addWidget(skip)
+        row.addStretch(1)
+        start = make_button("一键准备", "primary", size="sm")
+        start.setEnabled(not self._simple_busy)
+        start.clicked.connect(self._simple_start)
+        row.addWidget(start)
+        actions.box.addLayout(row)
+        self.body.addWidget(actions)
+
+    def _simple_purpose_card(self, pid: str, title: str, desc: str) -> Card:
+        checked = bool(self._simple_purposes.get(pid, False))
+        card = Card(margins=(24, 20, 24, 20), spacing=12)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        top.addWidget(badge("已加入" if checked else "点选", "green" if checked else "gray"))
+        top.addStretch(1)
+        card.box.addLayout(top)
+        card.box.addWidget(label(title, "h2", wrap=True))
+        desc_label = label(desc, "muted", wrap=True)
+        desc_label.setMinimumHeight(48)
+        card.box.addWidget(desc_label)
+        card.box.addStretch(1)
+        btn = make_button("已加入" if checked else "选择", "primary" if checked else "secondary")
+        btn.clicked.connect(lambda _=False, p=pid: self._simple_toggle(p))
+        card.box.addWidget(btn)
+        return card
+
+    def _simple_start(self) -> None:
+        if self._simple_busy:
+            return
+        ids = self._simple_selected()
+        if not ids:
+            self.ctx.toast("先勾选一件你想做的事，再点「一键准备」。", "warn", 2600)
+            return
+        self._simple_busy = True
+        self._token += 1
+        token = self._token
+        self.loading("正在为你准备…")
+
+        def _work() -> dict[str, Any]:
+            ob = self.onboarding
+            ob.set_purposes(ids)
+            result = ob.deploy()
+            plan: dict[str, Any] | None = None
+            with contextlib.suppress(Exception):
+                plan = ob.plan()
+            status: list[dict[str, Any]] = []
+            with contextlib.suppress(Exception):
+                status = ob.deployment_status() or []
+            return {"result": result, "plan": plan, "status": status}
+
+        def _ok(data: dict[str, Any]) -> None:
+            self._simple_busy = False
+            if token != self._token:
+                return
+            self._plan = data.get("plan")
+            self._deploy_status = data.get("status") or []
+            self._simple_phase = "progress"
+            self._loaded = True
+            self._render()
+            if self._has_active_deploys():
+                self._poll.start()
+            else:
+                self._simple_maybe_finish()
+
+        def _err(message: str) -> None:
+            self._simple_busy = False
+            if token != self._token:
+                return
+            self.ctx.toast(f"准备没有成功。{friendly_error(message)}", "error", 3800)
+            self._render()
+
+        run_task(_work, on_ok=_ok, on_err=_err)
+
+    def _simple_skip(self) -> None:
+        with contextlib.suppress(Exception):
+            self.onboarding.skip()
+        self.ctx.toast("可随时在「设置」里重新打开新手引导", "info", 2800)
+        self.ctx.navigate("workbench")
+
+    def _simple_status_text(self, dep: dict[str, Any]) -> tuple[str, str]:
+        status = str(dep.get("status") or "")
+        name = str(dep.get("model_name") or dep.get("model_id") or "需要的内容")
+        pct = int(dep.get("progress") or 0)
+        if status == "queued":
+            return "准备中…", "gray"
+        if status == "running":
+            return f"正在准备 {name}（{pct}%）", "blue"
+        if status == "paused":
+            return "已暂停，已下载的部分会保留，可稍后继续。", "amber"
+        if status == "succeeded":
+            return f"{name} 已完成。", "green"
+        if status == "failed":
+            return friendly_error(dep.get("error") or "这次没有成功。"), "red"
+        return "正在处理…", "gray"
+
+    def _simple_view_progress(self) -> None:
+        hero = Card(object_name="hero", margins=(24, 20, 24, 20), spacing=8)
+        hero.box.addWidget(label("正在为你准备…", "heroTitle", wrap=True))
+        hero.box.addWidget(label("不用一直守着，准备好后会提示你；期间可以先去工作台看看。", "muted", wrap=True))
+        self.body.addWidget(hero)
+
+        status = self._deploy_status or []
+        if not status:
+            card = Card()
+            card.box.addWidget(label("正在整理需要准备的内容…", "muted", wrap=True))
+            self.body.addWidget(card)
+        for dep in status:
+            card = Card(flat=True, margins=(16, 12, 16, 12), spacing=6)
+            dep_status = str(dep.get("status") or "")
+            text, tone = self._simple_status_text(dep)
+            name = str(dep.get("model_name") or dep.get("model_id") or "内容")
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            row.addWidget(label(name, "h3", wrap=True), 1)
+            badge_text = {"succeeded": "已完成", "failed": "失败"}.get(dep_status, "准备中")
+            row.addWidget(badge(badge_text, tone))
+            card.box.addLayout(row)
+            card.box.addWidget(label(text, "small" if tone != "red" else "warn", wrap=True))
+            if dep_status == "failed":
+                retry = make_button("重试一次", "secondary", size="sm")
+                cid = dep.get("component_id")
+                retry.clicked.connect(lambda _=False, target=cid: self._simple_retry(target))
+                card.box.addWidget(retry)
+            self.body.addWidget(card)
+
+        actions = Card(margins=(16, 12, 16, 12), spacing=6)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        skip = make_button("以后再说", "ghost", size="sm")
+        skip.clicked.connect(self._simple_skip)
+        row.addWidget(skip)
+        row.addStretch(1)
+        actions.box.addLayout(row)
+        self.body.addWidget(actions)
+
+    def _simple_retry(self, component_id: str | None) -> None:
+        if self._simple_busy:
+            return
+        self._simple_busy = True
+
+        def _work() -> dict[str, Any]:
+            return self.onboarding.deploy(component_id=component_id)
+
+        def _ok(_result: dict[str, Any]) -> None:
+            self._simple_busy = False
+            with contextlib.suppress(Exception):
+                self._deploy_status = self.onboarding.deployment_status() or []
+            self._render()
+            if self._has_active_deploys():
+                self._poll.start()
+
+        def _err(message: str) -> None:
+            self._simple_busy = False
+            self.ctx.toast(f"重试没有成功。{friendly_error(message)}", "error", 3200)
+
+        run_task(_work, on_ok=_ok, on_err=_err)
+
+    def _simple_maybe_finish(self) -> None:
+        status = self._deploy_status or []
+        active = [d for d in status if d.get("status") in {"queued", "running", "paused"}]
+        failed = [d for d in status if d.get("status") == "failed"]
+        if active or failed:
+            return
+        with contextlib.suppress(Exception):
+            self.onboarding.complete()
+        self.ctx.toast("都准备好啦，可以开始使用了", "success", 2800)
+        self.ctx.navigate("workbench")
+
     def _build_stepper(self) -> QWidget:
         card = Card(margins=(14, 10, 14, 10), spacing=6)
         row = QHBoxLayout()
@@ -423,33 +1427,17 @@ class OnboardingPage(ScrollPage):
             active = idx == self._step
             chip = QFrame()
             chip.setObjectName("stepChip")
-            if active:
-                chip.setStyleSheet(
-                    "QFrame#stepChip { background: rgba(217,255,91,0.10); "
-                    "border: 1px solid #d9ff5b; border-radius: 10px; }"
-                )
-            elif done:
-                chip.setStyleSheet(
-                    "QFrame#stepChip { background: rgba(103,232,162,0.07); "
-                    "border: 1px solid rgba(103,232,162,0.35); border-radius: 10px; }"
-                )
-            else:
-                chip.setStyleSheet(
-                    "QFrame#stepChip { background: #0a111b; border: 1px solid #1a2635; border-radius: 10px; }"
-                )
+            chip_state = "active" if active else ("done" if done else "pending")
+            chip.setProperty("state", chip_state)
             cl = QHBoxLayout(chip)
             cl.setContentsMargins(9, 6, 9, 6)
             cl.setSpacing(5)
             mark = "✓" if done else str(idx + 1)
-            color = COLORS["green"] if done else (COLORS["accent"] if active else COLORS["faint_fg"])
-            num = label(mark, "h3")
-            num.setStyleSheet(f"color: {color}; font-size: 12px;")
+            num = label(mark, "stepNum")
+            num.setProperty("state", chip_state)
             cl.addWidget(num)
-            text = label(str(item.get("title") or ""), "small")
-            if active:
-                text.setStyleSheet("color: #f4f7fb; font-size: 12px; font-weight: 700;")
-            elif done:
-                text.setStyleSheet("color: #8df0b8; font-size: 12px;")
+            text = label(str(item.get("title") or ""), "stepTitle")
+            text.setProperty("state", chip_state)
             cl.addWidget(text)
             row.addWidget(chip, 1)
         card.box.addLayout(row)
@@ -462,16 +1450,19 @@ class OnboardingPage(ScrollPage):
         hero.box.addWidget(label("5 分钟搭好你的本地 AI 环境", "heroTitle"))
         hero.box.addWidget(
             label(
-                "这个向导会先只读检测你电脑里已经装好的模型和工具，再按你的用途一步步挑选需要补装的环境："
+                "这个向导会先检测你电脑里已经装好的模型和工具，再按你的用途一步步挑选需要补装的环境："
                 "文本大模型、图像、视频、超分、语音、3D。本机已有的直接复用，不重复下载；缺少的按你的硬件推荐可运行版本。",
                 "muted",
                 wrap=True,
             )
         )
         hero.box.addWidget(
-            label("全程只读检测；只有你在「挑选组件」确认后，平台才会下载或部署模型。", "small", wrap=True)
+            label("全程只做检测；只有你在「推荐清单」确认后，平台才会下载或部署模型。", "small", wrap=True)
         )
         self.body.addWidget(hero)
+        advice = (self._detected or {}).get("personalized") or (self._state or {}).get("personalized") or {}
+        if isinstance(advice, dict) and advice:
+            self.body.addWidget(PersonalizedAdviceCard(advice, simple=False, compact=True))
 
         status = str(self._state.get("status") or "not_started")
         if status in {"completed", "dismissed"}:
@@ -495,26 +1486,43 @@ class OnboardingPage(ScrollPage):
         head = QHBoxLayout()
         head.setSpacing(8)
         head.addWidget(label("本机体检", "h2"))
-        head.addWidget(badge(str(hw.get("tier_label") or "—"), "cyan"))
+        advice = (self._detected or {}).get("personalized") or {}
+        advice = advice if isinstance(advice, dict) else {}
+        advice_tier = advice.get("tier") or {}
+        head.addWidget(badge(str(advice_tier.get("label") or hw.get("tier_label") or "—"), "cyan"))
+        compat_badge = self._compat_badge()
+        if compat_badge is not None:
+            head.addWidget(compat_badge)
         head.addStretch(1)
         card.box.addLayout(head)
-        card.box.addWidget(label(str(hw.get("summary") or ""), "muted", wrap=True))
+        card.box.addWidget(label(str(hw.get("detected_line") or hw.get("summary") or ""), "muted", wrap=True))
+        compat = self._compat_summary()
+        for note in compat.get("notes") or []:
+            detail = str(note.get("detail") or "").strip()
+            if detail:
+                card.box.addWidget(label("• " + detail, "small", wrap=True))
         disk = hw.get("data_disk") or {}
+        adv_detected = advice.get("detected") or {}
+        if hw.get("vram_total_gb"):
+            vram_pair = f"空闲 {fmt_gb(hw.get('vram_free_gb'))} / 共 {fmt_gb(hw.get('vram_total_gb'))}"
+        elif adv_detected.get("unified_memory"):
+            vram_pair = f"统一内存，约 {fmt_gb(adv_detected.get('unified_pool_gb'))} 可用"
+        elif adv_detected.get("integrated"):
+            vram_pair = "核显共享系统内存（不计独立显存）"
+        else:
+            vram_pair = "未检测到独立显存"
         pairs = [
             ("显卡", str(hw.get("gpu_name") or "未检测到")),
-            (
-                "显存",
-                f"空闲 {fmt_gb(hw.get('vram_free_gb'))} / 共 {fmt_gb(hw.get('vram_total_gb'))}"
-                if hw.get("has_cuda")
-                else "无可用 CUDA GPU",
-            ),
+            ("显存", vram_pair),
             ("内存", f"可用 {fmt_gb(hw.get('ram_available_gb'))} / 共 {fmt_gb(hw.get('ram_total_gb'))}"),
+            ("后端", str(adv_detected.get("backend_label") or ("CUDA" if hw.get("has_cuda") else "CPU 兜底"))),
             (
                 "数据盘",
                 f"{disk.get('mount') or '—'} 可用 {fmt_gb(disk.get('free_gb'))} / 共 {fmt_gb(disk.get('total_gb'))}"
                 if disk
                 else "—",
             ),
+            ("CPU", str(adv_detected.get("cpu_model") or "—")),
         ]
         card.box.addWidget(info_grid(pairs, columns=2))
         tools = (self._detected or {}).get("tools") or []
@@ -532,8 +1540,7 @@ class OnboardingPage(ScrollPage):
         how.box.addWidget(label("向导会带你走这 6 步", "h3"))
         how.box.addWidget(
             label(
-                "① 硬件体检 → ② 本机检测（识别每个模型是干什么的）→ ③ 选择路线 → "
-                "④ 挑选组件（复用 / 下载 / 跳过）→ ⑤ 安装部署 → ⑥ 完成接入",
+                "① 硬件体检 → ② 本机检测 → ③ 用途与档位 → ④ 推荐清单（复用 / 下载 / 跳过）→ ⑤ 安装部署 → ⑥ 开始使用",
                 "small",
                 wrap=True,
             )
@@ -552,7 +1559,7 @@ class OnboardingPage(ScrollPage):
         col.addWidget(label("本机已安装的模型与工具", "h2"))
         col.addWidget(
             label(
-                "只读扫描 ComfyUI、Ollama、HuggingFace 缓存、GGUF 与常见模型目录；只读取文件名和体积，"
+                "扫描 ComfyUI、Ollama、HuggingFace、GGUF 与常见模型目录；只看文件名和体积，"
                 "不会移动或删除你的文件，也不会启动或停止任何服务。",
                 "small",
                 wrap=True,
@@ -566,8 +1573,17 @@ class OnboardingPage(ScrollPage):
         head.box.addLayout(row)
         self.body.addWidget(head)
 
+        compat = self._compat_summary()
+        compat_notes = [n for n in (compat.get("notes") or []) if str(n.get("detail") or "").strip()]
+        if compat_notes:
+            compat_card = Card()
+            compat_card.box.addWidget(label("兼容性提示", "h3"))
+            for note in compat_notes:
+                compat_card.box.addWidget(label("• " + str(note.get("detail") or ""), "small", wrap=True))
+            self.body.addWidget(compat_card)
+
         stats = QHBoxLayout()
-        stats.setSpacing(10)
+        stats.setSpacing(12)
         stats.addWidget(
             StatCard(
                 "已检测到模型",
@@ -592,6 +1608,22 @@ class OnboardingPage(ScrollPage):
             1,
         )
         self.body.addLayout(stats)
+
+        reuse = self._plan_reuse()
+        if reuse:
+            reuse_card = Card(object_name="cardFlat", margins=(16, 12, 16, 12), spacing=5)
+            reuse_card.box.addWidget(label("本机已就绪，可直接复用", "h3"))
+            for item in reuse:
+                row = QHBoxLayout()
+                row.setSpacing(6)
+                row.addWidget(badge("✓", "green"))
+                row.addWidget(label(str(item.get("name") or item.get("title") or ""), "muted"))
+                note = str(item.get("note") or "")
+                if note:
+                    row.addWidget(label(note, "small", wrap=True), 1)
+                row.addStretch(1)
+                reuse_card.box.addLayout(row)
+            self.body.addWidget(reuse_card)
 
         tools = detected.get("tools") or []
         if tools:
@@ -630,10 +1662,9 @@ class OnboardingPage(ScrollPage):
     def _tool_row(self, tool: dict[str, Any]) -> QWidget:
         frame = QFrame()
         frame.setObjectName("assetRow")
-        frame.setStyleSheet("QFrame#assetRow { background: #0a111b; border: 1px solid #151f2c; border-radius: 10px; }")
         lay = QHBoxLayout(frame)
         lay.setContentsMargins(12, 8, 12, 8)
-        lay.setSpacing(10)
+        lay.setSpacing(12)
         col = QVBoxLayout()
         col.setSpacing(1)
         top = QHBoxLayout()
@@ -657,10 +1688,9 @@ class OnboardingPage(ScrollPage):
     def _asset_row(self, model: dict[str, Any]) -> QWidget:
         frame = QFrame()
         frame.setObjectName("assetRow")
-        frame.setStyleSheet("QFrame#assetRow { background: #0a111b; border: 1px solid #151f2c; border-radius: 10px; }")
         lay = QHBoxLayout(frame)
         lay.setContentsMargins(12, 9, 12, 9)
-        lay.setSpacing(10)
+        lay.setSpacing(12)
         col = QVBoxLayout()
         col.setSpacing(2)
         top = QHBoxLayout()
@@ -692,74 +1722,198 @@ class OnboardingPage(ScrollPage):
         lay.addLayout(right)
         return frame
 
-    # ------------------------------------------------------------------ step 2: route
-    def _view_route(self) -> None:
+    # ------------------------------------------------------------------ step 2: purpose + tier
+    def _view_purpose(self) -> None:
         head = Card()
-        head.box.addWidget(label("你打算用本地 AI 做什么？", "h2"))
+        head.box.addWidget(label("你打算把本地模型用来做什么？", "h2"))
         head.box.addWidget(
             label(
-                "选一条路线，下一步会按路线列出需要准备的组件；本机已有的会自动标为「复用本机」，没有的按你的硬件推荐可下载版本。",
+                "可多选；卡片下方显示的是本机真实检测结果：已有模型/工具直接复用（不下载），缺少的按硬件推荐可下载版本。",
                 "muted",
                 wrap=True,
             )
         )
         self.body.addWidget(head)
+        self.body.addWidget(self._purpose_legend_card())
 
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(12)
-        grid.setVerticalSpacing(12)
-        routes = self._routes or []
-        for idx, route in enumerate(routes):
-            grid.addWidget(self._route_card(route), idx // 2, idx % 2)
-        self.body.addLayout(grid)
+        purposes = self._plan_purposes()
+        if purposes:
+            grid = QGridLayout()
+            grid.setHorizontalSpacing(12)
+            grid.setVerticalSpacing(12)
+            for idx, purpose in enumerate(purposes):
+                grid.addWidget(self._purpose_card(purpose), idx // 2, idx % 2)
+            self.body.addLayout(grid)
+        else:
+            empty = Card()
+            empty.box.addWidget(label("暂无可选用途", "h2"))
+            empty.box.addWidget(label("请稍后再试，或从旧路线继续。", "muted", wrap=True))
+            self.body.addWidget(empty)
 
-    def _route_card(self, route: dict[str, Any]) -> QWidget:
-        selected = str(self._state.get("route_id") or "") == str(route.get("id"))
-        card = Card(object_name="modeCard", margins=(16, 14, 16, 14), spacing=6)
+        # 档位选择
+        tier_head = Card()
+        tier_head.box.addWidget(label("想用什么档位的模型？", "h2"))
+        rec = self._recommended_tier()
+        reason = str(rec.get("reason") or "")
+        if reason:
+            tier_head.box.addWidget(label("推荐依据：" + reason, "muted", wrap=True))
+        tier_head.box.addWidget(
+            label(
+                "「跟随推荐（自动）」会按本机硬件与显存/内存自动选择档位；手动选档后，推荐档位仅作参考。",
+                "small",
+                wrap=True,
+            )
+        )
+        self.body.addWidget(tier_head)
+
+        tiers = self._tier_defs()
+        if tiers:
+            auto_card = Card(object_name="cardFlat", margins=(16, 12, 16, 12), spacing=6)
+            auto_row = QHBoxLayout()
+            auto_row.setSpacing(8)
+            auto_row.addWidget(label("跟随推荐（自动）", "h3"))
+            auto_row.addWidget(badge("按硬件推荐", "cyan"))
+            auto_row.addStretch(1)
+            auto_selected = self._tier_auto()
+            auto_btn = make_button("当前自动" if auto_selected else "切到自动", "secondary", size="sm")
+            auto_btn.setEnabled(not auto_selected)
+            auto_btn.clicked.connect(self._select_auto_tier)
+            auto_row.addWidget(auto_btn)
+            auto_card.box.addLayout(auto_row)
+            self.body.addWidget(auto_card)
+
+            grid = QGridLayout()
+            grid.setHorizontalSpacing(12)
+            grid.setVerticalSpacing(12)
+            for idx, tier in enumerate(tiers):
+                grid.addWidget(self._tier_card(tier), idx // 2, idx % 2)
+            self.body.addLayout(grid)
+        else:
+            note = Card()
+            note.box.addWidget(label("档位方案将在检测本机硬件后给出。", "muted", wrap=True))
+            self.body.addWidget(note)
+
+    def _purpose_card(self, purpose: dict[str, Any]) -> QWidget:
+        pid = str(purpose.get("id") or "")
+        selected = bool(purpose.get("selected")) or pid in self._state_purposes()
+        card = Card(object_name="modeCard", margins=(16, 16, 16, 16), spacing=6)
         card.setProperty("selected", "true" if selected else "false")
         top = QHBoxLayout()
         top.setSpacing(6)
-        top.addWidget(label(str(route.get("name") or route.get("id")), "h2"))
-        if route.get("recommended"):
+        top.addWidget(label(str(purpose.get("name") or pid), "h2"))
+        if selected:
+            top.addWidget(badge("已选择", "green"))
+        top.addStretch(1)
+        card.box.addLayout(top)
+        tagline = str(purpose.get("tagline") or "")
+        if tagline:
+            card.box.addWidget(label(tagline, "muted", wrap=True))
+        desc = str(purpose.get("description") or "")
+        if desc:
+            card.box.addWidget(label(desc, "small", wrap=True))
+
+        summary = self._purpose_summary(purpose)
+        summary_bits = []
+        total = int(summary.get("components_total") or 0)
+        ready_n = int(summary.get("components_ready") or 0)
+        if total:
+            summary_bits.append(f"本机已就绪 {ready_n}/{total} 项")
+        if int(summary.get("reuse_count") or 0):
+            summary_bits.append(f"将复用本机已有 {int(summary.get('reuse_count') or 0)} 项，无需下载")
+        if int(summary.get("deploy_count") or 0):
+            size = summary.get("download_gb")
+            size_text = f"（约 {fmt_gb(size, 2)}）" if size else ""
+            summary_bits.append(f"待一键部署 {int(summary.get('deploy_count') or 0)} 项{size_text}")
+        missing_tools = [str(t) for t in (summary.get("missing_tools") or []) if t]
+        if missing_tools:
+            summary_bits.append("未安装工具：" + "、".join(missing_tools))
+        if summary_bits:
+            card.box.addWidget(label(" · ".join(summary_bits), "small", wrap=True))
+
+        tools = purpose.get("tools") or []
+        if tools:
+            flow_wrap = QWidget()
+            flow = FlowLayout(flow_wrap, margin=0, h_spacing=6, v_spacing=6)
+            for tool_id in tools:
+                flow.addWidget(self._tool_badge(purpose, tool_id))
+            card.box.addWidget(flow_wrap)
+
+        components = purpose.get("components") or []
+        if components:
+            flow_wrap = QWidget()
+            flow = FlowLayout(flow_wrap, margin=0, h_spacing=6, v_spacing=6)
+            for comp in components:
+                if isinstance(comp, dict):
+                    flow.addWidget(self._component_badge(comp))
+            card.box.addWidget(flow_wrap)
+
+        foot = QHBoxLayout()
+        foot.addStretch(1)
+        btn = make_button(
+            "已选择 ✓" if selected else "选择这个用途", "primary" if not selected else "secondary", size="sm"
+        )
+        btn.setEnabled(not selected)
+        btn.clicked.connect(lambda _=False, p=pid: self._toggle_purpose(p))
+        foot.addWidget(btn)
+        card.box.addLayout(foot)
+        return card
+
+    def _tier_card(self, tier: dict[str, Any]) -> QWidget:
+        tid = str(tier.get("id") or "")
+        rec = self._recommended_tier()
+        recommended = bool(tier.get("recommended")) or str(rec.get("id") or "") == tid
+        selected = (not self._tier_auto()) and self._tier_choice() == tid
+        card = Card(object_name="modeCard", margins=(16, 16, 16, 16), spacing=6)
+        card.setProperty("selected", "true" if selected else "false")
+        top = QHBoxLayout()
+        top.setSpacing(6)
+        top.addWidget(label(str(tier.get("name") or tid), "h2"))
+        if recommended:
             top.addWidget(badge("推荐", "lime"))
         if selected:
             top.addWidget(badge("已选择", "green"))
         top.addStretch(1)
         card.box.addLayout(top)
-        card.box.addWidget(label(str(route.get("tagline") or ""), "muted", wrap=True))
-        card.box.addWidget(label(str(route.get("description") or ""), "small", wrap=True))
+        tagline = str(tier.get("tagline") or "")
+        if tagline:
+            card.box.addWidget(label(tagline, "muted", wrap=True))
+        desc = str(tier.get("description") or "")
+        if desc:
+            card.box.addWidget(label(desc, "small", wrap=True))
 
-        flow_wrap = QWidget()
-        flow = FlowLayout(flow_wrap, margin=0, h_spacing=6, v_spacing=6)
-        for comp in route.get("components") or []:
-            covered = bool(comp.get("covered"))
-            flow.addWidget(badge(f"{'✓' if covered else '○'} {comp.get('title')}", "green" if covered else "gray"))
-        card.box.addWidget(flow_wrap)
+        policy = tier.get("policy") or {}
+        policy_bits = []
+        prefer = str(policy.get("prefer") or "")
+        if prefer:
+            policy_bits.append(f"取向：{prefer}")
+        if policy.get("allow_download") is False:
+            policy_bits.append("仅复用本机已有")
+        elif policy.get("max_size_gb"):
+            policy_bits.append(f"单模型 ≤ {policy.get('max_size_gb')} GB")
+        if policy_bits:
+            card.box.addWidget(label(" · ".join(policy_bits), "small", wrap=True))
 
-        cov = route.get("coverage") or {}
         foot = QHBoxLayout()
-        foot.addWidget(label(f"本机已就绪 {int(cov.get('ready') or 0)}/{int(cov.get('total') or 0)} 项", "small"))
         foot.addStretch(1)
         btn = make_button(
-            "已选择 ✓" if selected else "选择这条路线", "primary" if not selected else "secondary", size="sm"
+            "已选择 ✓" if selected else "选这个档位", "primary" if not selected else "secondary", size="sm"
         )
         btn.setEnabled(not selected)
-        route_id = str(route.get("id"))
-        btn.clicked.connect(lambda _=False, rid=route_id: self._choose_route(rid))
+        btn.clicked.connect(lambda _=False, t=tid: self._select_tier(t))
         foot.addWidget(btn)
         card.box.addLayout(foot)
         return card
 
-    # ------------------------------------------------------------------ step 3: components
-    def _view_components(self) -> None:
+    # ------------------------------------------------------------------ step 3: plan
+    def _view_plan(self) -> None:
         plan = self._plan
         if not plan:
             card = Card()
-            card.box.addWidget(label("还没有选择路线", "h2"))
+            card.box.addWidget(label("还没有生成推荐清单", "h2"))
             card.box.addWidget(
-                label("先回到上一步选一条路线，这里会列出每个组件可用的本机模型与下载选项。", "muted", wrap=True)
+                label("先回到上一步选择用途与档位，这里会列出模型、工具、依赖与复用项。", "muted", wrap=True)
             )
-            back = make_button("← 返回选择路线", "primary", size="sm")
+            back = make_button("← 返回用途与档位", "primary", size="sm")
             back.clicked.connect(lambda: self._go_step(2))
             card.box.addWidget(back, 0, Qt.AlignmentFlag.AlignLeft)
             self.body.addWidget(card)
@@ -767,7 +1921,7 @@ class OnboardingPage(ScrollPage):
 
         route = plan.get("route") or {}
         head = Card(margins=(16, 13, 16, 13), spacing=4)
-        head.box.addWidget(label(f"为「{route.get('name')}」挑选组件", "h2"))
+        head.box.addWidget(label(f"推荐清单：{route.get('name') or '自定义组合'}", "h2"))
         head.box.addWidget(
             label(
                 "每项优先复用本机已装模型；也可以改选目录里的可下载模型，或暂时跳过。点击选项即保存选择。",
@@ -777,14 +1931,107 @@ class OnboardingPage(ScrollPage):
         )
         self.body.addWidget(head)
 
-        for comp in plan.get("components") or []:
-            self.body.addWidget(self._component_card(comp))
+        self._plan_summary(plan)
 
+        models = self._plan_models()
+        if models:
+            models_card = Card()
+            models_card.box.addWidget(label("模型 / 组件", "h2"))
+            for rec in models:
+                models_card.box.addWidget(self._plan_model_card(rec))
+            self.body.addWidget(models_card)
+
+        tools = self._plan_tools()
+        if tools:
+            tools_card = Card()
+            tools_card.box.addWidget(label("前置工具检查", "h2"))
+            for tool in tools:
+                tools_card.box.addWidget(self._plan_tool_card(tool))
+            self.body.addWidget(tools_card)
+
+        deps = self._plan_deps()
+        if deps:
+            dep_card = Card()
+            dep_card.box.addWidget(label("运行时与依赖", "h2"))
+            for dep in deps:
+                dep_card.box.addWidget(self._plan_dep_row(dep))
+            self.body.addWidget(dep_card)
+
+        reuse = self._plan_reuse()
+        if reuse:
+            reuse_card = Card(object_name="cardFlat", margins=(16, 12, 16, 12), spacing=5)
+            reuse_card.box.addWidget(label("复用项（本机已有，无需下载）", "h3"))
+            for item in reuse:
+                row = QHBoxLayout()
+                row.setSpacing(6)
+                row.addWidget(badge("✓", "green"))
+                row.addWidget(label(str(item.get("name") or item.get("component_id") or ""), "muted"))
+                size = item.get("size_gb")
+                if size:
+                    row.addWidget(label(fmt_gb(size, 2), "small"))
+                note = str(item.get("note") or "")
+                if note:
+                    row.addWidget(label(note, "small", wrap=True), 1)
+                row.addStretch(1)
+                reuse_card.box.addLayout(row)
+            self.body.addWidget(reuse_card)
+
+        skipped = self._plan_skipped()
+        if skipped:
+            skip_card = Card(object_name="cardFlat", margins=(16, 12, 16, 12), spacing=5)
+            skip_card.box.addWidget(label("跳过项", "h3"))
+            for item in skipped:
+                row = QHBoxLayout()
+                row.setSpacing(6)
+                row.addWidget(badge("跳过", "gray"))
+                row.addWidget(label(str(item.get("title") or item.get("component_id") or ""), "muted"))
+                reason = str(item.get("reason") or "")
+                if reason:
+                    row.addWidget(label(reason, "small", wrap=True), 1)
+                row.addStretch(1)
+                skip_card.box.addLayout(row)
+            self.body.addWidget(skip_card)
+
+        # 计划操作行
+        actions = Card(margins=(16, 12, 16, 12), spacing=6)
+        actions.box.addWidget(label("计划管理", "h3"))
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        save_btn = make_button("保存计划", "secondary", size="sm", icon_name="check")
+        save_btn.clicked.connect(self._save_plan)
+        row.addWidget(save_btn)
+        export_btn = make_button("导出计划", "secondary", size="sm", icon_name="export")
+        export_btn.clicked.connect(self._export_plan)
+        row.addWidget(export_btn)
+        import_btn = make_button("导入计划", "ghost", size="sm")
+        import_btn.clicked.connect(self._import_plan)
+        row.addWidget(import_btn)
+        restore_btn = make_button("恢复已保存", "ghost", size="sm", icon_name="refresh")
+        restore_btn.clicked.connect(self._restore_plan)
+        row.addWidget(restore_btn)
+        row.addStretch(1)
+        actions.box.addLayout(row)
+        self.body.addWidget(actions)
+
+        for warning in plan.get("warnings") or []:
+            warn_card = Card(object_name="cardFlat", margins=(16, 10, 16, 10), spacing=4)
+            warn_card.box.addWidget(label("• " + str(warning), "warn", wrap=True))
+            self.body.addWidget(warn_card)
+
+    def _plan_summary(self, plan: dict[str, Any]) -> None:
         totals = plan.get("totals") or {}
+        hw = plan.get("hardware") or {}
+        purposes = plan.get("selected_purpose_ids") or self._state_purposes()
+        tier = plan.get("tier") or {}
         summary = Card(margins=(16, 13, 16, 13), spacing=5)
         summary.box.addWidget(label("本次选择汇总", "h2"))
         row = QHBoxLayout()
         row.setSpacing(8)
+        purpose_names = self._purpose_names()
+        purpose_labels = [purpose_names.get(str(p), str(p)) for p in purposes]
+        row.addWidget(badge(f"用途：{'、'.join(purpose_labels) or '未选择'}", "blue"))
+        if tier.get("name"):
+            row.addWidget(badge(f"档位：{tier.get('name')}", "cyan"))
         row.addWidget(badge(f"本机就绪 {int(totals.get('ready') or 0)} 项", "green"))
         row.addWidget(
             badge(
@@ -792,57 +2039,90 @@ class OnboardingPage(ScrollPage):
                 "blue" if int(totals.get("deploy") or 0) else "gray",
             )
         )
-        row.addWidget(badge(f"跳过 {int(totals.get('skipped') or 0)} 项", "gray"))
         if int(totals.get("manual") or 0):
             row.addWidget(badge(f"需手动准备 {int(totals['manual'])} 项", "amber"))
         if int(totals.get("unavailable") or 0):
             row.addWidget(badge(f"不可用 {int(totals['unavailable'])} 项", "red"))
         row.addStretch(1)
-        row.addWidget(
-            label(
-                f"预计下载 {fmt_gb(totals.get('download_gb'), 2)} · "
-                f"约 {float(totals.get('eta_minutes') or 0):g} 分钟 · "
-                f"目标盘 {totals.get('disk_mount') or ''} 剩余 {fmt_gb(totals.get('disk_free_gb'))}",
-                "small",
-            )
-        )
         summary.box.addLayout(row)
-        for warning in plan.get("warnings") or []:
-            summary.box.addWidget(label("• " + str(warning), "warn", wrap=True))
+        meta = []
+        if hw.get("detected_line"):
+            meta.append(str(hw.get("detected_line")))
+        if totals.get("eta_minutes"):
+            meta.append(f"预计约 {float(totals.get('eta_minutes') or 0):g} 分钟")
+        if totals.get("disk_mount"):
+            meta.append(f"目标盘 {totals.get('disk_mount')} 剩余 {fmt_gb(totals.get('disk_free_gb'))}")
+        if hw.get("vram_total_gb") is not None:
+            meta.append(f"显存 {fmt_gb(hw.get('vram_total_gb'))}")
+        if hw.get("ram_total_gb") is not None:
+            meta.append(f"内存 {fmt_gb(hw.get('ram_total_gb'))}")
+        if meta:
+            summary.box.addWidget(label(" · ".join(meta), "small", wrap=True))
         self.body.addWidget(summary)
 
-    def _component_card(self, comp: dict[str, Any]) -> QWidget:
+    def _plan_model_card(self, rec: dict[str, Any]) -> QWidget:
+        comp_id = str(rec.get("component_id") or rec.get("id") or "")
         card = Card(margins=(16, 13, 16, 13), spacing=7)
         top = QHBoxLayout()
         top.setSpacing(6)
-        top.addWidget(label(str(comp.get("title") or comp.get("id")), "h2"))
-        top.addWidget(badge("必需", "lime") if comp.get("required") else badge("可选", "gray"))
-        status_text, status_tone = COMPONENT_STATUS_META.get(str(comp.get("status")), (str(comp.get("status")), "gray"))
+        top.addWidget(label(str(rec.get("title") or comp_id), "h2"))
+        top.addWidget(badge("必需", "lime") if rec.get("required") else badge("可选", "gray"))
+        status_text, status_tone = COMPONENT_STATUS_META.get(
+            str(rec.get("status")), (str(rec.get("status") or ""), "gray")
+        )
         top.addWidget(badge(status_text, status_tone))
+        compat = rec.get("compat") or {}
+        if isinstance(compat, dict) and compat.get("label"):
+            top.addWidget(badge(str(compat.get("label")), COMPAT_TONE.get(str(compat.get("status")), "gray")))
         top.addStretch(1)
-        top.addWidget(label(str(comp.get("category_name") or comp.get("category") or ""), "small"))
         card.box.addLayout(top)
-        if comp.get("purpose"):
-            card.box.addWidget(label(str(comp["purpose"]), "muted", wrap=True))
 
-        options = comp.get("options") or []
-        selected = comp.get("selected") or {}
-        if options:
-            for opt in options:
-                card.box.addWidget(self._option_row(str(comp.get("id")), opt, opt.get("key") == selected.get("key")))
-        else:
-            card.box.addWidget(label("暂无可用选项。", "small", wrap=True))
+        sel = rec.get("selected") or {}
+        if sel.get("name"):
+            sub = QHBoxLayout()
+            sub.setSpacing(6)
+            sub.addWidget(label(str(sel.get("name")), "h3"))
+            if sel.get("size_gb"):
+                sub.addWidget(label(fmt_gb(sel.get("size_gb"), 2), "small"))
+            fit = str(sel.get("fit") or rec.get("fit") or "")
+            if fit:
+                sub.addWidget(
+                    badge(str(sel.get("fit_label") or FIT_META_LABEL.get(fit, fit)), FIT_TONE.get(fit, "gray"))
+                )
+            sub.addStretch(1)
+            card.box.addLayout(sub)
+
+        purpose = str(rec.get("purpose") or "")
+        if purpose:
+            card.box.addWidget(label(purpose, "muted", wrap=True))
+
+        reasons = rec.get("reasons") or sel.get("reasons") or []
+        if reasons:
+            card.box.addWidget(label("；".join(str(r) for r in reasons), "small", wrap=True))
+        warnings = rec.get("warnings") or sel.get("warnings") or []
+        if warnings:
+            card.box.addWidget(label("；".join(str(w) for w in warnings), "warn", wrap=True))
+        note = str(rec.get("note") or "")
+        if note:
+            card.box.addWidget(label("提示：" + note, "small", wrap=True))
+
+        # 可调整选项：当前选项 + alternatives。
+        options = rec.get("options") or []
+        alternatives = rec.get("alternatives") or []
+        if alternatives and not options:
+            options = alternatives
+        for opt in options:
+            if not isinstance(opt, dict):
+                continue
+            opt_key = str(opt.get("key") or "")
+            if not opt_key:
+                continue
+            card.box.addWidget(self._plan_option_row(comp_id, opt, opt_key == str(sel.get("key") or "")))
 
         row = QHBoxLayout()
         row.setSpacing(8)
-        note = str(comp.get("note") or "")
-        if note:
-            tone = "warn" if comp.get("status") in {"unavailable", "deploy", "manual"} else "small"
-            row.addWidget(label("提示：" + note, tone, wrap=True), 1)
-        else:
-            row.addStretch(1)
-        comp_id = str(comp.get("id"))
-        if comp.get("status") == "skipped":
+        row.addStretch(1)
+        if rec.get("status") == "skipped":
             restore = make_button("恢复此项", "secondary", size="xs", icon_name="refresh")
             restore.clicked.connect(lambda _=False, cid=comp_id: self._set_choice(cid, ""))
             row.addWidget(restore, 0, Qt.AlignmentFlag.AlignBottom)
@@ -853,20 +2133,13 @@ class OnboardingPage(ScrollPage):
         card.box.addLayout(row)
         return card
 
-    def _option_row(self, component_id: str, opt: dict[str, Any], selected: bool) -> QWidget:
+    def _plan_option_row(self, component_id: str, opt: dict[str, Any], selected: bool) -> QWidget:
         frame = QFrame()
         frame.setObjectName("optRow")
-        if selected:
-            frame.setStyleSheet(
-                "QFrame#optRow { background: rgba(217,255,91,0.06); border: 1px solid #d9ff5b; border-radius: 10px; }"
-            )
-        else:
-            frame.setStyleSheet(
-                "QFrame#optRow { background: #0a111b; border: 1px solid #151f2c; border-radius: 10px; }"
-            )
+        frame.setProperty("selected", "true" if selected else "false")
         lay = QHBoxLayout(frame)
         lay.setContentsMargins(12, 9, 12, 9)
-        lay.setSpacing(10)
+        lay.setSpacing(12)
         col = QVBoxLayout()
         col.setSpacing(2)
         top = QHBoxLayout()
@@ -875,52 +2148,39 @@ class OnboardingPage(ScrollPage):
         kind = str(opt.get("kind") or "")
         if kind == "tool":
             top.addWidget(badge("本机已安装 · 无需下载", "green"))
-            if opt.get("version"):
-                top.addWidget(badge(f"版本 {opt.get('version')}", "cyan"))
         elif kind == "local":
             top.addWidget(badge("零下载 · 复用本机", "green"))
-            if opt.get("role"):
-                top.addWidget(badge(str(opt.get("role")), "cyan"))
         else:
             fit = str(opt.get("fit") or "")
-            top.addWidget(badge(str(opt.get("fit_label") or fit or "—"), FIT_TONE.get(fit, "gray")))
+            if fit:
+                top.addWidget(
+                    badge(str(opt.get("fit_label") or FIT_META_LABEL.get(fit, fit)), FIT_TONE.get(fit, "gray"))
+                )
+            compat = opt.get("compatibility") or {}
+            if isinstance(compat, dict) and compat.get("status"):
+                top.addWidget(
+                    badge(
+                        str(compat.get("label") or compat.get("status")),
+                        COMPAT_TONE.get(str(compat.get("status")), "gray"),
+                    )
+                )
             if opt.get("installed"):
                 top.addWidget(badge("已部署", "green"))
-            if opt.get("community_pick"):
-                top.addWidget(badge("社区口碑精选", "lime"))
-            if str(opt.get("source_type") or "") == "community":
-                top.addWidget(badge("社区无审查", "purple"))
         top.addStretch(1)
         col.addLayout(top)
 
-        if kind == "tool":
-            sub = str(opt.get("path") or "")
-            if sub:
-                col.addWidget(label(sub, "small", wrap=True, selectable=True))
-            desc = str(opt.get("description") or "")
-            if desc:
-                col.addWidget(label(desc, "muted", wrap=True))
-        elif kind == "local":
-            sub = f"{fmt_gb(opt.get('size_gb'), 2)} · {opt.get('runtime') or '—'}"
-            if opt.get("path"):
-                sub += f" · {opt.get('path')}"
-            col.addWidget(label(sub, "small", wrap=True, selectable=True))
-        else:
-            sub = (
-                f"{fmt_gb(opt.get('size_gb'), 2)} · 约 {float(opt.get('eta_minutes') or 0):g} 分钟 · "
-                f"运行时 {opt.get('runtime') or '—'}"
-            )
-            col.addWidget(label(sub, "small", wrap=True))
-            desc = str(opt.get("description") or "")
-            if desc:
-                snippet = desc if len(desc) <= 150 else desc[:150] + "…"
-                col.addWidget(label(snippet, "muted", wrap=True))
-            warnings = opt.get("warnings") or []
-            if warnings:
-                col.addWidget(label("；".join(str(w) for w in warnings), "small", wrap=True))
-            reasons = opt.get("reasons") or []
-            if not opt.get("usable") and reasons:
-                col.addWidget(label("；".join(str(r) for r in reasons), "error", wrap=True))
+        sub_bits = []
+        if opt.get("size_gb"):
+            sub_bits.append(fmt_gb(opt.get("size_gb"), 2))
+        if opt.get("eta_minutes"):
+            sub_bits.append(f"约 {float(opt.get('eta_minutes') or 0):g} 分钟")
+        if opt.get("runtime"):
+            sub_bits.append(f"运行时 {opt.get('runtime')}")
+        if sub_bits:
+            col.addWidget(label(" · ".join(sub_bits), "small", wrap=True))
+        note = str(opt.get("note") or "")
+        if note:
+            col.addWidget(label(note, "small", wrap=True))
         lay.addLayout(col, 1)
 
         if selected:
@@ -933,15 +2193,79 @@ class OnboardingPage(ScrollPage):
         lay.addWidget(btn, 0, Qt.AlignmentFlag.AlignVCenter)
         return frame
 
+    def _plan_tool_card(self, tool: dict[str, Any]) -> QWidget:
+        tool_id = str(tool.get("id") or "")
+        ready = tool.get("status") == "ready"
+        card = Card(margins=(16, 12, 16, 12), spacing=6)
+        top = QHBoxLayout()
+        top.setSpacing(6)
+        top.addWidget(label(str(tool.get("name") or tool_id), "h3"))
+        if tool.get("role"):
+            top.addWidget(badge(str(tool.get("role")), "cyan"))
+        top.addStretch(1)
+        top.addWidget(badge("就绪" if ready else "未安装", "green" if ready else "gray"))
+        card.box.addLayout(top)
+
+        if ready:
+            path = str(tool.get("path") or "")
+            if path:
+                card.box.addWidget(label(path, "small", wrap=True, selectable=True))
+            detail = str(tool.get("detail") or "")
+            if detail:
+                card.box.addWidget(label(detail, "small", wrap=True))
+        else:
+            install = tool.get("install") or {}
+            desc = str(tool.get("description") or "")
+            if desc:
+                card.box.addWidget(label(desc, "small", wrap=True))
+            detail = str(tool.get("detail") or tool.get("install_hint") or "")
+            if detail:
+                card.box.addWidget(label(detail, "small", wrap=True))
+            info_row = QHBoxLayout()
+            info_row.setSpacing(8)
+            if install.get("command"):
+                info_row.addWidget(label("命令：" + str(install.get("command")), "small", selectable=True))
+            if install.get("requires_admin"):
+                info_row.addWidget(badge("需管理员权限", "amber"))
+            info_row.addStretch(1)
+            if install.get("url"):
+                url_btn = make_button("官网下载", "ghost", size="xs", icon_name="external")
+                url_btn.setToolTip(str(install.get("url")))
+                info_row.addWidget(url_btn)
+            card.box.addLayout(info_row)
+            note = str(install.get("note") or "")
+            if note:
+                card.box.addWidget(label(note, "small", wrap=True))
+            recheck = make_button("我已安装，重新检测", "secondary", size="xs", icon_name="refresh")
+            recheck.clicked.connect(lambda _=False, tid=tool_id: self._recheck_tool(tid))
+            card.box.addWidget(recheck)
+        return card
+
+    def _plan_dep_row(self, dep: dict[str, Any]) -> QWidget:
+        status = str(dep.get("status") or "unknown")
+        tone = {"ready": "green", "missing": "red", "degraded": "amber", "unknown": "gray"}.get(status, "gray")
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        row.addWidget(label(str(dep.get("name") or dep.get("id") or ""), "h3"))
+        req = str(dep.get("requirement") or "")
+        if req:
+            row.addWidget(label(req, "small", wrap=True), 1)
+        row.addStretch(1)
+        row.addWidget(badge(status, tone))
+        note = str(dep.get("note") or "")
+        if note:
+            row.addWidget(label(note, "small", wrap=True), 1)
+        card = Card(object_name="cardFlat", margins=(14, 10, 14, 10), spacing=4)
+        card.box.addLayout(row)
+        return card
+
     # ------------------------------------------------------------------ step 4: install
     def _view_install(self) -> None:
         head = Card(margins=(16, 13, 16, 13), spacing=4)
-        head.box.addWidget(label("安装部署", "h2"))
+        head.box.addWidget(label("一键安装", "h2"))
         head.box.addWidget(
             label(
-                "平台会自动执行七阶段流水线：环境预检 → 准备运行时 → 下载模型 → 配置与扩展 → "
-                "安装依赖 → 启动服务 → 服务验证。"
-                "可以随时离开此页，部署会在后台继续。",
+                "平台按依赖顺序执行：前置工具检查 → 模型/组件部署 → 后置验证。可以随时离开此页，部署会在后台继续。",
                 "small",
                 wrap=True,
             )
@@ -959,7 +2283,18 @@ class OnboardingPage(ScrollPage):
                 )
             self.body.addWidget(err_card)
 
-        if not self._deploy_status:
+        # 前置工具检查
+        tools = self._plan_tools()
+        if tools:
+            tool_card = Card()
+            tool_card.box.addWidget(label("前置工具检查", "h2"))
+            for tool in tools:
+                tool_card.box.addWidget(self._plan_tool_card(tool))
+            self.body.addWidget(tool_card)
+
+        # 模型 / 组件部署
+        deploy_status = self._deploy_status
+        if not deploy_status:
             card = Card()
             card.box.addWidget(label("无需下载安装", "h2"))
             card.box.addWidget(
@@ -967,8 +2302,11 @@ class OnboardingPage(ScrollPage):
             )
             self.body.addWidget(card)
         else:
-            for dep in self._deploy_status:
-                self.body.addWidget(self._deploy_card(dep))
+            dep_card = Card()
+            dep_card.box.addWidget(label("模型 / 组件部署", "h2"))
+            for dep in deploy_status:
+                dep_card.box.addWidget(self._deploy_card(dep))
+            self.body.addWidget(dep_card)
             actions = QHBoxLayout()
             actions.addStretch(1)
             open_deploy = make_button("去部署中心查看完整日志 →", "secondary", size="sm")
@@ -976,39 +2314,19 @@ class OnboardingPage(ScrollPage):
             actions.addWidget(open_deploy)
             self.body.addLayout(actions)
 
-        reused = [
-            c
-            for c in (self._plan or {}).get("components") or []
-            if c.get("status") == "ready" and (c.get("selected") or {}).get("kind") == "local"
-        ]
-        if reused:
-            card = Card(object_name="cardFlat", margins=(16, 12, 16, 12), spacing=5)
-            card.box.addWidget(label("直接复用本机模型（无需下载）", "h3"))
-            for comp in reused:
-                sel = comp.get("selected") or {}
-                row = QHBoxLayout()
-                row.setSpacing(6)
-                row.addWidget(badge("✓", "green"))
-                row.addWidget(label(str(comp.get("title") or ""), "muted"))
-                row.addWidget(label(str(sel.get("name") or ""), "h3"))
-                row.addWidget(label(fmt_gb(sel.get("size_gb"), 2), "small"))
-                row.addStretch(1)
-                card.box.addLayout(row)
-            self.body.addWidget(card)
-
-        skipped = result.get("skipped") or []
-        if skipped:
-            card = Card(object_name="cardFlat", margins=(16, 12, 16, 12), spacing=5)
-            card.box.addWidget(label("已跳过 / 已存在", "h3"))
-            for item in skipped:
-                card.box.addWidget(
-                    label(
-                        f"• {item.get('name') or item.get('model_id')}：{item.get('reason') or '已存在'}",
-                        "small",
-                        wrap=True,
-                    )
-                )
-            self.body.addWidget(card)
+        # 后置验证
+        verify_card = Card()
+        verify_card.box.addWidget(label("后置验证", "h2"))
+        verify = self._verify
+        if verify and verify.get("items"):
+            for item in verify["items"]:
+                verify_card.box.addWidget(self._verify_row(item))
+        else:
+            verify_card.box.addWidget(label("部署完成后这里会逐项校验模型是否就绪。", "small", wrap=True))
+        verify_btn = make_button("重新验证", "secondary", size="sm", icon_name="check")
+        verify_btn.clicked.connect(self._verify_all)
+        verify_card.box.addWidget(verify_btn)
+        self.body.addWidget(verify_card)
 
     def _deploy_card(self, dep: dict[str, Any]) -> QWidget:
         card = Card(margins=(16, 12, 16, 12), spacing=6)
@@ -1023,10 +2341,9 @@ class OnboardingPage(ScrollPage):
         top.addStretch(1)
         top.addWidget(label(f"{int(dep.get('progress') or 0)}%", "h3"))
         card.box.addLayout(top)
-        bar = ProgressBar(
-            int(dep.get("progress") or 0), "lime" if tone == "green" else ("red" if tone == "red" else "cyan")
-        )
-        card.box.addWidget(bar)
+        bar_tone = "lime" if tone == "green" else ("red" if tone == "red" else "cyan")
+        card.box.addWidget(ProgressBar(int(dep.get("progress") or 0), bar_tone))
+
         stage = STAGE_TITLES.get(str(dep.get("current_stage") or ""), str(dep.get("current_stage") or ""))
         if dep.get("error"):
             card.box.addWidget(label(f"失败原因：{dep.get('error')}", "error", wrap=True))
@@ -1036,6 +2353,56 @@ class OnboardingPage(ScrollPage):
             card.box.addWidget(label("部署完成，服务已启动并通过验证。", "ok", wrap=True))
         elif status == "queued":
             card.box.addWidget(label("排队中，等待执行…", "small"))
+
+        hint = str(dep.get("hint") or "")
+        if hint:
+            card.box.addWidget(label("修复建议：" + hint, "warn", wrap=True))
+
+        logs = dep.get("logs") or ""
+        if isinstance(logs, list):
+            logs = "\n".join(str(line) for line in logs)
+        logs = str(logs or "").strip()
+        if logs:
+            lines = logs.splitlines()[-6:]
+            log_box = QFrame()
+            log_box.setObjectName("logBox")
+            log_lay = QVBoxLayout(log_box)
+            log_lay.setContentsMargins(10, 8, 10, 8)
+            for line in lines:
+                log_lay.addWidget(label(line, "small", wrap=True, selectable=True))
+            card.box.addWidget(log_box)
+
+        comp_id = str(dep.get("component_id") or "")
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        actions.addStretch(1)
+        if status == "failed":
+            retry = make_button("重试", "primary", size="xs")
+            retry.clicked.connect(lambda _=False, cid=comp_id: self._retry_component(cid))
+            actions.addWidget(retry)
+        if status in PAUSABLE_STATUSES:
+            pause = make_button("暂停" if status != "paused" else "继续", "secondary", size="xs")
+            pause.clicked.connect(lambda _=False, cid=comp_id: self._pause_component(cid))
+            actions.addWidget(pause)
+        if status in CANCELABLE_STATUSES:
+            cancel = make_button("取消", "ghost", size="xs")
+            cancel.clicked.connect(lambda _=False, cid=comp_id: self._cancel_component(cid))
+            actions.addWidget(cancel)
+        card.box.addLayout(actions)
+        return card
+
+    def _verify_row(self, item: dict[str, Any]) -> QWidget:
+        ok = bool(item.get("ok"))
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        row.addWidget(badge("✓" if ok else "✗", "green" if ok else "red"))
+        row.addWidget(label(str(item.get("title") or item.get("component_id") or ""), "h3"))
+        reason = str(item.get("reason") or "")
+        if reason:
+            row.addWidget(label(reason, "small", wrap=True), 1)
+        row.addStretch(1)
+        card = Card(object_name="cardFlat", margins=(14, 10, 14, 10), spacing=4)
+        card.box.addLayout(row)
         return card
 
     # ------------------------------------------------------------------ step 5: finish
@@ -1045,71 +2412,76 @@ class OnboardingPage(ScrollPage):
         detected = self._detected or {}
         completed = state.get("status") == "completed"
         totals = detected.get("totals") or {}
-        route_name = str((plan.get("route") or {}).get("name") or "")
 
         hero = Card(object_name="hero", margins=(24, 20, 24, 20), spacing=8)
         hero.box.addWidget(label("环境已就绪" if completed else "引导完成", "heroTitle"))
+        ready_count = int(plan.get("verified") and 1 or 0) or int(totals.get("tools_ready") or 0)
+        reuse = self._plan_reuse()
         hero.box.addWidget(
             label(
-                f"路线：{route_name or '未选择'} · 本机模型 {int(totals.get('models') or 0)} 个 · "
-                f"就绪工具 {int(totals.get('tools_ready') or 0)}/{int(totals.get('tools_total') or 0)}",
+                f"就绪项 {ready_count} · 复用本机 {len(reuse)} 项 · "
+                f"已检测模型 {int(totals.get('models') or 0)} 个 · 就绪工具 "
+                f"{int(totals.get('tools_ready') or 0)}/{int(totals.get('tools_total') or 0)}",
                 "muted",
                 wrap=True,
             )
         )
         self.body.addWidget(hero)
 
-        comps = plan.get("components") or []
-        if comps:
-            card = Card()
-            card.box.addWidget(label("组件清单", "h2"))
-            for comp in comps:
-                row = QHBoxLayout()
-                row.setSpacing(6)
-                row.addWidget(label(str(comp.get("title") or comp.get("id")), "h3"))
-                status_text, tone = COMPONENT_STATUS_META.get(
-                    str(comp.get("status")), (str(comp.get("status")), "gray")
+        blocking = plan.get("blocking") or []
+        if blocking:
+            warn_card = Card(margins=(16, 12, 16, 12), spacing=5)
+            warn_card.box.addWidget(label("还有未完成项", "h2"))
+            for item in blocking:
+                warn_card.box.addWidget(
+                    label(
+                        f"• {item.get('title') or item.get('component_id')}：{item.get('reason') or '未就绪'}",
+                        "warn",
+                        wrap=True,
+                    )
                 )
-                row.addWidget(badge(status_text, tone))
-                sel = comp.get("selected") or {}
-                row.addWidget(label(str(sel.get("name") or "—"), "muted"))
-                row.addStretch(1)
+            self.body.addWidget(warn_card)
+
+        next_steps = self._next_steps()
+        if next_steps:
+            card = Card()
+            card.box.addWidget(label("接下来把本地模型用起来", "h2"))
+            for step in next_steps:
+                row = QHBoxLayout()
+                row.setSpacing(12)
+                col = QVBoxLayout()
+                col.setSpacing(1)
+                label_text = str(step.get("label") or step.get("key") or "")
+                reason = str(step.get("reason") or "")
+                col.addWidget(label(label_text, "h3"))
+                if reason:
+                    col.addWidget(label(reason, "small", wrap=True))
+                row.addLayout(col, 1)
+                if not step.get("ready", True):
+                    row.addWidget(badge("未就绪", "amber"))
+                btn = make_button("立即使用", "secondary", size="sm")
+                step_key = str(step.get("key") or "")
+                btn.clicked.connect(lambda _=False, k=step_key: self._start_using(k))
+                row.addWidget(btn, 0, Qt.AlignmentFlag.AlignVCenter)
                 card.box.addLayout(row)
             self.body.addWidget(card)
 
-        card = Card()
-        card.box.addWidget(label("接下来把本地模型用起来", "h2"))
-        actions = [
-            ("与本地模型对话 / 生成图片", "在工作台里直接和已装好的文本、图像模型交互。", "workbench", "打开工作台"),
-            (
-                "接入编程工具",
-                "把本地文本模型一键写入 DSH、Claude Code、Codex、OpenClaw、OpenCode。",
-                "coding_tools",
-                "去编程接入",
-            ),
-            (
-                "作为 MCP 下游供外部 Agent 调用",
-                "向 Claude Desktop / Cursor 等外部代理开放模型管理与工作台能力。",
-                "mcp",
-                "配置 MCP",
-            ),
-            (
-                "管理已装模型（启停 / 卸载 / 日志）",
-                "统一查看平台托管模型与本机扫描接入的第三方模型。",
-                "models",
-                "打开模型库",
-            ),
-        ]
-        for title, desc, key, btn_text in actions:
-            row = QHBoxLayout()
-            row.setSpacing(10)
-            col = QVBoxLayout()
-            col.setSpacing(1)
-            col.addWidget(label(title, "h3"))
-            col.addWidget(label(desc, "small", wrap=True))
-            row.addLayout(col, 1)
-            btn = make_button(btn_text, "secondary", size="sm")
-            btn.clicked.connect(lambda _=False, k=key: self.ctx.navigate(k))
-            row.addWidget(btn, 0, Qt.AlignmentFlag.AlignVCenter)
-            card.box.addLayout(row)
-        self.body.addWidget(card)
+        actions = Card(margins=(16, 12, 16, 12), spacing=6)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        finish_btn = make_button("完成引导", "primary", size="sm")
+        finish_btn.clicked.connect(lambda: self._finish())
+        row.addWidget(finish_btn)
+        if not bool(plan.get("can_complete", True)):
+            force_btn = make_button("跳过未完成项，仍然完成", "secondary", size="sm")
+            force_btn.clicked.connect(lambda: self._finish(force=True))
+            row.addWidget(force_btn)
+        row.addStretch(1)
+        models_btn = make_button("打开模型库", "ghost", size="sm")
+        models_btn.clicked.connect(lambda: self.ctx.navigate("models"))
+        row.addWidget(models_btn)
+        dashboard_btn = make_button("回到总览", "ghost", size="sm")
+        dashboard_btn.clicked.connect(lambda: self.ctx.navigate("dashboard"))
+        row.addWidget(dashboard_btn)
+        actions.box.addLayout(row)
+        self.body.addWidget(actions)

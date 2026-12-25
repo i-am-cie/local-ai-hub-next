@@ -6,14 +6,16 @@
     # 干跑：只组装请求体并打印，不联网
     python scripts/publish_catalog.py --dry-run
 
-    # 正式发布（需要环境变量 SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY）
+    # 正式发布（需要环境变量 SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY；
+    # 新版 Supabase 项目也可填 sb_secret_… secret key，旧版填 service_role JWT）
     python scripts/publish_catalog.py
 
 说明：
     * 默认读取 ``src/local_ai_hub/data/model_catalog.json``，可用 ``--file`` 覆盖。
     * 密钥只从环境变量读取，不会写进脚本、日志或报错信息。
-    * 使用 service_role 密钥发起 UPSERT（``on_conflict=id``，
-      ``Prefer: resolution=merge-duplicates,return=representation``）；anon 端只有只读权限。
+    * 使用 service_role / sb_secret_ 密钥发起 UPSERT（``on_conflict=id``，
+      ``Prefer: resolution=merge-duplicates,return=representation``）；anon / publishable 端只有只读权限。
+      JWT 形式的旧密钥同时放入 apikey 与 Authorization: Bearer；新式 sb_secret_ 密钥只放入 apikey 头。
     * 发布前用内置 ``validate_catalog`` 校验，并读取远程当前版本与 payload：低于本地时拒绝回滚；
       同版本但 payload 摘要不同也拒绝（必须先提升 ``version``），确需覆盖必须显式加 ``--force``。
 """
@@ -35,7 +37,12 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from local_ai_hub.catalog import validate_catalog  # noqa: E402
-from local_ai_hub.supabase_sync import MAX_REMOTE_BYTES, SupabaseError, validate_supabase_url  # noqa: E402
+from local_ai_hub.supabase_sync import (  # noqa: E402
+    MAX_REMOTE_BYTES,
+    SupabaseError,
+    supabase_auth_headers,
+    validate_supabase_url,
+)
 
 DEFAULT_CATALOG = SRC_DIR / "local_ai_hub" / "data" / "model_catalog.json"
 DEFAULT_TABLE = "model_catalog"
@@ -141,7 +148,12 @@ def main(argv: list[str] | None = None) -> int:
     record = build_record(catalog, args.id)
 
     url = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
-    key = (os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or os.environ.get("SERVICE_ROLE_KEY") or "").strip()
+    key = (
+        os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
+        or os.environ.get("SUPABASE_SECRET_KEY")
+        or os.environ.get("SERVICE_ROLE_KEY")
+        or ""
+    ).strip()
 
     if args.dry_run:
         print("[dry-run] 即将发布的记录（不含密钥）:")
@@ -159,7 +171,7 @@ def main(argv: list[str] | None = None) -> int:
     _validate_publish_url(url)
     if not key:
         print(
-            "错误: 未设置环境变量 SUPABASE_SERVICE_ROLE_KEY（或 SERVICE_ROLE_KEY）",
+            "错误: 未设置环境变量 SUPABASE_SERVICE_ROLE_KEY（或 SUPABASE_SECRET_KEY / SERVICE_ROLE_KEY）",
             file=sys.stderr,
         )
         return 2
@@ -167,10 +179,8 @@ def main(argv: list[str] | None = None) -> int:
     table_path = quote(args.table, safe="")
     endpoint = f"{url}/rest/v1/{table_path}?on_conflict=id"
     headers = {
-        "apikey": key,
-        "Authorization": f"Bearer {key}",
+        **supabase_auth_headers(key, secret=True),
         "Content-Type": "application/json",
-        "Accept": "application/json",
         "Prefer": "resolution=merge-duplicates,return=representation",
     }
 

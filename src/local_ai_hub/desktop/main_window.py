@@ -5,10 +5,14 @@ from __future__ import annotations
 import contextlib
 import importlib
 import inspect
+import json
+import logging
 import os
-from typing import Any
+import sys
+from pathlib import Path
+from typing import Any, cast
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication,
@@ -27,14 +31,21 @@ from PySide6.QtWidgets import (
 
 from ..config import APP_VERSION, package_root
 from ..lifecycle_bridge import build_lifecycle_container
-from . import DESKTOP_APP_NAME, DESKTOP_APP_SUBTITLE
+from . import DESKTOP_APP_NAME, DESKTOP_APP_SUBTITLE, motion
 from .mcp_http import McpHttpServer
-from .theme import COLORS
+from .theme import (
+    COLORS,
+    DEFAULT_THEME,
+    apply_theme,
+    normalize_theme,
+    refresh_widget_tree,
+)
+from .tray import close_to_tray_enabled, tray_hide_notice_shown
 from .widgets import (
     CATEGORY_LABEL,
     RUNTIME_LABEL,
     BrandMark,
-    Card,
+    ElidedLabel,
     badge,
     clear_layout,
     fmt_gb,
@@ -42,21 +53,26 @@ from .widgets import (
     make_button,
     make_icon,
     pill_button,
+    refresh_button_icons,
     repolish,
 )
 from .workers import run_task
+
+logger = logging.getLogger(__name__)
 
 # Sidebar shows a small set of top-level groups; related pages live together
 # behind an in-group sub-navigation bar (e.g. 模型目录 / 模型广场 / 在线更新).
 NAV_GROUPS: list[tuple[str, str, str, list[tuple[str, str, str]]]] = [
     ("dashboard", "总览", "overview", [("dashboard", "总览", "overview")]),
-    ("onboarding", "环境引导", "rocket", [("onboarding", "环境引导", "rocket")]),
     (
-        "planning",
-        "方案与性能",
-        "layers",
-        [("tiers", "四档位方案", "layers"), ("performance", "性能中心", "bolt")],
+        "workspace",
+        "工作台",
+        "terminal",
+        [("workbench", "工作台", "terminal"), ("coding_tools", "编程接入", "terminal")],
     ),
+    ("drama", "AI 漫剧", "film", [("drama", "AI 漫剧", "film")]),
+    ("works", "我的作品", "image", [("works", "我的作品", "image")]),
+    ("community", "社区动态", "rss", [("community", "社区动态", "rss")]),
     (
         "model_hub",
         "模型中心",
@@ -72,22 +88,23 @@ NAV_GROUPS: list[tuple[str, str, str, list[tuple[str, str, str]]]] = [
         "部署与资产",
         "deploy",
         [
-            ("deploy", "部署中心", "deploy"),
             ("models", "模型库", "database"),
+            ("deploy", "部署任务", "deploy"),
             ("scan", "本机扫描", "scan"),
         ],
     ),
     (
-        "workspace",
-        "工作台",
-        "terminal",
-        [("workbench", "工作台", "terminal"), ("coding_tools", "编程接入", "terminal")],
+        "planning",
+        "方案与性能",
+        "layers",
+        [("tiers", "四档位方案", "layers"), ("performance", "性能中心", "bolt")],
     ),
     (
         "control",
         "智能管控",
         "bot",
         [
+            ("access_overview", "接入总览", "plug"),
             ("assistant", "智能管家", "bot"),
             ("external_mcp", "外部工具", "plug"),
             ("mcp", "MCP 集成", "plug"),
@@ -98,21 +115,43 @@ NAV_GROUPS: list[tuple[str, str, str, list[tuple[str, str, str]]]] = [
         "preferences",
         "系统设置",
         "settings",
-        [("settings", "设置", "settings"), ("runtime_settings", "模式与开关", "sliders")],
+        [
+            ("settings", "设置", "settings"),
+            ("runtime_settings", "模式与开关", "sliders"),
+            ("diagnostics", "系统体检", "scan"),
+        ],
     ),
 ]
 
+# v0.14.0 simple mode: a separate, non-technical navigation with only 5 entries.
+SIMPLE_NAV_GROUPS: list[tuple[str, str, str, list[tuple[str, str, str]]]] = [
+    ("dashboard", "首页", "overview", [("dashboard", "首页", "overview")]),
+    ("workspace", "工作台", "terminal", [("workbench", "工作台", "terminal")]),
+    ("works", "我的作品", "image", [("works", "我的作品", "image")]),
+    ("model_hub", "模型下载", "box", [("model_plaza", "模型下载", "box")]),
+    ("drama", "AI 漫剧", "film", [("drama", "AI 漫剧", "film")]),
+    ("preferences", "设置", "settings", [("settings", "设置", "settings")]),
+]
+
 NAV_ITEMS = [child for _group, _label, _icon, children in NAV_GROUPS for child in children]
+SIMPLE_NAV_ITEMS = [child for _group, _label, _icon, children in SIMPLE_NAV_GROUPS for child in children]
 NAV_CHILD_TO_GROUP: dict[str, str] = {
     key: group_key for group_key, _label, _icon, children in NAV_GROUPS for key, _t, _i in children
 }
 NAV_GROUP_DEFAULT: dict[str, str] = {
     group_key: children[0][0] for group_key, _label, _icon, children in NAV_GROUPS if children
 }
+SIMPLE_CHILD_TO_GROUP: dict[str, str] = {
+    key: group_key for group_key, _label, _icon, children in SIMPLE_NAV_GROUPS for key, _t, _i in children
+}
+SIMPLE_GROUP_DEFAULT: dict[str, str] = {
+    group_key: children[0][0] for group_key, _label, _icon, children in SIMPLE_NAV_GROUPS if children
+}
 
 PAGE_MODULES = {
     "dashboard": ("local_ai_hub.desktop.pages.dashboard", "DashboardPage"),
     "onboarding": ("local_ai_hub.desktop.pages.onboarding", "OnboardingPage"),
+    "drama": ("local_ai_hub.desktop.pages.drama", "DramaPage"),
     "tiers": ("local_ai_hub.desktop.pages.tiers", "TiersPage"),
     "performance": ("local_ai_hub.desktop.pages.performance", "PerformancePage"),
     "catalog": ("local_ai_hub.desktop.pages.catalog", "CatalogPage"),
@@ -120,6 +159,9 @@ PAGE_MODULES = {
     "deploy": ("local_ai_hub.desktop.pages.deploy", "DeployPage"),
     "models": ("local_ai_hub.desktop.pages.models", "ModelsPage"),
     "workbench": ("local_ai_hub.desktop.pages.workbench", "WorkbenchPage"),
+    "works": ("local_ai_hub.desktop.pages.works", "WorksPage"),
+    "community": ("local_ai_hub.desktop.pages.community", "CommunityPage"),
+    "access_overview": ("local_ai_hub.desktop.pages.access_overview", "AccessOverviewPage"),
     "coding_tools": ("local_ai_hub.desktop.pages.coding_tools", "CodingToolsPage"),
     "assistant": ("local_ai_hub.desktop.pages.assistant", "AssistantPage"),
     "skills": ("local_ai_hub.desktop.pages.skills", "SkillsPage"),
@@ -129,42 +171,70 @@ PAGE_MODULES = {
     "sync": ("local_ai_hub.desktop.pages.sync", "SyncPage"),
     "runtime_settings": ("local_ai_hub.desktop.pages.runtime_settings", "SettingsPage"),
     "settings": ("local_ai_hub.desktop.pages.settings", "SettingsPage"),
+    "diagnostics": ("local_ai_hub.desktop.pages.diagnostics", "DiagnosticsPage"),
+}
+
+# v0.14.0 simple-mode page classes override selected keys only in simple mode.
+SIMPLE_PAGE_CLASSES = {
+    "dashboard": ("local_ai_hub.desktop.pages.simple", "SimpleHomePage"),
+    "model_plaza": ("local_ai_hub.desktop.pages.simple", "SimpleDownloadsPage"),
+    "settings": ("local_ai_hub.desktop.pages.simple", "SimpleSettingsPage"),
+}
+
+SIMPLE_PAGE_META = {
+    "dashboard": ("首页", "从这里开始：聊天、画图、做 AI 漫剧"),
+    "workbench": ("工作台", "选一个任务，直接开始；模型和参数已自动帮你准备好"),
+    "works": ("我的作品", "这里是你生成过的图片、对话与漫剧，可随时删除清理"),
+    "model_plaza": ("模型下载", "按用途挑一个模型，一键下载并使用"),
+    "drama": ("AI 漫剧", "一句话想法 + 题材，一键生成漫剧"),
+    "community": ("AI 新鲜事", "看看 AI 圈最近的新鲜事，点标题就能看原文"),
+    "settings": ("设置", "模式切换、新手引导、在线更新、数据目录与帮助"),
 }
 
 # Restored lifecycle pages use the legacy ``(container, main_window)`` signature.
 LEGACY_PAGE_KEYS = {
     "onboarding",
+    "drama",
     "model_plaza",
     "deploy",
     "models",
     "workbench",
+    "works",
+    "community",
+    "access_overview",
     "coding_tools",
     "assistant",
     "skills",
     "mcp",
     "external_mcp",
     "runtime_settings",
+    "diagnostics",
 }
 
 PAGE_META = {
-    "dashboard": ("总览", "本机硬件画像、四档位适配、模型资产与目录状态一览"),
-    "onboarding": ("环境引导", "首次启动向导：硬件体检 → 检测本机模型与工具 → 选路线 → 挑组件 → 安装部署 → 完成接入"),
+    "dashboard": ("总览", "这台电脑的硬件、能跑的模型和推荐方案一览"),
+    "onboarding": ("环境引导", "第一次使用时跟着向导做：电脑体检 → 找模型和工具 → 选路线 → 挑组件 → 安装 → 开始使用"),
+    "drama": ("AI 漫剧", "写一句话或一个题材，一步步做成 AI 漫剧；专业模式可管理角色、分镜与成片导出"),
     "tiers": ("四档位方案", "从轻松到榨干，逐品类给出模型清单、规划依据与可复制启动命令"),
     "performance": ("性能中心", "本机 AI 跑分、显存计算器、运行时间预测、硬件升级模拟器与推荐策略解释"),
     "catalog": ("模型目录", "搜索与筛选目录模型，查看硬件适配、本机状态与下载/启动说明"),
     "model_plaza": ("模型广场", "可一键部署的文本 / 图像 / 视频 / 3D 模型，按当前硬件评估适配度"),
-    "deploy": ("部署中心", "一键部署七阶段流水线：预检、运行时、下载、配置、依赖、启动与验证"),
-    "models": ("模型库", "统一管理平台托管模型与本机扫描接入的第三方模型"),
-    "workbench": ("工作台", "简单模式默认极简操作，复杂模式解锁高级参数；支持一键进入本机 ComfyUI 进行 AI 漫剧创作"),
+    "deploy": ("部署任务", "一键部署七阶段流水线：预检、运行时、下载、配置、依赖、启动与验证"),
+    "models": ("模型库", "管理已经下载和扫描到的模型，查看状态与所在位置"),
+    "workbench": ("工作台", "选一个任务直接开始；专业模式可调高级参数，也可一键进入本机 ComfyUI 做 AI 漫剧"),
+    "works": ("我的作品", "统一查看和管理图片、对话与 AI 漫剧项目"),
+    "community": ("社区动态", "看看 AI 圈最近的新鲜事，点标题就能看原文"),
+    "access_overview": ("接入总览", "编程工具 / 智能管家 / 外部应用三类接入口一页总览与跳转"),
     "coding_tools": ("编程接入", "把本机文本模型接入 DSH / Claude Code / Codex / OpenClaw / OpenCode 等主流编程工具"),
     "assistant": ("智能管家", "用本地文本模型以自然语言管控平台：部署、启停、扫描、工作台生成与设置"),
     "skills": ("技能管理", "注册、校验、阅读与检索项目技能（含 UI/UX Pro Max 设计规范与检索）"),
     "mcp": ("MCP 集成", "向外部 AI 代理开放本地模型全生命周期管理能力"),
     "external_mcp": ("外部工具", "登记外部（上游）MCP 服务器如 blender-mcp，把其工具接到智能管家与 MCP 客户端"),
-    "scan": ("本机扫描", "只读扫描本机模型资产，配置模型根目录并查看目录匹配结果"),
-    "sync": ("在线更新", "通过 Supabase 拉取最新模型目录快照，或恢复内置目录"),
-    "runtime_settings": ("模式与开关", "简单/复杂双模式、独立功能开关、智能管家/扫描/部署/工作台配置"),
-    "settings": ("设置", "数据目录、诊断方案导出、工具链探测与版本信息"),
+    "scan": ("本机扫描", "看看这台电脑里已经装了哪些模型，并设置要查找的模型文件夹"),
+    "sync": ("在线更新", "从 Supabase / GitHub 实时同步模型目录，并检查软件本体更新"),
+    "runtime_settings": ("模式与开关", "切换简单 / 专业模式，打开或关闭各项功能"),
+    "settings": ("设置", "外观、数据目录、诊断导出与版本信息"),
+    "diagnostics": ("系统体检", "逐项检查硬件、环境、端口和配置，并提供修复建议与备份恢复"),
 }
 
 
@@ -175,7 +245,7 @@ class MainWindow(QMainWindow):
         self.lifecycle = lifecycle
         if self.lifecycle is None:
             with contextlib.suppress(Exception):
-                self.lifecycle = build_lifecycle_container(service.paths)
+                self.lifecycle = build_lifecycle_container(service.paths, hub=service)
         self.mcp_http = McpHttpServer(self.lifecycle, port=8765) if self.lifecycle is not None else None
         self.pages: dict[str, QWidget] = {}
         self.nav_buttons: dict[str, QPushButton] = {}
@@ -186,17 +256,39 @@ class MainWindow(QMainWindow):
         self.current_key = ""
         self._toast_timer = QTimer(self)
         self._toast_timer.setSingleShot(True)
-        self._toast_timer.timeout.connect(self._hide_toast)
+        self._toast_timer.timeout.connect(self._toast_tick_out)
         self._chrome_token = 0
         self._smoke_timer = QTimer(self)
         self._mode = "simple"
+        # v0.14.0: read the persisted mode synchronously so the very first sidebar/page
+        # matches it (complex users must not see a simple sidebar flash or empty stack).
+        if self.lifecycle is not None:
+            with contextlib.suppress(Exception):
+                saved_mode = str(self.lifecycle.settings.get().get("mode") or "simple")
+                if saved_mode in {"simple", "complex"}:
+                    self._mode = saved_mode
         self._mode_busy = False
         self._active_deploys = 0
+        motion.install(QApplication.instance())
+        self._apply_motion_preferences()
+        self._update_banner_ignored = False
+        self._update_check_running = False
+        self._update_report: dict[str, Any] | None = None
+        self._theme = DEFAULT_THEME
+        # System tray state (attached by desktop_app or injected by tests).
+        self._tray_controller: Any = None
+        self._force_quit = False
+        self._tray_hidden = False
+        self._shutdown_done = False
+        self._tray_notice_marked = False
 
         self.setWindowTitle(f"{DESKTOP_APP_NAME} v{APP_VERSION}")
         self.resize(1420, 920)
         self.setMinimumSize(1180, 760)
         self._apply_window_icon()
+        # Restore the persisted theme (warm light is default) before building widgets
+        # so icons / inline styles are created with the right palette.
+        self._apply_saved_theme()
 
         root = QWidget()
         root.setObjectName("root")
@@ -204,7 +296,9 @@ class MainWindow(QMainWindow):
         outer = QHBoxLayout(root)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-        outer.addWidget(self._build_sidebar())
+        self._outer_layout = outer
+        self._sidebar = self._build_sidebar()
+        outer.addWidget(self._sidebar)
 
         main = QWidget()
         main.setObjectName("pageRoot")
@@ -212,28 +306,48 @@ class MainWindow(QMainWindow):
         ml.setContentsMargins(0, 0, 0, 0)
         ml.setSpacing(0)
         ml.addWidget(self._build_topbar())
+        ml.addWidget(self._build_update_banner())
         ml.addWidget(self._build_subnav())
         self.stack = QStackedWidget()
+        self.stack.setObjectName("pageStack")
         ml.addWidget(self.stack, 1)
         outer.addWidget(main, 1)
 
         self._toast = QLabel(self)
         self._toast.setObjectName("toast")
         self._toast.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._toast.setWordWrap(True)
         self._toast.hide()
 
-        self.navigate("dashboard")
+        # v0.14.0: default landing is the workbench (simple and complex); 首页/总览 stays clickable.
+        self.navigate("workbench")
         if self._should_auto_start_onboarding():
             self.navigate("onboarding")
         self.refresh_chrome()
 
     def _should_auto_start_onboarding(self) -> bool:
-        """First launch opens the guided setup wizard; later launches go to dashboard."""
+        """Open the guided setup wizard only on the very first launch.
+
+        The "shown once" flag lives in lifecycle settings so a fresh install
+        (source or frozen) auto-opens exactly once, while skipping/completing
+        and upgrading from an older settings file never re-trigger it. Later
+        access is through the Settings page entry.
+        """
 
         if os.environ.get("LAH_SKIP_ONBOARDING") or self.lifecycle is None:
             return False
         try:
-            return bool(self.lifecycle.onboarding.should_auto_start())
+            settings = self.lifecycle.settings
+            done_getter = getattr(settings, "onboarding_first_run_done", None)
+            if callable(done_getter) and done_getter():
+                return False
+            should = bool(self.lifecycle.onboarding.should_auto_start())
+            # Persist immediately so closing the window without pressing skip
+            # or complete still counts as "already shown once".
+            mark_done = getattr(settings, "set_onboarding_first_run_done", None)
+            if callable(mark_done):
+                mark_done(True)
+            return should
         except Exception:  # noqa: BLE001
             return False
 
@@ -241,6 +355,39 @@ class MainWindow(QMainWindow):
         icon_path = package_root() / "assets" / "app.ico"
         if icon_path.is_file():
             self.setWindowIcon(QIcon(str(icon_path)))
+
+    # ------------------------------------------------------------------ mode-aware navigation
+    def _active_nav_groups(self) -> list[tuple[str, str, str, list[tuple[str, str, str]]]]:
+        return SIMPLE_NAV_GROUPS if self._mode == "simple" else NAV_GROUPS
+
+    def _active_child_to_group(self) -> dict[str, str]:
+        return SIMPLE_CHILD_TO_GROUP if self._mode == "simple" else NAV_CHILD_TO_GROUP
+
+    def _active_group_default(self) -> dict[str, str]:
+        return SIMPLE_GROUP_DEFAULT if self._mode == "simple" else NAV_GROUP_DEFAULT
+
+    def _rebuild_nav_for_mode(self) -> None:
+        """Rebuild the whole navigation and lazily loaded pages after a mode switch."""
+
+        if not hasattr(self, "_sidebar"):
+            return
+        old = self._sidebar
+        self._outer_layout.removeWidget(old)
+        old.setParent(None)
+        old.deleteLater()
+        self.nav_buttons.clear()
+        self.nav_icons.clear()
+        self.nav_labels.clear()
+        self.subnav_buttons.clear()
+        self.subnav_icons.clear()
+        self._sidebar = self._build_sidebar()
+        self._outer_layout.insertWidget(0, self._sidebar)
+        for page in list(self.pages.values()):
+            self.stack.removeWidget(page)
+            page.deleteLater()
+        self.pages.clear()
+        self.current_key = ""
+        self.subnav_bar.hide()
 
     # ------------------------------------------------------------------ chrome builders
     def _build_sidebar(self) -> QWidget:
@@ -253,13 +400,13 @@ class MainWindow(QMainWindow):
 
         brand = QWidget()
         bl = QHBoxLayout(brand)
-        bl.setContentsMargins(16, 16, 12, 14)
-        bl.setSpacing(10)
+        bl.setContentsMargins(16, 16, 12, 12)
+        bl.setSpacing(12)
         bl.addWidget(BrandMark(36))
         col = QVBoxLayout()
-        col.setSpacing(1)
-        title = QLabel("LOCAL AI HUB")
-        title.setStyleSheet("font-size: 13px; font-weight: 800; color: #f4f7fb; letter-spacing: 1px;")
+        col.setSpacing(2)
+        title = QLabel(DESKTOP_APP_NAME)
+        title.setObjectName("sidebarBrandTitle")
         col.addWidget(title)
         col.addWidget(label(DESKTOP_APP_SUBTITLE, "small"))
         bl.addLayout(col, 1)
@@ -267,11 +414,11 @@ class MainWindow(QMainWindow):
 
         nav_wrap = QWidget()
         nl = QVBoxLayout(nav_wrap)
-        nl.setContentsMargins(12, 2, 12, 6)
-        nl.setSpacing(2)
+        nl.setContentsMargins(12, 4, 12, 8)
+        nl.setSpacing(4)
         self._nav_group = QButtonGroup(self)
         self._nav_group.setExclusive(True)
-        for group_key, group_text, icon_name, _children in NAV_GROUPS:
+        for group_key, group_text, icon_name, _children in self._active_nav_groups():
             btn = make_button(f"  {group_text}", "ghost", icon_name=icon_name)
             btn.setProperty("nav", "true")
             btn.setCheckable(True)
@@ -285,102 +432,255 @@ class MainWindow(QMainWindow):
         nl.addStretch(1)
 
         nav_scroll = QScrollArea()
+        nav_scroll.setObjectName("navScroll")
         nav_scroll.setWidgetResizable(True)
         nav_scroll.setFrameShape(QFrame.Shape.NoFrame)
         nav_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        nav_scroll.setStyleSheet(
-            "QScrollArea { background: transparent; } QScrollArea > QWidget > QWidget { background: transparent; }"
-        )
         nav_scroll.setWidget(nav_wrap)
         nav_scroll.setMinimumHeight(180)
         lay.addWidget(nav_scroll, 1)
 
-        # Dual-mode quick switch card
-        mode_card = Card(object_name="modeCard", margins=(12, 10, 12, 10), spacing=5)
-        head = QHBoxLayout()
-        head.addWidget(label("当前模式", "small"))
-        head.addStretch(1)
-        self.mode_label = label("简单模式", "h3")
-        head.addWidget(self.mode_label)
-        mode_card.box.addLayout(head)
-        self.mode_note = label("已锁定高级开关，打开即用", "small", wrap=True)
-        mode_card.box.addWidget(self.mode_note)
-        brow = QHBoxLayout()
-        brow.setSpacing(6)
-        self.mode_btn_simple = pill_button("简单")
-        self.mode_btn_complex = pill_button("复杂")
-        self.mode_btn_simple.clicked.connect(lambda: self._quick_mode("simple"))
-        self.mode_btn_complex.clicked.connect(lambda: self._quick_mode("complex"))
-        brow.addWidget(self.mode_btn_simple, 1)
-        brow.addWidget(self.mode_btn_complex, 1)
-        mode_card.box.addLayout(brow)
-        mode_wrap = QWidget()
-        mwl = QVBoxLayout(mode_wrap)
-        mwl.setContentsMargins(12, 0, 12, 6)
-        mwl.addWidget(mode_card)
-        lay.addWidget(mode_wrap)
-
-        catalog_card = Card(object_name="modeCard", margins=(12, 8, 12, 8), spacing=3)
-        catalog_card.box.addWidget(label("模型目录", "small"))
-        catalog_row = QHBoxLayout()
-        self.catalog_version_label = label("—", "h3")
-        catalog_row.addWidget(self.catalog_version_label)
-        catalog_row.addStretch(1)
-        self.catalog_source_badge = badge("内置目录", "gray")
-        catalog_row.addWidget(self.catalog_source_badge)
-        catalog_card.box.addLayout(catalog_row)
-        self.catalog_updated_label = label("更新于 —", "small")
-        catalog_card.box.addWidget(self.catalog_updated_label)
-        open_sync = make_button("管理 →", "ghost", size="xs")
-        open_sync.clicked.connect(lambda: self.navigate("sync"))
-        catalog_card.box.addWidget(open_sync, 0, Qt.AlignmentFlag.AlignRight)
-        card_wrap = QWidget()
-        cwl = QVBoxLayout(card_wrap)
-        cwl.setContentsMargins(12, 0, 12, 6)
-        cwl.addWidget(catalog_card)
-        lay.addWidget(card_wrap)
-
-        version = label(f"v{APP_VERSION} · PySide6 原生桌面 · 无 WebUI", "small")
-        version.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        version.setWordWrap(True)
-        version.setContentsMargins(8, 0, 8, 8)
-        lay.addWidget(version)
+        # Slim footer: only a tiny version label (theme toggle lives in the
+        # top bar, mode switch and catalog status are also in the top bar).
+        footer = QWidget()
+        fl = QHBoxLayout(footer)
+        fl.setContentsMargins(12, 0, 12, 10)
+        fl.setSpacing(6)
+        fl.addStretch(1)
+        self.sidebar_version_label = label(f"v{APP_VERSION}", "small")
+        self.sidebar_version_label.setObjectName("sidebarVersion")
+        self.sidebar_version_label.setToolTip(f"{DESKTOP_APP_NAME} v{APP_VERSION} · PySide6 原生桌面客户端")
+        fl.addWidget(self.sidebar_version_label)
+        fl.addStretch(1)
+        lay.addWidget(footer)
+        self._nav_mode = self._mode
         return side
 
     def _build_topbar(self) -> QFrame:
         bar = QFrame()
         bar.setObjectName("topbar")
-        bar.setFixedHeight(66)
+        bar.setFixedHeight(64)
         lay = QHBoxLayout(bar)
-        lay.setContentsMargins(22, 8, 22, 8)
-        lay.setSpacing(10)
+        lay.setContentsMargins(24, 8, 24, 8)
+        lay.setSpacing(8)
         col = QVBoxLayout()
         col.setSpacing(2)
         self.top_title = label("总览", "h2")
-        self.top_title.setStyleSheet("font-size: 19px; font-weight: 800;")
-        self.top_sub = label("", "small")
+        self.top_title.setObjectName("topTitle")
+        self.top_sub = ElidedLabel("", "small")
         col.addWidget(self.top_title)
         col.addWidget(self.top_sub)
         lay.addLayout(col, 1)
-        self.mode_badge = badge("简单模式", "lime")
-        lay.addWidget(self.mode_badge)
+
+        # Compact segmented mode switch (simple / complex) moved from the sidebar.
+        self.mode_label = badge("简单模式", "lime")
+        self.mode_badge = self.mode_label
+        # The segmented switch right next to it already shows the active mode;
+        # keep this badge for state/tooltips but hide the duplicate visual.
+        self.mode_label.setVisible(False)
+        lay.addWidget(self.mode_label)
+        self.mode_btn_simple = pill_button("简单")
+        self.mode_btn_complex = pill_button("专业")
+        for btn, tip in (
+            (self.mode_btn_simple, "简单模式：默认极简操作，已锁定高级开关，打开即用"),
+            (self.mode_btn_complex, "专业模式：解锁全部高级开关，可独立配置"),
+        ):
+            btn.setFixedHeight(28)
+            btn.setMinimumWidth(46)
+            btn.setToolTip(tip)
+        self.mode_btn_simple.clicked.connect(lambda: self._quick_mode("simple"))
+        self.mode_btn_complex.clicked.connect(lambda: self._quick_mode("complex"))
+        lay.addWidget(self.mode_btn_simple)
+        lay.addWidget(self.mode_btn_complex)
+
+        # Catalog status chip: “模型目录 v11”, full details in tooltip.
+        self.catalog_chip = QFrame()
+        self.catalog_chip.setObjectName("topChip")
+        chip_lay = QHBoxLayout(self.catalog_chip)
+        chip_lay.setContentsMargins(10, 3, 10, 3)
+        chip_lay.setSpacing(6)
+        self.catalog_name_label = label("模型目录", "small")
+        chip_lay.addWidget(self.catalog_name_label)
+        self.catalog_version_label = label("v—", "h3")
+        self.catalog_version_label.setToolTip("当前生效的模型目录版本（点击左侧「在线更新」管理）")
+        chip_lay.addWidget(self.catalog_version_label)
+        self.catalog_source_badge = badge("内置目录", "gray")
+        self.catalog_source_badge.setVisible(False)
+        self.catalog_source_badge.setToolTip("当前目录来源（完整信息见「在线更新」页）")
+        chip_lay.addWidget(self.catalog_source_badge)
+        # Hidden helper label: text is surfaced in the chip tooltip.
+        self.catalog_updated_label = label("更新于 —", "small")
+        self.catalog_updated_label.hide()
+        self.catalog_chip.setToolTip("模型目录加载中…")
+        lay.addWidget(self.catalog_chip)
+
         self.top_hint_badge = badge("只读探测 · 本机数据", "gray")
-        lay.addWidget(self.top_hint_badge)
+        self.top_hint_badge.hide()
         self.top_scan_btn = make_button("扫描本机", "secondary", size="sm", icon_name="scan")
         self.top_scan_btn.clicked.connect(self._quick_scan)
         lay.addWidget(self.top_scan_btn)
         self.refresh_btn = make_button("刷新", "secondary", size="sm", icon_name="refresh")
         self.refresh_btn.clicked.connect(self._refresh_current)
         lay.addWidget(self.refresh_btn)
+
+        # Prominent one-click dark / light theme toggle.
+        self.theme_btn = make_button("浅色模式", "secondary", size="sm", icon_name="sun")
+        self.theme_btn.setObjectName("themeToggle")
+        self.theme_btn.clicked.connect(self.toggle_theme)
+        lay.addWidget(self.theme_btn)
+        self._sync_theme_button()
         return bar
+
+    def _build_update_banner(self) -> QFrame:
+        """Dismissible top banner shown when a newer app release is available."""
+
+        bar = QFrame()
+        bar.setObjectName("updateBanner")
+        lay = QHBoxLayout(bar)
+        lay.setContentsMargins(22, 6, 22, 6)
+        lay.setSpacing(10)
+        self.update_banner_label = label("发现新版本", "small")
+        self.update_banner_label.setObjectName("updateBannerLabel")
+        lay.addWidget(self.update_banner_label, 1)
+        self.update_banner_btn = make_button("查看更新", "secondary", size="sm", icon_name="cloud")
+        self.update_banner_btn.clicked.connect(self._open_update_banner)
+        lay.addWidget(self.update_banner_btn)
+        self.update_banner_now_btn = make_button("立即更新", "primary", size="sm", icon_name="cloud")
+        self.update_banner_now_btn.clicked.connect(self._start_update_from_banner)
+        self.update_banner_now_btn.hide()
+        lay.addWidget(self.update_banner_now_btn)
+        self.update_banner_close = make_button("忽略", "ghost", size="sm")
+        self.update_banner_close.clicked.connect(self._dismiss_update_banner)
+        lay.addWidget(self.update_banner_close)
+        bar.hide()
+        self.update_banner = bar
+        return bar
+
+    def _dismiss_update_banner(self) -> None:
+        self._update_banner_ignored = True
+        self.update_banner.hide()
+
+    def _open_update_banner(self) -> None:
+        self.navigate("sync")
+        page = self.pages.get("sync")
+        if page is not None and hasattr(page, "focus_app_update"):
+            with contextlib.suppress(Exception):
+                page.focus_app_update()
+
+    def _start_update_from_banner(self) -> None:
+        """One-click update: jump to the update card and start download/install."""
+
+        self.navigate("sync")
+        page = self.pages.get("sync")
+        if page is not None and hasattr(page, "quick_update_from_banner"):
+            with contextlib.suppress(Exception):
+                page_any: Any = cast(Any, page)
+                if isinstance(self._update_report, dict) and not getattr(page, "loaded", False):
+                    page_any.update_status = self._update_report
+                    if hasattr(page, "apply_update_status"):
+                        page.apply_update_status(self._update_report)
+                page.quick_update_from_banner()
+
+    def set_update_banner(self, report: dict[str, Any] | None) -> None:
+        """Show/hide the app-update banner from a check_app_update() report."""
+
+        self._update_report = report if isinstance(report, dict) else None
+        report = self._update_report or {}
+        latest = report.get("latest") if isinstance(report.get("latest"), dict) else None
+        skipped_version = self._skipped_update_version()
+        skipped = bool(latest and str(latest.get("version")) == str(skipped_version))
+        if report.get("update_available") and latest and not self._update_banner_ignored and not skipped:
+            label = latest.get("source_label") or latest.get("source") or "在线更新"
+            self.update_banner_label.setText(f"发现新版本 v{latest.get('version')}（{label}） · 当前 v{APP_VERSION}")
+            downloadable = bool(latest.get("downloadable")) or bool(
+                latest.get("download_url") and not latest.get("download_error")
+            )
+            self.update_banner_now_btn.setVisible(downloadable)
+            self.update_banner.show()
+        else:
+            self.update_banner_now_btn.hide()
+            self.update_banner.hide()
+
+    def _skipped_update_version(self) -> str:
+        raw = self._settings_raw().get("online") or {}
+        app_update = raw.get("app_update") or {}
+        return str(app_update.get("skipped_version") or "") if isinstance(app_update, dict) else ""
+
+    def _should_auto_check_update(self) -> bool:
+        if self.service is None:
+            return False
+        try:
+            from local_ai_hub.online_update import resolve_online_config
+
+            return bool(resolve_online_config(self.service.paths).app_update.auto_check)
+        except Exception:  # noqa: BLE001 - malformed settings must not block startup
+            return True
+
+    def maybe_start_startup_update_check(self) -> None:
+        """Non-blocking startup check for a newer app release (never blocks startup)."""
+
+        if getattr(self, "_startup_update_check_started", False):
+            return
+        self._startup_update_check_started = True
+        if not self._should_auto_check_update():
+            return
+        QTimer.singleShot(60, lambda: self.check_for_updates_async(notify=False))
+
+    def check_for_updates_async(self, notify: bool = False) -> None:
+        """Run check_app_update() in the thread pool; failures never block the UI."""
+
+        if self.service is None or self._update_check_running:
+            return
+        self._update_check_running = True
+
+        def _work() -> dict[str, Any]:
+            try:
+                return self.service.check_app_update()
+            except Exception as exc:  # noqa: BLE001 - a failed check must never crash the app
+                return {
+                    "update_available": False,
+                    "message": f"检查软件更新失败：{exc}",
+                    "errors": [str(exc)],
+                    "sources": [],
+                }
+
+        def _ok(report: dict[str, Any]) -> None:
+            self._update_check_running = False
+            self.set_update_banner(report)
+            page = self.pages.get("sync")
+            if page is not None and hasattr(page, "apply_update_status"):
+                with contextlib.suppress(Exception):
+                    sync_page = cast(Any, page)
+                    sync_page.update_status = report
+                    sync_page.apply_update_status(report)
+            if not notify:
+                return
+            latest = report.get("latest") if isinstance(report.get("latest"), dict) else None
+            if report.get("update_available") and latest:
+                source_label = latest.get("source_label") or latest.get("source")
+                self.toast(
+                    f"发现新版本 v{latest.get('version')}（来源：{source_label}）· 可在「在线更新」页下载",
+                    "info",
+                    4600,
+                )
+            elif report.get("errors") and not latest:
+                calm = str(report.get("outcome") or "") in ("offline", "not_configured")
+                self.toast(str(report.get("message") or "检查软件更新失败"), "info" if calm else "warn", 4200)
+            else:
+                self.toast(str(report.get("message") or "已是最新版本"), "success", 3200)
+
+        def _err(message: str) -> None:
+            self._update_check_running = False
+            self.update_banner.hide()
+            if notify:
+                self.toast(f"检查软件更新失败：{message}", "error", 4200)
+
+        run_task(_work, on_ok=_ok, on_err=_err)
 
     def _build_subnav(self) -> QFrame:
         bar = QFrame()
         bar.setObjectName("subnavBar")
         bar.setFixedHeight(42)
-        bar.setStyleSheet(
-            f"QFrame#subnavBar {{ background: {COLORS['bg']}; border-bottom: 1px solid {COLORS['border']}; }}"
-        )
         lay = QHBoxLayout(bar)
         lay.setContentsMargins(22, 4, 22, 4)
         lay.setSpacing(8)
@@ -393,8 +693,8 @@ class MainWindow(QMainWindow):
         clear_layout(self._subnav_layout)
         self.subnav_buttons.clear()
         self.subnav_icons.clear()
-        group_key = NAV_CHILD_TO_GROUP.get(active_key, active_key)
-        group = next((g for g in NAV_GROUPS if g[0] == group_key), None)
+        group_key = self._active_child_to_group().get(active_key, active_key)
+        group = next((g for g in self._active_nav_groups() if g[0] == group_key), None)
         if group is None or len(group[3]) <= 1:
             self.subnav_bar.hide()
             return
@@ -416,18 +716,31 @@ class MainWindow(QMainWindow):
     def _open_group(self, group_key: str) -> None:
         """Open a sidebar group, keeping the current child when already inside it."""
 
-        group = next((g for g in NAV_GROUPS if g[0] == group_key), None)
+        group = next((g for g in self._active_nav_groups() if g[0] == group_key), None)
         if group is None:
-            return
+            # Group may have been replaced by a mode switch; refresh and retry.
+            group = next((g for g in self._active_nav_groups() if g[0] == group_key), None)
+            if group is None:
+                return
+        btn = self.nav_buttons.get(group_key)
+        if btn is not None:
+            btn.clearFocus()
         children = [child[0] for child in group[3]]
         if self.current_key in children:
             # Re-clicking the active group just re-syncs the checked highlight.
             self.navigate(self.current_key)
             return
-        self.navigate(NAV_GROUP_DEFAULT.get(group_key, children[0]))
+        self.navigate(self._active_group_default().get(group_key, children[0]))
 
     # ------------------------------------------------------------------ navigation
     def _load_page(self, key: str) -> QWidget:
+        if self._mode == "simple" and key in SIMPLE_PAGE_CLASSES:
+            module_name, class_name = SIMPLE_PAGE_CLASSES[key]
+            module = importlib.import_module(module_name)
+            page_cls = getattr(module, class_name)
+            if self.lifecycle is None:
+                raise RuntimeError("生命周期子系统尚未初始化")
+            return page_cls(self.lifecycle, self)
         module_name, class_name = PAGE_MODULES[key]
         module = importlib.import_module(module_name)
         page_cls = getattr(module, class_name)
@@ -438,8 +751,9 @@ class MainWindow(QMainWindow):
         return page_cls(self.service, self)
 
     def navigate(self, key: str, params: dict[str, Any] | None = None) -> None:
-        if key in NAV_GROUP_DEFAULT and key not in PAGE_MODULES:
-            key = NAV_GROUP_DEFAULT[key]
+        defaults = self._active_group_default()
+        if key in defaults and key not in PAGE_MODULES:
+            key = defaults[key]
         if key not in PAGE_MODULES:
             return
         if self.current_key and self.current_key in self.pages and self.current_key != key:
@@ -454,17 +768,52 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(page)
         self.current_key = key
         self.stack.setCurrentWidget(page)
-        active_group = NAV_CHILD_TO_GROUP.get(key, key)
+        active_group = self._active_child_to_group().get(key, key)
+        # Exclusive QButtonGroup refuses to leave every button unchecked; allow
+        # "no highlight" for pages reachable outside the current sidebar (e.g.
+        # simple-mode home → AI 新鲜事).
+        self._nav_group.setExclusive(False)
         for k, btn in self.nav_buttons.items():
             active = k == active_group
             btn.setChecked(active)
             btn.setIcon(make_icon(self.nav_icons[k], COLORS["accent"] if active else COLORS["muted_fg"]))
+        self._nav_group.setExclusive(True)
         self._render_subnav(key)
-        title, subtitle = PAGE_META.get(key, (key, ""))
+        meta_table = SIMPLE_PAGE_META if self._mode == "simple" else PAGE_META
+        title, subtitle = meta_table.get(key, PAGE_META.get(key, (key, "")))
         self.top_title.setText(title)
         self.top_sub.setText(subtitle)
         if hasattr(page, "on_show"):
             page.on_show(params or {})
+        motion.fade_in_slide(page, dy=8, ms=180, simple=self._mode == "simple")
+
+    def _animations_setting(self) -> bool:
+        if self.lifecycle is None:
+            return True
+        try:
+            ui = self.lifecycle.settings.get().get("ui") or {}
+            return bool(ui.get("animations", True)) if isinstance(ui, dict) else True
+        except Exception:  # noqa: BLE001
+            return True
+
+    def _apply_motion_preferences(self) -> None:
+        motion.configure(self._animations_setting(), simple=self._mode == "simple")
+
+    def animations_enabled_setting(self) -> bool:
+        return self._animations_setting()
+
+    def set_animations_setting(self, enabled: bool, persist: bool = True) -> bool:
+        """Persist + apply the ``ui.animations`` switch immediately."""
+
+        value = bool(enabled)
+        if persist and self.lifecycle is not None:
+            try:
+                self.lifecycle.settings.update({"ui": {"animations": value}})
+            except Exception as exc:  # noqa: BLE001
+                self.toast(f"保存动画设置失败：{exc}", "warn", 3200)
+                return False
+        self._apply_motion_preferences()
+        return True
 
     def _refresh_current(self) -> None:
         page = self.pages.get(self.current_key)
@@ -515,7 +864,45 @@ class MainWindow(QMainWindow):
         if getattr(self, "_startup_refresh_started", False):
             return
         self._startup_refresh_started = True
+        self._check_last_clean_exit()
         QTimer.singleShot(delay_ms, self._run_startup_refresh)
+        self.maybe_start_startup_update_check()
+
+    def _clean_exit_marker(self) -> Path:
+        if self.lifecycle is None:
+            raise RuntimeError("lifecycle container is not available")
+        return Path(self.lifecycle.paths.data_dir) / "last-clean-exit.json"
+
+    def _check_last_clean_exit(self) -> None:
+        """检测上次是否异常退出；同一崩溃只提示一次。"""
+
+        if self.lifecycle is None:
+            return
+        try:
+            marker = self._clean_exit_marker()
+            logs_dir = Path(self.lifecycle.paths.logs_dir)
+            crash_files = [
+                logs_dir / "desktop-crash.log",
+                logs_dir / "startup-error.txt",
+            ]
+            crash_files = [p for p in crash_files if p.is_file()]
+            if not crash_files:
+                return
+            abnormal = False
+            if not marker.exists():
+                abnormal = True
+            else:
+                marker_mtime = marker.stat().st_mtime
+                abnormal = any(p.stat().st_mtime > marker_mtime for p in crash_files)
+            if not abnormal:
+                return
+            ui = self._settings_raw().get("ui") or {}
+            if isinstance(ui, dict) and ui.get("crash_notice_shown"):
+                return
+            self._patch_settings_raw({"ui": {"crash_notice_shown": True}})
+            self.toast("上次好像没有正常退出，可前往「系统体检」查看诊断", "warn", 5200)
+        except Exception:  # noqa: BLE001 - 检测失败不打扰启动
+            pass
 
     def _run_startup_refresh(self) -> None:
         service = self.service
@@ -600,28 +987,136 @@ class MainWindow(QMainWindow):
             source = str(status.get("catalog_source") or "builtin")
             self.catalog_version_label.setText(f"v{version}")
             self.catalog_updated_label.setText(f"更新于 {updated}")
+            source_type = str(status.get("catalog_source_type") or "").strip().lower()
             if source == "remote":
-                self.catalog_source_badge.set_state("远程快照", "cyan")
+                source_text = {"github": "GitHub 快照", "supabase": "Supabase 快照"}.get(source_type, "远程快照")
+                self.catalog_source_badge.set_state(source_text, "cyan")
             else:
-                self.catalog_source_badge.set_state("内置目录", "gray")
+                source_text = "内置目录"
+                self.catalog_source_badge.set_state(source_text, "gray")
+            self.catalog_chip.setToolTip(
+                f"当前模型目录：v{version} · {source_text}\n{self.catalog_updated_label.text()}\n"
+                "想换新版？到左侧「在线更新」里查看与同步"
+            )
             self._apply_mode_ui(str(data.get("mode") or "simple"))
+            if self.current_key == "":
+                # A startup mode switch rebuilt the empty shell; land on the workbench.
+                self.navigate("workbench")
             self._active_deploys = int(data.get("active") or 0)
             self._update_deploy_nav()
+            self._sync_tray_status()
 
         run_task(_work, on_ok=_ok)
 
     def _apply_mode_ui(self, mode: str) -> None:
         self._mode = mode if mode in {"simple", "complex"} else "simple"
         simple = self._mode == "simple"
-        self.mode_label.setText("简单模式" if simple else "复杂模式")
-        self.mode_note.setText("已锁定高级开关，打开即用" if simple else "全部高级开关已解锁，可独立配置")
+        self._apply_motion_preferences()
+        text = "简单模式" if simple else "专业模式"
+        for widget in (getattr(self, "catalog_chip", None), getattr(self, "top_scan_btn", None)):
+            if widget is not None:
+                widget.setVisible(not simple)
+        nav_mode = getattr(self, "_nav_mode", "")
+        if nav_mode and nav_mode != self._mode:
+            self._rebuild_nav_for_mode()
+        note = "已锁定高级开关，打开即用" if simple else "全部高级开关已解锁，可独立配置"
+        self.mode_label.setText(text)
         self.mode_btn_simple.setChecked(simple)
         self.mode_btn_complex.setChecked(not simple)
-        self.mode_badge.setText("简单模式" if simple else "复杂模式")
-        self.mode_badge.set_state("简单模式" if simple else "复杂模式", "lime" if simple else "cyan")
+        self.mode_badge.setText(text)
+        self.mode_badge.set_state(text, "lime" if simple else "cyan")
+        self.mode_label.setToolTip(note)
+        self.mode_btn_simple.setToolTip(f"简单模式：{note}")
+        self.mode_btn_complex.setToolTip(f"专业模式：{note}")
+
+    # ------------------------------------------------------------------ theme
+    def _saved_theme(self) -> str:
+        if self.lifecycle is None:
+            return DEFAULT_THEME
+        with contextlib.suppress(Exception):
+            ui = self.lifecycle.settings.get().get("ui") or {}
+            if isinstance(ui, dict):
+                return normalize_theme(ui.get("theme"))
+        return DEFAULT_THEME
+
+    def _apply_saved_theme(self) -> str:
+        theme = self._saved_theme()
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            apply_theme(app, theme)
+        self._theme = theme
+        return theme
+
+    def current_theme(self) -> str:
+        """Return the active desktop theme name (``dark`` or ``light``)."""
+
+        return self._theme
+
+    def _sync_theme_button(self) -> None:
+        btn = getattr(self, "theme_btn", None)
+        if btn is None:
+            return
+        dark = self._theme == "dark"
+        btn.setText("浅色模式" if dark else "深色模式")
+        icon_name = "sun" if dark else "moon"
+        btn.setProperty("iconName", icon_name)
+        btn.setIcon(make_icon(icon_name, COLORS["muted_fg"]))
+        btn.setToolTip(f"当前主题：{'深色' if dark else '浅色'} · 点击一键切换到{'浅色' if dark else '深色'}模式")
+
+    def toggle_theme(self) -> str:
+        """One-click switch between dark and light themes."""
+
+        return self.set_theme("light" if self._theme == "dark" else "dark")
+
+    def set_theme(self, theme: str, persist: bool = True) -> str:
+        """Switch the whole application theme immediately and optionally persist it."""
+
+        target = normalize_theme(theme)
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            apply_theme(app, target)
+        self._theme = target
+        self._sync_theme_button()
+        self._refresh_theme_dependents()
+        if persist:
+            self._persist_theme(target)
+        return target
+
+    def _persist_theme(self, theme: str) -> None:
+        if self.lifecycle is None:
+            return
+        try:
+            self.lifecycle.settings.set_theme(theme)
+        except Exception as exc:  # noqa: BLE001 - theme still applies even if saving fails
+            self.toast(f"保存主题设置失败：{exc}", "warn", 3200)
+
+    def _refresh_theme_dependents(self) -> None:
+        """Rebuild inline-styled page content and redraw icons / custom widgets."""
+
+        for page in list(self.pages.values()):
+            hook = getattr(page, "on_theme_changed", None)
+            if callable(hook):
+                with contextlib.suppress(Exception):
+                    hook()
+        seen: set[int] = set()
+        for top in [self, *QApplication.topLevelWidgets()]:
+            if id(top) in seen:
+                continue
+            seen.add(id(top))
+            with contextlib.suppress(Exception):
+                refresh_button_icons(top)
+            for widget in [top, *top.findChildren(QWidget)]:
+                hook = getattr(widget, "refresh_theme", None)
+                if callable(hook):
+                    with contextlib.suppress(Exception):
+                        hook()
+            with contextlib.suppress(Exception):
+                refresh_widget_tree(top)
+        self._sync_theme_button()
+        self.update()
 
     def _update_deploy_nav(self) -> None:
-        group_key = NAV_CHILD_TO_GROUP.get("deploy", "deploy")
+        group_key = self._active_child_to_group().get("deploy", "deploy")
         btn = self.nav_buttons.get(group_key)
         if btn is None:
             return
@@ -632,6 +1127,13 @@ class MainWindow(QMainWindow):
         if self.lifecycle is None or self._mode_busy or mode == self._mode:
             self._apply_mode_ui(self._mode)
             return
+        # 简单 → 专业：首次切换前弹轻量确认；取消则不切换。
+        if mode == "complex" and self._mode == "simple" and not self._complex_notice_shown():
+            confirmed = self._confirm_complex_mode()
+            if not confirmed:
+                self._apply_mode_ui(self._mode)
+                return
+            self._mark_complex_notice_shown()
         self._mode_busy = True
         self.mode_btn_simple.setEnabled(False)
         self.mode_btn_complex.setEnabled(False)
@@ -640,8 +1142,11 @@ class MainWindow(QMainWindow):
             self._mode_busy = False
             self.mode_btn_simple.setEnabled(True)
             self.mode_btn_complex.setEnabled(True)
-            self.toast(f"已切换到{'简单模式' if mode == 'simple' else '复杂模式'}", "success", 2000)
+            self.toast(f"已切换到{'简单模式' if mode == 'simple' else '专业模式'}", "success", 2000)
             self._apply_mode_ui(mode)
+            if self.current_key == "":
+                self.navigate("workbench")
+            self._sync_tray_status(mode)
             self.settings_changed()
 
         def _err(message: str) -> None:
@@ -649,14 +1154,87 @@ class MainWindow(QMainWindow):
             self.mode_btn_simple.setEnabled(True)
             self.mode_btn_complex.setEnabled(True)
             self._apply_mode_ui(self._mode)
+            self._sync_tray_status()
             self.toast(f"切换模式失败：{message}", "error", 3200)
 
         lifecycle = self.lifecycle
         run_task(lambda: lifecycle.settings.set_mode(mode), on_ok=_ok, on_err=_err)
 
+    def _confirm_complex_mode(self) -> bool:
+        box = QMessageBox(self)
+        box.setWindowTitle("切换到专业模式？")
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setText("专业模式面向进阶用户，页面更多；随时可以切回简单模式，不会删除你的模型和作品。")
+        continue_btn = QPushButton("继续")
+        continue_btn.setProperty("variant", "primary")
+        cancel_btn = QPushButton("取消")
+        cancel_btn.setProperty("variant", "secondary")
+        box.addButton(cancel_btn, QMessageBox.ButtonRole.RejectRole)
+        box.addButton(continue_btn, QMessageBox.ButtonRole.AcceptRole)
+        box.setDefaultButton(cancel_btn)
+        box.exec()
+        return box.clickedButton() is continue_btn
+
+    def _settings_raw(self) -> dict[str, Any]:
+        if self.lifecycle is None:
+            return {}
+        try:
+            settings_file = self.lifecycle.paths.settings_file
+            if not Path(settings_file).exists():
+                return {}
+            return json.loads(Path(settings_file).read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def _patch_settings_raw(self, patch: dict[str, Any]) -> None:
+        """写入界面标记类设置；优先走服务层校验，失败时回退原始深合并。"""
+
+        if self.lifecycle is None:
+            return
+        try:
+            updater = getattr(self.lifecycle.settings, "update", None)
+            if callable(updater):
+                updater(patch)
+                return
+        except Exception:  # noqa: BLE001 - 回退原始写入
+            pass
+        try:
+            settings_file = self.lifecycle.paths.settings_file
+            current: dict[str, Any] = {}
+            if Path(settings_file).exists():
+                current = json.loads(Path(settings_file).read_text(encoding="utf-8"))
+            for section, values in patch.items():
+                if isinstance(values, dict):
+                    current.setdefault(section, {}).update(values)
+                else:
+                    current[section] = values
+            Path(settings_file).parent.mkdir(parents=True, exist_ok=True)
+            tmp = Path(settings_file).with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp.replace(settings_file)
+            # 同步内存缓存，避免后续 settings._save() 把新字段覆盖掉。
+            try:
+                cached = getattr(self.lifecycle.settings, "_data", None)
+                if isinstance(cached, dict):
+                    for section, values in patch.items():
+                        if isinstance(values, dict):
+                            cached.setdefault(section, {}).update(values)
+            except Exception:  # noqa: BLE001
+                pass
+        except Exception as exc:  # noqa: BLE001 - 标记写入失败不阻断主流程
+            logger.warning("写入设置标记失败：%s", exc)
+
+    def _complex_notice_shown(self) -> bool:
+        ui = self._settings_raw().get("ui") or {}
+        return bool(isinstance(ui, dict) and ui.get("complex_notice_shown"))
+
+    def _mark_complex_notice_shown(self) -> None:
+        self._patch_settings_raw({"ui": {"complex_notice_shown": True}})
+
     def settings_changed(self) -> None:
         """Called by pages after a settings mutation: refresh chrome + notify pages."""
 
+        self._apply_motion_preferences()
         self.refresh_chrome()
         for page in self.pages.values():
             if hasattr(page, "on_settings_changed"):
@@ -668,11 +1246,14 @@ class MainWindow(QMainWindow):
         self._toast.setText(str(message))
         self._toast.setProperty("tone", tone)
         repolish(self._toast)
-        self._toast.setMaximumWidth(max(340, self.width() - 140))
+        # Long messages wrap onto a second line instead of stretching edge to edge.
+        self._toast.setMaximumWidth(max(280, min(640, self.width() - 160)))
         self._toast.adjustSize()
         self._position_toast()
+        toast_target = QPoint(self._toast.pos())
         self._toast.raise_()
         self._toast.show()
+        motion.animate_toast_in(self._toast, toast_target)
         self._toast_timer.start(max(900, int(ms if ms is not None else 2800)))
 
     def _position_toast(self) -> None:
@@ -681,6 +1262,11 @@ class MainWindow(QMainWindow):
         x = max(12, (self.width() - self._toast.width()) // 2)
         y = max(12, self.height() - self._toast.height() - 28)
         self._toast.move(x, y)
+
+    def _toast_tick_out(self) -> None:
+        if self._toast.isHidden():
+            return
+        motion.animate_toast_out(self._toast, self._toast.pos(), self._hide_toast)
 
     def _hide_toast(self) -> None:
         self._toast.hide()
@@ -992,12 +1578,18 @@ class MainWindow(QMainWindow):
         """Visit every page once, then quit (used by packaging smoke tests)."""
 
         keys = [key for key, _, _ in NAV_ITEMS]
+        # Onboarding is no longer in the sidebar, but smoke tests must still
+        # exercise its internal route (reached from the Settings page entry).
+        if "onboarding" not in keys:
+            keys.append("onboarding")
         state = {"index": 0}
 
         def _step() -> None:
             idx = state["index"]
             if idx >= len(keys):
                 self._smoke_timer.stop()
+                # Smoke runs must actually exit even if a tray was injected.
+                self._force_quit = True
                 self.close()
                 app = QApplication.instance()
                 if app is not None:
@@ -1012,10 +1604,213 @@ class MainWindow(QMainWindow):
         self._smoke_timer.timeout.connect(_step)
         self._smoke_timer.start(max(120, interval_ms // 3))
 
+    # ------------------------------------------------------------------ system tray
+    def attach_tray(self, controller: Any) -> None:
+        self._tray_controller = controller
+        self._sync_tray_status()
+
+    def close_to_tray_setting(self) -> bool:
+        if self.lifecycle is None:
+            return True
+        with contextlib.suppress(Exception):
+            return close_to_tray_enabled(self.lifecycle.settings.get())
+        return True
+
+    def set_close_to_tray_setting(self, enabled: bool) -> bool:
+        if self.lifecycle is None:
+            return False
+        try:
+            self.lifecycle.settings.set_close_to_tray(bool(enabled))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("保存托盘关闭行为设置失败: %s", exc)
+            self.toast(f"保存托盘设置失败：{exc}", "warn", 3200)
+            return False
+        self._sync_close_to_tray_action(bool(enabled))
+        return True
+
+    def _sync_close_to_tray_action(self, enabled: bool) -> None:
+        controller = self._tray_controller
+        action = getattr(controller, "close_to_tray_action", None) if controller is not None else None
+        if action is None:
+            return
+        with contextlib.suppress(Exception):
+            action.blockSignals(True)
+            action.setChecked(bool(enabled))
+            action.blockSignals(False)
+
+    def tray_hide_notice_shown(self) -> bool:
+        if self._tray_notice_marked:
+            return True
+        if self.lifecycle is None:
+            return False
+        with contextlib.suppress(Exception):
+            return tray_hide_notice_shown(self.lifecycle.settings.get())
+        return False
+
+    def mark_tray_hide_notice_shown(self) -> bool:
+        if self._tray_notice_marked:
+            return True
+        self._tray_notice_marked = True
+        if self.lifecycle is None:
+            return True
+        try:
+            self.lifecycle.settings.set_tray_hide_notice_shown(True)
+            return True
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("保存托盘首次提示标记失败: %s", exc)
+            return False
+
+    def background_task_count(self) -> int:
+        """Active deployment + AI drama jobs still running in the background."""
+
+        count = max(0, int(self._active_deploys or 0))
+        if self.lifecycle is not None:
+            with contextlib.suppress(Exception):
+                tasks = self.lifecycle.drama.list_tasks(limit=50)
+                if isinstance(tasks, list):
+                    count += sum(
+                        1
+                        for task in tasks
+                        if isinstance(task, dict)
+                        and str(task.get("status") or "").strip().lower() in {"queued", "running"}
+                    )
+        return count
+
+    def tray_status_snapshot(self) -> tuple[str, int]:
+        return (self._mode, self.background_task_count())
+
+    def _sync_tray_status(self, mode: str | None = None) -> None:
+        controller = self._tray_controller
+        if controller is None:
+            return
+        if mode in {"simple", "complex"}:
+            self._mode = mode
+        with contextlib.suppress(Exception):
+            controller.update_status(self._mode, self.background_task_count())
+
+    def set_mode_from_tray(self, mode: str) -> None:
+        target = "complex" if mode == "complex" else "simple"
+        if self.lifecycle is None:
+            self._apply_mode_ui(target)
+            if self.current_key == "":
+                self.navigate("workbench")
+            self._sync_tray_status(target)
+            return
+        self._quick_mode(target)
+
+    def open_page_from_tray(self, page_key: str) -> None:
+        if page_key not in PAGE_MODULES:
+            return
+        self.show_main_window()
+        self.navigate(page_key)
+
+    def show_main_window(self) -> None:
+        was_hidden = self._tray_hidden
+        self._tray_hidden = False
+        if self.isMinimized():
+            self.showNormal()
+        else:
+            self.show()
+        self.raise_()
+        self.activateWindow()
+        if sys.platform == "win32":
+            with contextlib.suppress(Exception):
+                if QApplication.platformName() != "offscreen":
+                    import ctypes
+
+                    ctypes.windll.user32.SetForegroundWindow(int(self.winId()))
+        if was_hidden:
+            page = self.pages.get(self.current_key)
+            on_show = getattr(page, "on_show", None)
+            if callable(on_show):
+                with contextlib.suppress(Exception):
+                    on_show({})
+            self._sync_tray_status()
+        controller = self._tray_controller
+        if controller is not None:
+            with contextlib.suppress(Exception):
+                controller.refresh()
+
+    def hide_to_tray(self) -> bool:
+        controller = self._tray_controller
+        if controller is None:
+            return False
+        try:
+            if not controller.is_active():
+                return False
+        except Exception:  # noqa: BLE001
+            return False
+        self._tray_hidden = True
+        # Hide only UI timers; background services / deploy / drama / managed
+        # processes keep running untouched.
+        self._toast_timer.stop()
+        self._toast.hide()
+        page = self.pages.get(self.current_key)
+        on_hide = getattr(page, "on_hide", None)
+        if callable(on_hide):
+            with contextlib.suppress(Exception):
+                on_hide()
+        self.hide()
+        with contextlib.suppress(Exception):
+            controller.notify_first_hide()
+        return True
+
+    def should_minimize_to_tray(self) -> bool:
+        if self._force_quit or self._tray_controller is None:
+            return False
+        controller = self._tray_controller
+        usable = getattr(controller, "is_usable", None)
+        if callable(usable):
+            try:
+                if not usable():
+                    return False
+            except Exception:  # noqa: BLE001 - unavailable tray means normal close
+                return False
+        return self.close_to_tray_setting()
+
+    def _schedule_app_quit(self) -> None:
+        """Ask the Qt event loop to exit on its next iteration (safe in tests)."""
+
+        app = QApplication.instance()
+        if app is not None:
+            with contextlib.suppress(Exception):
+                QTimer.singleShot(0, app.quit)
+
+    def quit_from_tray(self) -> None:
+        """Full quit requested by the tray menu (never re-intercepted by closeEvent)."""
+
+        self._force_quit = True
+        self._tray_hidden = False
+        controller = self._tray_controller
+        if controller is not None:
+            with contextlib.suppress(Exception):
+                controller.shutdown()
+        self.close()
+        self._schedule_app_quit()
+
     # ------------------------------------------------------------------ shutdown
-    def closeEvent(self, event) -> None:  # noqa: N802
+    def _cleanup_for_shutdown(self) -> None:
+        if self._shutdown_done:
+            return
+        self._shutdown_done = True
         self._toast_timer.stop()
         self._smoke_timer.stop()
+        try:
+            import json as _json
+            from datetime import UTC
+            from datetime import datetime as _dt
+
+            marker = self._clean_exit_marker()
+            marker.write_text(
+                _json.dumps({"written_at": _dt.now(UTC).isoformat(timespec="seconds")}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+        except Exception:  # noqa: BLE001 - 标记写入失败不阻断退出
+            pass
+        controller = self._tray_controller
+        if controller is not None:
+            with contextlib.suppress(Exception):
+                controller.shutdown()
         try:
             current = self.pages.get(self.current_key)
             on_hide = getattr(current, "on_hide", None)
@@ -1023,6 +1818,9 @@ class MainWindow(QMainWindow):
                 on_hide()
         except Exception:  # noqa: BLE001
             pass
+        if self.service is not None and hasattr(self.service, "stop_polling"):
+            with contextlib.suppress(Exception):
+                self.service.stop_polling()
         if self.mcp_http is not None:
             with contextlib.suppress(Exception):
                 self.mcp_http.stop()
@@ -1032,7 +1830,20 @@ class MainWindow(QMainWindow):
         try:
             from PySide6.QtCore import QThreadPool
 
-            QThreadPool.globalInstance().clear()
+            pool = QThreadPool.globalInstance()
+            pool.clear()
+            # 短超时等待正在执行的后台任务收尾；超时后由进程结束回收残留线程。
+            pool.waitForDone(5000)
         except Exception:  # noqa: BLE001
             pass
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        if self.should_minimize_to_tray():
+            event.ignore()
+            self.hide_to_tray()
+            return
+        had_tray = self._tray_controller is not None
+        self._cleanup_for_shutdown()
         super().closeEvent(event)
+        if had_tray:
+            self._schedule_app_quit()

@@ -232,8 +232,8 @@ class ExternalMcpPage(ScrollPage):
             empty.box.addWidget(label("尚未登记外部 MCP 服务器", "h3"))
             empty.box.addWidget(
                 label(
-                    "点击右上角「自动发现本机」可识别 D:\\AItools\\mcp\\blender-mcp"
-                    "（HTTP 桥 127.0.0.1:8765/mcp，失败自动回退 stdio）；"
+                    "点击右上角「自动发现本机」可识别通过 LAH_BLENDER_MCP_DIR / LAH_TOOLS_ROOT "
+                    "或用户目录安装的 blender-mcp（HTTP 桥 127.0.0.1:8765/mcp，失败自动回退 stdio）；"
                     "也可以用下方表单手动登记任意 MCP 服务器。",
                     "muted",
                     wrap=True,
@@ -304,8 +304,7 @@ class ExternalMcpPage(ScrollPage):
             )
         if self._form_transport == "sse":
             return (
-                "旧版 HTTP+SSE：通常形如 http://127.0.0.1:8765/sse；"
-                "先 GET 建立事件流，再向服务端公布的消息端点 POST。"
+                "旧版 HTTP+SSE：通常形如 http://127.0.0.1:8765/sse；先 GET 建立事件流，再向服务端公布的消息端点 POST。"
             )
         if self._form_transport == "auto":
             return "自动：先尝试 HTTP 地址（含末尾斜杠 / /mcp 变体），失败再回退到 stdio 命令（若同时填写了命令）。"
@@ -466,6 +465,9 @@ class ExternalMcpPage(ScrollPage):
         self._run(_work, f"已{'放行' if currently_blocked else '屏蔽'} {tool_name}")
 
     def _register_candidate(self, cand: dict[str, Any]) -> None:
+        if not self._confirm_register(cand):
+            return
+
         def _work() -> dict[str, Any]:
             ext = self.container.external_mcp
             entry = ext.add_server(dict(cand))
@@ -473,6 +475,26 @@ class ExternalMcpPage(ScrollPage):
             return dict(entry)
 
         self._run(_work, f"已登记并探测 {cand.get('name') or cand.get('id')}")
+
+    def _confirm_register(self, payload: dict[str, Any]) -> bool:
+        """Warn before registering an upstream MCP server; tests may stub this gate."""
+
+        name = str(payload.get("name") or "外部 MCP 服务器")
+        body = (
+            f"即将登记外部 MCP 服务器「{name}」。\n\n"
+            "该服务器提供的工具会被智能管家与 MCP 客户端调用，可能读写本机外部应用（如 Blender）；"
+            "写操作受「MCP 写入权限（mcp_write_access）」开关控制，关闭后仅允许查询、不能改动外部应用。\n\n"
+            "确认继续登记吗？"
+        )
+        confirm = getattr(self.ctx, "confirm", None)
+        if callable(confirm):
+            return bool(confirm("登记外部 MCP 服务器", body, "确认登记"))
+        # Fail closed: without an interactive confirmation gate we never register a
+        # new upstream server silently.
+        toast = getattr(self.ctx, "toast", None)
+        if callable(toast):
+            toast("当前环境无法完成确认，已取消登记外部 MCP 服务器。", "warn", 3200)
+        return False
 
     def _add_server(self) -> None:
         name = (self._name_edit.text() if self._name_edit is not None else "").strip()
@@ -493,6 +515,8 @@ class ExternalMcpPage(ScrollPage):
             payload["url"] = target
         else:
             payload["url"] = target
+        if not self._confirm_register(payload):
+            return
 
         def _work() -> dict[str, Any]:
             ext = self.container.external_mcp
@@ -515,7 +539,7 @@ class ExternalMcpPage(ScrollPage):
             self.ctx.toast(f"参数不是合法 JSON：{exc}", "error", 3600)
             return
         if not isinstance(arguments, dict):
-            self.ctx.toast("参数必须是 JSON 对象，例如 {\"code\": \"print(1)\"}", "error", 3600)
+            self.ctx.toast('参数必须是 JSON 对象，例如 {"code": "print(1)"}', "error", 3600)
             return
         if self._busy:
             return
