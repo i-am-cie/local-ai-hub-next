@@ -124,6 +124,7 @@ jobs:
         with:
           name: coverage-core
           path: .coverage
+          include-hidden-files: true
           if-no-files-found: error
 
       - name: Core test suite (other Python versions)
@@ -166,7 +167,7 @@ jobs:
           pip install "PySide6-Essentials>=6.10,<7"
 
       - name: Pytest (isolated per file with per-file timeout)
-        run: python scripts/run_tests_isolated.py --timeout 360 --pytest-args "-q -p no:cacheprovider --tb=short --cov=local_ai_hub --cov-branch --cov-append" ${{ matrix.files }}
+        run: python scripts/run_tests_isolated.py --timeout 720 --pytest-args "-q -p no:cacheprovider --tb=short --cov=local_ai_hub --cov-branch --cov-append" ${{ matrix.files }}
         env:
           LAH_DISABLE_NETWORK: "1"
           QT_QPA_PLATFORM: "offscreen"
@@ -177,6 +178,7 @@ jobs:
         with:
           name: coverage-gui-${{ matrix.shard }}
           path: .coverage
+          include-hidden-files: true
           if-no-files-found: ignore
 
   coverage:

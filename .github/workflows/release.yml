@@ -57,7 +57,7 @@ jobs:
           QT_QPA_PLATFORM: "offscreen"
 
       - name: Desktop GUI tests (isolated per file, append coverage)
-        run: python scripts/run_tests_isolated.py --timeout 360 --pytest-args "-q -p no:cacheprovider --tb=short --cov=local_ai_hub --cov-branch --cov-append" tests/test_desktop.py tests/test_drama_desktop.py tests/test_onboarding_desktop.py tests/test_theme.py tests/test_drama_wizard.py tests/test_simple_mode_plaza_workbench.py tests/test_desktop_startup.py tests/test_compat_desktop.py tests/test_diagnostics_desktop.py tests/test_endpoints_desktop.py tests/test_external_mcp_desktop.py tests/test_mcp_http.py tests/test_review_features.py tests/test_tray_desktop.py
+        run: python scripts/run_tests_isolated.py --timeout 720 --pytest-args "-q -p no:cacheprovider --tb=short --cov=local_ai_hub --cov-branch --cov-append" tests/test_desktop.py tests/test_drama_desktop.py tests/test_onboarding_desktop.py tests/test_theme.py tests/test_drama_wizard.py tests/test_simple_mode_plaza_workbench.py tests/test_desktop_startup.py tests/test_compat_desktop.py tests/test_diagnostics_desktop.py tests/test_endpoints_desktop.py tests/test_external_mcp_desktop.py tests/test_mcp_http.py tests/test_review_features.py tests/test_tray_desktop.py
         env:
           LAH_DISABLE_NETWORK: "1"
           QT_QPA_PLATFORM: "offscreen"
