@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import os
 import subprocess
-from typing import Any
+from typing import Any, cast
 
 CREATE_NO_WINDOW = 0x08000000
 CREATE_NEW_PROCESS_GROUP = 0x00000200
@@ -32,8 +32,8 @@ def is_windows() -> bool:
 def hidden_startupinfo() -> Any:
     """Build a Windows ``STARTUPINFO`` that asks for a hidden window."""
 
-    startupinfo = subprocess.STARTUPINFO()
-    startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    startupinfo = cast(Any, subprocess).STARTUPINFO()
+    startupinfo.dwFlags |= cast(Any, subprocess).STARTF_USESHOWWINDOW
     startupinfo.wShowWindow = SW_HIDE
     return startupinfo
 

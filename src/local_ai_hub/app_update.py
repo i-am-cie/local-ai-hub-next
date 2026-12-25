@@ -30,7 +30,7 @@ import time
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote, unquote, urljoin, urlsplit
 
 import httpx
@@ -2391,9 +2391,10 @@ def _clear_hidden_attribute(path: Path) -> None:
     try:
         import ctypes
 
-        attrs = ctypes.windll.kernel32.GetFileAttributesW(str(path))
+        windll = cast(Any, ctypes).windll
+        attrs = windll.kernel32.GetFileAttributesW(str(path))
         if attrs != -1 and attrs & 0x2:
-            ctypes.windll.kernel32.SetFileAttributesW(str(path), attrs & ~0x2)
+            windll.kernel32.SetFileAttributesW(str(path), attrs & ~0x2)
     except Exception:  # noqa: BLE001 - attribute cleanup is best effort
         pass
 

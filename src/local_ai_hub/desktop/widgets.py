@@ -6,7 +6,7 @@ import html
 from collections.abc import Iterable
 from datetime import datetime
 from functools import lru_cache
-from typing import Any
+from typing import Any, cast
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
@@ -1015,7 +1015,7 @@ class Card(QFrame):
         self.box.setContentsMargins(*margins)
         self.box.setSpacing(spacing)
         # Legacy pages use ``card.layout`` while newer pages use ``card.box``.
-        self.layout = self.box  # type: ignore[assignment, method-assign]
+        cast(Any, self).layout = self.box
 
 
 class Badge(QLabel):
@@ -1357,7 +1357,7 @@ class ScrollPage(QWidget):
         self.scroll_area.setWidget(self.content)
         outer.addWidget(self.scroll_area)
         # Backwards-compatible alias used by restored lifecycle pages.
-        self.scroll = self.scroll_area  # type: ignore[assignment, method-assign]
+        cast(Any, self).scroll = self.scroll_area
 
     def clear(self) -> None:
         clear_layout(self.body)

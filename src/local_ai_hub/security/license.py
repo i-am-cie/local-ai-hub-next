@@ -16,7 +16,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from . import ed25519
 from .trusted_keys import license_public_keys
@@ -129,8 +129,9 @@ def machine_fingerprint() -> str:
         if platform.system() == "Windows":
             import winreg
 
-            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography") as key:
-                value, _kind = winreg.QueryValueEx(key, "MachineGuid")
+            registry = cast(Any, winreg)
+            with registry.OpenKey(registry.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography") as key:
+                value, _kind = registry.QueryValueEx(key, "MachineGuid")
                 guid = str(value or "").strip()
     except Exception:  # noqa: BLE001
         guid = ""

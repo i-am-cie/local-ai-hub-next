@@ -15,7 +15,7 @@ import os
 import sys
 import weakref
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 from PySide6.QtCore import (
     QCoreApplication,
@@ -171,7 +171,7 @@ def duration(ms: int, simple: bool | None = None) -> int:
 def _clear_effect(widget: QWidget, effect: QGraphicsOpacityEffect) -> None:
     with contextlib.suppress(Exception):
         if widget.graphicsEffect() is effect:
-            widget.setGraphicsEffect(None)  # type: ignore[arg-type]
+            cast(Any, widget).setGraphicsEffect(None)
         effect.deleteLater()
 
 
@@ -526,5 +526,5 @@ def install(app: QCoreApplication | None = None) -> MotionController | None:
         return existing
     controller = MotionController(application)
     application.installEventFilter(controller)
-    application._lah_motion_controller = controller  # type: ignore[attr-defined]
+    cast(Any, application)._lah_motion_controller = controller
     return controller
