@@ -120,22 +120,7 @@ jobs:
           pip install "PySide6-Essentials>=6.10,<7"
 
       - name: Pytest (desktop GUI tests, offscreen)
-        run: |
-          pytest -q -p no:cacheprovider \
-            tests/test_desktop.py \
-            tests/test_drama_desktop.py \
-            tests/test_onboarding_desktop.py \
-            tests/test_theme.py \
-            tests/test_drama_wizard.py \
-            tests/test_simple_mode_plaza_workbench.py \
-            tests/test_desktop_startup.py \
-            tests/test_compat_desktop.py \
-            tests/test_diagnostics_desktop.py \
-            tests/test_endpoints_desktop.py \
-            tests/test_external_mcp_desktop.py \
-            tests/test_mcp_http.py \
-            tests/test_review_features.py \
-            tests/test_tray_desktop.py
+        run: pytest -q -p no:cacheprovider tests/test_desktop.py tests/test_drama_desktop.py tests/test_onboarding_desktop.py tests/test_theme.py tests/test_drama_wizard.py tests/test_simple_mode_plaza_workbench.py tests/test_desktop_startup.py tests/test_compat_desktop.py tests/test_diagnostics_desktop.py tests/test_endpoints_desktop.py tests/test_external_mcp_desktop.py tests/test_mcp_http.py tests/test_review_features.py tests/test_tray_desktop.py
         env:
           LAH_DISABLE_NETWORK: "1"
           QT_QPA_PLATFORM: "offscreen"
