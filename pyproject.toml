@@ -123,7 +123,7 @@ ignore_errors = true
 # ---- pytest ----
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --import-mode=importlib"
+addopts = "-ra"
 pythonpath = ["src"]
 
 # Native Qt widgets are exercised by tests/test_desktop.py when PySide6 is installed;

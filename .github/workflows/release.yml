@@ -11,7 +11,7 @@ permissions:
 jobs:
   release:
     name: Test, build and publish Release
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -26,6 +26,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-dev.lock build twine
+          pip install "PySide6-Essentials>=6.10,<7"
 
       - name: Check version consistency
         run: python scripts/check_version.py "${GITHUB_REF_NAME}"
@@ -49,19 +50,29 @@ jobs:
         run: pytest -q --cov=local_ai_hub --cov-branch --cov-report=term-missing --cov-fail-under=85
         env:
           LAH_DISABLE_NETWORK: "1"
+          QT_QPA_PLATFORM: "offscreen"
 
       - name: Build sdist and wheel
         run: python -m build --outdir dist
 
       - name: Twine check
+        shell: bash
         run: twine check dist/*
 
       - name: Wheel install smoke
+        shell: bash
         run: |
-          python -m venv /tmp/lah-wheel-smoke
-          /tmp/lah-wheel-smoke/bin/python -m pip install --upgrade pip
-          /tmp/lah-wheel-smoke/bin/pip install dist/*.whl
-          /tmp/lah-wheel-smoke/bin/python - <<'PY'
+          python -m venv .wheel-smoke
+          if [ -x .wheel-smoke/Scripts/python.exe ]; then
+            PY=".wheel-smoke/Scripts/python.exe"
+            PIP=".wheel-smoke/Scripts/pip.exe"
+          else
+            PY=".wheel-smoke/bin/python"
+            PIP=".wheel-smoke/bin/pip"
+          fi
+          "$PY" -m pip install --upgrade pip
+          "$PIP" install dist/*.whl
+          "$PY" - <<'PY'
           import json
           from pathlib import Path
           import local_ai_hub
