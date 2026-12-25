@@ -141,7 +141,9 @@ def _cmd_probe(service: EndpointService, args: argparse.Namespace) -> int:
         result = service.probe(args.id)
         results = [{"id": args.id, **result}]
     else:
-        results = service.probe_all()
+        # EndpointService.probe() returns the probe payload without the id, so
+        # attach it here for both the JSON and plain-text summaries.
+        results = [{"id": entry["id"], **service.probe(entry["id"])} for entry in service.list_endpoints()]
     if args.json:
         _print_json({"probes": results})
     else:

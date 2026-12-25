@@ -16,10 +16,69 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  quality:
+    name: Quality (lint, types, metadata)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.lock
+          pip install "PySide6-Essentials>=6.10,<7"
+
+      - name: Check version consistency
+        run: python scripts/check_version.py
+
+      - name: Check vendored assets
+        run: python scripts/check_vendor.py
+
+      - name: Check lock files
+        run: python scripts/check_locks.py
+
+      - name: Ruff check
+        run: ruff check .
+
+      - name: Ruff format check
+        run: ruff format --check .
+
+      - name: Mypy
+        run: mypy
+
+      - name: Check frontend JS syntax
+        run: node --check src/local_ai_hub/static/app.js
+
+      - name: Check catalog version bump
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch origin main --depth=1
+          python scripts/check_catalog_bump.py --base origin/main
+
+      - name: Generate example plan
+        run: python examples/custom_hardware_plan.py
+        env:
+          PYTHONPATH: src
+
+      - name: Upload example plan artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: generated-plan-example
+          path: examples/output/plan.generated.json
+          if-no-files-found: error
+
   test:
     name: Test (Python ${{ matrix.python-version }})
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
     continue-on-error: ${{ matrix.experimental == true }}
     strategy:
       fail-fast: false
@@ -47,62 +106,49 @@ jobs:
           pip install -r requirements-dev.lock
           pip install "PySide6-Essentials>=6.10,<7"
 
-      - name: Check version consistency
-        run: python scripts/check_version.py
-
-      - name: Check vendored assets
+      # The 14 slow offscreen desktop GUI files are executed one-per-process
+      # in the sharded desktop-gui job below. Everything else (API, lifecycle,
+      # core service, and the remaining PySide6 tests) runs here in one process.
+      - name: Core test suite (collect coverage data, Python 3.12)
         if: matrix.python-version == '3.12'
-        run: python scripts/check_vendor.py
-
-      - name: Check lock files
-        if: matrix.python-version == '3.12'
-        run: python scripts/check_locks.py
-
-      - name: Ruff check
-        run: ruff check .
-
-      - name: Ruff format check
-        run: ruff format --check .
-
-      - name: Mypy
-        run: mypy
-
-      - name: Check frontend JS syntax
-        if: matrix.python-version == '3.12'
-        run: node --check src/local_ai_hub/static/app.js
-
-      - name: Check catalog version bump
-        if: github.event_name == 'pull_request'
-        run: |
-          git fetch origin main --depth=1
-          python scripts/check_catalog_bump.py --base origin/main
-
-      - name: Pytest
-        run: pytest -q --cov=local_ai_hub --cov-branch --cov-report=term-missing --cov-fail-under=85
+        run: pytest -q --ignore=tests/test_desktop.py --ignore=tests/test_drama_desktop.py --ignore=tests/test_onboarding_desktop.py --ignore=tests/test_theme.py --ignore=tests/test_drama_wizard.py --ignore=tests/test_simple_mode_plaza_workbench.py --ignore=tests/test_desktop_startup.py --ignore=tests/test_compat_desktop.py --ignore=tests/test_diagnostics_desktop.py --ignore=tests/test_endpoints_desktop.py --ignore=tests/test_external_mcp_desktop.py --ignore=tests/test_mcp_http.py --ignore=tests/test_review_features.py --ignore=tests/test_tray_desktop.py --cov=local_ai_hub --cov-branch --cov-report=term
         env:
           # CI never touches the network: SupabaseCatalogClient refuses to run
           # when LAH_DISABLE_NETWORK is set; tests that need HTTP use MockTransport.
           LAH_DISABLE_NETWORK: "1"
           QT_QPA_PLATFORM: "offscreen"
 
-      - name: Generate example plan (Python 3.12)
-        if: matrix.python-version == '3.12'
-        run: python examples/custom_hardware_plan.py
-        env:
-          PYTHONPATH: src
-
-      - name: Upload example plan artifact
+      - name: Upload core coverage data
         if: matrix.python-version == '3.12'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: generated-plan-example
-          path: examples/output/plan.generated.json
+          name: coverage-core
+          path: .coverage
           if-no-files-found: error
 
+      - name: Core test suite (other Python versions)
+        if: matrix.python-version != '3.12'
+        run: pytest -q --ignore=tests/test_desktop.py --ignore=tests/test_drama_desktop.py --ignore=tests/test_onboarding_desktop.py --ignore=tests/test_theme.py --ignore=tests/test_drama_wizard.py --ignore=tests/test_simple_mode_plaza_workbench.py --ignore=tests/test_desktop_startup.py --ignore=tests/test_compat_desktop.py --ignore=tests/test_diagnostics_desktop.py --ignore=tests/test_endpoints_desktop.py --ignore=tests/test_external_mcp_desktop.py --ignore=tests/test_mcp_http.py --ignore=tests/test_review_features.py --ignore=tests/test_tray_desktop.py
+        env:
+          LAH_DISABLE_NETWORK: "1"
+          QT_QPA_PLATFORM: "offscreen"
+
   desktop-gui:
-    name: Desktop GUI (PySide6, offscreen)
+    name: Desktop GUI shard ${{ matrix.shard }} (PySide6, offscreen)
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: 1
+            files: tests/test_desktop.py
+          - shard: 2
+            files: tests/test_drama_desktop.py tests/test_onboarding_desktop.py tests/test_theme.py
+          - shard: 3
+            files: tests/test_drama_wizard.py tests/test_simple_mode_plaza_workbench.py tests/test_desktop_startup.py tests/test_compat_desktop.py
+          - shard: 4
+            files: tests/test_diagnostics_desktop.py tests/test_endpoints_desktop.py tests/test_external_mcp_desktop.py tests/test_mcp_http.py tests/test_review_features.py tests/test_tray_desktop.py
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -119,16 +165,84 @@ jobs:
           pip install -r requirements-dev.lock
           pip install "PySide6-Essentials>=6.10,<7"
 
-      - name: Pytest (desktop GUI tests, offscreen)
-        run: pytest -q -p no:cacheprovider tests/test_desktop.py tests/test_drama_desktop.py tests/test_onboarding_desktop.py tests/test_theme.py tests/test_drama_wizard.py tests/test_simple_mode_plaza_workbench.py tests/test_desktop_startup.py tests/test_compat_desktop.py tests/test_diagnostics_desktop.py tests/test_endpoints_desktop.py tests/test_external_mcp_desktop.py tests/test_mcp_http.py tests/test_review_features.py tests/test_tray_desktop.py
+      - name: Pytest (isolated per file with per-file timeout)
+        run: python scripts/run_tests_isolated.py --timeout 360 --pytest-args "-q -p no:cacheprovider --tb=short --cov=local_ai_hub --cov-branch --cov-append" ${{ matrix.files }}
         env:
           LAH_DISABLE_NETWORK: "1"
           QT_QPA_PLATFORM: "offscreen"
 
+      - name: Upload GUI shard coverage data
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-gui-${{ matrix.shard }}
+          path: .coverage
+          if-no-files-found: ignore
+
+  coverage:
+    name: Coverage gate (combined core + GUI)
+    needs: [test, desktop-gui]
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install coverage
+        run: |
+          python -m pip install --upgrade pip
+          pip install coverage==7.18.0
+
+      - name: Download core coverage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-core
+          path: coverage-core
+
+      - name: Download GUI shard 1 coverage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-gui-1
+          path: coverage-gui-1
+
+      - name: Download GUI shard 2 coverage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-gui-2
+          path: coverage-gui-2
+
+      - name: Download GUI shard 3 coverage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-gui-3
+          path: coverage-gui-3
+
+      - name: Download GUI shard 4 coverage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-gui-4
+          path: coverage-gui-4
+
+      - name: Combine coverage and enforce 85% gate
+        run: |
+          New-Item -ItemType Directory -Force coverage-all | Out-Null
+          Copy-Item coverage-core/.coverage coverage-all/.coverage.core
+          Copy-Item coverage-gui-1/.coverage coverage-all/.coverage.gui1
+          Copy-Item coverage-gui-2/.coverage coverage-all/.coverage.gui2
+          Copy-Item coverage-gui-3/.coverage coverage-all/.coverage.gui3
+          Copy-Item coverage-gui-4/.coverage coverage-all/.coverage.gui4
+          python -m coverage combine coverage-all
+          python -m coverage report --fail-under=85
+
   min-deps:
     name: Minimum dependency matrix (Python 3.12)
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -144,43 +258,8 @@ jobs:
           pip install "fastapi==0.116.0" "starlette==0.46.2" "httpx==0.28.1" "pydantic==2.11.7" "uvicorn[standard]==0.30.0" "psutil==6.0.0" "pytest==8.0.0" "pytest-cov==6.0.0" "PySide6-Essentials>=6.10,<7"
           pip install --no-deps -e .
 
-      - name: Pytest (minimum dependency versions)
-        run: pytest -q --cov=local_ai_hub --cov-branch --cov-report=term-missing --cov-fail-under=85
-        env:
-          LAH_DISABLE_NETWORK: "1"
-          QT_QPA_PLATFORM: "offscreen"
-
-  windows-smoke:
-    name: Windows smoke (Python 3.12)
-    runs-on: windows-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-          cache: pip
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements-dev.lock
-          pip install "PySide6-Essentials>=6.10,<7"
-
-      - name: Ruff check
-        run: ruff check .
-
-      - name: Ruff format check
-        run: ruff format --check .
-
-      - name: Mypy
-        run: mypy
-
-      - name: Pytest
-        run: pytest -q --cov=local_ai_hub --cov-branch --cov-report=term-missing --cov-fail-under=85
+      - name: Pytest (minimum dependency versions, core suite)
+        run: pytest -q --ignore=tests/test_desktop.py --ignore=tests/test_drama_desktop.py --ignore=tests/test_onboarding_desktop.py --ignore=tests/test_theme.py --ignore=tests/test_drama_wizard.py --ignore=tests/test_simple_mode_plaza_workbench.py --ignore=tests/test_desktop_startup.py --ignore=tests/test_compat_desktop.py --ignore=tests/test_diagnostics_desktop.py --ignore=tests/test_endpoints_desktop.py --ignore=tests/test_external_mcp_desktop.py --ignore=tests/test_mcp_http.py --ignore=tests/test_review_features.py --ignore=tests/test_tray_desktop.py
         env:
           LAH_DISABLE_NETWORK: "1"
           QT_QPA_PLATFORM: "offscreen"
@@ -212,7 +291,8 @@ jobs:
       - name: Check version consistency
         run: python scripts/check_version.py
 
-      - name: Pytest
-        run: pytest -q
+      - name: Pytest (core suite)
+        run: pytest -q --ignore=tests/test_desktop.py --ignore=tests/test_drama_desktop.py --ignore=tests/test_onboarding_desktop.py --ignore=tests/test_theme.py --ignore=tests/test_drama_wizard.py --ignore=tests/test_simple_mode_plaza_workbench.py --ignore=tests/test_desktop_startup.py --ignore=tests/test_compat_desktop.py --ignore=tests/test_diagnostics_desktop.py --ignore=tests/test_endpoints_desktop.py --ignore=tests/test_external_mcp_desktop.py --ignore=tests/test_mcp_http.py --ignore=tests/test_review_features.py --ignore=tests/test_tray_desktop.py
         env:
           LAH_DISABLE_NETWORK: "1"
+          QT_QPA_PLATFORM: "offscreen"

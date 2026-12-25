@@ -415,12 +415,13 @@ def test_capabilities_detects_comfy_pack_and_llm(monkeypatch: pytest.MonkeyPatch
     }
     assert registry.resolve("image", placeholder_project) is None
 
-    # ComfyUI 运行但未绑定工作流包时给出明确说明。
+    # ComfyUI 运行但未绑定工作流包时给出明确说明（v0.20 起改为面向普通用户的人话文案）。
     monkeypatch.setattr(registry, "_workflow_packs", lambda: [])
     registry.invalidate()
     no_pack_caps = registry.capabilities()
     assert no_pack_caps["image"]["available"] is False
-    assert "尚未绑定" in no_pack_caps["image"]["detail"]
+    assert "还没给" in no_pack_caps["image"]["detail"]
+    assert "指定工作流" in no_pack_caps["image"]["detail"]
 
 
 # ------------------------------------------------------- 9. adapter persistence

@@ -25,6 +25,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from local_ai_hub.winproc import hidden_subprocess_kwargs
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_AI_CONFIG: dict[str, Any] = {
@@ -153,14 +155,13 @@ def _restrict_file_acl(path: Path) -> None:
     user = str(os.environ.get("USERNAME") or "").strip()
     if not user:
         return
-    creationflags = int(getattr(subprocess, "CREATE_NO_WINDOW", 0))
     try:
         completed = subprocess.run(
             ["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:(F)"],
             capture_output=True,
             text=True,
             timeout=10,
-            creationflags=creationflags,
+            **hidden_subprocess_kwargs(),
             check=False,
         )
         if completed.returncode != 0:

@@ -43,11 +43,11 @@ class SensitiveQueryFilter(logging.Filter):
     )
 
     def filter(self, record: logging.LogRecord) -> bool:
-        if isinstance(record.args, tuple):
+        if isinstance(record.args, tuple) and record.args:
             record.args = tuple(
                 self._pattern.sub(r"\1***", item) if isinstance(item, str) else item for item in record.args
             )
-        elif isinstance(record.msg, str):
+        if isinstance(record.msg, str):
             record.msg = self._pattern.sub(r"\1***", record.msg)
         return True
 

@@ -108,3 +108,79 @@ def test_update_enable_disable_remove(tmp_path: Path) -> None:
 
     assert _run(parser, ["endpoints", "remove", "--id", endpoint_id, "--json"], tmp_path) == 0
     assert _service(tmp_path).list_endpoints() == []
+
+
+def test_plain_text_output_and_error_branches(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parser = _parser()
+    assert _run(parser, ["endpoints", "list"], tmp_path) == 0
+    assert "暂无登记" in capsys.readouterr().out
+
+    assert (
+        _run(
+            parser,
+            ["endpoints", "add", "--name", "文本端", "--url", "http://127.0.0.1:8085/v1", "--no-probe"],
+            tmp_path,
+        )
+        == 0
+    )
+    assert "已登记端点" in capsys.readouterr().out
+    endpoint_id = _service(tmp_path).list_endpoints()[0]["id"]
+    assert _run(parser, ["endpoints", "list"], tmp_path) == 0
+    assert "共 1 个端点" in capsys.readouterr().out
+
+    assert _run(parser, ["endpoints", "update", "--id", endpoint_id, "--name", "文本端改名"], tmp_path) == 0
+    assert "已更新端点" in capsys.readouterr().out
+    assert _run(parser, ["endpoints", "disable", "--id", endpoint_id], tmp_path) == 0
+    assert "已停用" in capsys.readouterr().out
+    assert _run(parser, ["endpoints", "enable", "--id", endpoint_id], tmp_path) == 0
+    assert "已启用" in capsys.readouterr().out
+
+    preset_path = tmp_path / "plain-preset.json"
+    assert _run(parser, ["endpoints", "export", "--output", str(preset_path)], tmp_path) == 0
+    assert "已脱敏" in capsys.readouterr().out
+    assert _run(parser, ["endpoints", "export", "--include-secrets", "--output", str(preset_path)], tmp_path) == 0
+    assert "含明文密钥" in capsys.readouterr().out
+    assert _run(parser, ["endpoints", "export"], tmp_path) == 0
+    assert json.loads(capsys.readouterr().out)["endpoints"]
+
+    assert _run(parser, ["endpoints", "import", "--input", str(preset_path), "--dry-run"], tmp_path) == 0
+    assert "校验通过" in capsys.readouterr().out
+    assert _run(parser, ["endpoints", "import", "--input", str(preset_path)], tmp_path) == 0
+    assert "已导入" in capsys.readouterr().out
+
+    def fake_probe(self: EndpointService, record: dict[str, Any], timeout: int) -> dict[str, Any]:
+        return {"ok": True, "models": ["m1", "m2"], "latency_ms": 7, "error": None, "status_code": 200}
+
+    monkeypatch.setattr(EndpointService, "_default_probe", fake_probe)
+    assert _run(parser, ["endpoints", "probe", "--id", endpoint_id], tmp_path) == 0
+    assert "在线（2 个模型，7 ms）" in capsys.readouterr().out
+    assert _run(parser, ["endpoints", "probe"], tmp_path) == 0
+    assert "在线（2 个模型" in capsys.readouterr().out
+
+    assert _run(parser, ["endpoints", "remove", "--id", endpoint_id], tmp_path) == 0
+    assert "已移除端点" in capsys.readouterr().out
+
+    assert _run(parser, ["endpoints", "add", "--name", "缺地址"], tmp_path) == 2
+    assert "add 需要" in capsys.readouterr().err
+    assert _run(parser, ["endpoints", "update", "--name", "缺 id"], tmp_path) == 2
+    assert "update 需要" in capsys.readouterr().err
+    assert _run(parser, ["endpoints", "update", "--id", "x"], tmp_path) == 2
+    assert "至少提供一个" in capsys.readouterr().err
+    assert _run(parser, ["endpoints", "remove"], tmp_path) == 2
+    assert "remove 需要" in capsys.readouterr().err
+    assert _run(parser, ["endpoints", "enable"], tmp_path) == 2
+    assert "enable 需要" in capsys.readouterr().err
+    assert _run(parser, ["endpoints", "disable"], tmp_path) == 2
+    assert "disable 需要" in capsys.readouterr().err
+    assert _run(parser, ["endpoints", "import"], tmp_path) == 2
+    assert "import 需要" in capsys.readouterr().err
+
+    from local_ai_hub import ecosystem_cli
+
+    assert ecosystem_cli.cmd_endpoints(argparse.Namespace(endpoint_command="bogus", data_dir=str(tmp_path))) == 2
+    assert "未知的端点子命令" in capsys.readouterr().err
+    assert ecosystem_cli._probe_summary(None) == "未探测"
+    assert ecosystem_cli._probe_summary({"ok": False, "error": "超时"}) == "失败：超时"
+    assert ecosystem_cli._probe_summary({"ok": False}) == "失败：未知错误"

@@ -315,6 +315,10 @@ def _cmd_capabilities(service: DramaService, args: argparse.Namespace) -> int:
         return 0
     print("漫剧能力探测（占位预览 simulated 不代表真实生成结果）：")
     for kind, info in capabilities.items():
+        # capabilities() also carries scalar flags such as offline_mode and
+        # preview_mode; only the per-provider capability entries are rendered.
+        if not isinstance(info, dict):
+            continue
         available = "可用" if info.get("available") else "未配置"
         provider = info.get("provider_label") or info.get("provider")
         print(f"  · {info.get('label') or kind}：{available} · 提供者 {provider}")

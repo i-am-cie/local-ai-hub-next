@@ -226,7 +226,9 @@ def test_simple_mode_uses_six_item_sidebar_and_lands_on_workbench(qapp, service)
         labels = [w.text() for w in page.findChildren(QLabel)]
         joined = "\n".join(labels)
         assert "和 AI 聊天" in joined and "画一张图" in joined and "做 AI 漫剧" in joined
-        assert "显存" not in joined and "端口" not in joined and "日志" not in joined
+        # Simple mode may surface the detected GPU/VRAM in plain language, but
+        # must keep ports/logs and other operator jargon out of the home page.
+        assert "端口" not in joined and "日志" not in joined
         card_buttons = [b.text() for b in page.findChildren(QPushButton)]
         assert "去下载模型" in card_buttons
     finally:

@@ -227,12 +227,13 @@ def test_mcp_register_gate_passes_on_accept(qapp: QApplication) -> None:  # noqa
         page.deleteLater()
 
 
-def test_mcp_gate_absent_confirm_falls_back_to_allowed(qapp: QApplication) -> None:  # noqa: ARG001
-    # Legacy callers whose context exposes no ``confirm`` method keep the old flow.
+def test_mcp_gate_absent_confirm_falls_back_to_fail_closed(qapp: QApplication) -> None:  # noqa: ARG001
+    # Without an interactive confirmation gate the page must fail closed instead of
+    # silently registering an upstream server that can reach external applications.
     container = _FakeContainer()
     page = ExternalMcpPage(container, object())
     try:
-        assert page._confirm_register({"name": "x"}) is True
+        assert page._confirm_register({"name": "x"}) is False
     finally:
         page.close()
         page.deleteLater()
