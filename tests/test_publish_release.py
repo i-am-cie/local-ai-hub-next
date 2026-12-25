@@ -170,7 +170,7 @@ def test_publish_upserts_with_secret_key_headers(tmp_path: Path, capsys, monkeyp
     module = _load_module()
     monkeypatch.delenv("SUPABASE_SERVICE_ROLE_KEY", raising=False)
     monkeypatch.setenv("SUPABASE_URL", "https://demo.supabase.co")
-    monkeypatch.setenv("SUPABASE_SECRET_KEY", "dummy_secret_value")
+    monkeypatch.setenv("SUPABASE_SECRET_KEY", "sb_" + "secret_dummy_value")
     fake = _FakeHttpx("httpx", existing=[{"version": "0.11.3"}])
     monkeypatch.setitem(sys.modules, "httpx", fake)
     rc = module.main(["--version", "0.12.0", "--notes", "hello", "--sha256", "B" * 64])
@@ -183,7 +183,7 @@ def test_publish_upserts_with_secret_key_headers(tmp_path: Path, capsys, monkeyp
     assert post_call["url"] == "https://demo.supabase.co/rest/v1/app_release?on_conflict=id"
     assert post_call["follow_redirects"] is False
     headers = post_call["headers"]
-    assert headers["apikey"] == "dummy_secret_value"
+    assert headers["apikey"] == "sb_" + "secret_dummy_value"
     assert headers["Prefer"] == "resolution=merge-duplicates,return=representation"
     # New sb_secret_ keys are opaque: only the apikey header is sent.
     assert "Authorization" not in headers

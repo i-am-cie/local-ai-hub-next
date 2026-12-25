@@ -14,7 +14,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtWidgets import QLabel
+
+pytest.importorskip("PySide6")
+from PySide6.QtWidgets import QLabel  # noqa: E402
 
 from local_ai_hub import benchmark as bench
 from local_ai_hub import hardware as hw

@@ -6,8 +6,10 @@ import struct
 from pathlib import Path
 
 import pytest
-from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QApplication
+
+pytest.importorskip("PySide6")
+from PySide6.QtGui import QImage  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from local_ai_hub.desktop.theme import COLORS, DARK, LIGHT
 from local_ai_hub.desktop.widgets import BrandMark
