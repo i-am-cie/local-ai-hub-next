@@ -3,7 +3,7 @@
 #   python -m venv .venv
 #   .\.venv\Scripts\python.exe -m pip install -r requirements-desktop.txt
 -r requirements.txt
-PySide6-Essentials>=6.10,<7
-pyinstaller>=6.10,<7
+PySide6-Essentials>=6.12.1,<7
+pyinstaller>=6.22.3,<7
 # ffmpeg 二进制回退来源（toolchain.find_ffmpeg 在 PATH 找不到时探测其内置二进制）
-imageio-ffmpeg>=0.5,<1
+imageio-ffmpeg>=0.8.2,<1
