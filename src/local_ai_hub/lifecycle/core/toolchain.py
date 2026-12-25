@@ -160,6 +160,67 @@ def find_ffmpeg() -> str | None:
     return _search_dirs("ffmpeg")
 
 
+def _fixed_drives() -> list[Path]:
+    """Existing local fixed-drive roots on Windows (empty elsewhere)."""
+
+    if os.name != "nt":
+        return []
+    raw: list[str] = []
+    try:
+        listdrives = getattr(os, "listdrives", None)
+        if callable(listdrives):
+            raw = list(listdrives())
+        else:
+            raw = [f"{letter}:\\" for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ"]
+    except OSError:
+        raw = [f"{letter}:\\" for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ"]
+    drives: list[Path] = []
+    for item in raw:
+        try:
+            path = Path(item)
+            if path.is_dir():
+                drives.append(path)
+        except OSError:
+            continue
+    return drives
+
+
+def _auto_comfyui_candidates() -> list[Path]:
+    """Generic ComfyUI locations on fixed drives and discovered model roots.
+
+    A portable install (``<drive>:\\ComfyUI\\ComfyUI_windows_portable\\ComfyUI``)
+    is one of the shared auto-discovery layouts, so derive the app root from
+    discovered model folders instead of hard-coding author-specific drives.
+    """
+
+    if os.environ.get("LAH_DISABLE_AUTO_DISCOVERY"):
+        return []
+    drives = _fixed_drives()
+    candidates: list[Path] = []
+    for drive in drives:
+        candidates.extend(
+            [
+                drive / "ComfyUI" / "ComfyUI_windows_portable",
+                drive / "ComfyUI",
+                drive / "ComfyUI_windows_portable",
+                drive / "AItools" / "ComfyUI" / "ComfyUI_windows_portable",
+                drive / "AItools" / "ComfyUI",
+            ]
+        )
+    try:
+        from local_ai_hub.scanner import discover_model_roots
+
+        for model_root in discover_model_roots():
+            parent = model_root.parent
+            if (parent / "main.py").is_file() and (parent / "models").is_dir():
+                candidates.append(parent)
+            if parent.name.lower() == "comfyui" and (parent.parent / "main.py").is_file():
+                candidates.append(parent.parent)
+    except Exception:  # noqa: BLE001 - optional discovery must never break root lookup
+        pass
+    return candidates
+
+
 def find_comfyui_roots(paths: AppPaths, extra_roots: list[str] | None = None) -> list[Path]:
     """Locate ComfyUI installations by looking for ``main.py`` in common roots."""
 
@@ -171,6 +232,7 @@ def find_comfyui_roots(paths: AppPaths, extra_roots: list[str] | None = None) ->
         candidates.extend(Path(p) for p in extra_roots if p)
     home = Path.home()
     tools_root = Path(os.environ["LAH_TOOLS_ROOT"]) if os.environ.get("LAH_TOOLS_ROOT") else home / "AItools"
+    candidates.extend(_auto_comfyui_candidates())
     candidates.extend(
         [
             paths.root.parent / "ComfyUI" / "ComfyUI_windows_portable",

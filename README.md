@@ -11,6 +11,8 @@
 
 面向所有主流 NVIDIA / AMD / Intel / Apple Silicon / 核显 / 无独显电脑的本地 AI 配置与全生命周期管家（不再只针对 8GB 显存 + 16GB 内存参考机）。CLI/Web 核心负责三件事：**看清本机资产、给出四档位可执行配置、把模型目录做成可联网更新的活数据**；原生 Windows 桌面端进一步提供一键确认部署、应用内工作台（简单/专业双模式）、第三方模型统一接入、智能管家、MCP 与技能管理（含 UI/UX Pro Max），以及 v0.10.0 的 **AI 漫剧端到端创作系统**（剧本/分镜 → 资产设定 → 白模预演 → 关键帧 → 图生视频 → 配音 → 超分 → 合成导出，含随包内置模板/示例与四端入口；模板与示例已包含在安装包内，实际生成需按向导准备 ComfyUI 等运行环境）。v0.11.0 的 **首启向导（Onboarding 2.0）** 按「用途（多选）+ 模型档位」给出分组推荐清单（模型 / 工具 / 依赖 / 复用项 / 跳过项，兼容徽标与替代方案），并以「前置工具检查 → 模型/组件部署 → 后置验证」编排一键安装。v0.12.0 的 **在线更新 2.0** 让模型目录与软件本体都能在线刷新：模型目录支持 Supabase + GitHub（仓库 / raw 直链 / Release 资产）双源、优先/回退与后台定时轮询；软件本体支持从 Supabase `app_release` 或 GitHub Releases 检查、下载（https + SHA-256 校验）并确认后安装重启。v0.12.1 的 **双主题与界面精简** 提供深色 / 浅色两套完整主题（v0.18.0 起默认浅色，已保存深色偏好保留）（顶栏一键切换、设置页可选、`ui.theme` 持久化重启恢复），并精简左下角侧栏——简单/专业模式开关与模型目录版本胶囊移到顶栏，侧栏只留轻量版本号。
 
+**v0.21.1 摘要**：修复 AI 漫剧「能力检测不全」与本地关键帧工作流不匹配问题。① **ComfyUI 自动发现**：支持便携版布局 `<盘符>:\ComfyUI\ComfyUI_windows_portable` 与共享模型根反推，不再漏掉已安装的 ComfyUI；本机实测自动定位到正确根目录，工作流 140 个、模型 30 个。② **杜绝端口误判**：对任意本机监听端口必须校验 `/system_stats` 为真实 ComfyUI JSON（`system.comfyui_version`），QQ 等程序返回 HTTP 200 不会再被误报为运行中的 ComfyUI。③ **配音环境**：从已发现模型根的同级目录自动识别 `IndexTTS` / `CosyVoice` 项目，启动命令改用项目自带虚拟环境并显式指向真实权重目录。④ **文本模型**：自动探测 `settings.coding_tools.server_url`（含 API Key），本机 llama.cpp 服务启动后无需手填端点即可识别；未启动时也会说明已找到本机 GGUF 模型及启动方法。⑤ **扫描一致性**：修复 lifecycle discovery 漏扫 ComfyUI 模型并把文件夹当单个模型的问题，实测工作台扫描从 12 条恢复为 40 条（text 1 / image 2 / video 1 / audio 9 / upscale 5 / 3d 1 / component 21）。⑥ **真实出图**：无单独绑定时按本机 Qwen-Image 2.1 的 UNET / CLIP / VAE 自动组装原生 ComfyUI API 工作流（Qwen-Image 2.1 本机文生图），模板填充保留宽度/种子等整数类型，避免 `CheckpointLoaderSimple` 加载 diffusion 权重失败。⑦ **杜绝文本模型误认**：工作台不再把超分/组件等未列出类别默认当 `chat`（旧版扫描后会把 `4x-UltraSharp.pth` 误报成在线文本模型），且对话模型必须 `supported=True`。⑧ 新增 9 项检测回归测试并修复单镜头异步测试竞态。
+
 **v0.21.0 摘要**：硬件识别与推荐升级为**数据库驱动的个性化配置建议**，不再只做 8GB 显存 + 16GB 内存参考机四档。① 新增 `src/local_ai_hub/data/gpu_catalog.json`（249 条，schema_version 1，可由 `scripts/build_gpu_catalog.py` 独立更新），覆盖 NVIDIA GeForce RTX 50/40/30/20/16/10（桌面/笔记本/多显存）、NVIDIA 工作站/数据中心（RTX 6000 Ada 48G、RTX PRO 6000 Blackwell 96G、A6000/A5000/A4000、L40S/L4/A100/A800/H100/H200 等）、AMD Radeon RX 9000/7000/6000/5000 与 Radeon PRO/W、Intel Arc A/B 与核显、常见 Intel/AMD 核显、Apple M1–M4（Pro/Max/Ultra 统一内存）；匹配器处理大小写/空格、`GeForce`/`Laptop GPU`/`SUPER`/`TI`/`D`/不同显存版本，未知型号按 vendor + 实际显存安全回退，核显不误判为独显、不伪造独立显存。② 新增 `personalized.py` 推荐引擎：综合 GPU 型号/架构/后端、实际与空闲显存、总/可用内存、CPU 核心线程、磁盘/NVMe、OS、多 GPU、独显/核显，输出适配分、能力档位与文本/图像/视频/语音/超分/3D 六场景可执行建议（模型、量化、上下文、offload、SSD 流式、并发、限制原因、替代方案，明确「可直接跑/需降级/不建议/CPU 兜底」）；覆盖 ≤4GB、6–8GB、12/16/24/32/48/64/80–96GB+、Apple 统一内存、AMD ROCm（Windows 降级）、Intel Arc、核显、纯 CPU、未知 GPU、多卡不合并显存；低配不推荐 OOM 模型，48/96GB 首选 35B 级全显存模型与 65536/131072 上下文、不做过度 offload。③ 总览/性能方案/首次引导/简单首页/模型下载均显示「检测到：显卡 · 实际 VRAM/RAM/CPU/后端」与「为你的硬件推荐」卡片；简单模式人话摘要 + 一个主推荐，专业模式完整参数与替代方案；四档模板保留兼容旧入口，个性化推荐优先。④ `/api/v1/hardware`、`/api/v1/tiers`、`/api/v1/dashboard`、`/api/v1/performance` 与生命周期/向导统一携带 `personalized` 与 `recommended_tier`。新增 3 个测试文件（GPU 资料库/推荐引擎/服务-API-向导-UI 集成），本机 RTX 5060 Laptop 8GB 实测识别为 Blackwell/CUDA/8GB、适配分 40、首选 Qwen3.5 9B Q4_K_M 8192，并完成 8G/24G/48G/96G/核显模拟截图走查。
 
 **v0.20.2 摘要**：修复打开 Local AI Hub（已在托盘运行）时把豆包弹出/切到前台的问题。根因不是本软件或安装器启动豆包，而是单实例唤醒逻辑的两个缺陷叠加：第二实例加锁失败后误删运行中实例的 `instance.json`（owner PID），随后 `wake_existing_instance()` 只能按标题前缀 `Local AI Hub` 匹配窗口，把标题以 `Local AI Hub ...` 开头的豆包对话窗口当成主窗口唤醒；同时它跳过隐藏到托盘的自身窗口。现改为失败竞争实例不删元数据、唤醒仅接受 owner PID（元数据缺失时也只接受 `LocalAIHub.exe` 进程）、支持恢复托盘隐藏窗口，并记录启动审计日志；新增 3 项单实例回归测试。实机核对快捷方式/App Paths/Run/计划任务均无异常，覆盖安装后桌面/开始菜单/托盘唤醒验证豆包进程不变。
@@ -41,9 +43,9 @@
 
 **v0.12.8 摘要**：桌面体验修复——左侧导航按钮点击后不再显示焦点方框（键盘可访问性保留，输入框与普通按钮焦点环不受影响）；环境引导从左侧栏移除独立入口，改为首次进入软件时自动展示一次的新手引导（可跳过并持久化，不阻塞主界面），之后仅从「系统设置 → 设置」页的「重新打开新手引导」进入，旧用户升级不重复弹出。基线沿用 v0.12.7：防逆向 / 防篡改组合防护——离线 Ed25519 完整性清单与启动校验、更新包 `.sig` 签名验签、轻量反调试检测、可选离线授权码；默认不启用授权，源码/dev 模式自动跳过严格校验，篡改进入安全降级而非静默崩溃。详见 [`docs/SECURITY.md`](docs/SECURITY.md)。
 
-![Local AI Hub 总览（v0.21.0，当前版截图）](docs/screenshots/dashboard.png)
+![Local AI Hub 总览（v0.21.0 界面截图）](docs/screenshots/dashboard.png)
 
-![个性化推荐与硬件识别（v0.21.0，当前版截图）](docs/screenshots/tiers-extreme.png)
+![个性化推荐与硬件识别（v0.21.0 界面截图）](docs/screenshots/tiers-extreme.png)
 
 ---
 
@@ -126,11 +128,11 @@
 
 ## 快速安装
 
-### Windows 安装版（v0.21.0 推荐）
+### Windows 安装版（v0.21.1 推荐）
 
-下载 [`LocalAIHub-Setup-0.21.0.exe`](https://github.com/i-am-cie/local-ai-hub-next/releases/download/v0.21.0/LocalAIHub-Setup-0.21.0.exe) 双击安装（默认用户级安装到 `%LOCALAPPDATA%\Programs\Local AI Hub`，可改目录；支持 `/VERYSILENT`、`/DIR=`、`/DATADIR=`、`/ALLUSERS`）。安装器会创建开始菜单/桌面快捷方式、卸载项与 App Paths，并在安装后自检运行文件完整性。卸载默认保留数据目录，可勾选或传 `/DELETEDATA=1` 删除。详细说明见 [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md)；安全性验证见 [`docs/SECURITY.md`](docs/SECURITY.md)。
+下载 [`LocalAIHub-Setup-0.21.1.exe`](https://github.com/i-am-cie/local-ai-hub-next/releases/download/v0.21.1/LocalAIHub-Setup-0.21.1.exe) 双击安装（默认用户级安装到 `%LOCALAPPDATA%\Programs\Local AI Hub`，可改目录；支持 `/VERYSILENT`、`/DIR=`、`/DATADIR=`、`/ALLUSERS`）。安装器会创建开始菜单/桌面快捷方式、卸载项与 App Paths，并在安装后自检运行文件完整性。卸载默认保留数据目录，可勾选或传 `/DELETEDATA=1` 删除。详细说明见 [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md)；安全性验证见 [`docs/SECURITY.md`](docs/SECURITY.md)。
 
-> **首次运行与校验（尚无 Authenticode 证书）**：当前安装包未购买 Windows 代码签名证书，SmartScreen 可能显示「Windows 已保护你的电脑」；请点「更多信息 → 仍要运行」，或先核对 SHA-256 后再安装。发布页同时提供 `LocalAIHub-Setup-0.21.0.exe.sha256`、`LocalAIHub-Setup-0.21.0.exe.sig`（Ed25519）、`integrity.json` 与 `latest.json`：PowerShell 执行 `Get-FileHash .\LocalAIHub-Setup-0.21.0.exe -Algorithm SHA256`，与 `.sha256` 文件比对一致即说明下载未被篡改。应用内更新同样先校验 Ed25519 签名再校验 SHA-256；完整边界见 [`docs/SECURITY.md`](docs/SECURITY.md)。
+> **首次运行与校验（尚无 Authenticode 证书）**：当前安装包未购买 Windows 代码签名证书，SmartScreen 可能显示「Windows 已保护你的电脑」；请点「更多信息 → 仍要运行」，或先核对 SHA-256 后再安装。发布页同时提供 `LocalAIHub-Setup-0.21.1.exe.sha256`、`LocalAIHub-Setup-0.21.1.exe.sig`（Ed25519）、`integrity.json` 与 `latest.json`：PowerShell 执行 `Get-FileHash .\LocalAIHub-Setup-0.21.1.exe -Algorithm SHA256`，与 `.sha256` 文件比对一致即说明下载未被篡改。应用内更新同样先校验 Ed25519 签名再校验 SHA-256；完整边界见 [`docs/SECURITY.md`](docs/SECURITY.md)。
 
 源码开发/便携运行需要 **Python 3.11+**（推荐 3.12）与 Git。
 
@@ -447,29 +449,29 @@ print("本机全资产：", [(r["model"]["name"], r["local_size_gb"]) for r in p
 ```json
 {
   "schema": 1,
-  "version": "0.21.0",
+  "version": "0.21.1",
   "published_at": "2026-12-25T12:00:00Z",
   "min_version": "",
   "notes": "中文更新说明…",
-  "release_url": "https://github.com/i-am-cie/local-ai-hub-next/releases/tag/v0.21.0",
+  "release_url": "https://github.com/i-am-cie/local-ai-hub-next/releases/tag/v0.21.1",
   "package": {
-    "name": "LocalAIHub-Setup-0.21.0.exe",
+    "name": "LocalAIHub-Setup-0.21.1.exe",
     "kind": "setup",
     "size": 43000000,
     "sha256": "<64位十六进制>",
     "signature": "<Ed25519 hex>"
   },
   "download_urls": [
-    "https://github.com/i-am-cie/local-ai-hub-next/releases/download/v0.21.0/LocalAIHub-Setup-0.21.0.exe",
-    "https://cdn.example.com/lah/LocalAIHub-Setup-0.21.0.exe"
+    "https://github.com/i-am-cie/local-ai-hub-next/releases/download/v0.21.1/LocalAIHub-Setup-0.21.1.exe",
+    "https://cdn.example.com/lah/LocalAIHub-Setup-0.21.1.exe"
   ]
 }
 ```
 
-- **签名文件**：`latest.json.sig` 是清单原始字节的 Ed25519 签名（`lah-release-sha256-v1:` 域 + SHA-256，与 `.exe.sig` 同一信任根）。客户端**先下载 `.sig` 并验签，再解析 JSON**；签名不匹配、下载失败或格式非法时给出中文提示并拒绝该清单。清单与签名必须**同目录并存**，分别命名为 `latest.json` 与 `latest.json.sig`（客户端会在清单 URL 路径后自动追加 `.sig`，保留查询串）；因此不要用不能拼接路径的图床随机短链作为客户端清单 URL，应使用对象存储/CDN 的固定路径或 GitHub Release 资源 URL（如 `https://github.com/i-am-cie/local-ai-hub-next/releases/download/v0.21.0/latest.json`）。
+- **签名文件**：`latest.json.sig` 是清单原始字节的 Ed25519 签名（`lah-release-sha256-v1:` 域 + SHA-256，与 `.exe.sig` 同一信任根）。客户端**先下载 `.sig` 并验签，再解析 JSON**；签名不匹配、下载失败或格式非法时给出中文提示并拒绝该清单。清单与签名必须**同目录并存**，分别命名为 `latest.json` 与 `latest.json.sig`（客户端会在清单 URL 路径后自动追加 `.sig`，保留查询串）；因此不要用不能拼接路径的图床随机短链作为客户端清单 URL，应使用对象存储/CDN 的固定路径或 GitHub Release 资源 URL（如 `https://github.com/i-am-cie/local-ai-hub-next/releases/download/v0.21.1/latest.json`）。
 - **多候选与优先级**：`LAH_APP_UPDATE_MANIFEST_URLS`（逗号/分号/空白分隔，最多 8 个）> `LAH_APP_UPDATE_MANIFEST_URL`（单个）> `settings.json` 的 `online.app_update.manifest_urls`；可用 `LAH_APP_UPDATE_USE_MANIFEST=0` 或 `online.app_update.use_manifest=false` 关闭。客户端按配置顺序尝试候选（例如先华东 CDN、再备用 CDN、再 GitHub Pages/Release 镜像），首个验签成功的候选优先采用并跳过回退；全部失败才回退 Supabase `app_release` / GitHub Releases API；签名或网络失败均保留缓存 TTL 状态。
 - **最低版本**：`min_version` 高于当前版本时仍展示更新说明，但标记为仅手动下载（拒绝自动下载，中文提示前往 Release 页面）。
-- **接入国内 CDN/对象存储**：发布时把 `dist/release/latest.json`、`latest.json.sig`、`LocalAIHub-Setup-<ver>.exe` 上传到对象存储（建议开启 HTTPS、禁止目录列表、内容类型 `application/json` / `application/octet-stream`）；将 `latest.json` 与 `latest.json.sig` 的公开 HTTPS URL 配到 `LAH_APP_UPDATE_MANIFEST_URLS`（或设置页/`settings.json`）。发布脚本可把镜像下载地址写进清单：`--mirror-url https://cdn.example.com/lah/LocalAIHub-Setup-0.21.0.exe`（可重复；客户端优先使用清单中的 GitHub 官方下载地址，镜像作为后续回退）；发布完成后可加 `--prune-github-releases --repo i-am-cie/local-ai-hub-next` 自动删除除最新外的旧 GitHub Release 及 tag（默认关闭，需显式给出参数；如遇 `gh` 未登录/无权限会 warning 但不影响已完成的本地构建）。镜像只是分发通道，**不能绕过 Ed25519 清单签名与安装包 SHA-256/签名校验**；若怀疑 CDN 被劫持或密钥泄露，轮换发布密钥后旧签名清单将不再受信任。由于当前没有购买/配置 Authenticode 证书，信任根仍是内嵌 Ed25519 公钥 + SHA-256，边界见 [`docs/SECURITY.md`](docs/SECURITY.md)。
+- **接入国内 CDN/对象存储**：发布时把 `dist/release/latest.json`、`latest.json.sig`、`LocalAIHub-Setup-<ver>.exe` 上传到对象存储（建议开启 HTTPS、禁止目录列表、内容类型 `application/json` / `application/octet-stream`）；将 `latest.json` 与 `latest.json.sig` 的公开 HTTPS URL 配到 `LAH_APP_UPDATE_MANIFEST_URLS`（或设置页/`settings.json`）。发布脚本可把镜像下载地址写进清单：`--mirror-url https://cdn.example.com/lah/LocalAIHub-Setup-0.21.1.exe`（可重复；客户端优先使用清单中的 GitHub 官方下载地址，镜像作为后续回退）；发布完成后可加 `--prune-github-releases --repo i-am-cie/local-ai-hub-next` 自动删除除最新外的旧 GitHub Release 及 tag（默认关闭，需显式给出参数；如遇 `gh` 未登录/无权限会 warning 但不影响已完成的本地构建）。镜像只是分发通道，**不能绕过 Ed25519 清单签名与安装包 SHA-256/签名校验**；若怀疑 CDN 被劫持或密钥泄露，轮换发布密钥后旧签名清单将不再受信任。由于当前没有购买/配置 Authenticode 证书，信任根仍是内嵌 Ed25519 公钥 + SHA-256，边界见 [`docs/SECURITY.md`](docs/SECURITY.md)。
 - `new_model_recommendations` 只推荐「`release` 在目录 `updated_at` 往前 6 个月内（按日期解析）、未安装、当前硬件能跑」的模型；`badge: new` 只在 release 缺失/非法时兜底，不能把超过窗口的旧 release 标成 NEW；目录 `updated_at` 距当前日期超过 180 天视为过期（`catalog_stats` / 推荐 / 总览带 `age_days / stale / stale_after_days`），并改以当前日期往前 6 个月作为新鲜度截止线；带 `local_match` 的本机专属条目在未命中时不会进入下载推荐；有同品类旧模型已安装时附带 `upgrade_from` 对比，推荐理由中的截止月份为动态生成。
 - `local-ai-hub sync` 只有 `updated / up_to_date / stale / not_configured` 返回退出码 0，`error / invalid` 返回 1；`local-ai-hub catalog reset [--json]` 删除远程缓存并恢复内置目录。
 

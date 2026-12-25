@@ -25,7 +25,7 @@ from .winproc import CREATE_NO_WINDOW as _CREATE_NO_WINDOW
 from .winproc import hidden_subprocess_kwargs
 
 APP_NAME = "Local AI Hub"
-APP_VERSION = "0.21.0"
+APP_VERSION = "0.21.1"
 CREATE_NO_WINDOW = _CREATE_NO_WINDOW
 SCHEMA_VERSION = 1
 DEFAULT_HOST = "127.0.0.1"

@@ -238,6 +238,18 @@ def test_run_shot_only_touches_target_shot(qapp: QApplication, container: AppCon
         tasks = drama.list_tasks(project["id"])
         assert any(t["kind"] == "shot" and t["shot_id"] == target["id"] for t in tasks)
 
+        def _target_stage_changed() -> bool:
+            fresh = drama.get_project(project["id"])
+            fresh_shots = {shot["id"]: shot for _ep, _sc, shot in drama_models.iter_shots(fresh)}
+            current = {
+                stage: str((fresh_shots[target["id"]].get("stages") or {}).get(stage, {}).get("status") or "pending")
+                for stage in before[target["id"]]
+            }
+            return current != before[target["id"]] or any(s != "pending" for s in current.values())
+
+        # Task record appears before the worker finishes updating the shot stages.
+        wait_until(qapp, _target_stage_changed)
+
         fresh = drama.get_project(project["id"])
         fresh_shots = {shot["id"]: shot for _ep, _sc, shot in drama_models.iter_shots(fresh)}
         for shot_id, stages in before.items():

@@ -193,9 +193,9 @@ def test_instance_pid_reuse_multi_window_and_dev_fallback(monkeypatch: pytest.Mo
 def test_public_docs_are_sanitized_and_current() -> None:
     """P1-3/P1-4/P1-9/P2-9/P2-10: public docs contain no personal paths and match v0.21.0."""
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert "LocalAIHub-Setup-0.21.0.exe" in readme
+    assert "LocalAIHub-Setup-0.21.1.exe" in readme
     assert "SmartScreen" in readme and "Get-FileHash" in readme
-    assert "releases/download/v0.21.0/LocalAIHub-Setup-0.21.0.exe" in readme
+    assert "releases/download/v0.21.1/LocalAIHub-Setup-0.21.1.exe" in readme
     assert "开箱即用模板生态" not in readme
     assert "开箱即用" not in readme or "模板" not in readme.split("开箱即用", 1)[1][:10]
 

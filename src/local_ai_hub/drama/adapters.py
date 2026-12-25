@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -142,6 +143,10 @@ def _fill_template(node: Any, mapping: dict[str, Any]) -> Any:
     if isinstance(node, list):
         return [_fill_template(value, mapping) for value in node]
     if isinstance(node, str):
+        exact = re.fullmatch(r"\{\{([a-z0-9_]+)\}\}", node)
+        if exact is not None and exact.group(1) in mapping:
+            # Preserve numeric/bool types for INT/FLOAT inputs (width, seed).
+            return mapping[exact.group(1)]
         value = node
         for key, replacement in mapping.items():
             value = value.replace("{{" + key + "}}", str(replacement))
@@ -484,16 +489,12 @@ class ComfyUIWorkflowProvider:
         }
 
     def _fill_model_placeholders(self, graph: dict[str, Any]) -> None:
-        """Best-effort: replace __CHECKPOINT__ with the first discovered stage model."""
+        """Replace ``__CHECKPOINT__`` only when a real checkpoint file exists."""
 
-        try:
-            registry = getattr(self._registry, "service", None)
-            caps: dict[str, Any] = getattr(registry, "capabilities", lambda: {})()
-            stage_cap = caps.get(self._kind) or {}
-            models = stage_cap.get("models_found") or []
-        except Exception:  # noqa: BLE001
-            models = []
-        if not models:
+        status = self._comfy_status()
+        raw = status.get("checkpoint_models")
+        checkpoints = [str(x) for x in raw if str(x).strip()] if isinstance(raw, list) else []
+        if not checkpoints:
             return
         for node in graph.values():
             if not isinstance(node, dict):
@@ -503,7 +504,7 @@ class ComfyUIWorkflowProvider:
                 continue
             for key, value in inputs.items():
                 if isinstance(value, str) and value == "__CHECKPOINT__":
-                    inputs[key] = models[0]
+                    inputs[key] = checkpoints[0]
 
     # ----------------------------------------------------------------- mapping
     def _mapping(self, request: dict[str, Any]) -> dict[str, Any]:

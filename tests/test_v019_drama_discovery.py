@@ -150,7 +150,11 @@ def test_workbench_detects_non_default_running_port(monkeypatch) -> None:
     monkeypatch.setattr(WorkbenchService, "_candidate_comfyui_ports", staticmethod(lambda port: [8188, 9001, 12345]))
     monkeypatch.setattr(
         "local_ai_hub.lifecycle.services.workbench.http_ok",
-        lambda url, timeout=1.0: ":9001/" in url,
+        lambda url, timeout=1.0: False,
+    )
+    monkeypatch.setattr(
+        "local_ai_hub.lifecycle.services.workbench.is_comfyui_running",
+        lambda endpoint, timeout=0.5: endpoint == "http://127.0.0.1:9001",
     )
     running, port, endpoint = wb._running_comfyui(8188)
     assert running is True and port == 9001 and endpoint == "http://127.0.0.1:9001"

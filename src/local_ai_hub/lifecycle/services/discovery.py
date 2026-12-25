@@ -26,7 +26,7 @@ from typing import Any
 from local_ai_hub.lifecycle.config import AppPaths
 from local_ai_hub.lifecycle.core.store import ModelStore
 from local_ai_hub.lifecycle.core.toolchain import find_comfyui_roots
-from local_ai_hub.lifecycle.deploy.runner import http_json, http_ok, http_request
+from local_ai_hub.lifecycle.deploy.runner import http_json, http_request, is_comfyui_running
 from local_ai_hub.lifecycle.services.settings_service import SettingsService, configured_comfyui_endpoint
 from local_ai_hub.model_dir_catalog import (
     AUDIO_HINTS,
@@ -73,10 +73,7 @@ AUX_COMFY_SUBFOLDERS: dict[str, str] = dict(COMFY_AUX_SUBFOLDERS)
 #: Author-independent default scan roots. Derived from the shared auto-discovery
 #: layout; keep the historical ``(path, origin)`` tuple shape for callers/tests.
 DEFAULT_MODEL_ROOTS: list[tuple[str, str]] = [
-    (f"{drive}/{rel}", "default")
-    for drive in ("D:",)
-    for rel in AUTO_MODEL_SUBDIRS
-    if not rel.startswith("ComfyUI")
+    (f"{drive}/{rel}", "default") for drive in ("D:",) for rel in AUTO_MODEL_SUBDIRS if not rel.startswith("ComfyUI")
 ]
 
 
@@ -122,7 +119,10 @@ def classify_hf_config(dir_path: Path) -> str | None:
         model_type = str(data.get("model_type") or "").lower()
         archs = data.get("architectures") or []
         arch_text = json.dumps(archs).lower()
-        if model_type in {"clip_vision", "vae", "unet", "controlnet", "t5", "clip", "text_encoder"} and "forcausallm" not in arch_text:
+        if (
+            model_type in {"clip_vision", "vae", "unet", "controlnet", "t5", "clip", "text_encoder"}
+            and "forcausallm" not in arch_text
+        ):
             return "image"
         if any(h in arch_text or h in model_type for h in TEXT_ARCH_HINTS):
             return "text"
@@ -195,7 +195,9 @@ class DiscoveryService:
         for raw in extra_all:
             if isinstance(raw, str) and raw.strip():
                 origin = "custom" if raw in custom else "custom-disabled"
-                candidates.append((Path(raw), origin, "用户自定义扫描目录" + ("" if origin == "custom" else "（简单模式下未启用）")))
+                candidates.append(
+                    (Path(raw), origin, "用户自定义扫描目录" + ("" if origin == "custom" else "（简单模式下未启用）"))
+                )
         for root in find_comfyui_roots(self.paths, self.effective_extra_roots()):
             candidates.append((root / "models", "comfyui", "ComfyUI 模型目录"))
         if DEFAULT_MODEL_ROOTS and not os.environ.get("LAH_DISABLE_AUTO_DISCOVERY"):
@@ -309,7 +311,11 @@ class DiscoveryService:
                             "port": 11434,
                             "install_path": str(manifest_root.parent),
                             "size_gb": None,
-                            "metadata": {"scanner": "ollama-disk", "endpoint": endpoint, "manifest": str(Path(current, fname))},
+                            "metadata": {
+                                "scanner": "ollama-disk",
+                                "endpoint": endpoint,
+                                "manifest": str(Path(current, fname)),
+                            },
                         }
                     )
         return records
@@ -392,12 +398,16 @@ class DiscoveryService:
         port, endpoint = configured_comfyui_endpoint(self.settings.get())
         running = False
         if probe_network:
-            running = http_ok(endpoint + "/system_stats", timeout=1.2)
+            running = is_comfyui_running(endpoint, timeout=1.2)
         for root in find_comfyui_roots(self.paths, extra_roots):
             if self._hit_deadline(deadline):
                 break
             models_dir = root / "models"
-            subfolders: list[tuple[str, str | None]] = [("checkpoints", None), ("diffusion_models", None), ("unet", None)]
+            subfolders: list[tuple[str, str | None]] = [
+                ("checkpoints", None),
+                ("diffusion_models", None),
+                ("unet", None),
+            ]
             subfolders.extend(AUX_COMFY_SUBFOLDERS.items())
             for sub, folder_category in subfolders:
                 if self._hit_deadline(deadline):
@@ -478,7 +488,14 @@ class DiscoveryService:
                 if depth + 1 < max_depth:
                     stack.append((path, depth + 1))
 
-    def _hf_record(self, model_dir: Path, scanner: str, runtime: str = "huggingface", category: str | None = None, extra: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _hf_record(
+        self,
+        model_dir: Path,
+        scanner: str,
+        runtime: str = "huggingface",
+        category: str | None = None,
+        extra: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         name = model_dir.name
         if name.startswith("models--"):
             parts = name.split("--")
@@ -487,9 +504,16 @@ class DiscoveryService:
             display = name
         path_lower = str(model_dir).lower()
         path_audio_hint = any(
-            hint in path_lower for hint in ("asr_models", "indextts", "cosyvoice", "faster-whisper", "whisper", "/tts", "\\tts")
+            hint in path_lower
+            for hint in ("asr_models", "indextts", "cosyvoice", "faster-whisper", "whisper", "/tts", "\\tts")
         )
-        cat = category or ("audio" if path_audio_hint else None) or classify_name(display) or classify_hf_config(model_dir) or "text"
+        cat = (
+            category
+            or ("audio" if path_audio_hint else None)
+            or classify_name(display)
+            or classify_hf_config(model_dir)
+            or "text"
+        )
         size_gb = _dir_size_gb(model_dir)
         meta = {
             "scanner": scanner,
@@ -573,7 +597,9 @@ class DiscoveryService:
                     if any(n.endswith((".safetensors", ".bin")) for n in names) or "model_index.json" in names:
                         per_root += 1
                         runtime = "lmstudio" if is_lm_studio else "huggingface"
-                        records.append(self._hf_record(directory, "lmstudio" if is_lm_studio else "huggingface", runtime=runtime))
+                        records.append(
+                            self._hf_record(directory, "lmstudio" if is_lm_studio else "huggingface", runtime=runtime)
+                        )
                     continue
                 # Loose weight files (GGUF / checkpoints) inside this directory
                 weight_files = [n for n in names if Path(n).suffix.lower() in WEIGHT_EXT]
@@ -602,7 +628,11 @@ class DiscoveryService:
                             "port": None,
                             "install_path": str(directory),
                             "size_gb": round(gguf_size / 1e9, 2),
-                            "metadata": {"scanner": "lmstudio" if is_lm_studio else "gguf-scan", "path": str(directory), "files": top_weights[:50]},
+                            "metadata": {
+                                "scanner": "lmstudio" if is_lm_studio else "gguf-scan",
+                                "path": str(directory),
+                                "files": top_weights[:50],
+                            },
                         }
                     )
                     continue
@@ -629,7 +659,11 @@ class DiscoveryService:
                         "port": None,
                         "install_path": str(directory),
                         "size_gb": round(size_gb / 1e9, 2),
-                        "metadata": {"scanner": "local-dir", "path": str(directory), "files": sorted(weight_files)[:50]},
+                        "metadata": {
+                            "scanner": "local-dir",
+                            "path": str(directory),
+                            "files": sorted(weight_files)[:50],
+                        },
                     }
                 )
         return records

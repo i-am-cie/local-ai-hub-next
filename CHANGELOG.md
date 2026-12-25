@@ -4,6 +4,27 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.21.1] - 2026-12-25
+
+修复 AI 漫剧能力检测不全、ComfyUI 端口误判、本机 TTS/GGUF 漏检与关键帧工作流与本机模型不匹配问题。
+
+### Fixed
+
+- **ComfyUI 自动发现**：`find_comfyui_roots()` 增加固定盘通用路径（`ComfyUI` / `ComfyUI_windows_portable` / `AItools\ComfyUI`）及共享模型根反推（`discover_model_roots()` 返回的 `.../ComfyUI/models` → `.../ComfyUI`），便携版安装（如 `<盘符>:\ComfyUI\ComfyUI_windows_portable\ComfyUI`）可自动识别；仍支持 `LAH_COMFYUI_DIR` / `COMFYUI_ROOT` / 设置中的目录覆盖。
+- **ComfyUI 端口严格校验**：新增 `is_comfyui_running()` / `is_comfyui_system_stats()`，对 `/system_stats` 做 JSON 校验（必须包含 `system.comfyui_version` 或设备/系统字段）；任意监听端口（例如 QQ 的本地端口）即使返回 HTTP 200 也不会被误判为 ComfyUI。工作台对非配置端口强制走严格校验，lifecycle 发现同样使用严格校验。
+- **工作台分类误判**：`WorkbenchService._workbench_type()` 不再把未列出的类别（`upscale` / `component` 等）默认当成 `chat`，旧逻辑会让 `4x-UltraSharp.pth` 这类超分模型被 AI 漫剧误认成在线文本模型（扫描后出现“已检测到在线文本模型：4x-UltraSharp”）；`_detect_workbench_llm()` 同时要求 `supported=True`，LLM 解析优先探测配置的本地 llama.cpp 端口并携带 API Key。
+- **配音环境漏检**：`_tts_base_roots()` 追加已发现模型根的同级目录（如 `<工具盘>:\AItools`），可找到 `IndexTTS` / `CosyVoice` 项目；启动命令自动选用项目 `.venv`（或 CosyVoice 同级的 `env-cosyvoice3`）并显式传 `--model_dir` 指向真实权重目录。
+- **文本模型检测**：`_probe_local_llm()` 自动探测 `settings.coding_tools.server_url`（默认 `http://127.0.0.1:8081`）并携带对应 API Key（兼容 llama-server 鉴权）。服务未启动但本机存在 GGUF 模型时，准备卡会提示已找到模型并说明启动后刷新即可自动识别，不再只显示“去外部模型服务”。
+- **扫描口径一致**：ComfyUI 根目录正确识别后，lifecycle discovery 把 `.../ComfyUI/models` 标记为 `origin=comfyui` 并按权重文件逐条分类，不再把 `diffusion_models` / `upscale_models` 文件夹当作单个 gguf/本地模型；本机实测 12 条恢复为 40 条（text 1 / image 2 / video 1 / audio 9 / upscale 5 / 3d 1 / component 21）。
+- **关键帧真实出图**：`ProviderRegistry._local_qwen_image_pack()` 在本机存在 Qwen-Image 2.1 的 `diffusion_models` + `text_encoders` + `vae` 权重时，自动构建原生 ComfyUI API 图（`UNETLoader` / `CLIPLoader(type=qwen_image)` / `VAELoader` / `ModelSamplingAuraFlow` / `CLIPTextEncode` / `EmptySD3LatentImage` / `KSampler` / `VAEDecode` / `SaveImage`），避免用 `CheckpointLoaderSimple` 加载 diffusion 权重失败；`UNETLoader`、`ModelSamplingAuraFlow` 加入核心节点表。
+- **工作流占位符安全填充**：`__CHECKPOINT__` 只允许用 `models/checkpoints` 下真实存在的 checkpoint 文件名替换（`comfyui_status()` 新增 `checkpoint_models` 字段），兼容旧 checkpoint 模板且不再错误拿 LoRA / text encoder 顶替。
+- **模板变量类型**：`_fill_template()` 对完整占位符（如 `{{width}}`、`{{seed}}`）保留原始整数/布尔类型，只对嵌入字符串的占位符做字符串替换，满足 ComfyUI INT 输入校验。
+- **测试**：新增 `tests/test_v0211_local_detection.py` 8 项回归（端口 200 误判、便携版根发现、Qwen 原生图构建、整数模板、TTS 发现与启动命令、8081 鉴权探测）；更新 discovery/drama 测试模拟；稳定 `test_run_shot_only_touches_target_shot` 的异步等待条件。
+
+### Changed
+
+- 版本号同步至 `0.21.1`（`pyproject.toml`、`config.APP_VERSION`、`LocalAIHub.version.txt`、`uv.lock`、README 下载/校验链接与 `latest.json` 示例）。
+
 ## [0.21.0] - 2026-12-25
 
 硬件识别与推荐从「固定 8GB 显存 + 16GB 内存四档参考机」升级为**面向所有主流显卡/内存/CPU/磁盘/OS 的数据库驱动识别与个性化配置建议**。软件不再只服务参考机：任何主流 NVIDIA / AMD / Intel / Apple Silicon / 核显 / 无独显 / 多显卡用户都能看到属于自己的检测结果与可执行方案。

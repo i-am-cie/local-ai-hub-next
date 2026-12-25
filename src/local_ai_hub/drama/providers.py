@@ -29,6 +29,7 @@ A provider is any object with ``execute(request: dict) -> dict`` (see
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import json
 import os
 import shutil
@@ -287,10 +288,12 @@ class ProviderRegistry:
         entry = self._detect_endpoint_llm()
         if entry is not None:
             return entry
-        wb = self._detect_workbench_llm()
-        if wb is not None:
-            return wb
-        return self._probe_local_llm()
+        # Prefer the configured local llama.cpp port (carries API key) before
+        # falling back to scanned workbench records.
+        local = self._probe_local_llm()
+        if local is not None:
+            return local
+        return self._detect_workbench_llm()
 
     def _detect_endpoint_llm(self) -> dict[str, Any] | None:
         paths = self._paths()
@@ -323,13 +326,13 @@ class ProviderRegistry:
         except Exception:  # noqa: BLE001
             return None
         for model in models:
-            if model.get("workbench_type") != "chat":
+            if model.get("workbench_type") != "chat" or not model.get("supported"):
                 continue
             if model.get("status") == "running" or model.get("endpoint"):
                 return {
                     "id": model.get("uid"),
                     "name": model.get("name"),
-                    "model": model.get("model_id") or "",
+                    "model": model.get("model_id") or model.get("runtime_model") or "",
                     "models": [],
                     "protocol": "local",
                     "base_url": model.get("endpoint") or "",
@@ -360,7 +363,150 @@ class ProviderRegistry:
         ref = pack.get("workflow_ref")
         return isinstance(ref, dict) and bool(str(ref.get("path") or ""))
 
-    def _pack_for(self, kind: str, project: dict[str, Any] | None) -> dict[str, Any] | None:
+    @staticmethod
+    def _local_weight_files(models_dir: Path, folders: tuple[str, ...]) -> list[str]:
+        """Relative names of substantial weight files in ComfyUI model subfolders."""
+
+        found: list[str] = []
+        suffixes = {".safetensors", ".ckpt", ".pt", ".pth", ".gguf", ".bin"}
+        for folder in folders:
+            base = models_dir / folder
+            if not base.is_dir():
+                continue
+            try:
+                for path in base.rglob("*"):
+                    if not path.is_file() or path.suffix.lower() not in suffixes:
+                        continue
+                    if path.name.lower().startswith("put_"):
+                        continue
+                    with contextlib.suppress(OSError):
+                        if path.stat().st_size < 16 * 1024 * 1024:
+                            continue
+                        found.append(path.relative_to(base).as_posix())
+            except OSError:
+                continue
+        return sorted(set(found))
+
+    @staticmethod
+    def _pick_local_weight(
+        candidates: list[str],
+        required: tuple[str, ...],
+        prefer: tuple[tuple[str, int], ...],
+        exclude: tuple[str, ...] = (),
+    ) -> str | None:
+        best: str | None = None
+        best_score = -(10**9)
+        for name in candidates:
+            low = name.lower()
+            if any(token in low for token in exclude):
+                continue
+            if not all(token in low for token in required):
+                continue
+            score = sum(weight for token, weight in prefer if token in low)
+            if low.endswith(".safetensors"):
+                score += 1
+            if best is None or score > best_score:
+                best, best_score = name, score
+        return best
+
+    @classmethod
+    def _local_qwen_image_pack(cls, comfy: dict[str, Any]) -> dict[str, Any] | None:
+        """Build a native Qwen-Image 2.1 API workflow from the local ComfyUI files.
+
+        The generic checkpoint template cannot run a ``diffusion_models`` +
+        ``text_encoders`` + ``vae`` stack (Qwen-Image 2.1); choosing the right
+        loader nodes here lets a real local install generate keyframes without
+        any manual model-name wiring.
+        """
+
+        root = str(comfy.get("root") or "").strip()
+        if not root:
+            return None
+        models_dir = Path(root) / "models"
+        unet = cls._pick_local_weight(
+            cls._local_weight_files(models_dir, ("diffusion_models", "unet")),
+            required=("qwen",),
+            prefer=(("image", 10), ("2.1", 8), ("2_1", 8), ("convrot", 2), ("int8", 2)),
+            exclude=("edit", "minimax", "seedvr", "trellis", "relay", "wan", "ltx", "h3"),
+        )
+        clip = cls._pick_local_weight(
+            cls._local_weight_files(models_dir, ("text_encoders", "clip")),
+            required=("qwen",),
+            prefer=(("qwen3vl_8b", 20), ("qwen3.5_9b", 8), ("qwen_2.5_vl", 4), ("int8", 2), ("fp8", 1)),
+            exclude=("minimax", "edit", "pe_i2i", "32b", "h3"),
+        )
+        vae = cls._pick_local_weight(
+            cls._local_weight_files(models_dir, ("vae",)),
+            required=("qwen",),
+            prefer=(("image", 10), ("2.1", 8), ("2_1", 8)),
+            exclude=("seedvr", "minimax", "trellis", "relay", "h3"),
+        )
+        if not (unet and clip and vae):
+            return None
+        graph: dict[str, Any] = {
+            "1": {"class_type": "UNETLoader", "inputs": {"unet_name": unet, "weight_dtype": "default"}},
+            "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": clip, "type": "qwen_image"}},
+            "3": {"class_type": "VAELoader", "inputs": {"vae_name": vae}},
+            "4": {"class_type": "ModelSamplingAuraFlow", "inputs": {"shift": 3.1, "model": ["1", 0]}},
+            "5": {"class_type": "CLIPTextEncode", "inputs": {"text": "{{prompt}}", "clip": ["2", 0]}},
+            "6": {"class_type": "CLIPTextEncode", "inputs": {"text": "{{negative_prompt}}", "clip": ["2", 0]}},
+            "7": {
+                "class_type": "EmptySD3LatentImage",
+                "inputs": {"width": "{{width}}", "height": "{{height}}", "batch_size": 1},
+            },
+            "8": {
+                "class_type": "KSampler",
+                "inputs": {
+                    "seed": "{{seed}}",
+                    "steps": 30,
+                    "cfg": 1.0,
+                    "sampler_name": "euler",
+                    "scheduler": "simple",
+                    "denoise": 1.0,
+                    "model": ["4", 0],
+                    "positive": ["5", 0],
+                    "negative": ["6", 0],
+                    "latent_image": ["7", 0],
+                },
+            },
+            "9": {"class_type": "VAEDecode", "inputs": {"samples": ["8", 0], "vae": ["3", 0]}},
+            "10": {"class_type": "SaveImage", "inputs": {"filename_prefix": "lah-keyframe", "images": ["9", 0]}},
+        }
+        return {
+            "id": "comfyui-qwen-image-2.1",
+            "name": "Qwen-Image 2.1 本机文生图（关键帧）",
+            "stage": "keyframe",
+            "engine": "comfyui",
+            "source": "local-detected",
+            "description": "按本机已安装的 Qwen-Image 2.1 权重自动组图（UNETLoader + CLIPLoader + VAELoader）。",
+            "models": [unet, clip, vae],
+            "prompt_tokens": ["prompt", "negative_prompt", "width", "height", "seed"],
+            "workflow_format": "api",
+            "workflow": graph,
+        }
+
+    @staticmethod
+    def _checkpoint_models(comfy: dict[str, Any]) -> list[str]:
+        raw = comfy.get("checkpoint_models")
+        if isinstance(raw, list):
+            return [str(x) for x in raw if str(x).strip()]
+        return []
+
+    @classmethod
+    def _fill_checkpoint_placeholders(cls, graph: dict[str, Any], comfy: dict[str, Any]) -> None:
+        checkpoints = cls._checkpoint_models(comfy)
+        if not checkpoints or not isinstance(graph, dict):
+            return
+        for node in graph.values():
+            if not isinstance(node, dict) or not isinstance(node.get("inputs"), dict):
+                continue
+            for key, value in list(node["inputs"].items()):
+                if isinstance(value, str) and value == "__CHECKPOINT__":
+                    node["inputs"][key] = checkpoints[0]
+
+    def _pack_for(
+        self, kind: str, project: dict[str, Any] | None, comfy: dict[str, Any] | None = None
+    ) -> dict[str, Any] | None:
         stage = KIND_STAGE.get(kind)
         if not stage:
             return None
@@ -376,6 +522,11 @@ class ProviderRegistry:
         binding = self._bindings.get(stage)
         if binding is not None and self._has_workflow(binding):
             return binding
+        if kind == "image":
+            status = comfy if comfy is not None else self._comfy_status()
+            local_pack = self._local_qwen_image_pack(status)
+            if local_pack is not None:
+                return local_pack
         return next((p for p in packs if p.get("stage") == stage and self._has_workflow(p)), None)
 
     # --------------------------------------------------- workflow bindings API
@@ -456,13 +607,7 @@ class ProviderRegistry:
         root_path = Path(root) if root else None
         models_dir = root_path / "models" if root_path else None
         graph, report = workflow_graph.resolve_pack_graph(entry, root_path, models_dir=models_dir)
-        stage_models = self._models_by_stage(comfy).get(stage, [])
-        if graph and stage_models:
-            for node in graph.values():
-                if isinstance(node, dict) and isinstance(node.get("inputs"), dict):
-                    for key, value in node["inputs"].items():
-                        if isinstance(value, str) and value == "__CHECKPOINT__":
-                            node["inputs"][key] = stage_models[0]
+        self._fill_checkpoint_placeholders(graph, comfy)
         validation = workflow_graph.validate_api_graph(graph, models_dir=models_dir) if graph else report
         report = dict(report)
         report.update(
@@ -617,7 +762,18 @@ class ProviderRegistry:
 
     # ------------------------------------------------------------- local TTS
     @staticmethod
-    def _tts_base_roots() -> list[Path]:
+    def _discovered_model_roots() -> list[Path]:
+        if os.environ.get("LAH_DISABLE_AUTO_DISCOVERY"):
+            return []
+        try:
+            from local_ai_hub.scanner import discover_model_roots
+
+            return list(discover_model_roots())
+        except Exception:  # noqa: BLE001 - optional auto discovery
+            return []
+
+    @classmethod
+    def _tts_base_roots(cls) -> list[Path]:
         roots: list[Path] = []
         env_map = {"INDEXTTS_DIR": Path, "COSYVOICE_DIR": Path}
         for env, ctor in env_map.items():
@@ -631,17 +787,66 @@ class ProviderRegistry:
         for entry in custom_roots.split(os.pathsep):
             if entry.strip():
                 roots.append(Path(entry.strip()))
+        # Tools installed on another drive (e.g. D:\AItools\IndexTTS next to
+        # D:\AItools\models) are found through the shared model-root discovery.
+        for model_root in cls._discovered_model_roots():
+            parent = model_root.parent
+            roots.append(parent)
+            if parent.name.lower() == "models":
+                roots.append(parent.parent)
         roots.append(home / "AItools")
         roots.append(home / "IndexTTS")
         roots.append(home / "CosyVoice")
         seen: set[str] = set()
         out: list[Path] = []
         for root in roots:
-            key = str(root)
+            key = str(root).lower()
             if key not in seen:
                 seen.add(key)
                 out.append(root)
         return out
+
+    @classmethod
+    def _tts_model_dir(cls, engine: str, root: Path) -> Path | None:
+        """Best-effort location of the TTS weights next to a project checkout."""
+
+        candidates: list[Path] = []
+        if engine == "IndexTTS":
+            candidates.append(root / "checkpoints")
+        else:
+            candidates.append(root / "pretrained_models" / "CosyVoice2-0.5B")
+            candidates.append(root / "pretrained_models" / "CosyVoice3-0.5B-2512")
+        token = "indextts" if engine == "IndexTTS" else "cosyvoice"
+        for model_root in cls._discovered_model_roots():
+            try:
+                for child in sorted(model_root.iterdir()):
+                    if child.is_dir() and token in child.name.lower():
+                        candidates.append(child)
+            except OSError:
+                continue
+            if model_root.parent.name.lower() == "aitools":
+                with contextlib.suppress(OSError):
+                    for child in sorted((model_root.parent / "models").iterdir()):
+                        if child.is_dir() and token in child.name.lower():
+                            candidates.append(child)
+        for candidate in candidates:
+            if candidate.is_dir() and any(candidate.iterdir()):
+                return candidate
+        return None
+
+    @classmethod
+    def _tts_start_command(cls, engine: str, root: Path, port: int) -> str:
+        """Build a command that uses the project's own venv and real weights."""
+
+        python_exe = root / ".venv" / "Scripts" / "python.exe"
+        if not python_exe.is_file():
+            alt_env = root.parent / "env-cosyvoice3" / "Scripts" / "python.exe"
+            python_exe = alt_env if alt_env.is_file() else Path("python")
+        parts = [f'"{python_exe}"' if " " in str(python_exe) else str(python_exe), "webui.py", "--port", str(port)]
+        model_dir = cls._tts_model_dir(engine, root)
+        if model_dir is not None:
+            parts.extend(["--model_dir", f'"{model_dir}"'])
+        return " ".join(parts)
 
     @staticmethod
     def _tts_markers(root: Path) -> str | None:
@@ -718,6 +923,10 @@ class ProviderRegistry:
                 + list(root.glob("runtime/python"))
             )
             models = [m.name for m in markers if m.is_dir()][:3]
+            model_dir = cls._tts_model_dir(engine, root)
+            if model_dir is not None and model_dir.name not in models:
+                models.insert(0, model_dir.name)
+            models = models[:3]
             probe = cls._probe_tts_port(engine, root)
             port = int(probe["port"]) if probe["port"] else TTS_PROBE_PORTS[engine][0]
             found.append(
@@ -729,7 +938,7 @@ class ProviderRegistry:
                     "running": bool(probe["running"]),
                     "port": probe["port"],
                     "probe_url": probe["probe_url"],
-                    "start_command": TTS_START_COMMAND[engine].format(port=port),
+                    "start_command": cls._tts_start_command(engine, root, port),
                     "webui": "webui.py",
                 }
             )
@@ -757,20 +966,56 @@ class ProviderRegistry:
                         ids.append(mid)
         return ids
 
+    def _configured_llama_endpoint(self) -> tuple[str, str]:
+        """Return ``(openai_v1_base, api_key)`` from coding-tools settings."""
+
+        base = "http://127.0.0.1:8081"
+        key = os.environ.get("LLAMA_API_KEY") or ""
+        container = self._container()
+        settings = getattr(container, "settings", None) if container is not None else None
+        if settings is not None:
+            with contextlib.suppress(Exception):
+                cfg = settings.get().get("coding_tools") or {}
+                raw = str(cfg.get("server_url") or "").strip().rstrip("/")
+                if raw:
+                    base = raw
+                configured_key = str(cfg.get("api_key") or "").strip()
+                if configured_key:
+                    key = configured_key
+        if not base.startswith(("http://", "https://")):
+            base = "http://127.0.0.1:8081"
+        if not base.endswith("/v1"):
+            base += "/v1"
+        return base, str(key or "").strip()
+
     def _probe_local_llm(self) -> dict[str, Any] | None:
         """Probe a running Ollama / common local OpenAI-compatible server (read-only)."""
 
+        llama_base, api_key = self._configured_llama_endpoint()
         candidates: list[tuple[str, str, str, str]] = [
             ("Ollama", "http://127.0.0.1:11434/v1", "http://127.0.0.1:11434/api/tags", "ollama"),
             ("LM Studio", "http://127.0.0.1:1234/v1", "http://127.0.0.1:1234/v1/models", "openai"),
+            ("llama.cpp", llama_base, llama_base + "/models", "openai"),
             ("llama.cpp", "http://127.0.0.1:8080/v1", "http://127.0.0.1:8080/v1/models", "openai"),
             ("vLLM", "http://127.0.0.1:8000/v1", "http://127.0.0.1:8000/v1/models", "openai"),
         ]
+        # De-duplicate while keeping order (configured port may already be 8080).
+        unique: list[tuple[str, str, str, str]] = []
+        seen_urls: set[str] = set()
+        for candidate in candidates:
+            if candidate[2] in seen_urls:
+                continue
+            seen_urls.add(candidate[2])
+            unique.append(candidate)
+        candidates = unique
+        headers = {"Accept": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
 
         def probe(candidate: tuple[str, str, str, str]) -> tuple[tuple[str, str, str, str], dict[str, Any] | None]:
             name, base, probe_url, protocol = candidate
             try:
-                req = urllib.request.Request(probe_url, headers={"Accept": "application/json"})
+                req = urllib.request.Request(probe_url, headers=headers)
                 with urllib.request.urlopen(req, timeout=0.55) as resp:
                     if int(getattr(resp, "status", 200)) != 200:
                         return candidate, None
@@ -781,7 +1026,7 @@ class ProviderRegistry:
             # Strict: a 200 JSON body without a recognised model id list is not an LLM endpoint.
             if not models:
                 return candidate, None
-            return candidate, {
+            entry: dict[str, Any] = {
                 "id": f"local-{name.lower().replace(' ', '-')}",
                 "name": name,
                 "model": models[0],
@@ -789,9 +1034,12 @@ class ProviderRegistry:
                 "protocol": "openai" if protocol == "openai" else "ollama",
                 "base_url": base,
             }
+            if api_key:
+                entry["api_key"] = api_key
+            return candidate, entry
 
         found: dict[int, dict[str, Any] | None] = {}
-        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(candidates)) as pool:
             futures = {pool.submit(probe, candidate): idx for idx, candidate in enumerate(candidates)}
             for future in concurrent.futures.as_completed(futures):
                 _candidate, result = future.result()
@@ -879,7 +1127,37 @@ class ProviderRegistry:
         capability = self._default_capability("llm")
         entry = self._detect_llm()
         if entry is None:
-            capability["detail"] = "还没有在线的文本模型；到「设置 → 外部模型服务」添加并检查通过后，就能真正生成剧本。"
+            local_gguf: list[str] = []
+            container = self._container()
+            workbench = getattr(container, "workbench", None) if container is not None else None
+            if workbench is not None:
+                with contextlib.suppress(Exception):
+                    for record in workbench.list_models() or []:
+                        runtime = str(record.get("runtime") or "").lower()
+                        name = str(record.get("name") or record.get("id") or "")
+                        if runtime in {"gguf", "llamacpp", "llama.cpp"} or name.lower().endswith(".gguf"):
+                            local_gguf.append(name)
+            if local_gguf:
+                base, _key = self._configured_llama_endpoint()
+                capability.update(
+                    {
+                        "installed": True,
+                        "running": False,
+                        "models_found": local_gguf[:6],
+                        "detail": (
+                            f"已找到本机文本模型 {local_gguf[0]}（GGUF），但本机 llama.cpp / Ollama 服务还没启动，"
+                            "所以暂时不能生成剧本。"
+                        ),
+                        "hint": (
+                            f"先启动本机 llama.cpp 或 Ollama 服务（例如项目里的 start-llama-server 脚本），"
+                            f"再点「刷新」；本应用会自动探测 {base}，无需重新下载。"
+                        ),
+                    }
+                )
+            else:
+                capability["detail"] = (
+                    "还没有在线的文本模型；到「设置 → 外部模型服务」添加并检查通过后，就能真正生成剧本。"
+                )
             return capability
         model = entry.get("model") or (entry.get("models") or [None])[0] or "默认模型"
         provider = f"endpoint:{entry.get('id') or 'local'}"
@@ -897,9 +1175,9 @@ class ProviderRegistry:
     def _comfy_capability(self, kind: str, comfy: dict[str, Any] | None = None) -> dict[str, Any]:
         capability = self._default_capability(kind)
         stage = KIND_STAGE.get(kind) or kind
-        pack = self._pack_for(kind, None)
         if comfy is None:
             comfy = self._comfy_status()
+        pack = self._pack_for(kind, None, comfy=comfy)
         installed = bool(comfy.get("installed") or comfy.get("root"))
         running = bool(comfy.get("running"))
         url = str(comfy.get("url") or comfy.get("endpoint") or "")
@@ -963,12 +1241,7 @@ class ProviderRegistry:
         root_path = Path(root) if root else None
         models_dir = root_path / "models" if root_path else None
         graph, report = workflow_graph.resolve_pack_graph(pack, root_path, models_dir=models_dir)
-        if graph and stage_models:
-            for node in graph.values():
-                if isinstance(node, dict) and isinstance(node.get("inputs"), dict):
-                    for key, value in node["inputs"].items():
-                        if isinstance(value, str) and value == "__CHECKPOINT__":
-                            node["inputs"][key] = stage_models[0]
+        self._fill_checkpoint_placeholders(graph, comfy)
         validation = workflow_graph.validate_api_graph(graph, models_dir=models_dir)
         blockers = list(validation["errors"]) + list(validation["missing_models"]) + list(validation["placeholders"])
         boundary = report.get("boundary") or ""

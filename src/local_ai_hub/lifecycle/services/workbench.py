@@ -33,7 +33,13 @@ from local_ai_hub.lifecycle.core.store import ModelStore
 from local_ai_hub.lifecycle.core.toolchain import find_comfyui_roots
 from local_ai_hub.lifecycle.deploy.context import DeployError
 from local_ai_hub.lifecycle.deploy.process_manager import ProcessManager
-from local_ai_hub.lifecycle.deploy.runner import http_json, http_ok, http_request, port_in_use
+from local_ai_hub.lifecycle.deploy.runner import (
+    http_json,
+    http_ok,
+    http_request,
+    is_comfyui_running,
+    port_in_use,
+)
 from local_ai_hub.lifecycle.services.settings_service import (
     SettingsService,
     coerce_comfyui_port,
@@ -47,6 +53,8 @@ WORKBENCH_TYPES = {
     "image": "image",
     "video": "video",
     "3d": "3d",
+    "upscale": "upscale",
+    "component": "component",
 }
 
 # Runtimes that expose an OpenAI-compatible ``/v1/chat/completions`` endpoint
@@ -390,6 +398,28 @@ class WorkbenchService:
         return sorted(set(names))
 
     @staticmethod
+    def _comfyui_checkpoint_files(root: Path | None) -> list[str]:
+        """Checkpoint names loadable by ``CheckpointLoaderSimple`` (checkpoints/ relative)."""
+
+        if root is None:
+            return []
+        base = root / "models" / "checkpoints"
+        if not base.is_dir():
+            return []
+        names: list[str] = []
+        try:
+            for path in base.rglob("*"):
+                if path.is_file() and path.suffix.lower() in {".safetensors", ".ckpt", ".pt", ".pth"}:
+                    with contextlib.suppress(OSError):
+                        if path.stat().st_size >= 16 * 1024 * 1024:
+                            names.append(path.relative_to(base).as_posix())
+                if len(names) >= 80:
+                    break
+        except OSError:
+            return names
+        return sorted(set(names))
+
+    @staticmethod
     def _netstat_listening_ports() -> list[int]:
         """Fallback listener enumeration via ``netstat -ano`` when psutil misses sockets."""
 
@@ -461,7 +491,13 @@ class WorkbenchService:
         def probe(port: int) -> tuple[int, bool]:
             endpoint = f"http://127.0.0.1:{port}"
             try:
-                return port, bool(http_ok(endpoint + "/system_stats", timeout=0.8 if port == configured_port else 0.45))
+                if port == configured_port:
+                    # Explicitly configured port keeps the fast health-check path.
+                    return port, bool(http_ok(endpoint + "/system_stats", timeout=0.8))
+                # Arbitrary listening ports belong to unrelated programs (QQ, chat
+                # clients, dev servers) that may answer 200 on every path: require
+                # a genuine ComfyUI /system_stats payload before calling it ComfyUI.
+                return port, bool(is_comfyui_running(endpoint, timeout=0.45))
             except Exception:  # noqa: BLE001 - probe failures are simply "not here"
                 return port, False
 
@@ -499,6 +535,7 @@ class WorkbenchService:
         workflows_dir = root / "user" / "default" / "workflows" if root else None
         python_exe = self._comfyui_python(root) if root else None
         models = self._comfyui_model_files(root)
+        checkpoint_models = self._comfyui_checkpoint_files(root)
 
         owned = self._load_owned()
         owned_state = "none"  # none | owned | stale | external
@@ -558,6 +595,7 @@ class WorkbenchService:
             "workflows": workflows[:12],
             "workflow_entries": workflow_entries,
             "models": models,
+            "checkpoint_models": checkpoint_models,
             "model_count": len(models),
             "autostart": bool(cfg.get("comfyui_autostart", True)),
             "python": python_exe or "",
@@ -809,7 +847,10 @@ class WorkbenchService:
         category = record.get("category") or ""
         if category == "audio":
             return "audio"
-        return WORKBENCH_TYPES.get(category, "chat")
+        # Never default unknown categories (upscale / component / other) to
+        # "chat": that made chat providers mistake RealESRGAN or VAE files for
+        # text models.
+        return WORKBENCH_TYPES.get(category, "other")
 
     def support(self, record: dict[str, Any]) -> tuple[bool, str | None]:
         """Return (supported, reason_if_unsupported)."""
@@ -859,6 +900,10 @@ class WorkbenchService:
             )
         if wtype == "audio":
             return False, "音频模型（ASR / TTS）请在原工具（如 CosyVoice、IndexTTS、faster-whisper）中使用。"
+        if wtype == "upscale":
+            return False, "超分模型（RealESRGAN / SeedVR2 等）在超分任务或 AI 漫剧超分环节使用，不提供对话。"
+        if wtype == "component":
+            return False, "模型组件（VAE / 文本编码器 / LoRA 等）需配合主模型工作流使用，不能单独对话或出图。"
         return False, "未知的工作台类型。"
 
     def list_models(self) -> list[dict[str, Any]]:

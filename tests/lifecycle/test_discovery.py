@@ -71,9 +71,17 @@ def test_scan_discovers_ollama_comfyui_and_model_dirs(app_paths, tmp_path, fake_
         monkeypatch.setattr(
             disc_mod,
             "http_json",
-            lambda url, timeout=1.2: {"models": [{"name": "qwen3:8b", "size": 5_200_000_000, "details": {"family": "qwen3", "parameter_size": "8.2B", "quantization_level": "Q4_K_M"}}]},
+            lambda url, timeout=1.2: {
+                "models": [
+                    {
+                        "name": "qwen3:8b",
+                        "size": 5_200_000_000,
+                        "details": {"family": "qwen3", "parameter_size": "8.2B", "quantization_level": "Q4_K_M"},
+                    }
+                ]
+            },
         )
-        monkeypatch.setattr(disc_mod, "http_ok", lambda url, timeout=1.2: False)
+        monkeypatch.setattr(disc_mod, "is_comfyui_running", lambda url, timeout=1.2: False)
 
         def _no_llamacpp(*args, **kwargs):
             raise OSError("connection refused")
@@ -85,10 +93,14 @@ def test_scan_discovers_ollama_comfyui_and_model_dirs(app_paths, tmp_path, fake_
 
         custom = tmp_path / "custom-models"
         (custom / "models--org--minicpm--4b").mkdir(parents=True)
-        (custom / "models--org--minicpm--4b" / "config.json").write_text('{"architectures":["Qwen2ForCausalLM"],"model_type":"qwen2"}', encoding="utf-8")
+        (custom / "models--org--minicpm--4b" / "config.json").write_text(
+            '{"architectures":["Qwen2ForCausalLM"],"model_type":"qwen2"}', encoding="utf-8"
+        )
         _make_blob(custom / "models--org--minicpm--4b" / "model.safetensors", 10_000)
         (custom / "sd-demo").mkdir()
-        (custom / "sd-demo" / "model_index.json").write_text('{"_class_name":"StableDiffusionPipeline"}', encoding="utf-8")
+        (custom / "sd-demo" / "model_index.json").write_text(
+            '{"_class_name":"StableDiffusionPipeline"}', encoding="utf-8"
+        )
         (custom / "gguf-only").mkdir()
         _make_blob(custom / "gguf-only" / "tiny.gguf", 10_000)
 
@@ -166,11 +178,11 @@ def test_comfyui_scan_uses_configured_port(app_paths, tmp_path, fake_home, monke
         monkeypatch.setattr(disc_mod, "find_comfyui_roots", lambda paths, extra_roots=None: [comfy_root])
         probed: list[str] = []
 
-        def fake_http_ok(url, timeout=1.2):
-            probed.append(url)
-            return url == "http://127.0.0.1:8199/system_stats"
+        def fake_is_comfyui(url, timeout=1.2):
+            probed.append(url + "/system_stats")
+            return url == "http://127.0.0.1:8199"
 
-        monkeypatch.setattr(disc_mod, "http_ok", fake_http_ok)
+        monkeypatch.setattr(disc_mod, "is_comfyui_running", fake_is_comfyui)
         container.settings.update({"workbench": {"comfyui_port": 8199}})
         records = container.discovery._scan_comfyui(True, [])
         assert probed == ["http://127.0.0.1:8199/system_stats"]
@@ -199,7 +211,7 @@ def test_scan_registers_running_llamacpp_server(app_paths, fake_home, monkeypatc
     home = fake_home
     monkeypatch.setattr(disc_mod, "find_comfyui_roots", lambda paths, extra_roots=None: [])
     monkeypatch.setattr(disc_mod, "http_json", lambda url, timeout=1.2: {"models": []})
-    monkeypatch.setattr(disc_mod, "http_ok", lambda url, timeout=1.2: False)
+    monkeypatch.setattr(disc_mod, "is_comfyui_running", lambda url, timeout=1.2: False)
     probed: list[str] = []
 
     def fake_request(url, method="GET", json_body=None, timeout=10.0, headers=None):

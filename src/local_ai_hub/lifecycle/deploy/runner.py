@@ -325,6 +325,43 @@ def http_ok(url: str, timeout: float = 2.0) -> bool:
         return False
 
 
+def is_comfyui_system_stats(payload: Any) -> bool:
+    """True only for a real ComfyUI ``/system_stats`` JSON body.
+
+    Many unrelated local services answer HTTP 200 on any path (for example a
+    chat client's local callback port), so an HTTP 200 alone is never enough
+    to call a port "ComfyUI".  ComfyUI reports ``system.comfyui_version`` and a
+    ``devices`` list; older builds always carry the version under ``system``.
+    """
+
+    if not isinstance(payload, dict):
+        return False
+    system = payload.get("system")
+    if not isinstance(system, dict):
+        return False
+    if str(system.get("comfyui_version") or "").strip():
+        return True
+    devices = payload.get("devices")
+    return isinstance(devices, list) and bool(system.get("os") or system.get("python_version"))
+
+
+def is_comfyui_running(endpoint: str, timeout: float = 1.2) -> bool:
+    """Probe ``/system_stats`` and validate the payload, never raising."""
+
+    url = str(endpoint or "").rstrip("/") + "/system_stats"
+    try:
+        status, body = http_request(url, timeout=timeout)
+    except Exception:  # noqa: BLE001
+        return False
+    if not (200 <= int(status) < 300):
+        return False
+    try:
+        payload = json.loads(body.decode("utf-8", errors="replace"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    return is_comfyui_system_stats(payload)
+
+
 def wait_until(
     predicate: Callable[[], bool],
     timeout: float = 30.0,

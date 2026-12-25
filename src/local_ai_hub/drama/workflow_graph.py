@@ -35,6 +35,8 @@ KNOWN_CORE_NODES: frozenset[str] = frozenset(
         "LoraLoader",
         "LoraLoaderModelOnly",
         "VAELoader",
+        "UNETLoader",
+        "ModelSamplingAuraFlow",
         "CLIPLoader",
         "DualCLIPLoader",
         "CLIPTextEncode",

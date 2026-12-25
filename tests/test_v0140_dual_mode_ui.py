@@ -77,7 +77,7 @@ def make_window(qapp, service, mode: str | None = None) -> MainWindow:
 def test_display_name_stays_local_ai_hub_everywhere() -> None:
     assert APP_NAME == "Local AI Hub"
     assert DESKTOP_APP_NAME == "Local AI Hub"
-    assert APP_VERSION == "0.21.0"
+    assert APP_VERSION == "0.21.1"
     installer = (ROOT / "installer" / "LocalAIHub.iss").read_text(encoding="utf-8")
     assert "AppName=Local AI Hub" in installer
     assert "OutputBaseFilename=LocalAIHub-Setup-{#AppVersion}" in installer
