@@ -1207,6 +1207,39 @@ def test_main_window_update_banner_and_startup_check(qapp: QApplication, service
         qapp.processEvents()
 
 
+def test_startup_refresh_never_restarts_loading_page(qapp: QApplication, service) -> None:
+    """Background startup sync must not interrupt a just-opened page's first load."""
+
+    window = make_window(qapp, service)
+    try:
+        calls: list[bool] = []
+
+        class _DummyPage:
+            _loaded = False
+
+            def reload(self, quiet: bool = True) -> None:
+                calls.append(quiet)
+
+        original = window.pages.get("drama")
+        window.current_key = "drama"
+        window.pages["drama"] = _DummyPage()  # type: ignore[assignment]
+        try:
+            window._quiet_refresh_current_after_startup()
+            assert calls == []
+
+            window.pages["drama"]._loaded = True  # type: ignore[attr-defined]
+            window._quiet_refresh_current_after_startup()
+            assert calls == [True]
+        finally:
+            if original is None:
+                window.pages.pop("drama", None)
+            else:
+                window.pages["drama"] = original
+    finally:
+        window.close()
+        qapp.processEvents()
+
+
 def test_settings_check_update_entry(qapp: QApplication, service, monkeypatch) -> None:
     window = make_window(qapp, service)
     try:

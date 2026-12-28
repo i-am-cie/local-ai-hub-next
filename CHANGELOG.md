@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.26.1] - 2026-12-28
+
+### Fixed
+
+- **修复首次点进 AI 漫剧等页面时像“弹出窗口一下”的问题**：启动后的后台模型扫描/同步完成时，原本会在用户刚打开页面时弹出“已同步本机模型”提示条，并以 `force=True` 强制重载当前页，清空并重启页面首次加载；现后台同步不再弹常规提示条，只对已加载且支持静默刷新的页面（工作台 / AI 漫剧 / 作品库）做无闪烁更新，仍在首次加载中的页面不打断。
+- **AI 漫剧首次加载提速**：本地 TTS 端口探测由串行改为并发，避免多个 127.0.0.1 探测各自等待超时；实测能力探测耗时由约 7.9s 降到约 4.3s。
+
+### Tests
+
+- 新增 `tests/test_desktop.py::test_startup_refresh_never_restarts_loading_page` 回归测试；更新检查与启动刷新相关桌面测试通过。
+
 ## [0.26.0] - 2026-12-28
 
 ### Added

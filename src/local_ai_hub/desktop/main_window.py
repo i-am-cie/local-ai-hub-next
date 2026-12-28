@@ -976,17 +976,32 @@ class MainWindow(QMainWindow):
                 "scan",
             )
             self.refresh_chrome()
-            self._refresh_current()
-            total = int(data.get("lifecycle_total") or 0)
-            core = int(data.get("core_count") or 0)
-            if total or core:
-                self.toast(
-                    f"已同步本机模型：模型库 {total} 个 · 本地匹配 {int(data.get('core_matched') or 0)} 项",
-                    "success",
-                    2600,
-                )
+            self._quiet_refresh_current_after_startup()
 
         run_task(_work, on_ok=_ok, on_err=lambda _msg: None)
+
+    def _quiet_refresh_current_after_startup(self) -> None:
+        """Refresh the current page after background sync without disturbing the user.
+
+        Startup scan/sync finishes asynchronously a few seconds after launch. Calling
+        ``_refresh_current(force=True)`` here used to clear a page the user had just
+        opened (restarting its first load) and popped a transient model-sync toast,
+        which looked like a window flashing open right after clicking a page.
+        Only pages with a silent reload path are refreshed, and never while their
+        first load is still in flight.
+        """
+
+        page = self.pages.get(self.current_key)
+        if page is None:
+            return
+        if getattr(page, "_loaded", None) is False or getattr(page, "loaded", None) is False:
+            return
+        if self.current_key not in {"workbench", "drama", "works"}:
+            return
+        reload_fn = getattr(page, "reload", None)
+        if callable(reload_fn):
+            with contextlib.suppress(TypeError):
+                reload_fn(quiet=True)
 
     # ------------------------------------------------------------------ chrome refresh
     def refresh_chrome(self) -> None:

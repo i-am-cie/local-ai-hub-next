@@ -11,6 +11,8 @@
 
 面向所有主流 NVIDIA / AMD / Intel / Apple Silicon / 核显 / 无独显电脑的本地 AI 配置与全生命周期管家（不再只针对 8GB 显存 + 16GB 内存参考机）。CLI/Web 核心负责三件事：**看清本机资产、给出四档位可执行配置、把模型目录做成可联网更新的活数据**；原生 Windows 桌面端进一步提供一键确认部署、应用内工作台（简单/专业双模式）、第三方模型统一接入、智能管家、MCP 与技能管理（含 UI/UX Pro Max），以及 v0.10.0 的 **AI 漫剧端到端创作系统**（剧本/分镜 → 资产设定 → 白模预演 → 关键帧 → 图生视频 → 配音 → 超分 → 合成导出，含随包内置模板/示例与四端入口；模板与示例已包含在安装包内，实际生成需按向导准备 ComfyUI 等运行环境）。v0.11.0 的 **首启向导（Onboarding 2.0）** 按「用途（多选）+ 模型档位」给出分组推荐清单（模型 / 工具 / 依赖 / 复用项 / 跳过项，兼容徽标与替代方案），并以「前置工具检查 → 模型/组件部署 → 后置验证」编排一键安装。v0.12.0 的 **在线更新 2.0** 让模型目录与软件本体都能在线刷新：模型目录支持 Supabase + GitHub（仓库 / raw 直链 / Release 资产）双源、优先/回退与后台定时轮询；软件本体支持从 Supabase `app_release` 或 GitHub Releases 检查、下载（https + SHA-256 校验）并确认后安装重启。v0.12.1 的 **双主题与界面精简** 提供深色 / 浅色两套完整主题（v0.18.0 起默认浅色，已保存深色偏好保留）（顶栏一键切换、设置页可选、`ui.theme` 持久化重启恢复），并精简左下角侧栏——简单/专业模式开关与模型目录版本胶囊移到顶栏，侧栏只留轻量 GitHub Star 入口与版本号。
 
+**v0.26.1 修复（首次进入页面闪窗感）**：修复启动后台同步完成时在用户刚打开页面瞬间弹出“已同步本机模型”提示条并强制重载当前页（导致首次进入 AI 漫剧等页面像闪出一个窗口、首次加载被重置）的问题；同时将 AI 漫剧的本地 TTS 端口探测改为并发，缩短首次进入页面的等待时间。
+
 **v0.26.0 摘要（开源 + 引导实测向导）**：项目以 [MIT License](LICENSE) 开源，源码公开可审计，安装包仍可从 Releases 下载。首次引导末尾新增**模型实测向导**：按轻松 / 中等 / 吃力 / 榨干四个档位给出多个文本配置及每个配置的预测结果（生成速度、首 token 延迟、512 tokens 耗时、是否有本机实测或社区样本、是否可能写入磁盘 / 走内存卸载）；用户勾选想验证的配置后，软件按需下载缺少的模型并调用本机 Ollama 流式实测，实时可视化总进度、逐项下载/生成进度与实测结果对比条；测试完成后**单独询问**是否同意匿名上传（只含模型 ID、档位、速度/延迟、显存/内存约数、系统类型与版本，不上传路径、主机名、提示词或生成内容），由 Supabase 仅 INSERT 的 `model_benchmarks` 表与 `samples >= 3` 聚合 RPC 支撑，让其他用户的预测看到社区实测均值。同时优化简单模式全程进度可视化：三步进度条、总进度与每项进度条、当前阶段文字；安装包仍保持“只给安装包与校验信息”的 GitHub 展示页。
 
 **v0.25.1 摘要（终端窗口闪屏热修）**：修复 v0.25.0 中 `feedback/store.py::_restrict_file_acl()` 在应用启动/打开反馈界面时调用 `icacls` 未隐藏控制台窗口导致闪终端的问题（补 `hidden_subprocess_kwargs()`：`CREATE_NO_WINDOW` + `STARTF_USESHOWWINDOW` / `SW_HIDE`）；新增 7 项窗口隐藏回归测试并将 `tests/test_windowless_v0131.py` 纳入发布门禁（共 17 项全过）；同步审计更新脚本、安装器快捷方式与桌面本地路径打开，无其他未隐藏进程。不改数据契约与其他安全边界。
@@ -148,11 +150,11 @@
 
 ## 快速安装
 
-### Windows 安装版（v0.26.0 推荐）
+### Windows 安装版（v0.26.1 推荐）
 
-下载 [`LocalAIHub-Setup-0.26.0.exe`](https://github.com/i-am-cie/local-ai-hub-next/releases/download/v0.26.0/LocalAIHub-Setup-0.26.0.exe) 双击安装（默认用户级安装到 `%LOCALAPPDATA%\Programs\Local AI Hub`，可改目录；支持 `/VERYSILENT`、`/DIR=`、`/DATADIR=`、`/ALLUSERS`）。安装器会创建开始菜单/桌面快捷方式、卸载项与 App Paths，并在安装后自检运行文件完整性。卸载默认保留数据目录，可勾选或传 `/DELETEDATA=1` 删除。详细说明见 [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md)；安全性验证见 [`docs/SECURITY.md`](docs/SECURITY.md)。
+下载 [`LocalAIHub-Setup-0.26.1.exe`](https://github.com/i-am-cie/local-ai-hub-next/releases/download/v0.26.1/LocalAIHub-Setup-0.26.1.exe) 双击安装（默认用户级安装到 `%LOCALAPPDATA%\Programs\Local AI Hub`，可改目录；支持 `/VERYSILENT`、`/DIR=`、`/DATADIR=`、`/ALLUSERS`）。安装器会创建开始菜单/桌面快捷方式、卸载项与 App Paths，并在安装后自检运行文件完整性。卸载默认保留数据目录，可勾选或传 `/DELETEDATA=1` 删除。详细说明见 [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md)；安全性验证见 [`docs/SECURITY.md`](docs/SECURITY.md)。
 
-> **首次运行与校验（尚无 Authenticode 证书）**：当前安装包未购买 Windows 代码签名证书，SmartScreen 可能显示「Windows 已保护你的电脑」；请点「更多信息 → 仍要运行」，或先核对 SHA-256 后再安装。发布页同时提供 `LocalAIHub-Setup-0.26.0.exe.sha256`、`LocalAIHub-Setup-0.26.0.exe.sig`（Ed25519）、`integrity.json` 与 `latest.json`：PowerShell 执行 `Get-FileHash .\LocalAIHub-Setup-0.26.0.exe -Algorithm SHA256`，与 `.sha256` 文件比对一致即说明下载未被篡改。应用内更新同样先校验 Ed25519 签名再校验 SHA-256；完整边界见 [`docs/SECURITY.md`](docs/SECURITY.md)。
+> **首次运行与校验（尚无 Authenticode 证书）**：当前安装包未购买 Windows 代码签名证书，SmartScreen 可能显示「Windows 已保护你的电脑」；请点「更多信息 → 仍要运行」，或先核对 SHA-256 后再安装。发布页同时提供 `LocalAIHub-Setup-0.26.1.exe.sha256`、`LocalAIHub-Setup-0.26.1.exe.sig`（Ed25519）、`integrity.json` 与 `latest.json`：PowerShell 执行 `Get-FileHash .\LocalAIHub-Setup-0.26.1.exe -Algorithm SHA256`，与 `.sha256` 文件比对一致即说明下载未被篡改。应用内更新同样先校验 Ed25519 签名再校验 SHA-256；完整边界见 [`docs/SECURITY.md`](docs/SECURITY.md)。
 
 源码开发/便携运行需要 **Python 3.11+**（推荐 3.12）与 Git。
 

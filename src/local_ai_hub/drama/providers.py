@@ -938,12 +938,33 @@ class ProviderRegistry:
 
     @classmethod
     def _probe_tts_port(cls, engine: str, path: Path) -> dict[str, Any]:
+        del path  # kept for API compatibility with callers passing the install root
         ports = TTS_PROBE_PORTS.get(engine, [])
+        probes: list[tuple[int, str]] = []
         for port in ports:
-            for scheme in ("http",):
-                url = f"{scheme}://127.0.0.1:{port}"
-                if cls._http_alive(url + "/health") or cls._http_alive(url + "/"):
-                    return {"running": True, "port": port, "probe_url": url}
+            base = f"http://127.0.0.1:{port}"
+            probes.append((port, base + "/health"))
+            probes.append((port, base + "/"))
+        if not probes:
+            return {"running": False, "port": None, "probe_url": ""}
+        # Windows may let each closed/filtered loopback port hold urllib until the
+        # full timeout.  Probe all candidate endpoints in parallel so the first
+        # AI drama page load does not sit on placeholders for several seconds.
+        alive = [False] * len(probes)
+
+        def _check(url: str) -> bool:
+            return bool(cls._http_alive(url))
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(probes))) as pool:
+            futures = {pool.submit(_check, url): idx for idx, (_port, url) in enumerate(probes)}
+            for future in concurrent.futures.as_completed(futures):
+                idx = futures[future]
+                with contextlib.suppress(Exception):
+                    alive[idx] = bool(future.result())
+        for (port, _endpoint), ok in zip(probes, alive, strict=True):
+            if ok:
+                base = f"http://127.0.0.1:{port}"
+                return {"running": True, "port": port, "probe_url": base}
         return {"running": False, "port": None, "probe_url": ""}
 
     @classmethod
