@@ -42,3 +42,7 @@ pytest -q --cov=local_ai_hub --cov-branch --cov-report=term-missing --cov-fail-u
 
 Use focused commits (`fix:`, `feat:`, `docs:`, `test:`, `chore:`). Fill in the
 PR template and mention any security-boundary or catalog-version impact.
+
+## License
+
+本项目自 v0.27.1 起以 GNU AGPL v3.0（AGPL-3.0-only）授权；提交贡献即表示你同意按该许可证分发。更早版本保持其原许可证。

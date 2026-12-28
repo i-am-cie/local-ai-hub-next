@@ -34,6 +34,29 @@ KIND_LABELS = {
     "mcp": "连接 MCP",
     "config": "修改配置",
     "engine": "执行方式",
+    "file_read": "读取文件",
+    "file_write": "修改文件",
+    "search": "搜索文件",
+    "command": "运行命令",
+    "command_done": "命令结束",
+    "engine_status": "引擎状态",
+    "engine_output": "引擎输出",
+    "engine_result": "引擎完成",
+    "tool_result": "工具结果",
+    "approval": "等待确认",
+    "blocked": "安全拦截",
+    "error": "错误",
+    "step": "步骤",
+    "retry": "重试",
+    "pause": "暂停",
+    "cancel": "取消",
+}
+TIMELINE_ICON_TONES = {
+    "ok": ("✓", "green"),
+    "running": ("…", "blue"),
+    "warn": ("!", "amber"),
+    "error": ("✗", "red"),
+    "info": ("·", "gray"),
 }
 STATUS_TONES = {
     "pending": ("待开始", "gray"),
@@ -46,6 +69,7 @@ TASK_STATUS_LABELS = {
     "planning": "正在理解需求",
     "awaiting_approval": "等待你的同意",
     "awaiting_second_confirm": "需要再次确认",
+    "awaiting_action_confirm": "等待你确认操作",
     "running": "正在执行",
     "paused": "已暂停",
     "completed": "已完成",
@@ -143,6 +167,13 @@ class SimpleAgentPage(ScrollPage):
         self.approval_card.box.addLayout(self.approval_layout)
         self.approval_card.hide()
         self.body.addWidget(self.approval_card)
+
+        self.action_card = Card(margins=(20, 16, 20, 16), spacing=8)
+        self.action_layout = QVBoxLayout()
+        self.action_layout.setSpacing(8)
+        self.action_card.box.addLayout(self.action_layout)
+        self.action_card.hide()
+        self.body.addWidget(self.action_card)
 
         self.control_card = Card(margins=(20, 16, 20, 16), spacing=8)
         self.control_layout = QVBoxLayout()
@@ -244,8 +275,9 @@ class SimpleAgentPage(ScrollPage):
                 "running",
                 "awaiting_approval",
                 "awaiting_second_confirm",
+                "awaiting_action_confirm",
                 "paused",
-            }:
+            }:  # noqa: E501
                 self._poll_timer.start()
 
         def _err(message: str) -> None:
@@ -257,12 +289,15 @@ class SimpleAgentPage(ScrollPage):
     def _approve(self, mode: str, second: bool = False) -> None:
         self._call_control("approve", mode, second_confirmed=second)
 
+    def _confirm_action(self, allow: bool) -> None:
+        self._call_control("confirm_action", allow=allow)
+
     def _rollback(self) -> None:
         if (
             QMessageBox.question(
                 self,
                 "回滚更改",
-                "会撤销这个任务做过的配置/技能/MCP 更改（工具安装与模型下载可能仍需手动处理），确定回滚吗？",
+                "会撤销这个任务做过的配置/技能/MCP 更改，并删除或恢复工作区中由该任务新建/修改的文件（工具安装与模型下载可能仍需手动处理），确定回滚吗？",
             )
             != QMessageBox.StandardButton.Yes
         ):
@@ -291,7 +326,7 @@ class SimpleAgentPage(ScrollPage):
             if self._task and self._task.get("id") == task_id:
                 self._task = task
                 self._render_task()
-                if task.get("status") not in {"running", "paused", "planning"}:
+                if task.get("status") not in {"running", "paused", "planning", "awaiting_action_confirm"}:
                     self._render_history()
 
         def _err(_message: str) -> None:
@@ -313,11 +348,13 @@ class SimpleAgentPage(ScrollPage):
     def _render_task(self) -> None:
         _clear_layout(self.task_layout)
         _clear_layout(self.approval_layout)
+        _clear_layout(self.action_layout)
         _clear_layout(self.control_layout)
         task = self._task
         if not task:
             self.task_card.box.addWidget(label("还没有任务。写一句需求，或点上面的示例试试。", "muted", wrap=True))
             self.approval_card.hide()
+            self.action_card.hide()
             self.control_card.hide()
             return
         understanding = task.get("understanding") or {}
@@ -340,9 +377,29 @@ class SimpleAgentPage(ScrollPage):
         if steps:
             understand_card.box.addWidget(label("计划：" + " → ".join(str(s) for s in steps[:6]), "small", wrap=True))
         plan_note = "根据本机情况自动规划" if understanding.get("planner") == "rules" else "已结合本地模型理解"
+        engine_meta = []
+        if engine.get("kind") == "external":
+            engine_meta.append(f"引擎 {engine.get('name', '')}")
+            if engine.get("version"):
+                engine_meta.append(str(engine["version"]))
+            if engine.get("auth_detail"):
+                engine_meta.append(str(engine["auth_detail"]))
+        elif engine.get("kind") == "builtin":
+            engine_meta.append("内置本地 AI 助手" if understanding.get("category") != "image" else "本机画图模型")
+        engine_line = " · ".join(str(x) for x in engine_meta if x)
         understand_card.box.addWidget(
-            label(f"规划方式：{plan_note} · 执行方式：{engine.get('name', '内置执行器')}", "small", wrap=True)
+            label(
+                f"规划方式：{plan_note} · 执行方式：{engine_line or engine.get('name', '内置执行器')}",
+                "small",
+                wrap=True,
+            )
         )
+        if engine.get("reason"):
+            understand_card.box.addWidget(label(str(engine["reason"]), "small", wrap=True))
+        if engine.get("command_preview"):
+            understand_card.box.addWidget(
+                label(f"引擎命令：{engine['command_preview']}", "small", wrap=True, selectable=True)
+            )
         self.task_layout.addWidget(understand_card)
 
         self.task_layout.addWidget(label("步骤清单", "h3"))
@@ -375,30 +432,95 @@ class SimpleAgentPage(ScrollPage):
             row.box.addWidget(label(str(item.get("risk") or ""), "small", wrap=True))
             if item.get("error"):
                 row.box.addWidget(label(f"失败原因：{item['error']}", "small", wrap=True))
+            for repair in item.get("repair_steps") or []:
+                row.box.addWidget(label(f"建议：{repair}", "small", wrap=True))
             if item.get("result"):
                 row.box.addWidget(label(f"结果：{item['result']}", "small", wrap=True))
+            for cmd in (item.get("commands") or [])[-3:]:
+                if isinstance(cmd, dict):
+                    code = cmd.get("exit_code")
+                    code_text = f"，退出码 {code}" if code is not None else ""
+                    row.box.addWidget(
+                        label(f"命令：{cmd.get('command', '')}{code_text}", "small", wrap=True, selectable=True)
+                    )
             self.task_layout.addWidget(row)
 
         result = task.get("result") or {}
         if task.get("error"):
             self.task_layout.addWidget(label(f"错误：{task['error']}", "small", wrap=True))
+        for repair in task.get("repair_steps") or []:
+            self.task_layout.addWidget(label(f"准备/修复建议：{repair}", "small", wrap=True))
         if result.get("summary"):
             result_card = Card(flat=True, margins=(14, 12, 14, 12), spacing=4)
             result_card.box.addWidget(label("结果摘要", "h3"))
             result_card.box.addWidget(label(str(result["summary"]), "muted", wrap=True))
             for path in result.get("artifacts") or task.get("artifacts") or []:
                 result_card.box.addWidget(label(str(path), "small", wrap=True, selectable=True))
+            if result.get("commands"):
+                result_card.box.addWidget(
+                    label(
+                        "执行记录："
+                        + "；".join(
+                            f"{c.get('command')}（退出码 {c.get('exit_code')}）"
+                            for c in result["commands"][-5:]
+                            if isinstance(c, dict)
+                        ),
+                        "small",
+                        wrap=True,
+                        selectable=True,
+                    )
+                )
             self.task_layout.addWidget(result_card)
 
         timeline = task.get("timeline") or []
         if timeline:
-            recent = timeline[-6:]
-            line = " ｜ ".join(str(entry.get("message") or "") for entry in recent)
-            self.task_layout.addWidget(label("最近动态：" + line, "small", wrap=True))
+            tl_card = Card(flat=True, margins=(14, 12, 14, 12), spacing=4)
+            tl_card.box.addWidget(label("实时时间线", "h3"))
+            for entry in timeline[-12:]:
+                icon, tone = TIMELINE_ICON_TONES.get(str(entry.get("status") or "info"), ("·", "gray"))
+                kind_label = KIND_LABELS.get(str(entry.get("kind") or ""), str(entry.get("kind") or "动态"))
+                prefix = f"{icon} [{kind_label}]"
+                extra = []
+                if entry.get("exit_code") is not None:
+                    extra.append(f"退出码 {entry['exit_code']}")
+                if entry.get("duration_ms") is not None:
+                    extra.append(f"{entry['duration_ms']} ms")
+                text = f"{prefix} {entry.get('message') or ''}" + (f"（{'，'.join(extra)}）" if extra else "")
+                tl_card.box.addWidget(label(text, "small", wrap=True, selectable=True))
+            self.task_layout.addWidget(tl_card)
 
+        self._render_action_confirm(task, status)
         self._render_approval(task, status)
         self._render_controls(task, status)
         self._render_history()
+
+    def _render_action_confirm(self, task: dict[str, Any], status: str) -> None:
+        if status != "awaiting_action_confirm":
+            self.action_card.hide()
+            return
+        conf = task.get("pending_confirmation") or {}
+        self.action_card.show()
+        self.action_layout.addWidget(label("需要你确认后继续", "h2"))
+        self.action_layout.addWidget(
+            label("AI 想执行一个可能改动文件或运行命令的操作，已暂停等待你确认：", "muted", wrap=True)
+        )
+        self.action_layout.addWidget(label(f"• {conf.get('title') or '待确认操作'}", "h3", wrap=True))
+        if conf.get("detail") and conf.get("detail") != conf.get("title"):
+            self.action_layout.addWidget(label(str(conf["detail"]), "small", wrap=True))
+        if conf.get("command"):
+            self.action_layout.addWidget(label(f"命令：{conf['command']}", "small", wrap=True, selectable=True))
+        if conf.get("path"):
+            self.action_layout.addWidget(label(f"路径：{conf['path']}", "small", wrap=True, selectable=True))
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        allow_btn = make_button("允许并继续", "primary")
+        allow_btn.clicked.connect(lambda _=False: self._confirm_action(True))
+        deny_btn = make_button("拒绝并停止", "ghost")
+        deny_btn.clicked.connect(lambda _=False: self._confirm_action(False))
+        row.addWidget(allow_btn)
+        row.addWidget(deny_btn)
+        row.addStretch(1)
+        self.action_layout.addLayout(row)
 
     def _render_approval(self, task: dict[str, Any], status: str) -> None:
         if status not in {"awaiting_approval", "awaiting_second_confirm"}:
@@ -472,12 +594,16 @@ class SimpleAgentPage(ScrollPage):
             cancel_btn.clicked.connect(lambda: self._call_control("cancel"))
             row.addWidget(resume_btn)
             row.addWidget(cancel_btn)
+        elif status == "awaiting_action_confirm":
+            cancel_btn = make_button("取消任务", "ghost", size="sm")
+            cancel_btn.clicked.connect(lambda: self._call_control("cancel"))
+            row.addWidget(cancel_btn)
         elif status in {"failed", "cancelled"}:
             retry_btn = make_button("重试", "primary", size="sm")
             retry_btn.clicked.connect(lambda: self._call_control("retry"))
             row.addWidget(retry_btn)
         if status in {"completed", "failed", "rolled_back"}:
-            if engine.get("kind") == "external" and status == "completed":
+            if status in {"completed", "failed", "cancelled", "rolled_back"} and engine.get("kind") == "external":
                 engine_btn = make_button(f"在 {engine.get('name', '编程助手')} 中继续", "secondary", size="sm")
                 engine_btn.clicked.connect(self._continue_engine)
                 row.addWidget(engine_btn)

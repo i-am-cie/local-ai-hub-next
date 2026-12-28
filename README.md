@@ -5,11 +5,13 @@
 > **一句话：** 扫描你电脑上已经装好的本地模型，按你的真实显卡/显存/内存/CPU/磁盘给出可执行的个性化配置建议（兼容旧「轻松 / 中等 / 吃力 / 榨干」四档入口），并用 Supabase 在线刷新 2026 最新模型目录。
 
 [![CI](https://github.com/i-am-cie/local-ai-hub-next/actions/workflows/ci.yml/badge.svg)](https://github.com/i-am-cie/local-ai-hub-next/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-b8875c.svg)](LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-6b8f88.svg)](pyproject.toml)
 [![FastAPI](https://img.shields.io/badge/API-FastAPI-009688.svg)](https://fastapi.tiangolo.com/)
 
 面向所有主流 NVIDIA / AMD / Intel / Apple Silicon / 核显 / 无独显电脑的本地 AI 配置与全生命周期管家（不再只针对 8GB 显存 + 16GB 内存参考机）。CLI/Web 核心负责三件事：**看清本机资产、给出四档位可执行配置、把模型目录做成可联网更新的活数据**；原生 Windows 桌面端进一步提供一键确认部署、应用内工作台（简单/专业双模式）、第三方模型统一接入、智能管家、MCP 与技能管理（含 UI/UX Pro Max），以及 v0.10.0 的 **AI 漫剧端到端创作系统**（剧本/分镜 → 资产设定 → 白模预演 → 关键帧 → 图生视频 → 配音 → 超分 → 合成导出，含随包内置模板/示例与四端入口；模板与示例已包含在安装包内，实际生成需按向导准备 ComfyUI 等运行环境）。v0.11.0 的 **首启向导（Onboarding 2.0）** 按「用途（多选）+ 模型档位」给出分组推荐清单（模型 / 工具 / 依赖 / 复用项 / 跳过项，兼容徽标与替代方案），并以「前置工具检查 → 模型/组件部署 → 后置验证」编排一键安装。v0.12.0 的 **在线更新 2.0** 让模型目录与软件本体都能在线刷新：模型目录支持 Supabase + GitHub（仓库 / raw 直链 / Release 资产）双源、优先/回退与后台定时轮询；软件本体支持从 Supabase `app_release` 或 GitHub Releases 检查、下载（https + SHA-256 校验）并确认后安装重启。v0.12.1 的 **双主题与界面精简** 提供深色 / 浅色两套完整主题（v0.18.0 起默认浅色，已保存深色偏好保留）（顶栏一键切换、设置页可选、`ui.theme` 持久化重启恢复），并精简左下角侧栏——简单/专业模式开关与模型目录版本胶囊移到顶栏，侧栏只留轻量 GitHub Star 入口与版本号。
+
+**v0.27.1 新增（真实 Agent 执行与 AGPLv3）**：简单模式「交给 AI 做事」不再只是复制命令交接——新增统一引擎适配器，按本机实际 CLI 帮助核实参数后**真实调用** Claude Code / Codex / OpenCode / DSH / OpenClaw 非交互流式模式，或回退到内置本地 Agent 工具循环（工作区读写文件、写并运行 Python/Node 脚本、调用本机画图模型）；实时把引擎输出解析成「读取文件 / 修改文件 / 运行命令 / 等待确认 / 完成」时间线，支持暂停/继续/取消、超时、输出上限、失败重试、结果与产物清单、工作区回滚；危险命令与越界写入直接拦截，需要确认的操作暂停等你点「允许并继续 / 拒绝并停止」；GitHub 搜索支持代理/可选 token/限流与缓存回退，MCP 探测失败会给出修复步骤而不是静默成功。自本版起项目改用 **GNU AGPL v3.0（AGPL-3.0-only）**，历史版本保持原许可证。详见 `CHANGELOG.md`。
 
 **v0.27.0 新增（简单模式「Agent 模式 / 交给 AI 做事」MVP）**：简单模式首页新增「交给 AI 做事」卡片，左侧栏新增一级入口，用户只需输入需求（可选工作目录），提交后进入任务时间线而非聊天：自动盘点本机模型/工具/编程助手/技能/MCP，生成「目标 → 缺少项 → 计划步骤」；所有下载、安装、配置、第三方技能/MCP 与外部引擎启动汇总到一张同意卡（逐项显示用途、来源、体积、预计耗时、风险，支持同意并继续 / 只装必要项 / 取消；管理员权限与第三方代码项需二次确认）；受控执行器按白名单执行，复用现有部署引擎与技能/MCP 服务，配置/技能/MCP 变更自动备份并可回滚，支持暂停、继续、取消、失败重试；自动发现内置精选与可选 GitHub 搜索的 Skills/MCP（固定 commit + SHA-256 + 危险命令/提示注入审计，离线/限流回退缓存）；检测到 Claude Code / Codex / OpenCode / OpenClaw / DSH 时生成任务简报、工作区与继续入口，否则使用内置受控执行器完成并交付结果文件。详见 `CHANGELOG.md`。
 
@@ -19,7 +21,7 @@
 
 **v0.26.2 修复（首次进入页面弹出独立窗口）**：修复首次点进工作台、模型目录、问题与建议、系统设置等多个页面时闪出一个独立窗口、且窗口短暂残留的问题。根因是 `clear_layout()` / 模式切换重建侧栏时，把仍可见的控件直接 `setParent(None)` 使其变成顶层窗口，以及若干页面在控件尚未加入父级布局时调用 `setVisible(True)`。现控件先隐藏再移除，构造阶段只做必要隐藏、挂入父级布局后再显示；并保留 v0.26.1 的启动同步不弹提示条、不重置首次加载页面与 AI 漫剧 TTS 端口并发探测优化。
 
-**v0.26.0 摘要（开源 + 引导实测向导）**：项目以 [MIT License](LICENSE) 开源，源码公开可审计，安装包仍可从 Releases 下载。首次引导末尾新增**模型实测向导**：按轻松 / 中等 / 吃力 / 榨干四个档位给出多个文本配置及每个配置的预测结果（生成速度、首 token 延迟、512 tokens 耗时、是否有本机实测或社区样本、是否可能写入磁盘 / 走内存卸载）；用户勾选想验证的配置后，软件按需下载缺少的模型并调用本机 Ollama 流式实测，实时可视化总进度、逐项下载/生成进度与实测结果对比条；测试完成后**单独询问**是否同意匿名上传（只含模型 ID、档位、速度/延迟、显存/内存约数、系统类型与版本，不上传路径、主机名、提示词或生成内容），由 Supabase 仅 INSERT 的 `model_benchmarks` 表与 `samples >= 3` 聚合 RPC 支撑，让其他用户的预测看到社区实测均值。同时优化简单模式全程进度可视化：三步进度条、总进度与每项进度条、当前阶段文字；安装包仍保持“只给安装包与校验信息”的 GitHub 展示页。
+**v0.26.0 摘要（开源 + 引导实测向导）**：项目自 v0.27.1 起以 [GNU AGPL v3.0](LICENSE) 开源（历史版本保持原许可证），源码公开可审计，安装包仍可从 Releases 下载。首次引导末尾新增**模型实测向导**：按轻松 / 中等 / 吃力 / 榨干四个档位给出多个文本配置及每个配置的预测结果（生成速度、首 token 延迟、512 tokens 耗时、是否有本机实测或社区样本、是否可能写入磁盘 / 走内存卸载）；用户勾选想验证的配置后，软件按需下载缺少的模型并调用本机 Ollama 流式实测，实时可视化总进度、逐项下载/生成进度与实测结果对比条；测试完成后**单独询问**是否同意匿名上传（只含模型 ID、档位、速度/延迟、显存/内存约数、系统类型与版本，不上传路径、主机名、提示词或生成内容），由 Supabase 仅 INSERT 的 `model_benchmarks` 表与 `samples >= 3` 聚合 RPC 支撑，让其他用户的预测看到社区实测均值。同时优化简单模式全程进度可视化：三步进度条、总进度与每项进度条、当前阶段文字；安装包仍保持“只给安装包与校验信息”的 GitHub 展示页。
 
 **v0.25.1 摘要（终端窗口闪屏热修）**：修复 v0.25.0 中 `feedback/store.py::_restrict_file_acl()` 在应用启动/打开反馈界面时调用 `icacls` 未隐藏控制台窗口导致闪终端的问题（补 `hidden_subprocess_kwargs()`：`CREATE_NO_WINDOW` + `STARTF_USESHOWWINDOW` / `SW_HIDE`）；新增 7 项窗口隐藏回归测试并将 `tests/test_windowless_v0131.py` 纳入发布门禁（共 17 项全过）；同步审计更新脚本、安装器快捷方式与桌面本地路径打开，无其他未隐藏进程。不改数据契约与其他安全边界。
 
@@ -552,7 +554,7 @@ local-ai-hub-next/
 ├── scripts/                    # 建表 SQL、目录 / 软件发布（publish_catalog.py / publish_release.py）、开发与打包脚本
 ├── .github/                    # Issue / PR 模板、CI 与 Release 工作流
 ├── README.md / CHANGELOG.md / CONTRIBUTING.md / SECURITY.md
-├── LICENSE                     # MIT
+├── LICENSE                     # GNU AGPL v3.0
 ├── .gitignore
 ├── requirements.txt / requirements-dev.txt
 ├── uv.lock                     # 可复现解析（官方 PyPI，uv sync --extra dev）
@@ -607,7 +609,9 @@ powershell -ExecutionPolicy Bypass -File scripts/doctor.ps1
 
 ## License
 
-[MIT](LICENSE) © 2026 Local AI Hub Contributors
+[GNU AGPL v3.0](LICENSE) © 2026 Local AI Hub Contributors
+
+自 v0.27.1 起本项目改用 **AGPL-3.0-only**；更早版本仍按其发布时的 MIT 许可证授权，旧授权不会失效。若你修改本项目并通过网络向用户提供服务，按 AGPLv3 要求需要向这些用户提供对应修改版源码（含修改说明）。完整源码与发布签名/校验流程保持不变。
 
 第三方 Python / 桌面端 / 前端资产的版权与许可证清单见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)；各上游项目的许可证全文以其上游仓库为准。
 

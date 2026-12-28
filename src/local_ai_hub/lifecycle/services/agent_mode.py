@@ -26,12 +26,14 @@ import hashlib
 import io
 import json
 import os
+import queue
 import re
 import shutil
 import subprocess
 import tarfile
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -42,6 +44,10 @@ from typing import Any
 from local_ai_hub.fsutil import atomic_write_json, atomic_write_text
 from local_ai_hub.lifecycle.deploy.context import DeployError
 from local_ai_hub.lifecycle.deploy.runner import http_json
+from local_ai_hub.lifecycle.services.agent_engines import (
+    EngineRegistry,
+    make_agent_prompt,
+)
 from local_ai_hub.lifecycle.services.workbench import OPENAI_COMPATIBLE_RUNTIMES, openai_chat
 from local_ai_hub.winproc import hidden_subprocess_kwargs
 
@@ -50,10 +56,35 @@ MAX_ARCHIVE_BYTES = 30 * 1024 * 1024
 MAX_SKILL_FILES = 200
 MAX_SKILL_FILE_BYTES = 2 * 1024 * 1024
 MAX_SKILL_TOTAL_BYTES = 15 * 1024 * 1024
+MAX_ENGINE_OUTPUT_BYTES = 4 * 1024 * 1024
+MAX_ENGINE_EVENTS = 400
+MAX_TIMELINE_ITEMS = 400
+LOCAL_AGENT_MAX_STEPS = 10
+LOCAL_AGENT_MAX_READ_BYTES = 512 * 1024
+LOCAL_AGENT_MAX_WRITE_BYTES = 512 * 1024
+LOCAL_AGENT_MAX_SCRIPT_SECONDS = 60
+WORKSPACE_SNAPSHOT_MAX_FILES = 400
+WORKSPACE_SNAPSHOT_MAX_BYTES = 20 * 1024 * 1024
+INTERNAL_WORKSPACE_FILES = {"brief.md", "result.md", "answer.md", "continue_in_engine.md"}
 CACHE_TTL_SECONDS = 6 * 3600
 APPROVAL_STATUSES = {"awaiting_approval", "awaiting_second_confirm"}
 ACTIVE_STATUSES = {"planning", "running", "paused"}
 CHANGE_KINDS = {"model", "tool", "skill", "mcp", "config", "engine"}
+LOCAL_AGENT_SYSTEM_PROMPT = (
+    "你是 Local AI Hub 内置的本地任务助手，必须只通过当前工作区内的工具完成任务。\n"
+    '每一步只输出一行 JSON 工具调用：{"tool":"工具名","arguments":{...}}，不要代码块或额外文字；'
+    "任务完成或无需工具时直接用简洁中文回答。\n"
+    "可用工具：\n"
+    '- list_files({"path":"."})：列出工作区内文件\n'
+    '- read_file({"path":"相对路径"})：读取工作区内文本文件\n'
+    '- write_file({"path":"相对路径","content":"文本"})：在工作区内新建/覆盖文本文件\n'
+    '- replace_in_file({"path":"相对路径","old":"原文","new":"新文"})：替换工作区内文件片段\n'
+    '- run_script({"path":"相对脚本路径","args":[]})：运行工作区内的 .py 或 .js 脚本（运行前会请用户确认）\n'
+    '- generate_image({"prompt":"画面描述"})：调用本机已装画图模型生成图片（如可用）\n'
+    '- finish({"summary":"结果摘要"})：明确结束任务\n'
+    "安全规则：只能读写当前工作区内的相对路径；禁止访问工作区外路径、系统目录或凭据；"
+    "禁止删除文件、格式化磁盘、修改系统设置或联网下载可执行文件。"
+)
 
 #: Tool installers are an explicit allow-list; nothing else may be executed.
 TOOL_INSTALLERS: dict[str, dict[str, Any]] = {
@@ -254,9 +285,10 @@ INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
 )
 
 DEFAULT_EXAMPLES: list[str] = [
-    "帮我做一张新年活动海报",
+    "帮我整理当前文件夹里的文件，生成一份清单",
+    "写一个 Python 脚本处理当前目录的文本文件并运行它",
     "帮我做一个个人作品集网页",
-    "帮我整理一份需求说明，并挑一个顺手的技能",
+    "帮我做一张新年活动海报",
 ]
 
 
@@ -266,6 +298,11 @@ def _now() -> str:
 
 def _new_id() -> str:
     return f"{AGENT_TASK_PREFIX}{time.strftime('%Y%m%d%H%M%S', time.gmtime())}-{uuid.uuid4().hex[:6]}"
+
+
+def truncate_for_error(value: Any, limit: int = 300) -> str:
+    text = " ".join(str(value or "").split())
+    return text if len(text) <= limit else text[:limit] + "…"
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -279,6 +316,11 @@ def _sha256_text(text: str) -> str:
 class AgentModeError(DeployError):
     """User-facing Agent mode failure."""
 
+    def __init__(self, message: str, *, repair_steps: list[str] | None = None, rollback: dict[str, Any] | None = None):
+        super().__init__(message)
+        self.repair_steps = list(repair_steps or [])
+        self.rollback = rollback
+
 
 class _AgentPaused(Exception):
     pass
@@ -286,6 +328,15 @@ class _AgentPaused(Exception):
 
 class _AgentCancelled(Exception):
     pass
+
+
+class _AgentConfirmRequired(Exception):
+    """Raised when an engine/tool needs explicit user approval before continuing."""
+
+    def __init__(self, confirmation: dict[str, Any], state: dict[str, Any] | None = None):
+        super().__init__(str(confirmation.get("title") or "需要确认"))
+        self.confirmation = confirmation
+        self.state = state
 
 
 class AgentModeService:
@@ -302,11 +353,16 @@ class AgentModeService:
         self.user_skills_dir = Path(self.paths.data_dir) / "skills"
         self._lock = threading.RLock()
         self._threads: dict[str, threading.Thread] = {}
+        self.engine_registry = EngineRegistry()
         #: Tests set this to False to execute synchronously.
         self.background = True
         #: Poll interval for async deployment progress (seconds).
         self.deploy_poll_interval = 0.5
         self.deploy_timeout_seconds = 3600.0
+        self.engine_timeout_seconds = 600.0
+        self.engine_output_limit_bytes = MAX_ENGINE_OUTPUT_BYTES
+        self.local_agent_max_steps = LOCAL_AGENT_MAX_STEPS
+        self.local_agent_timeout_seconds = 180.0
         self._tasks: dict[str, dict[str, Any]] = self._load()
         self._recover_interrupted()
 
@@ -342,11 +398,15 @@ class AgentModeService:
                 self._save()
 
     @staticmethod
-    def _append_timeline(task: dict[str, Any], kind: str, message: str, status: str = "info") -> None:
+    def _append_timeline(task: dict[str, Any], kind: str, message: str, status: str = "info", **extra: Any) -> None:
         timeline = task.setdefault("timeline", [])
-        timeline.append({"at": _now(), "kind": kind, "message": message, "status": status})
-        if len(timeline) > 200:
-            del timeline[:-200]
+        entry: dict[str, Any] = {"at": _now(), "kind": kind, "message": message, "status": status}
+        for key, value in extra.items():
+            if value is not None:
+                entry[key] = value
+        timeline.append(entry)
+        if len(timeline) > MAX_TIMELINE_ITEMS:
+            del timeline[:-MAX_TIMELINE_ITEMS]
 
     def _find(self, task_id: str) -> dict[str, Any]:
         task = self._tasks.get(str(task_id))
@@ -356,8 +416,15 @@ class AgentModeService:
 
     def _public(self, task: dict[str, Any]) -> dict[str, Any]:
         data = json.loads(json.dumps(task, ensure_ascii=False, default=str))
-        data.pop("pause_requested", None)
-        data.pop("cancel_requested", None)
+        for key in (
+            "pause_requested",
+            "cancel_requested",
+            "workspace_snapshot",
+            "agent_state",
+            "approved_actions",
+            "denied_actions",
+        ):
+            data.pop(key, None)
         return data
 
     # ---------------------------------------------------------------- status
@@ -446,6 +513,23 @@ class AgentModeService:
                     "backup_path": tool.get("backup_path") or "",
                 }
             )
+        caps = self._safe(lambda: self.engine_registry.capabilities(engines), []) or []
+        cap_map = {str(c.get("id") or ""): c for c in caps if isinstance(c, dict)}
+        for eng in engines:
+            cap = cap_map.get(eng["id"]) or {}
+            eng.update(
+                {
+                    "adapter": cap.get("adapter") or eng["id"],
+                    "runnable": bool(cap.get("runnable")),
+                    "non_interactive": bool(cap.get("non_interactive")),
+                    "version": str(cap.get("version") or ""),
+                    "auth": str(cap.get("auth") or "unknown"),
+                    "auth_detail": str(cap.get("auth_detail") or ""),
+                    "command_preview": str(cap.get("command_preview") or ""),
+                    "probe_notes": str(cap.get("notes") or ""),
+                    "capability": cap,
+                }
+            )
         skills = self._safe(lambda: c.skills.list_skills(), []) or []
         mcp_overview = self._safe(lambda: c.external_mcp.overview(), {}) or {}
         mcp_servers = mcp_overview.get("servers") if isinstance(mcp_overview, dict) else []
@@ -458,6 +542,7 @@ class AgentModeService:
             "toolchain": tc,
             "tools": tools,
             "engines": engines,
+            "coding_alias": str((coding.get("model") or {}).get("alias") or "") if isinstance(coding, dict) else "",
             "skills": skills,
             "mcp_servers": mcp_servers,
             "mcp_count": len(mcp_servers),
@@ -506,6 +591,12 @@ class AgentModeService:
             "npm",
             "开发",
             "小工具",
+            "工具",
+            "写个",
+            "处理文件",
+            "文件夹",
+            "目录",
+            "批量",
             "爬虫",
             "自动化",
             "app",
@@ -542,34 +633,52 @@ class AgentModeService:
 
     @staticmethod
     def _select_engine(snapshot: dict[str, Any], *, needs_external: bool) -> dict[str, Any]:
+        has_local_llm = bool(snapshot.get("chat_models"))
         builtin = {
             "id": "builtin",
-            "name": "Local AI Hub 内置受控执行器",
+            "name": "Local AI Hub 内置本地 Agent",
             "kind": "builtin",
             "available": True,
+            "runnable": True,
             "tool_id": "",
             "launch_command": "",
             "workspace_mode": "controlled",
-            "reason": "使用本地受控步骤执行，并在本地文本模型可用时生成总结",
+            "version": "",
+            "auth": "local",
+            "auth_detail": "本地文本模型可用" if has_local_llm else "未检测到可用的本地文本模型",
+            "reason": (
+                "使用内置本地 Agent 工具循环：在本机文本模型上读取/写入工作区文件、写并运行脚本，运行脚本前会请你确认"
+                if has_local_llm
+                else "未检测到可自动运行的外部引擎或本地文本模型；执行时会给出具体准备建议，不会假称完成"
+            ),
         }
-        external = [e for e in snapshot.get("engines", []) if e.get("installed")]
+        external = [e for e in snapshot.get("engines", []) if e.get("installed") and e.get("runnable")]
         if not external or not needs_external:
             return builtin
-        order = {"claude_code": 0, "codex": 1, "opencode": 2, "openclaw": 3, "dsh": 4}
-        external.sort(key=lambda e: (0 if e.get("applied") else 1, order.get(str(e.get("id")), 9)))
+        order = {"claude_code": 0, "codex": 1, "opencode": 2, "dsh": 3, "openclaw": 4}
+        external.sort(key=lambda e: (order.get(str(e.get("id")), 9), 0 if e.get("applied") else 1))
         chosen = external[0]
+        version = str(chosen.get("version") or "")
         return {
             "id": chosen["id"],
-            "name": chosen["name"],
+            "name": chosen["name"] + (f" {version}" if version else ""),
             "kind": "external",
             "available": True,
+            "runnable": True,
             "tool_id": chosen["id"],
+            "cli_path": chosen.get("cli_path") or "",
             "launch_command": chosen.get("launch_command") or "",
             "launch_script": chosen.get("launch_script") or "",
             "config_path": chosen.get("config_path") or "",
             "applied": bool(chosen.get("applied")),
-            "workspace_mode": "handoff",
-            "reason": f"本机已安装 {chosen['name']}，优先把任务简报和工作区交给它继续执行",
+            "version": version,
+            "auth": chosen.get("auth") or "unknown",
+            "auth_detail": chosen.get("auth_detail") or "",
+            "capability": dict(chosen.get("capability") or {}),
+            "workspace_mode": "live",
+            "reason": f"本机已检测到可非交互运行的 {chosen['name']}"
+            + (f"（{version}）" if version else "")
+            + "，将直接在工作区执行并实时显示步骤",
         }
 
     def _enhance_with_llm(self, requirement: str, snapshot: dict[str, Any]) -> dict[str, Any] | None:
@@ -888,36 +997,92 @@ class AgentModeService:
             items.append(
                 {
                     "kind": "engine",
-                    "title": f"交给 {engine['name']} 执行",
-                    "purpose": "生成任务简报与工作区，由本机已安装的编程助手继续完成任务",
-                    "source": f"本机已安装：{engine['name']}",
+                    "title": f"自动用 {engine['name']} 执行任务",
+                    "purpose": "在任务工作区实际执行任务，实时显示读取/修改文件与命令步骤；危险或需授权操作会暂停等你确认",  # noqa: E501
+                    "source": f"本机已安装并可用：{engine['name']}",
                     "size_mb": 0,
-                    "eta_seconds": 30,
-                    "risk": "高：第三方工具会读取任务工作区并运行命令，需要二次确认",
+                    "eta_seconds": 180,
+                    "risk": "高：第三方编程引擎会在工作区读写文件并可能运行命令；需二次确认，遇到需确认操作会暂停或拦截",  # noqa: E501
                     "required": True,
                     "requires_admin": False,
                     "runs_third_party": True,
-                    "action": {"type": "handoff_engine", "tool_id": engine["id"]},
+                    "action": {"type": "run_engine", "tool_id": engine["id"]},
                     "candidate": {"id": engine["id"], "name": engine["name"]},
                 }
             )
-        else:
+        elif primary == "image":
+            model_ready = bool(snapshot["image_models"])
             items.append(
                 {
                     "kind": "engine",
-                    "title": "用内置受控执行器完成任务",
-                    "purpose": "按上面的步骤逐项执行，并生成结果摘要与文件",
-                    "source": "Local AI Hub 内置执行器（优先复用本地模型生成总结）",
+                    "title": "用本机画图模型生成图片",
+                    "purpose": "调用本机已安装的画图模型生成图片，并把成品放入任务工作区",
+                    "source": "Local AI Hub 工作台 / 本机已装画图模型"
+                    if model_ready
+                    else "Local AI Hub 工作台（先完成上方模型下载步骤）",
                     "size_mb": 0,
-                    "eta_seconds": 10,
-                    "risk": "低：仅执行已同意的步骤，只写入任务工作区",
+                    "eta_seconds": 120,
+                    "risk": "中：会调用本机 ComfyUI 模型生成图片并写入任务工作区",
                     "required": True,
                     "requires_admin": False,
                     "runs_third_party": False,
-                    "action": {"type": "builtin_run"},
-                    "candidate": {"id": "builtin", "name": "内置执行器"},
+                    "action": {"type": "run_model_task", "model_kind": "image"},
+                    "candidate": {"id": "builtin-image", "name": "本机画图模型"},
                 }
             )
+        elif primary in {"video", "3d", "audio"}:
+            media_label = {"video": "视频", "3d": "3D", "audio": "语音"}.get(primary, "")
+            items.append(
+                {
+                    "kind": "engine",
+                    "title": f"准备并检查{media_label}生成条件",
+                    "purpose": "检查本机模型/工具并说明如何继续；当前简单模式不直接生成该类内容，不会把未生成标成成功",
+                    "source": "Local AI Hub",
+                    "size_mb": 0,
+                    "eta_seconds": 10,
+                    "risk": "低：只做只读检查并给出指引",
+                    "required": True,
+                    "requires_admin": False,
+                    "runs_third_party": False,
+                    "action": {"type": "run_model_task", "model_kind": primary},
+                    "candidate": {"id": f"builtin-{primary}", "name": primary},
+                }
+            )
+        else:
+            if (config["skill"] or config["mcp"]) and not config["coding"]:
+                items.append(
+                    {
+                        "kind": "engine",
+                        "title": "完成安装、登记与安全校验",
+                        "purpose": "汇总已同意的技能/MCP 安装或登记结果并写入简报；不自动运行第三方代码",
+                        "source": "Local AI Hub 内置受控执行器",
+                        "size_mb": 0,
+                        "eta_seconds": 5,
+                        "risk": "低：只写任务简报与结果摘要，不执行第三方代码",
+                        "required": True,
+                        "requires_admin": False,
+                        "runs_third_party": False,
+                        "action": {"type": "builtin_run"},
+                        "candidate": {"id": "builtin", "name": "内置受控执行器"},
+                    }
+                )
+            else:
+                items.append(
+                    {
+                        "kind": "engine",
+                        "title": "用内置本地 AI 助手在工作区完成任务",
+                        "purpose": "用本机文本模型读取/写入工作区文件、编写并运行脚本；运行脚本前会暂停请你确认，完成后生成结果摘要与产物",  # noqa: E501
+                        "source": "Local AI Hub 内置本地 Agent（需要可用的本地文本模型）",
+                        "size_mb": 0,
+                        "eta_seconds": 60,
+                        "risk": "中：会在任务工作区读写文件；执行脚本前暂停请求你确认，禁止访问工作区外路径",
+                        "required": True,
+                        "requires_admin": False,
+                        "runs_third_party": False,
+                        "action": {"type": "run_local_agent", "task_kind": primary},
+                        "candidate": {"id": "builtin-local-agent", "name": "内置本地 AI 助手"},
+                    }
+                )
         for idx, item in enumerate(items, start=1):
             item["id"] = f"item-{idx}"
             item["status"] = "pending"
@@ -995,9 +1160,13 @@ class AgentModeService:
             "items": items,
             "approval": {"state": "pending", "mode": "", "second_confirmed": False},
             "timeline": [],
+            "engine_events": [],
             "artifacts": [],
             "result": None,
             "error": "",
+            "pending_confirmation": None,
+            "approved_actions": [],
+            "denied_actions": [],
         }
         needs_consent = any(
             item["kind"] in CHANGE_KINDS and (item["kind"] != "engine" or item.get("runs_third_party"))
@@ -1162,8 +1331,9 @@ class AgentModeService:
         if task.get("status") in {"completed", "rolled_back"}:
             raise AgentModeError("已完成的任务不能再取消，可使用回滚")
         task["cancel_requested"] = True
-        if task.get("status") in APPROVAL_STATUSES | {"paused", "planning"}:
+        if task.get("status") in APPROVAL_STATUSES | {"paused", "planning", "awaiting_action_confirm"}:
             task["status"] = "cancelled"
+            task["pending_confirmation"] = None
             task["updated_at"] = _now()
             for item in task.get("items") or []:
                 if item["status"] == "pending":
@@ -1171,8 +1341,64 @@ class AgentModeService:
             self._append_timeline(task, "cancel", "已取消任务", "warn")
             self._save()
         else:
-            self._append_timeline(task, "cancel", "正在取消：当前步骤完成后停下")
+            self._append_timeline(task, "cancel", "正在取消：正在终止当前引擎步骤")
             self._save()
+        return self._public(task)
+
+    def confirm_action(self, task_id: str, *, allow: bool = True) -> dict[str, Any]:
+        """Answer a paused dangerous/privileged action confirmation."""
+
+        task = self._find(task_id)
+        if task.get("status") != "awaiting_action_confirm":
+            raise AgentModeError("当前没有等待确认的操作")
+        conf = dict(task.get("pending_confirmation") or {})
+        signature = str(conf.get("signature") or "")
+        item = next((i for i in task.get("items") or [] if i.get("id") == conf.get("item_id")), None)
+        task["pending_confirmation"] = None
+        if allow:
+            approved = task.setdefault("approved_actions", [])
+            if signature and signature not in approved:
+                approved.append(signature)
+            self._append_timeline(task, "approval", f"你已允许：{conf.get('title') or '继续执行'}", "ok")
+            task["updated_at"] = _now()
+            self._save()
+            self._begin(task)
+            return self._public(task)
+        denied = task.setdefault("denied_actions", [])
+        if signature and signature not in denied:
+            denied.append(signature)
+        self._append_timeline(task, "approval", f"你已拒绝：{conf.get('title') or '该操作'}", "warn")
+        if (task.get("engine") or {}).get("kind") == "external":
+            if item is not None:
+                item["status"] = "failed"
+                item["error"] = "用户拒绝执行需要确认的操作"
+            task["status"] = "failed"
+            task["error"] = "已按你的选择停止：拒绝执行需要确认的操作"
+            task["updated_at"] = _now()
+            self._write_result(task)
+            self._save()
+            return self._public(task)
+        state = task.get("agent_state")
+        if isinstance(state, dict):
+            pending = state.get("pending_tool")
+            if isinstance(pending, dict):
+                state["pending_tool"] = None
+                state.setdefault("messages", []).append(
+                    {
+                        "role": "user",
+                        "content": "工具结果（run_script）：用户拒绝执行该脚本。请不要再次尝试同一脚本，改用不需要运行脚本的方式，或直接说明无法完成。",  # noqa: E501
+                    }
+                )
+            task["agent_state"] = state
+            task["updated_at"] = _now()
+            self._save()
+            self._begin(task)
+            return self._public(task)
+        task["status"] = "failed"
+        task["error"] = "已按你的选择停止：拒绝执行需要确认的操作"
+        task["updated_at"] = _now()
+        self._write_result(task)
+        self._save()
         return self._public(task)
 
     def retry(self, task_id: str) -> dict[str, Any]:
@@ -1192,11 +1418,20 @@ class AgentModeService:
         task["cancel_requested"] = False
         task["pause_requested"] = False
         task["error"] = ""
+        task["pending_confirmation"] = None
+        task["repair_steps"] = []
+        if task.get("status") == "paused" and isinstance(task.get("agent_state"), dict):
+            # Paused local agent resumes from its saved conversation state.
+            pass
+        else:
+            task["agent_state"] = None
         for item in task.get("items") or []:
             if item["status"] == "failed":
                 item["status"] = "pending"
                 item["error"] = ""
-            elif item["status"] == "skipped" and item.get("approved"):
+                item["log"] = []
+                item.pop("repair_steps", None)
+            elif item["status"] == "running" or item["status"] == "skipped" and item.get("approved"):
                 item["status"] = "pending"
             elif item["status"] == "pending" and not item.get("approved"):
                 item["approved"] = bool(task.get("approval", {}).get("state", "").startswith("approved"))
@@ -1210,14 +1445,29 @@ class AgentModeService:
         workspace = task.get("workspace") or ""
         brief = engine.get("brief_path") or ""
         command = engine.get("launch_command") or ""
+        cli = str(engine.get("cli_path") or "")
+        engine_id = str(engine.get("tool_id") or engine.get("id") or "")
+        non_interactive = ""
+        prompt = f"请阅读 {brief} 并在当前工作区继续完成任务"
+        if engine_id == "claude_code" and cli:
+            non_interactive = f'"{cli}" -p "{prompt}" --output-format stream-json --verbose --permission-mode manual'
+        elif engine_id == "opencode" and cli:
+            non_interactive = f'"{cli}" run --format json --dir "{workspace}" "{prompt}"'
+        elif engine_id == "dsh" and cli:
+            non_interactive = (
+                f'"{cli}" headless --json --permission-mode workspace-write --approval-policy ask "{prompt}"'
+            )
+        elif engine_id == "codex" and cli:
+            non_interactive = f'"{cli}" exec --json --cd "{workspace}" "{prompt}"'
         return {
             "engine": engine,
             "workspace": workspace,
             "brief_path": brief,
             "launch_command": command,
             "launch_script": engine.get("launch_script") or "",
-            "continue_command": f'{command} --read "{brief}"' if command and brief else "",
-            "available": bool(engine.get("kind") == "external" and engine.get("launch_command")),
+            "continue_command": non_interactive or (f'{command} --read "{brief}"' if command and brief else ""),
+            "interactive_command": command,
+            "available": bool(engine.get("kind") == "external" and (engine.get("launch_command") or cli)),
         }
 
     # ------------------------------------------------------------- execution
@@ -1238,8 +1488,10 @@ class AgentModeService:
                 if not item.get("approved") or item["status"] != "pending":
                     continue
                 item["status"] = "running"
+                item["started_at"] = _now()
+                item["started_monotonic"] = time.monotonic()
                 task["updated_at"] = _now()
-                self._append_timeline(task, "step", f"开始：{item['title']}", "running")
+                self._append_timeline(task, "step", f"开始：{item['title']}", "running", step_id=item["id"])
                 with self._lock:
                     self._save()
                 try:
@@ -1247,17 +1499,51 @@ class AgentModeService:
                     item["status"] = "done"
                     item["result"] = str(result_text or "")
                     item["rollback"] = rollback
+                    item["duration_ms"] = round(
+                        (time.monotonic() - float(item.pop("started_monotonic", time.monotonic()))) * 1000, 1
+                    )
+                    item.pop("started_monotonic", None)
                     item["log"].append("完成")
-                    self._append_timeline(task, "step", f"完成：{item['title']}", "ok")
+                    self._append_timeline(
+                        task,
+                        "step",
+                        f"完成：{item['title']}",
+                        "ok",
+                        step_id=item["id"],
+                        duration_ms=item["duration_ms"],
+                    )
                     if (
                         item["result"]
                         and Path(str(item["result"])).is_absolute()
                         and Path(str(item["result"])).exists()
-                    ):
-                        task.setdefault("artifacts", []).append(str(item["result"]))
+                    ) and str(item["result"]) not in task.setdefault("artifacts", []):
+                        task["artifacts"].append(str(item["result"]))
+                except _AgentConfirmRequired as exc:
+                    item["status"] = "pending"
+                    item["approved"] = True
+                    item.pop("started_monotonic", None)
+                    conf = dict(exc.confirmation)
+                    conf["item_id"] = item["id"]
+                    task["pending_confirmation"] = conf
+                    if exc.state is not None:
+                        task["agent_state"] = exc.state
+                    task["status"] = "awaiting_action_confirm"
+                    task["updated_at"] = _now()
+                    self._append_timeline(
+                        task,
+                        "approval",
+                        f"需要你确认：{conf.get('title') or '危险/需要授权的操作'}",
+                        "warn",
+                        step_id=item["id"],
+                        command=conf.get("command"),
+                        path=conf.get("path"),
+                    )
+                    self._save()
+                    return
                 except _AgentPaused:
                     item["status"] = "pending"
                     item["approved"] = True
+                    item.pop("started_monotonic", None)
                     task["status"] = "paused"
                     task["pause_requested"] = False
                     task["updated_at"] = _now()
@@ -1266,6 +1552,7 @@ class AgentModeService:
                     return
                 except _AgentCancelled:
                     item["status"] = "skipped"
+                    item.pop("started_monotonic", None)
                     task["status"] = "cancelled"
                     task["cancel_requested"] = False
                     task["updated_at"] = _now()
@@ -1276,10 +1563,16 @@ class AgentModeService:
                     item["status"] = "failed"
                     item["error"] = str(exc)
                     item["log"].append(f"失败：{exc}")
+                    if getattr(exc, "rollback", None):
+                        item["rollback"] = exc.rollback
+                    if getattr(exc, "repair_steps", None):
+                        item["repair_steps"] = list(exc.repair_steps)
+                        task["repair_steps"] = list(exc.repair_steps)
+                    item.pop("started_monotonic", None)
                     task["status"] = "failed"
                     task["error"] = f"{item['title']} 失败：{exc}"
                     task["updated_at"] = _now()
-                    self._append_timeline(task, "step", f"失败：{item['title']} — {exc}", "error")
+                    self._append_timeline(task, "step", f"失败：{item['title']} — {exc}", "error", step_id=item["id"])
                     self._write_result(task)
                     self._save()
                     return
@@ -1318,8 +1611,9 @@ class AgentModeService:
         workspace = Path(task["workspace"])
         workspace.mkdir(parents=True, exist_ok=True)
         task["workspace"] = str(workspace)
-        (task["engine"] or {})["workspace"] = str(workspace)
-        (task["engine"] or {})["brief_path"] = str(workspace / "brief.md")
+        if isinstance(task.get("engine"), dict):
+            task["engine"]["workspace"] = str(workspace)
+            task["engine"]["brief_path"] = str(workspace / "brief.md")
         return workspace
 
     def _write_brief(self, task: dict[str, Any]) -> Path:
@@ -1359,21 +1653,47 @@ class AgentModeService:
 
     def _write_result(self, task: dict[str, Any]) -> None:
         workspace = Path(task["workspace"])
+        engine = task.get("engine") or {}
         lines = [
             f"# 任务结果：{task['id']}",
             "",
             f"- 状态：{task.get('status')}",
             f"- 需求：{task.get('requirement', '')}",
+            f"- 执行引擎：{engine.get('name', '')}" + (f"（{engine.get('version')}）" if engine.get("version") else ""),
+            f"- 工作区：{workspace}",
         ]
         if task.get("error"):
             lines.append(f"- 错误：{task['error']}")
+        if task.get("repair_steps"):
+            lines.extend(["", "## 准备/修复建议"])
+            for step in task["repair_steps"]:
+                lines.append(f"- {step}")
         lines.extend(["", "## 步骤结果"])
         for item in task.get("items") or []:
             lines.append(
                 f"- {item['title']} [{item['status']}] {item.get('result') or item.get('error') or ''}".rstrip()
             )
+            for step in item.get("repair_steps") or []:
+                lines.append(f"  - {step}")
+            for cmd in item.get("commands") or []:
+                if isinstance(cmd, dict):
+                    lines.append(f"  - 命令：`{cmd.get('command', '')}`（退出码：{cmd.get('exit_code', '未记录')}）")
         if task.get("result"):
             lines.extend(["", "## 摘要", str(task["result"].get("summary") or "")])
+            artifacts = task["result"].get("artifacts") or task.get("artifacts") or []
+            if artifacts:
+                lines.extend(["", "## 产物清单"])
+                for path in artifacts:
+                    lines.append(f"- {path}")
+        elif task.get("artifacts"):
+            lines.extend(["", "## 产物清单"])
+            for path in task["artifacts"]:
+                lines.append(f"- {path}")
+        timeline = task.get("timeline") or []
+        if timeline:
+            lines.extend(["", "## 最近时间线"])
+            for entry in timeline[-20:]:
+                lines.append(f"- [{entry.get('kind')}] {entry.get('message')}")
         path = workspace / "result.md"
         with contextlib.suppress(OSError):
             atomic_write_text(path, "\n".join(lines) + "\n")
@@ -1384,23 +1704,37 @@ class AgentModeService:
         done = [i for i in task.get("items") or [] if i["status"] == "done"]
         skipped = [i for i in task.get("items") or [] if i["status"] == "skipped"]
         engine = task.get("engine") or {}
+        commands = [c for i in task.get("items") or [] for c in (i.get("commands") or []) if isinstance(c, dict)]
+        engine_note = ""
+        if engine.get("kind") == "external":
+            result_text = str(task.get("engine_result_text") or "").strip()
+            engine_note = (
+                f"已由 {engine.get('name')} 在工作区实际执行"
+                + (f"，执行了 {len(commands)} 条命令" if commands else "")
+                + "。"
+                + (f"引擎总结：{result_text[:300]} " if result_text else "")
+                + "可点击「在外部引擎中继续」、重新运行或回滚。"
+            )
+        elif (task.get("understanding") or {}).get("category") == "image":
+            engine_note = "已调用本机画图模型生成图片并放入任务工作区。"
+        elif engine.get("kind") == "builtin":
+            engine_note = "已由内置本地 AI 助手在工作区完成任务。"
         summary = f"完成了 {len(done)} 个步骤" + (f"，跳过 {len(skipped)} 个可选步骤" if skipped else "") + "。"
         result_path = str(Path(task["workspace"]) / "result.md")
         artifacts = [a for a in task.get("artifacts") or [] if a != result_path]
         artifacts.append(result_path)
-        engine_note = ""
-        if engine.get("kind") == "external":
-            engine_note = (
-                f"已为 {engine.get('name')} 准备好任务简报与工作区，可点击「在 {engine.get('name')} 中继续」。"
-            )
-        llm_summary = self._final_summary(task)
-        if llm_summary:
-            summary = llm_summary
+        if task.get("agent_final_answer"):
+            summary = str(task["agent_final_answer"])[:400]
+        else:
+            llm_summary = self._final_summary(task)
+            if llm_summary:
+                summary = llm_summary
         return {
             "summary": summary + (" " + engine_note if engine_note else ""),
-            "artifacts": artifacts,
+            "artifacts": list(dict.fromkeys(artifacts)),
             "workspace": task["workspace"],
             "engine": engine.get("id"),
+            "commands": commands,
             "next_actions": ["continue_in_engine", "rerun", "rollback"]
             if engine.get("kind") == "external"
             else ["rerun", "rollback"],
@@ -1453,10 +1787,949 @@ class AgentModeService:
             return self._do_apply_coding_tool(task, item, action)
         if kind == "handoff_engine":
             return self._do_handoff_engine(task, item, action)
+        if kind == "run_engine":
+            return self._do_run_engine(task, item, action)
+        if kind == "run_model_task":
+            return self._do_run_model_task(task, item, action)
+        if kind == "run_local_agent":
+            return self._do_local_agent(task, item, action)
         if kind == "builtin_run":
             self._write_brief(task)
+            self._append_timeline(task, "engine_result", "已汇总安装/登记结果并写入结果摘要", "ok")
             return str(Path(task["workspace"]) / "brief.md"), None
         raise AgentModeError(f"不支持的步骤类型：{kind}")
+
+    # --------------------------------------------------- workspace snapshots
+    @staticmethod
+    def _walk_workspace_files(workspace: Path) -> list[Path]:
+        skip_dirs = {".git", "node_modules", "__pycache__", ".venv", "venv", ".mypy_cache", ".pytest_cache"}
+        out: list[Path] = []
+        try:
+            for root, dirs, files in os.walk(workspace):
+                dirs[:] = sorted(d for d in dirs if d not in skip_dirs)
+                for name in sorted(files):
+                    out.append(Path(root) / name)
+        except OSError:
+            pass
+        return out
+
+    def _snapshot_workspace(self, task: dict[str, Any]) -> dict[str, Any]:
+        workspace = Path(task["workspace"])
+        workspace.mkdir(parents=True, exist_ok=True)
+        files: dict[str, dict[str, Any]] = {}
+        total_bytes = 0
+        partial = False
+        backup_root = self.backups_dir / task["id"] / "workspace_files"
+        for path in self._walk_workspace_files(workspace):
+            rel = path.relative_to(workspace).as_posix()
+            if rel in INTERNAL_WORKSPACE_FILES or path.name == "result.md" or path.name == ".agent_meta.json":
+                continue
+            if len(files) >= WORKSPACE_SNAPSHOT_MAX_FILES:
+                partial = True
+                break
+            try:
+                stat = path.stat()
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            except OSError:
+                continue
+            backup: str | None = None
+            if total_bytes + int(stat.st_size) <= WORKSPACE_SNAPSHOT_MAX_BYTES and stat.st_size <= 5 * 1024 * 1024:
+                try:
+                    backup_root.mkdir(parents=True, exist_ok=True)
+                    dest = backup_root / (hashlib.sha1(rel.encode("utf-8")).hexdigest()[:12] + "-" + path.name)
+                    shutil.copy2(path, dest)
+                    backup = str(dest)
+                    total_bytes += int(stat.st_size)
+                except OSError:
+                    backup = None
+            else:
+                partial = True
+            files[rel] = {"sha256": digest, "backup": backup, "size": int(stat.st_size)}
+        return {"files": files, "partial": partial, "total_bytes": total_bytes}
+
+    def _collect_workspace_artifacts(self, task: dict[str, Any]) -> list[str]:
+        workspace = Path(task["workspace"])
+        snapshot = (task.get("workspace_snapshot") or {}).get("files") or {}
+        artifacts = task.setdefault("artifacts", [])
+        added: list[str] = []
+        for path in self._walk_workspace_files(workspace):
+            rel = path.relative_to(workspace).as_posix()
+            if rel in INTERNAL_WORKSPACE_FILES:
+                continue
+            try:
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            except OSError:
+                continue
+            old = snapshot.get(rel)
+            if old is None or str(old.get("sha256") or "") != digest:
+                full = str(path)
+                if full not in artifacts:
+                    artifacts.append(full)
+                    added.append(full)
+        return added
+
+    def _rollback_workspace_restore(self, rb: dict[str, Any]) -> None:
+        workspace = Path(str(rb.get("workspace") or ""))
+        if not workspace.is_dir():
+            return
+        snapshot = rb.get("snapshot") if isinstance(rb.get("snapshot"), dict) else {}
+        files = snapshot.get("files") if isinstance(snapshot.get("files"), dict) else {}
+        skipped: list[str] = []
+        for path in list(self._walk_workspace_files(workspace)):
+            rel = path.relative_to(workspace).as_posix()
+            if rel in INTERNAL_WORKSPACE_FILES:
+                continue
+            if rel not in files:
+                if self._within(path, [workspace]):
+                    with contextlib.suppress(OSError):
+                        path.unlink()
+                continue
+            old = files.get(rel) if isinstance(files.get(rel), dict) else {}
+            try:
+                current = hashlib.sha256(path.read_bytes()).hexdigest()
+            except OSError:
+                current = ""
+            if current == old.get("sha256"):
+                continue
+            backup = old.get("backup")
+            if backup and Path(str(backup)).is_file():
+                shutil.copy2(Path(str(backup)), path)
+            else:
+                skipped.append(rel)
+        if skipped:
+            raise AgentModeError("部分工作区文件因快照上限未能恢复：" + "、".join(skipped[:5]))
+
+    # ------------------------------------------------------ real engine runner
+    def _spawn_engine_process(self, command: list[str], cwd: str, env: dict[str, str] | None = None) -> Any:
+        return subprocess.Popen(  # noqa: S603 - fixed argv, no shell
+            command,
+            cwd=cwd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+            env=env,
+            **hidden_subprocess_kwargs(),
+        )
+
+    @staticmethod
+    def _terminate_process(proc: Any) -> None:
+        with contextlib.suppress(Exception):
+            if proc.poll() is None:
+                proc.terminate()
+        try:
+            proc.wait(timeout=2.0)
+        except Exception:  # noqa: BLE001
+            with contextlib.suppress(Exception):
+                proc.kill()
+            with contextlib.suppress(Exception):
+                proc.wait(timeout=2.0)
+
+    @staticmethod
+    def _engine_prompt(task: dict[str, Any]) -> str:
+        workspace = str(task.get("workspace") or "")
+        brief = str((task.get("engine") or {}).get("brief_path") or "")
+        return make_agent_prompt(str(task.get("requirement") or ""), workspace, brief)
+
+    def _record_engine_event(self, task: dict[str, Any], item: dict[str, Any], evt: dict[str, Any]) -> None:
+        etype = str(evt.get("type") or "status")
+        text = str(evt.get("text") or "")
+        data = evt.get("data") if isinstance(evt.get("data"), dict) else {}
+        if not text:
+            return
+        events = task.setdefault("engine_events", [])
+        events.append({"at": _now(), "type": etype, "text": text[:2000], "data": data})
+        if len(events) > MAX_ENGINE_EVENTS:
+            del events[:-MAX_ENGINE_EVENTS]
+        item_log = item.setdefault("log", [])
+        item_log.append(text[:500])
+        if len(item_log) > 80:
+            del item_log[:-80]
+        status = {"error": "error", "blocked": "error", "approval": "warn", "result": "ok"}.get(etype, "running")
+        kind = {
+            "file_read": "file_read",
+            "file_write": "file_write",
+            "search": "search",
+            "command": "command",
+            "command_done": "command_done",
+            "approval": "approval",
+            "blocked": "blocked",
+            "output": "engine_output",
+            "result": "engine_result",
+            "error": "error",
+            "status": "engine_status",
+            "tool_result": "tool_result",
+        }.get(etype, etype)
+        extra: dict[str, Any] = {
+            "command": data.get("command"),
+            "path": data.get("path"),
+            "exit_code": data.get("exit_code"),
+            "tool": data.get("tool"),
+        }
+        self._append_timeline(task, kind, text, status, **extra)
+        if etype == "command":
+            command = str(data.get("command") or "")
+            if command:
+                item.setdefault("commands", []).append(
+                    {"command": command, "started_at": _now(), "exit_code": data.get("exit_code")}
+                )
+        elif etype == "command_done":
+            command = str(data.get("command") or "")
+            for record in reversed(item.get("commands") or []):
+                if isinstance(record, dict) and (not command or record.get("command") == command):
+                    if data.get("exit_code") is not None:
+                        record["exit_code"] = data.get("exit_code")
+                    if data.get("output"):
+                        record["output_preview"] = str(data.get("output"))[:400]
+                    break
+        elif etype == "file_write" and data.get("path"):
+            path = Path(str(data["path"]))
+            if path.is_absolute() and path.is_file() and str(path) not in (task.get("artifacts") or []):
+                task.setdefault("artifacts", []).append(str(path))
+        elif etype == "result":
+            task["engine_result_text"] = text
+        elif etype == "error":
+            task["engine_last_error"] = text
+
+    def _write_continue_file(self, task: dict[str, Any]) -> Path | None:
+        engine = task.get("engine") or {}
+        if engine.get("kind") != "external":
+            return None
+        workspace = self._ensure_workspace(task)
+        brief = self._write_brief(task)
+        name = engine.get("name") or engine.get("id")
+        info = self.continue_in_engine_info(task)
+        lines = [
+            f"# 在 {name} 中继续",
+            "",
+            f"- 任务工作区：`{workspace}`",
+            f"- 任务简报：`{brief}`",
+            f"- 本次自动执行命令预览：`{(engine.get('capability') or {}).get('command_preview') or engine.get('command_preview') or ''}`",  # noqa: E501
+            "",
+            "## 继续执行（非交互）",
+            f"`{info.get('continue_command') or ''}`",
+            "",
+            "## 手动交互继续",
+            f"`{info.get('interactive_command') or engine.get('launch_command') or ''}`",
+            "",
+            "安全提示：第三方工具会读取工作区并可能运行命令；只在确认简报内容后启动，危险操作会被拦截或要求确认。",
+        ]
+        path = workspace / "continue_in_engine.md"
+        atomic_write_text(path, "\n".join(lines) + "\n")
+        return path
+
+    def _do_run_engine(
+        self, task: dict[str, Any], item: dict[str, Any], action: dict[str, Any]
+    ) -> tuple[str, dict[str, Any] | None]:
+        engine = task.get("engine") or {}
+        engine_id = str(engine.get("tool_id") or action.get("tool_id") or engine.get("id") or "")
+        cli = str(engine.get("cli_path") or "")
+        if engine.get("kind") != "external" or not engine_id:
+            raise AgentModeError("没有可用的外部执行引擎，请重新规划或检查引擎状态。")
+        if not cli or not Path(cli).is_file():
+            raise AgentModeError(
+                f"找不到 {engine.get('name') or engine_id} 的可执行文件。",
+                repair_steps=[
+                    f"在终端运行 {engine_id.replace('_', '-')} --version 确认已安装",
+                    "重新打开「交给 AI 做事」页面刷新引擎探测结果",
+                    "或在「本地模型」工作台部署并启动一个文本模型，改用内置本地 AI 助手",
+                ],
+            )
+        workspace = self._ensure_workspace(task)
+        self._write_brief(task)
+        task["workspace_snapshot"] = task.get("workspace_snapshot") or self._snapshot_workspace(task)
+        rollback = {
+            "type": "workspace_restore",
+            "workspace": str(workspace),
+            "snapshot": task.get("workspace_snapshot") or {},
+        }
+        try:
+            command = self.engine_registry.build_command(
+                engine_id,
+                cli,
+                str(workspace),
+                self._engine_prompt(task),
+                capability=engine.get("capability") if isinstance(engine.get("capability"), dict) else None,
+                tool=engine,
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise AgentModeError(
+                f"无法构建 {engine.get('name')} 的执行命令：{exc}",
+                repair_steps=["重新探测引擎（刷新页面），或查看该工具的 --help 确认非交互参数"],
+                rollback=rollback,
+            ) from exc
+        item["command_preview"] = str(
+            (engine.get("capability") or {}).get("command_preview") or (engine.get("command_preview") or "")
+        )
+        self._append_timeline(
+            task,
+            "engine_status",
+            f"启动 {engine.get('name')}：{item['command_preview'] or '非交互模式'}",
+            "running",
+            engine=engine_id,
+        )
+        self._save()
+        env = dict(os.environ)
+        env.setdefault("PYTHONIOENCODING", "utf-8")
+        try:
+            proc = self._spawn_engine_process(command, str(workspace), env)
+        except FileNotFoundError as exc:
+            raise AgentModeError(
+                f"无法启动 {engine.get('name')}：找不到可执行文件 {cli}",
+                repair_steps=["确认该工具已加入 PATH 或重新安装后刷新探测"],
+                rollback=rollback,
+            ) from exc
+        except Exception as exc:  # noqa: BLE001
+            raise AgentModeError(f"无法启动 {engine.get('name')}：{exc}", rollback=rollback) from exc
+
+        line_queue: queue.Queue[tuple[str, str | None]] = queue.Queue()
+
+        def _reader(stream: Any, label: str) -> None:
+            try:
+                for line in iter(stream.readline, ""):
+                    line_queue.put((label, line))
+            except Exception:  # noqa: BLE001 - stream closed
+                pass
+            finally:
+                with contextlib.suppress(Exception):
+                    stream.close()
+                line_queue.put((label, None))
+
+        readers = [
+            threading.Thread(target=_reader, args=(proc.stdout, "stdout"), daemon=True),
+            threading.Thread(target=_reader, args=(proc.stderr, "stderr"), daemon=True),
+        ]
+        for thread in readers:
+            thread.start()
+        deadline = time.monotonic() + float(self.engine_timeout_seconds)
+        output_bytes = 0
+        eof_streams = 0
+        last_result = ""
+        approved = set(str(x) for x in (task.get("approved_actions") or []))
+        try:
+            while True:
+                self._check_control(task)
+                now = time.monotonic()
+                if now > deadline:
+                    self._terminate_process(proc)
+                    raise AgentModeError(
+                        f"{engine.get('name')} 执行超时（超过 {int(self.engine_timeout_seconds)} 秒），已终止",
+                        rollback=rollback,
+                    )
+                try:
+                    label, line = line_queue.get(timeout=0.1)
+                except queue.Empty:
+                    if proc.poll() is not None and not any(t.is_alive() for t in readers):
+                        break
+                    continue
+                if line is None:
+                    eof_streams += 1
+                    if eof_streams >= 2 and proc.poll() is not None:
+                        break
+                    continue
+                output_bytes += len(line.encode("utf-8", "replace"))
+                if output_bytes > int(self.engine_output_limit_bytes):
+                    self._terminate_process(proc)
+                    raise AgentModeError(
+                        f"{engine.get('name')} 输出超过上限（{int(self.engine_output_limit_bytes // 1024)} KB），已终止",  # noqa: E501
+                        rollback=rollback,
+                    )
+                events = self.engine_registry.parse_line(
+                    engine_id, line, workspace=str(workspace), approved_actions=approved
+                )
+                for evt in events:
+                    etype = str(evt.get("type") or "")
+                    data = evt.get("data") if isinstance(evt.get("data"), dict) else {}
+                    if etype == "blocked":
+                        self._terminate_process(proc)
+                        raise AgentModeError(
+                            f"安全拦截：{evt.get('text') or '引擎试图执行被禁止的操作'}",
+                            repair_steps=[
+                                "检查任务描述是否要求访问工作区外文件或危险命令",
+                                "修改需求后重新运行，或改用只操作任务工作区的写法",
+                            ],
+                            rollback=rollback,
+                        )
+                    if etype == "approval":
+                        self._terminate_process(proc)
+                        conf = {
+                            "title": str(evt.get("text") or "需要你确认后继续"),
+                            "detail": str(evt.get("text") or ""),
+                            "command": data.get("command"),
+                            "path": data.get("path"),
+                            "tool": data.get("tool"),
+                            "signature": data.get("signature") or "",
+                            "confirmation_kind": data.get("confirmation_kind") or "engine",
+                        }
+                        item["log"].append(f"等待确认：{conf['title']}")
+                        raise _AgentConfirmRequired(conf)
+                    self._record_engine_event(task, item, evt)
+                    if etype == "result":
+                        last_result = str(evt.get("text") or "")
+                    self._save()
+            try:
+                exit_code = int(proc.wait(timeout=5.0))
+            except Exception:  # noqa: BLE001
+                self._terminate_process(proc)
+                exit_code = int(proc.poll() if proc.poll() is not None else -1)
+        except (_AgentPaused, _AgentCancelled, _AgentConfirmRequired):
+            if proc.poll() is None:
+                self._terminate_process(proc)
+            raise
+        except AgentModeError:
+            if proc.poll() is None:
+                self._terminate_process(proc)
+            raise
+        if exit_code != 0:
+            last_error = str(task.get("engine_last_error") or "")
+            tail = last_error or last_result or "未返回错误详情"
+            raise AgentModeError(
+                f"{engine.get('name')} 执行失败（退出码 {exit_code}）：{truncate_for_error(tail)}",
+                repair_steps=[
+                    f"在任务工作区打开 brief.md，并用终端运行 `{item.get('command_preview') or engine.get('command_preview') or engine_id}` 查看完整错误",  # noqa: E501
+                    "确认该引擎已登录/配置可用（本机登录状态："
+                    + str(engine.get("auth_detail") or engine.get("auth") or "未知")
+                    + "）",
+                    "修改需求或环境后点击「重试」；也可改用内置本地 AI 助手或另一个已安装引擎",
+                ],
+                rollback=rollback,
+            )
+        self._collect_workspace_artifacts(task)
+        self._write_continue_file(task)
+        item["exit_code"] = exit_code
+        result_text = last_result.strip() or f"{engine.get('name')} 已在工作区完成执行"
+        task["engine_result_text"] = result_text
+        self._append_timeline(task, "engine_result", f"{engine.get('name')} 执行结束（退出码 0）", "ok")
+        return result_text, rollback
+
+    # ------------------------------------------------------ image model path
+    def _supported_image_model(self) -> dict[str, Any] | None:
+        try:
+            models = self.c.workbench.list_models()
+        except Exception:  # noqa: BLE001
+            return None
+        supported = [m for m in models if m.get("workbench_type") == "image" and m.get("supported")]
+        if not supported:
+            return None
+        running = [m for m in supported if m.get("status") == "running"]
+        return (running or supported)[0]
+
+    def _generate_image_via_workbench(self, task: dict[str, Any], item: dict[str, Any], prompt: str) -> list[str]:
+        model = self._supported_image_model()
+        if not model:
+            raise AgentModeError(
+                "没有可用的画图模型。请先在「模型广场」或工作台部署并启动 Qwen-Image 2.1 等画图模型，再重试。",
+                repair_steps=[
+                    "打开简单模式「画图」页，确认画图模型状态为可用，或按提示补齐模型组件",
+                    "如果模型还没下载，在上方同意清单中允许下载，部署完成后点击「重试」",
+                ],
+            )
+        uid = str(model.get("uid") or model.get("model_uid") or model.get("id") or model.get("name") or "")
+        runner = getattr(self.c.workbench, "run", None)
+        if not callable(runner):
+            raise AgentModeError("当前工作台不支持直接生成图片（缺少 run 接口）。")
+        cancel_event = threading.Event()
+        box: dict[str, Any] = {}
+
+        def _worker() -> None:
+            try:
+                box["result"] = runner(uid, {"type": "image", "prompt": prompt}, cancel_event=cancel_event)
+            except Exception as exc:  # noqa: BLE001
+                box["error"] = exc
+
+        thread = threading.Thread(target=_worker, daemon=True, name=f"agent-image-{task['id']}")
+        thread.start()
+        deadline = time.monotonic() + float(self.engine_timeout_seconds)
+        while thread.is_alive():
+            self._check_control(task)
+            if time.monotonic() > deadline:
+                cancel_event.set()
+                thread.join(timeout=2.0)
+                raise AgentModeError("画图模型执行超时，已取消本次生成")
+            thread.join(0.1)
+        if "error" in box:
+            exc = box["error"]
+            raise AgentModeError(
+                f"画图失败：{exc}",
+                repair_steps=[
+                    "确认本机 ComfyUI 正在运行（可在「画图」页查看状态）",
+                    "确认画图模型所需组件齐全且显卡有可用显存",
+                    "修复后点击「重试」",
+                ],
+            )
+        result = box.get("result") if isinstance(box.get("result"), dict) else {}
+        images = result.get("images") if isinstance(result.get("images"), list) else []
+        workspace = Path(task["workspace"])
+        out_dir = workspace / "outputs"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        output_root: Path | None = None
+        getter = getattr(self.c.workbench, "_outputs_dir", None)
+        if callable(getter):
+            with contextlib.suppress(Exception):
+                output_root = Path(getter())
+        copied: list[str] = []
+        for img in images:
+            if not isinstance(img, dict):
+                continue
+            filename = Path(str(img.get("filename") or "")).name
+            if not filename:
+                continue
+            dest = out_dir / filename
+            if not self._within(dest, [workspace]):
+                continue
+            if output_root is not None and (output_root / filename).is_file():
+                shutil.copy2(output_root / filename, dest)
+            elif Path(filename).is_file():
+                shutil.copy2(Path(filename), dest)
+            else:
+                continue
+            copied.append(str(dest))
+            if str(dest) not in (task.get("artifacts") or []):
+                task.setdefault("artifacts", []).append(str(dest))
+            self._append_timeline(task, "file_write", f"已生成图片：{filename}", "ok", path=str(dest))
+        if not copied:
+            raise AgentModeError(
+                "画图模型返回了结果，但没有找到生成图片文件。",
+                repair_steps=["在「画图」页确认 ComfyUI 输出目录可读且磁盘空间充足", "修复后点击「重试」"],
+            )
+        return copied
+
+    def _do_run_model_task(
+        self, task: dict[str, Any], item: dict[str, Any], action: dict[str, Any]
+    ) -> tuple[str, dict[str, Any] | None]:
+        model_kind = str(action.get("model_kind") or (task.get("understanding") or {}).get("category") or "text")
+        workspace = self._ensure_workspace(task)
+        if model_kind != "image":
+            label = {"video": "视频", "3d": "3D", "audio": "语音"}.get(model_kind, model_kind)
+            raise AgentModeError(
+                f"当前简单模式不会直接生成{label}，也没有把未生成标成成功。",
+                repair_steps=[
+                    f"已检查并准备本机{label}相关模型/工具（可在对应页面继续使用）",
+                    "如需自动执行脚本或生成网页/工具，请安装并登录 Claude Code 或部署本地文本模型后重试",
+                ],
+            )
+        task["workspace_snapshot"] = task.get("workspace_snapshot") or self._snapshot_workspace(task)
+        rollback = {
+            "type": "workspace_restore",
+            "workspace": str(workspace),
+            "snapshot": task.get("workspace_snapshot") or {},
+        }
+        self._append_timeline(task, "engine_status", "正在调用本机画图模型…", "running")
+        self._save()
+        try:
+            copied = self._generate_image_via_workbench(task, item, str(task.get("requirement") or ""))
+        except AgentModeError as exc:
+            if exc.rollback is None:
+                exc.rollback = rollback
+            raise
+        except _AgentPaused:
+            raise
+        except _AgentCancelled:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise AgentModeError(f"画图失败：{exc}", rollback=rollback) from exc
+        self._collect_workspace_artifacts(task)
+        item["result"] = copied[0] if copied else ""
+        return (copied[0] if copied else "已生成图片"), rollback
+
+    # ------------------------------------------------- local built-in agent
+    @staticmethod
+    def _parse_agent_tool_call(text: str) -> tuple[str, dict[str, Any]] | None:
+        if not text:
+            return None
+        stripped = text.strip()
+        candidates: list[str] = []
+        fenced = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", stripped)
+        fenced = re.sub(r"\s*```$", "", fenced).strip()
+        candidates.append(fenced)
+        match = re.search(r"\{.*\}", fenced, re.S)
+        if match and match.group(0) not in candidates:
+            candidates.append(match.group(0))
+        for cand in candidates:
+            try:
+                obj = json.loads(cand)
+            except (json.JSONDecodeError, TypeError):
+                continue
+            if isinstance(obj, dict) and isinstance(obj.get("tool"), str):
+                args = obj.get("arguments", obj.get("args", {}))
+                if isinstance(args, str):
+                    try:
+                        args = json.loads(args)
+                    except json.JSONDecodeError:
+                        args = {}
+                return str(obj["tool"]), args if isinstance(args, dict) else {}
+        return None
+
+    def _local_llm_chat(self, model: dict[str, Any], messages: list[dict[str, Any]], timeout: float) -> str:
+        endpoint = str(model.get("endpoint") or "http://127.0.0.1:11434").rstrip("/")
+        runtime_model = str(model.get("runtime_model") or model.get("model_id") or "")
+        if model.get("runtime") in OPENAI_COMPATIBLE_RUNTIMES:
+            reply = openai_chat(
+                endpoint,
+                runtime_model,
+                messages,  # type: ignore[arg-type]
+                temperature=0.1,
+                max_tokens=1024,
+                timeout=timeout,
+            )
+            return str(reply.get("content") or "").strip()
+        body = {
+            "model": runtime_model,
+            "messages": messages,
+            "stream": False,
+            "options": {"temperature": 0.1, "num_predict": 1024},
+        }
+        response = http_json(endpoint + "/api/chat", method="POST", json_body=body, timeout=timeout)
+        return str((response.get("message") or {}).get("content") or response.get("response") or "").strip()
+
+    def _safe_local_path(self, workspace: Path, raw: Any) -> Path:
+        text = str(raw or "").strip()
+        if not text:
+            raise AgentModeError("缺少文件路径")
+        candidate = Path(text)
+        if not candidate.is_absolute():
+            candidate = workspace / candidate
+        try:
+            resolved = candidate.resolve()
+        except OSError as exc:
+            raise AgentModeError(f"文件路径无效：{text}") from exc
+        if not self._within(resolved, [workspace]):
+            raise AgentModeError(f"路径越界，已拒绝：{text}")
+        return resolved
+
+    def _list_workspace_text(self, workspace: Path) -> str:
+        lines: list[str] = []
+        for path in self._walk_workspace_files(workspace)[:60]:
+            rel = path.relative_to(workspace).as_posix()
+            if rel in INTERNAL_WORKSPACE_FILES:
+                continue
+            with contextlib.suppress(OSError):
+                lines.append(f"- {rel} ({path.stat().st_size} bytes)")
+        return "\n".join(lines) if lines else "（工作区目前为空）"
+
+    def _backup_workspace_file(self, task: dict[str, Any], workspace: Path, path: Path) -> None:
+        if not path.is_file():
+            return
+        rel = path.relative_to(workspace).as_posix()
+        backup_root = self.backups_dir / task["id"] / "workspace_files"
+        backup_root.mkdir(parents=True, exist_ok=True)
+        dest = backup_root / (hashlib.sha1(rel.encode("utf-8")).hexdigest()[:12] + "-" + path.name)
+        if not dest.exists():
+            with contextlib.suppress(OSError):
+                shutil.copy2(path, dest)
+
+    def _execute_local_tool(
+        self,
+        task: dict[str, Any],
+        item: dict[str, Any],
+        workspace: Path,
+        tool_name: str,
+        args: dict[str, Any],
+        model: dict[str, Any],
+    ) -> dict[str, Any]:
+        tool = str(tool_name or "").strip().lower()
+        args = args if isinstance(args, dict) else {}
+        if tool == "list_files":
+            base = self._safe_local_path(workspace, args.get("path") or ".")
+            if not base.is_dir():
+                return {"ok": False, "error": "目录不存在"}
+            files = []
+            for path in self._walk_workspace_files(base)[:200]:
+                rel = path.relative_to(workspace).as_posix()
+                if rel in INTERNAL_WORKSPACE_FILES:
+                    continue
+                with contextlib.suppress(OSError):
+                    files.append({"path": rel, "size": path.stat().st_size})
+            self._append_timeline(task, "search", f"列出工作区文件（{len(files)} 个）", "ok")
+            return {"ok": True, "files": files}
+        if tool == "read_file":
+            path = self._safe_local_path(workspace, args.get("path"))
+            if not path.is_file():
+                return {"ok": False, "error": f"文件不存在：{args.get('path')}"}
+            if path.stat().st_size > LOCAL_AGENT_MAX_READ_BYTES:
+                return {"ok": False, "error": "文件过大（上限 512 KB）"}
+            text = path.read_text(encoding="utf-8", errors="replace")
+            rel = path.relative_to(workspace).as_posix()
+            self._append_timeline(task, "file_read", f"读取文件：{rel}", "ok", path=str(path))
+            return {"ok": True, "path": rel, "content": text[:12000], "truncated": len(text) > 12000}
+        if tool == "write_file":
+            path = self._safe_local_path(workspace, args.get("path"))
+            if path == workspace.resolve():
+                return {"ok": False, "error": "不能把工作区根目录当文件写入"}
+            content = str(args.get("content") if args.get("content") is not None else "")
+            if len(content.encode("utf-8", "replace")) > LOCAL_AGENT_MAX_WRITE_BYTES:
+                return {"ok": False, "error": "写入内容过大（上限 512 KB）"}
+            existed = path.is_file()
+            if existed:
+                self._backup_workspace_file(task, workspace, path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(path, content)
+            rel = path.relative_to(workspace).as_posix()
+            if str(path) not in (task.get("artifacts") or []):
+                task.setdefault("artifacts", []).append(str(path))
+            self._append_timeline(
+                task, "file_write", f"{'修改' if existed else '创建'}文件：{rel}", "ok", path=str(path)
+            )
+            return {"ok": True, "path": rel, "bytes": len(content.encode("utf-8", "replace"))}
+        if tool == "replace_in_file":
+            path = self._safe_local_path(workspace, args.get("path"))
+            if not path.is_file():
+                return {"ok": False, "error": f"文件不存在：{args.get('path')}"}
+            old = str(args.get("old") if args.get("old") is not None else "")
+            new = str(args.get("new") if args.get("new") is not None else "")
+            if not old:
+                return {"ok": False, "error": "old 不能为空"}
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if old not in text:
+                return {"ok": False, "error": "没有找到要替换的原文"}
+            self._backup_workspace_file(task, workspace, path)
+            atomic_write_text(path, text.replace(old, new, 1))
+            rel = path.relative_to(workspace).as_posix()
+            if str(path) not in (task.get("artifacts") or []):
+                task.setdefault("artifacts", []).append(str(path))
+            self._append_timeline(task, "file_write", f"修改文件：{rel}", "ok", path=str(path))
+            return {"ok": True, "path": rel}
+        if tool == "run_script":
+            path = self._safe_local_path(workspace, args.get("path"))
+            rel = path.relative_to(workspace).as_posix() if self._within(path, [workspace]) else str(args.get("path"))
+            if not path.is_file():
+                return {"ok": False, "error": f"脚本不存在：{args.get('path')}"}
+            suffix = path.suffix.lower()
+            if suffix not in {".py", ".js", ".mjs"}:
+                return {"ok": False, "error": "只允许运行工作区内 .py / .js / .mjs 脚本"}
+            raw_args = args.get("args") if isinstance(args.get("args"), list) else []
+            script_args: list[str] = []
+            for value in raw_args[:20]:
+                token = str(value)
+                if len(token) > 200 or re.search(r"[&|;<>`$%\r\n\x00]", token):
+                    return {"ok": False, "error": "脚本参数包含不允许的字符"}
+                script_args.append(token)
+            if suffix == ".py":
+                interp = shutil.which("python") or shutil.which("python3") or shutil.which("py")
+                interp_name = "python"
+            else:
+                interp = shutil.which("node")
+                interp_name = "node"
+            if not interp:
+                return {
+                    "ok": False,
+                    "error": f"找不到 {interp_name} 运行环境，请先安装 {interp_name} 或改用不需要运行脚本的方式",
+                }
+            sig = (
+                "script:"
+                + hashlib.sha1(
+                    json.dumps([interp_name, rel, script_args], ensure_ascii=False).encode("utf-8")
+                ).hexdigest()
+            )
+            if sig in set(str(x) for x in (task.get("denied_actions") or [])):
+                return {"ok": False, "error": "用户已拒绝运行该脚本，请不要再次请求运行同一脚本"}
+            if sig not in set(str(x) for x in (task.get("approved_actions") or [])):
+                display_cmd = f"{interp_name} {rel}" + (" " + " ".join(script_args) if script_args else "")
+                raise _AgentConfirmRequired(
+                    {
+                        "title": f"运行脚本：{rel}",
+                        "detail": f"内置本地 AI 助手请求运行工作区内的脚本：{display_cmd}（只能访问任务工作区，超时 {LOCAL_AGENT_MAX_SCRIPT_SECONDS} 秒）",  # noqa: E501
+                        "command": display_cmd,
+                        "path": str(path),
+                        "signature": sig,
+                        "confirmation_kind": "script",
+                    }
+                )
+            self._check_control(task)
+            command = [interp, str(path), *script_args]
+            display_cmd = f"{interp_name} {rel}" + (" " + " ".join(script_args) if script_args else "")
+            record = {"command": display_cmd, "started_at": _now(), "exit_code": None}
+            item.setdefault("commands", []).append(record)
+            self._append_timeline(
+                task, "command", f"运行脚本：{display_cmd}", "running", command=display_cmd, path=str(path)
+            )
+            self._save()
+            try:
+                proc = subprocess.run(
+                    command,
+                    cwd=str(workspace),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=LOCAL_AGENT_MAX_SCRIPT_SECONDS,
+                    check=False,
+                    **hidden_subprocess_kwargs(),
+                )
+                code = int(proc.returncode)
+                output_text = ((proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")).strip()
+            except subprocess.TimeoutExpired:
+                record["exit_code"] = -1
+                self._append_timeline(task, "command_done", f"脚本运行超时：{rel}", "error", command=display_cmd)
+                return {"ok": False, "error": f"脚本运行超时（{LOCAL_AGENT_MAX_SCRIPT_SECONDS} 秒）"}
+            except OSError as exc:
+                record["exit_code"] = -1
+                self._append_timeline(task, "command_done", f"脚本启动失败：{exc}", "error", command=display_cmd)
+                return {"ok": False, "error": f"脚本启动失败：{exc}"}
+            record["exit_code"] = code
+            record["output_preview"] = output_text[:400]
+            self._append_timeline(
+                task,
+                "command_done",
+                f"脚本结束（退出码 {code}）：{rel}",
+                "ok" if code == 0 else "error",
+                command=display_cmd,
+                exit_code=code,
+            )
+            self._collect_workspace_artifacts(task)
+            return {"ok": code == 0, "exit_code": code, "output": output_text[:4000]}
+        if tool == "generate_image":
+            prompt = str(args.get("prompt") or task.get("requirement") or "").strip()
+            if not prompt:
+                return {"ok": False, "error": "缺少画面描述"}
+            try:
+                images = self._generate_image_via_workbench(task, item, prompt[:2000])
+            except AgentModeError as exc:
+                return {"ok": False, "error": str(exc)}
+            return {"ok": True, "images": images}
+        if tool == "finish":
+            return {"ok": True, "summary": str(args.get("summary") or "").strip()}
+        return {"ok": False, "error": f"未知工具：{tool_name}"}
+
+    def _do_local_agent(
+        self, task: dict[str, Any], item: dict[str, Any], action: dict[str, Any]
+    ) -> tuple[str, dict[str, Any] | None]:
+        try:
+            models = [
+                m for m in self.c.workbench.list_models() if m.get("workbench_type") == "chat" and m.get("supported")
+            ]
+        except Exception:  # noqa: BLE001
+            models = []
+        if not models:
+            raise AgentModeError(
+                "未检测到可用的本地文本模型，无法运行内置 AI 助手；也没有找到可自动运行的外部引擎。",
+                repair_steps=[
+                    "在简单模式「聊天」页或「模型广场」部署并启动一个本地文本模型（如 Qwen3 8B），完成后回到这里点「重试」",  # noqa: E501
+                    "或者安装并登录 Claude Code / Codex / OpenCode / DSH 之一，刷新本页后会自动优先使用它执行",
+                    "当前任务没有被标成成功；如果只是画图，请确认已安装画图模型",
+                ],
+            )
+        model = next((m for m in models if m.get("status") == "running"), models[0])
+        workspace = self._ensure_workspace(task)
+        task["workspace_snapshot"] = task.get("workspace_snapshot") or self._snapshot_workspace(task)
+        rollback = {
+            "type": "workspace_restore",
+            "workspace": str(workspace),
+            "snapshot": task.get("workspace_snapshot") or {},
+        }
+        state = task.get("agent_state")
+        if isinstance(state, dict) and isinstance(state.get("messages"), list) and state.get("messages"):
+            messages: list[dict[str, Any]] = list(state["messages"])
+            steps = int(state.get("steps") or 0)
+            pending: dict[str, Any] | None = (
+                dict(state["pending_tool"]) if isinstance(state.get("pending_tool"), dict) else None
+            )
+        else:
+            messages = [
+                {
+                    "role": "system",
+                    "content": LOCAL_AGENT_SYSTEM_PROMPT
+                    + "\n\n当前工作区文件：\n"
+                    + self._list_workspace_text(workspace),
+                },
+                {
+                    "role": "user",
+                    "content": f"用户需求：{task.get('requirement', '')}\n工作区：{workspace}\n请开始，每次只输出一个工具调用 JSON，完成后直接回答或调用 finish。",  # noqa: E501
+                },
+            ]
+            steps = 0
+            pending = None
+        final_answer = ""
+        deadline = time.monotonic() + float(self.local_agent_timeout_seconds)
+        self._append_timeline(
+            task,
+            "engine_status",
+            f"内置本地 AI 助手开始执行（模型：{model.get('name') or model.get('runtime_model') or '本地模型'}）",
+            "running",
+        )
+        self._save()
+        while True:
+            self._check_control(task)
+            if time.monotonic() > deadline:
+                raise AgentModeError(
+                    f"内置本地 AI 助手执行超时（超过 {int(self.local_agent_timeout_seconds)} 秒）", rollback=rollback
+                )
+            if pending is None:
+                if steps >= int(self.local_agent_max_steps):
+                    raise AgentModeError(
+                        f"内置本地 AI 助手超过最大步骤数（{self.local_agent_max_steps} 步），已停止。",
+                        repair_steps=["把需求拆成更小的任务重试，或改用已安装的外部编程引擎"],
+                        rollback=rollback,
+                    )
+                try:
+                    content = self._local_llm_chat(
+                        model, messages, timeout=min(30.0, max(1.0, deadline - time.monotonic()))
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    raise AgentModeError(
+                        f"本地文本模型调用失败：{truncate_for_error(str(exc))}",
+                        repair_steps=[
+                            f"确认本地模型 {model.get('name') or model.get('runtime_model') or ''} 已启动且接口 {model.get('endpoint') or ''} 可访问",  # noqa: E501
+                            "在「聊天」页测试模型能否正常回复；如不可用，请重新启动模型或部署一个文本模型",
+                            "修复后点击「重试」",
+                        ],
+                        rollback=rollback,
+                    ) from exc
+                if not content:
+                    raise AgentModeError("本地文本模型返回了空内容，已停止。", rollback=rollback)
+                messages.append({"role": "assistant", "content": content})
+                parsed = self._parse_agent_tool_call(content)
+                if parsed is None:
+                    final_answer = content.strip()
+                    break
+                tool_name, tool_args = parsed
+            else:
+                tool_name = str(pending.get("tool") or "")
+                tool_args = pending.get("arguments") if isinstance(pending.get("arguments"), dict) else {}
+                pending = None
+            self._append_timeline(task, "engine_status", f"AI 决定调用：{tool_name}", "running", tool=tool_name)
+            self._save()
+            try:
+                result = self._execute_local_tool(task, item, workspace, tool_name, tool_args, model)
+            except _AgentConfirmRequired as exc:
+                exc.state = {
+                    "messages": messages,
+                    "pending_tool": {"tool": tool_name, "arguments": tool_args},
+                    "steps": steps,
+                }
+                item["log"].append(f"等待确认：{exc.confirmation.get('title')}")
+                raise
+            except AgentModeError as exc:
+                result = {"ok": False, "error": str(exc)}
+                self._append_timeline(task, "blocked", f"拦截/拒绝：{exc}", "warn", tool=tool_name)
+            preview = json.dumps(result, ensure_ascii=False, default=str)
+            item["log"].append(f"{tool_name}：{preview[:300]}")
+            if len(item["log"]) > 80:
+                del item["log"][:-80]
+            messages.append({"role": "user", "content": f"工具结果（{tool_name}）：{preview[:5000]}"})
+            steps += 1
+            if tool_name.lower() == "finish":
+                final_answer = str(
+                    (tool_args.get("summary") if isinstance(tool_args, dict) else "") or result.get("summary") or ""
+                ).strip()
+                break
+            self._save()
+        task["agent_state"] = None
+        task["pending_confirmation"] = None
+        task["agent_final_answer"] = final_answer[:2000] if final_answer else ""
+        if final_answer:
+            answer_path = workspace / "answer.md"
+            atomic_write_text(answer_path, final_answer + "\n")
+            if str(answer_path) not in (task.get("artifacts") or []):
+                task.setdefault("artifacts", []).append(str(answer_path))
+            self._append_timeline(task, "file_write", "已写入 AI 结果说明：answer.md", "ok", path=str(answer_path))
+        self._collect_workspace_artifacts(task)
+        self._append_timeline(task, "engine_result", "内置本地 AI 助手执行结束", "ok")
+        summary = final_answer[:2000] if final_answer else "内置本地 AI 助手已完成任务"
+        return summary, rollback
 
     # ------------------------------------------------------------- actions
     def _do_deploy_model(
@@ -1657,16 +2930,48 @@ class AgentModeService:
             raise AgentModeError(f"无法解析 {repo} 的固定 commit")
         return sha
 
-    def _http_get_json(self, url: str, timeout: float = 15.0) -> Any:
+    def _github_token(self) -> str:
+        for name in ("LAH_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"):
+            value = os.environ.get(name, "").strip()
+            if value:
+                return value
+        token_file = self.base_dir / "github_token"
+        if token_file.is_file():
+            with contextlib.suppress(OSError):
+                return token_file.read_text(encoding="utf-8").strip()
+        return ""
+
+    def _http_get_json(self, url: str, timeout: float = 12.0) -> Any:
         parsed = urllib.parse.urlparse(url)
         if parsed.scheme != "https":
             raise AgentModeError("只允许 https 来源")
-        req = urllib.request.Request(
-            url, headers={"User-Agent": "LocalAIHub-AgentMode", "Accept": "application/vnd.github+json"}
-        )
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - https enforced above
-            raw = resp.read(2 * 1024 * 1024)
-        return json.loads(raw.decode("utf-8", "replace"))
+        headers = {
+            "User-Agent": "LocalAIHub-AgentMode",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+        token = self._github_token()
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - https enforced above
+                raw = resp.read(2 * 1024 * 1024)
+        except urllib.error.HTTPError as exc:
+            body = ""
+            with contextlib.suppress(Exception):
+                body = exc.read(500).decode("utf-8", "replace")
+            if exc.code in {403, 429}:
+                reset = exc.headers.get("X-RateLimit-Reset") if exc.headers else None
+                hint = f"（重置于 {reset}）" if reset else ""
+                raise AgentModeError(f"GitHub API 限流/拒绝访问 HTTP {exc.code}{hint}") from exc
+            raise AgentModeError(f"GitHub API 返回 HTTP {exc.code}：{truncate_for_error(body)}") from exc
+        except Exception as exc:  # noqa: BLE001 - offline / timeout / proxy errors
+            raise AgentModeError(f"GitHub API 请求失败：{truncate_for_error(exc)}") from exc
+        try:
+            return json.loads(raw.decode("utf-8", "replace"))
+        except json.JSONDecodeError as exc:
+            raise AgentModeError("GitHub API 返回了无法解析的 JSON") from exc
 
     def _fetch_github_archive(self, repo: str, ref: str) -> bytes:
         if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo or ""):
@@ -1674,19 +2979,30 @@ class AgentModeService:
         if not re.fullmatch(r"[0-9a-f]{40}", ref or "") and not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", ref or ""):
             raise AgentModeError("版本引用格式不正确")
         url = f"https://codeload.github.com/{repo}/tar.gz/{ref}"
-        req = urllib.request.Request(url, headers={"User-Agent": "LocalAIHub-AgentMode"})
-        with urllib.request.urlopen(req, timeout=30.0) as resp:  # noqa: S310 - fixed https host
-            chunks = []
-            total = 0
-            while True:
-                chunk = resp.read(65536)
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > MAX_ARCHIVE_BYTES:
-                    raise AgentModeError("技能压缩包超过 30MB 上限")
-                chunks.append(chunk)
-        return b"".join(chunks)
+        headers = {"User-Agent": "LocalAIHub-AgentMode"}
+        token = self._github_token()
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=30.0) as resp:  # noqa: S310 - fixed https host
+                chunks = []
+                total = 0
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > MAX_ARCHIVE_BYTES:
+                        raise AgentModeError("技能压缩包超过 30MB 上限")
+                    chunks.append(chunk)
+            return b"".join(chunks)
+        except urllib.error.HTTPError as exc:
+            raise AgentModeError(f"下载技能压缩包失败 HTTP {exc.code}") from exc
+        except AgentModeError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise AgentModeError(f"下载技能压缩包失败：{truncate_for_error(exc)}") from exc
 
     @staticmethod
     def _extract_skill_files(archive: bytes, subpath: str = "") -> dict[str, str]:
@@ -1883,19 +3199,39 @@ class AgentModeService:
         probe_detail = ""
         try:
             probed = svc.probe(server_id, timeout=3.0)
-            probe_ok = bool(probed.get("ok", True) if isinstance(probed, dict) else True)
-            probe_detail = str(probed.get("error") or "") if isinstance(probed, dict) else ""
-        except Exception as exc:  # noqa: BLE001 - probe failure is reported, not fatal
+            if isinstance(probed, dict):
+                probe_ok = bool(
+                    probed.get("ok", probed.get("connected", probed.get("reachable", probed.get("success", True))))
+                )
+                probe_detail = str(probed.get("error") or probed.get("message") or "")
+            else:
+                probe_ok = bool(probed)
+        except Exception as exc:  # noqa: BLE001 - probe failure is reported, not silent success
             probe_detail = str(exc)
         item["log"].append(
-            f"MCP 配置已备份并合并；连通性测试：{'通过' if probe_ok else '未通过（' + probe_detail + '）'}"
+            f"MCP 配置已备份并合并；连通性测试：{'通过' if probe_ok else '未通过（' + (probe_detail or '无响应') + '）'}"  # noqa: E501
         )
-        return f"已连接 MCP：{server.get('name') or server_id}（连通性：{'通过' if probe_ok else '待检查'}）", {
+        rollback = {
             "type": "restore_mcp",
             "server_id": server_id,
             "state": backup_state,
             "config": config_backup,
         }
+        if not probe_ok:
+            command = str(server.get("command") or "")
+            transport = str(server.get("transport") or "stdio")
+            repair_steps = [
+                f"确认运行依赖已安装并加入 PATH：{command or '（未配置启动命令）'}（stdio 服务需要 npx/uvx 等运行环境）",  # noqa: E501
+                "检查网络与 npm/PyPI 源或代理是否可访问；离线环境请先手动安装该 MCP 包",
+                f"检查 MCP 启动参数是否正确：{command} {' '.join(str(a) for a in (server.get('args') or []))}".strip(),
+                "如果不需要该 MCP，可点击「回滚更改」或到 MCP 设置中移除后重试",
+                f"详情：{probe_detail or '探测没有返回成功标志'}",
+            ]
+            detail = f"MCP「{server.get('name') or server_id}」已登记到 Local AI Hub，但连通性测试未通过：{probe_detail or '无响应'}"  # noqa: E501
+            item["probe"] = {"ok": False, "error": probe_detail, "transport": transport}
+            raise AgentModeError(detail, repair_steps=repair_steps, rollback=rollback)
+        item["probe"] = {"ok": True, "error": ""}
+        return f"已连接并验证 MCP：{server.get('name') or server_id}（连通性：通过）", rollback
 
     def _do_apply_coding_tool(
         self, task: dict[str, Any], item: dict[str, Any], action: dict[str, Any]
@@ -1949,7 +3285,7 @@ class AgentModeService:
         errors: list[str] = []
         for item in reversed(task.get("items") or []):
             rb = item.get("rollback")
-            if item.get("status") != "done" or not isinstance(rb, dict):
+            if item.get("status") not in {"done", "failed"} or not isinstance(rb, dict):
                 continue
             try:
                 self._rollback_one(rb)
@@ -2028,6 +3364,10 @@ class AgentModeService:
                 target = Path(str(cfg.get("path") or ""))
                 if cfg.get("existed") and cfg.get("backup"):
                     shutil.copy2(Path(str(cfg["backup"])), target)
+            return
+        if kind == "workspace_restore":
+            self._rollback_workspace_restore(rb)
+            return
 
     # ----------------------------------------------------- skill / MCP search
     def _load_cache(self, name: str) -> dict[str, Any]:
@@ -2132,12 +3472,17 @@ class AgentModeService:
         github_results: list[dict[str, Any]] = []
         offline = False
         cached_used = False
+        online_failed_reason = ""
         if use_github:
             if cached and time.time() - float(cached.get("ts") or 0) < CACHE_TTL_SECONDS:
                 github_results = list(cached.get("results") or [])
                 cached_used = True
             elif self._network_disabled():
                 offline = True
+                online_failed_reason = "已禁用联网（LAH_DISABLE_NETWORK）"
+                if cached:
+                    github_results = list(cached.get("results") or [])
+                    cached_used = True
             else:
                 try:
                     raw = self._github_search_repos(query or "claude skills", "claude-skills")
@@ -2162,25 +3507,47 @@ class AgentModeService:
                         )
                     cache[key] = {"ts": time.time(), "results": github_results}
                     self._save_cache(cache_name, cache)
-                except Exception:  # noqa: BLE001 - offline / rate limited: fall back to cache
+                except Exception as exc:  # noqa: BLE001 - offline / rate limited: fall back to cache
                     offline = True
+                    online_failed_reason = truncate_for_error(exc, 180)
                     if cached:
                         github_results = list(cached.get("results") or [])
                         cached_used = True
-        # If GitHub returned nothing, still suggest curated repos as fallback.
-        if not github_results and use_github and offline:
-            github_results = []
+        if offline and not curated:
+            # Always keep a useful curated fallback when GitHub is unavailable.
+            for entry in BUILTIN_SKILLS[:4]:
+                curated.append(
+                    {
+                        "id": entry["id"],
+                        "name": entry["name"],
+                        "description": entry["description"],
+                        "source": "builtin",
+                        "trust": entry["trust"],
+                        "repo": entry["repo"],
+                        "ref": entry["ref"],
+                        "stars": None,
+                        "permissions": entry["permissions"],
+                        "candidate": entry,
+                    }
+                )
         combined = curated + github_results
         ranked = self._rank_candidates(combined, query)
+        note = ""
+        if offline:
+            note = "GitHub 暂不可用，已回退到内置精选" + ("与本地缓存" if cached_used else "")
+            if online_failed_reason:
+                note += f"（原因：{online_failed_reason}）"
         return {
             "query": query,
             "curated": curated,
             "github": github_results,
             "results": ranked[:8],
             "offline": offline,
+            "offline_reason": online_failed_reason,
             "cached": cached_used,
             "cache_hit": cached_used,
-            "note": "离线/限流时使用内置精选与本地缓存" if offline else "",
+            "note": note,
+            "token_configured": bool(self._github_token()),
         }
 
     def search_mcp(self, query: str = "", *, use_github: bool = False) -> dict[str, Any]:
@@ -2192,6 +3559,8 @@ class AgentModeService:
             if not query or any(tok in hay for tok in re.findall(r"[\w\u4e00-\u9fff]{2,}", qlow)):
                 results.append({**entry, "source": "curated"})
         offline = False
+        cached_used = False
+        offline_reason = ""
         if use_github:
             cache_name = "mcp_search.json"
             cache = self._load_cache(cache_name)
@@ -2199,8 +3568,13 @@ class AgentModeService:
             cached = cache.get(key) if isinstance(cache.get(key), dict) else None
             if cached and time.time() - float(cached.get("ts") or 0) < CACHE_TTL_SECONDS:
                 results.extend(cached.get("results") or [])
+                cached_used = True
             elif self._network_disabled():
                 offline = True
+                offline_reason = "已禁用联网（LAH_DISABLE_NETWORK）"
+                if cached:
+                    results.extend(cached.get("results") or [])
+                    cached_used = True
             else:
                 try:
                     raw = self._github_search_repos(query or "mcp server", "mcp-server")
@@ -2227,9 +3601,20 @@ class AgentModeService:
                     cache[key] = {"ts": time.time(), "results": found}
                     self._save_cache(cache_name, cache)
                     results.extend(found)
-                except Exception:  # noqa: BLE001
+                except Exception as exc:  # noqa: BLE001
                     offline = True
-        return {"query": query, "results": self._rank_candidates(results, query)[:10], "offline": offline}
+                    offline_reason = truncate_for_error(exc, 180)
+                    if cached:
+                        results.extend(cached.get("results") or [])
+                        cached_used = True
+        return {
+            "query": query,
+            "results": self._rank_candidates(results, query)[:10],
+            "offline": offline,
+            "offline_reason": offline_reason,
+            "cached": cached_used,
+            "note": ("GitHub 暂不可用，已回退精选目录" + ("与本地缓存" if cached_used else "") if offline else ""),
+        }
 
     # ------------------------------------------------------------ public extras
     def examples(self) -> list[str]:

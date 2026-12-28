@@ -358,3 +358,8 @@ v0.26.3 引入自研 C++17 扩展 `_native_core`（源码 `native/lah_native.cpp
 - [`../README.md`](../README.md)：功能特性与版本摘要
 - [`../CHANGELOG.md`](../CHANGELOG.md)：0.15.2 / 0.15.1 / 0.15.0 变更记录
 - [`CLOUD_READINESS.md`](CLOUD_READINESS.md)：云端扩展边界（稳定 ID / 时间戳 / 服务解耦 / 不硬编码路径）
+
+
+## License
+
+本项目自 v0.27.1 起以 GNU AGPL v3.0（AGPL-3.0-only）授权；提交贡献即表示你同意按该许可证分发。更早版本保持其原许可证。

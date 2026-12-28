@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.27.1] - 2026-12-28
+
+### Changed
+
+- **Agent 模式真实执行（不再只是交接）**：新增统一引擎适配器 `lifecycle/services/agent_engines.py`（`EngineRegistry` + Claude Code / Codex / OpenCode / DSH / OpenClaw），优先检测本机已安装并登录/配置可用的外部引擎，按其实际 CLI 帮助核实非交互参数（Claude Code `2.1.358`：`-p ... --output-format stream-json --verbose --permission-mode manual`；OpenCode `1.19.6`：`run --format json --dir`；DSH `0.2.2-rc.5`：`headless --json --permission-mode workspace-write --approval-policy ask`；Codex/OpenClaw 仅在 `--help` 确认所需参数时启用，本机探测 Codex/OpenClaw 未安装）。没有可用外部引擎时使用 Local AI Hub 内置本地 Agent 工具循环（`list_files / read_file / write_file / replace_in_file / run_script / generate_image / finish`）。
+- **独立工作区与安全边界**：外部引擎在任务工作区内以隐藏窗口子进程启动，支持暂停/继续/取消、执行超时、输出字节上限、行级流式读取与退出码记录；写工作区外的路径或危险命令（递归删除、格式化、关机、管道执行远程脚本、动态 PowerShell 等）直接安全拦截；需要确认的命令/外部工具/提问会暂停任务等待「允许并继续 / 拒绝并停止」。内置本地 Agent 只允许工作区相对路径，运行 `.py/.js` 脚本前强制暂停确认，脚本在白名单解释器下运行且限时。
+- **实时时间线**：把引擎 stdout/stderr/结构化 JSON 事件（Claude stream-json、Codex item 事件、OpenCode part 事件、DSH JSON、通用 JSON）解析为用户可读步骤（读取文件 / 修改文件 / 搜索 / 运行命令 / 命令结束含退出码 / 引擎输出 / 安全拦截 / 错误 / 完成），简单模式 Agent 页新增「实时时间线」卡片、命令与退出码展示、失败修复建议与待确认操作卡片；后台轮询不阻塞 UI。
+- **真实任务执行路径**：图像需求在本地画图模型可用时直接调用工作台 `run()` 生成图片并把成品复制到任务工作区；代码/脚本/网页等任务交给外部引擎或内置本地 Agent 真实读写文件并运行脚本；仅安装技能/MCP 的任务完成安装、登记与安全校验但不自动运行第三方代码；视频/3D/语音不在简单模式假称生成，给出可操作指引；没有可用本地模型或引擎时任务以失败状态结束并列出准备建议，绝不假称成功。
+- **结果与回滚**：完成时生成 `result.md`（引擎、命令、退出码、产物清单、最近时间线）、`answer.md`（本地 Agent 最终说明）、`continue_in_engine.md`（外部引擎）；工作区在引擎执行前做快照（文件数与总大小上限），回滚可删除新建文件、恢复被修改文件（快照上限内）；历史任务可查看、重试、重新运行、回滚与打开外部引擎继续。
+- **Skills / MCP 真实链路补强**：GitHub API/压缩包请求复用系统代理环境、带超时与 `GITHUB_TOKEN/GH_TOKEN/LAH_GITHUB_TOKEN`（或数据目录 `github_token` 文件）可选认证、处理 403/429 限流并报告 `offline_reason`；离线/限流回退精选与本地缓存；固定 commit + SHA-256 + 静态审计保持强制；MCP 配置合并后探测失败不再当成功，任务失败并给出依赖/PATH/网络/参数修复步骤，同时保留可回滚记录。
+- **许可证切换**：`LICENSE` 替换为完整 GNU AGPL v3.0 官方文本；`pyproject.toml`、README、THIRD_PARTY_NOTICES、CONTRIBUTING、SECURITY 中本项目许可证表述改为 **AGPL-3.0-only**，并补充 PySide6（LGPLv3）动态链接兼容说明。自本版起改用 AGPLv3，历史版本保持原许可证，旧 MIT 授权不因此失效；修改版通过网络提供服务时须按 AGPLv3 向用户提供对应源码。官方发布签名/校验流程不变。
+
+### Tests
+
+- 新增 `tests/test_v0271_agent_engines.py`（17 项，全部 mock 子进程/HTTP）：适配器探测与命令参数（Claude/Codex/OpenCode/DSH/OpenClaw 未证实参数不启用）、Claude/Codex/OpenCode/DSH 流式事件解析与危险命令/越界写入拦截、外部引擎真实执行时间线/产物/`result.md`/回滚、确认暂停后允许重跑与拒绝停止、超时/输出上限/后台暂停/取消、失败重试、引擎优先级（Claude 未登录 -> OpenCode）与无引擎时明确准备建议、本地 Agent 工具循环（写文件、越界拒绝、脚本确认、运行、结果摘要、回滚）、拒绝脚本后继续、图像生成工具与缺模型指引、GitHub token 请求头/限流错误/离线缓存与原因、MCP 探测失败修复步骤与回滚、UI 实时时间线与操作确认卡片渲染。
+- 既有 `tests/test_v0270_agent_mode.py` 21 项适配新执行引擎后全部通过；v0.27.1 + v0.27.0 Agent 测试合计 38 passed。
+- 单机只读 CLI 探测：Claude Code `2.1.358`（`auth status` 已登录，`-p/--output-format stream-json/--verbose/--permission-mode` 已核实）、OpenCode `1.19.6`（`run --format json --dir` 已核实）、DSH `0.2.2-rc.5`（`headless --json --permission-mode workspace-write --approval-policy ask` 已核实）；本机未安装 Codex CLI 与 OpenClaw，参数采用运行时 `--help` 动态核验，未凭空当作已安装。
+
 ## [0.27.0] - 2026-12-28
 
 ### Added

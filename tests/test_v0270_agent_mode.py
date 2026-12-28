@@ -25,11 +25,80 @@ from local_ai_hub.lifecycle.services.skill_registry import SkillRegistryService
 
 # --------------------------------------------------------------------------- fakes
 class FakeWorkbench:
-    def __init__(self) -> None:
+    def __init__(self, out_dir: Path) -> None:
         self.models: list[dict[str, Any]] = []
+        self.out_dir = out_dir
+        self.run_calls: list[tuple[str, dict[str, Any]]] = []
 
     def list_models(self) -> list[dict[str, Any]]:
         return self.models
+
+    def _outputs_dir(self) -> Path:
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        return self.out_dir
+
+    def run(self, uid: str, payload: dict[str, Any], cancel_event: Any = None) -> dict[str, Any]:
+        self.run_calls.append((uid, payload))
+        out = self._outputs_dir()
+        name = f"mock-{len(self.run_calls)}.png"
+        (out / name).write_bytes(b"PNG")
+        return {"images": [{"filename": name}]}
+
+
+class FakeEngineProc:
+    def __init__(self, lines: list[str], exit_code: int = 0) -> None:
+        text = "\n".join(lines) + ("\n" if lines else "")
+        self.stdout = io.StringIO(text)
+        self.stderr = io.StringIO("")
+        self.returncode = exit_code
+
+    def poll(self) -> int:
+        return self.returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        return self.returncode
+
+
+class FakeEngineRegistry:
+    def __init__(self) -> None:
+        self.hooks: list[Any] = []
+
+    def capabilities(self, engines: list[dict[str, Any]], *, force: bool = False) -> list[dict[str, Any]]:
+        out = []
+        for eng in engines:
+            if eng.get("id") == "claude_code":
+                out.append(
+                    {
+                        "id": "claude_code",
+                        "name": "Claude Code",
+                        "adapter": "claude_code",
+                        "installed": True,
+                        "runnable": True,
+                        "non_interactive": True,
+                        "cli_path": "",
+                        "version": "2.1.0",
+                        "auth": "logged_in",
+                        "auth_detail": "模拟登录",
+                        "command_preview": "claude -p <任务> --output-format stream-json --verbose --permission-mode manual",  # noqa: E501
+                        "notes": "",
+                        "priority": 0,
+                    }
+                )
+            else:
+                out.append({"id": eng.get("id"), "installed": False, "runnable": False})
+        return out
+
+    def build_command(self, engine_id: str, cli: str, workspace: str, prompt: str, **kwargs: Any) -> list[str]:
+        return [cli, "-p", prompt, "--output-format", "stream-json", "--verbose", "--permission-mode", "manual"]
+
+    def parse_line(self, engine_id: str, line: str, *, workspace: str, approved_actions: set[str] | None = None):
+        try:
+            obj = json.loads(line)
+        except Exception:
+            return [{"type": "output", "text": line.strip(), "data": {}}]
+        if obj.get("type") == "result":
+            return [{"type": "result", "text": obj.get("result", ""), "data": {}}]
+        return [{"type": "status", "text": "mock", "data": {}}]
 
 
 class FakeCatalog:
@@ -61,7 +130,8 @@ class FakeCatalog:
 
 
 class FakeEngine:
-    def __init__(self) -> None:
+    def __init__(self, workbench: FakeWorkbench) -> None:
+        self.workbench = workbench
         self.submit_calls: list[tuple[str, Any]] = []
         self.statuses: list[str] = []
         self.uninstalled: list[str] = []
@@ -73,6 +143,26 @@ class FakeEngine:
         dep_id = f"dep-{len(self.submit_calls) + 1}"
         self.submit_calls.append((model_id, runtime))
         self._model_for[dep_id] = model_id
+        if model_id == "qwen-image-2.1":
+            self.workbench.models.append(
+                {
+                    "name": "Qwen-Image 2.1",
+                    "uid": "managed:qwen-image-2.1",
+                    "workbench_type": "image",
+                    "supported": True,
+                }
+            )
+        elif model_id == "qwen3-8b":
+            self.workbench.models.append(
+                {
+                    "name": "Qwen3 8B",
+                    "uid": "managed:qwen3-8b",
+                    "workbench_type": "chat",
+                    "supported": True,
+                    "runtime": "ollama",
+                    "runtime_model": "qwen3:8b",
+                }
+            )
         return {"id": dep_id}
 
     def get_deployment(self, dep_id: str) -> dict[str, Any]:
@@ -98,6 +188,8 @@ class FakeEngine:
 class FakeCodingTools:
     def __init__(self, config_path: Path) -> None:
         self.config_path = config_path
+        self.cli_path = config_path.parent / "claude.cmd"
+        self.cli_path.write_text("@echo off\r\n", encoding="utf-8")
         self.applied = False
         self.calls: list[str] = []
         self.config_path.write_text('{"model": "old"}', encoding="utf-8")
@@ -110,7 +202,7 @@ class FakeCodingTools:
                     "name": "Claude Code",
                     "installed": True,
                     "applied": self.applied,
-                    "cli_path": "C:/fake/claude.cmd",
+                    "cli_path": str(self.cli_path),
                     "launch_command": "claude",
                     "launch_script": "C:/fake/launch-claude.ps1",
                     "config_path": str(self.config_path),
@@ -183,8 +275,8 @@ def agent_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespac
     data_dir = tmp_path / "data"
     paths = SimpleNamespace(root=tmp_path / "root", data_dir=data_dir, skills_dir=tmp_path / "root" / "skills")
     data_dir.mkdir(parents=True, exist_ok=True)
-    workbench = FakeWorkbench()
-    engine = FakeEngine()
+    workbench = FakeWorkbench(tmp_path / "wb_out")
+    engine = FakeEngine(workbench)
     coding = FakeCodingTools(tmp_path / "claude.json")
     mcp = FakeMcp(data_dir / "external_mcp.json")
     skills = FakeSkills()
@@ -202,6 +294,10 @@ def agent_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespac
     container.agent_mode = service
     service.background = False
     service.deploy_poll_interval = 0.001
+    service.engine_registry = FakeEngineRegistry()
+    service._spawn_engine_process = lambda command, cwd, env=None: FakeEngineProc(
+        [json.dumps({"type": "result", "result": "mock engine done"}, ensure_ascii=False)], 0
+    )
     return SimpleNamespace(
         service=service,
         container=container,
@@ -383,6 +479,7 @@ def test_pause_resume_and_cancel_and_retry(agent_env: SimpleNamespace) -> None:
     assert len(agent_env.engine.submit_calls) == 2
 
     # pause/resume on awaiting approval is just a state toggle without effects
+    agent_env.workbench.models = []
     task2 = svc.plan("帮我画一张图")
     paused = svc.pause(task2["id"])
     assert paused["status"] == "paused"
@@ -475,7 +572,7 @@ def test_skill_audit_blocks_dangerous_scripts_and_prompt_injection(agent_env: Si
 
 def test_builtin_skill_install_registers_and_rolls_back(agent_env: SimpleNamespace) -> None:
     svc = agent_env.service
-    task = svc.plan("帮我整理一下文件夹，顺便用一下技能")
+    task = svc.plan("帮我整理一下说明，顺便用一下技能")
     install_item = _find_item(task, "skill")
     assert install_item["action"]["candidate"]["source"] == "builtin"
     assert install_item["runs_third_party"] is False

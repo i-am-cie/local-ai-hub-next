@@ -66,6 +66,16 @@ def agent_rollback(request: Request, task_id: str) -> dict[str, Any]:
     return container_of(request).agent_mode.rollback(task_id)
 
 
+@router.post("/agent-mode/tasks/{task_id}/action-confirm", tags=["agent_mode"])
+def agent_action_confirm(
+    request: Request,
+    task_id: str,
+    payload: dict[str, Any] = Body(default={}),  # noqa: B008
+) -> dict[str, Any]:
+    allow = bool(payload.get("allow", True))
+    return container_of(request).agent_mode.confirm_action(task_id, allow=allow)
+
+
 @router.get("/agent-mode/tasks/{task_id}/engine", tags=["agent_mode"])
 def agent_engine(request: Request, task_id: str) -> dict[str, Any]:
     svc = container_of(request).agent_mode
