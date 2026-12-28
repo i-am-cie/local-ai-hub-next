@@ -156,13 +156,15 @@ def test_main_window_navigates_all_pages(qapp: QApplication, service) -> None:
 def test_sidebar_groups_consolidate_related_pages(qapp: QApplication, service) -> None:
     window = make_window(qapp, service)
     try:
-        # Eleven top-level groups; 问题与建议 is a standalone entry above 系统设置 since v0.24.1.
-        assert len(NAV_GROUPS) == 11
+        # Twelve top-level groups; 问题与建议 stays standalone (v0.24.1) and 云服务
+        # is a standalone entry above 系统设置 since v0.29.0.
+        assert len(NAV_GROUPS) == 12
         assert list(window.nav_buttons) == [group[0] for group in NAV_GROUPS]
         assert "onboarding" not in window.nav_buttons
-        assert len(NAV_ITEMS) == 23
+        assert len(NAV_ITEMS) == 24
         group_order = [group[0] for group in NAV_GROUPS]
-        assert group_order.index("feedback") == group_order.index("preferences") - 1
+        assert group_order.index("feedback") == group_order.index("cloud") - 1
+        assert group_order.index("cloud") == group_order.index("preferences") - 1
         assert [c[0] for c in next(g for g in NAV_GROUPS if g[0] == "preferences")[3]] == [
             "settings",
             "runtime_settings",

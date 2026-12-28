@@ -18,7 +18,7 @@ All notable changes to this project are documented here. The project follows
 ### Changed
 
 - **公开主页与文档整理**：重写精简 `README.md` 为面向新访客的开源主页（下载安装、SHA-256、系统要求、核心功能、快速开始、文档索引、安全与云服务边界、许可证），移除过时的 v0.20/v0.21 截图与版本摘要堆叠；公开文档清理真实 Supabase 项目 ref 与内部运维口吻，统一为可选自托管说明；更新 Issue 模板的版本占位、操作系统选项与功能分类。
-- **云服务页提示**：未配置时显示「未配置（可选）· 不配置也能完整使用本地功能」，并补充界面断言确认不崩溃。
+- **云服务页与导航测试**：修复专业模式云服务页顶栏标题回退为 `cloud` 的问题；未配置时显示「未配置（可选）· 不配置也能完整使用本地功能」，并同步导航分组/顺序断言与界面断言确认不崩溃。
 - 更新 README / 安装器 / 云服务页相关测试断言；GitHub 仓库 topics 移除 `mit-license`、补充 `agplv3` 等准确标签，并启用 vulnerability alerts、Dependabot alerts 与 private vulnerability reporting（Profile 置顶仍需在 GitHub 网页手动切换）。
 
 ## [0.29.4] - 2026-12-29

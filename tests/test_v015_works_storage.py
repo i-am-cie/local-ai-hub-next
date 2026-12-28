@@ -359,11 +359,14 @@ def test_navigation_groups_new_order() -> None:
         "planning",
         "control",
         "feedback",
+        "cloud",
         "preferences",
     ]
-    assert len(NAV_GROUPS) == 11
+    assert len(NAV_GROUPS) == 12
     feedback_group = next(group for group in NAV_GROUPS if group[0] == "feedback")
     assert [child[0] for child in feedback_group[3]] == ["feedback"]
+    cloud_group = next(group for group in NAV_GROUPS if group[0] == "cloud")
+    assert [child[0] for child in cloud_group[3]] == ["cloud"]
     preferences_group = next(group for group in NAV_GROUPS if group[0] == "preferences")
     assert [child[0] for child in preferences_group[3]] == ["settings", "runtime_settings", "diagnostics"]
 
@@ -373,7 +376,7 @@ def test_navigation_groups_new_order() -> None:
     assert control_children == ["access_overview", "assistant", "external_mcp", "mcp", "skills"]
 
     simple_keys = [group[0] for group in SIMPLE_NAV_GROUPS]
-    assert simple_keys == ["dashboard", "agent", "workspace", "works", "model_hub", "drama", "feedback", "preferences"]
+    assert simple_keys == ["dashboard", "agent", "works", "model_hub", "drama", "feedback", "cloud", "preferences"]
     assert len(SIMPLE_NAV_GROUPS) == 8
     simple_preferences = next(group for group in SIMPLE_NAV_GROUPS if group[0] == "preferences")
     assert [child[0] for child in simple_preferences[3]] == ["settings"]

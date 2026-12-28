@@ -13,11 +13,11 @@ Local AI Hub 是一个面向 Windows 的**本地 AI 工作台与模型管家**�
 
 - **最新版本**：[v0.29.5](https://github.com/i-am-cie/local-ai-hub-next/releases/tag/v0.29.5) · [Releases 发布页](https://github.com/i-am-cie/local-ai-hub-next/releases/latest)
 - **Windows 安装包（主渠道 GitHub Releases）**：[LocalAIHub-Setup-0.29.5.exe](https://github.com/i-am-cie/local-ai-hub-next/releases/download/v0.29.5/LocalAIHub-Setup-0.29.5.exe)
-- **图床镜像下载**：[LocalAIHub-Setup-0.29.5.exe](https://aka.doubaocdn.com/s/mtyo5Eoc35)
-- **文件大小**：43,096,779 字节（约 41.1 MB）
-- **SHA-256**：`cbbf772dbb4221f12bba5ee2398849258a3546cfc56724c7097c75c94a410a79`
+- **图床镜像下载**：[LocalAIHub-Setup-0.29.5.exe](https://aka.doubaocdn.com/s/qWhjPMA1V0)
+- **文件大小**：43,098,978 字节（约 41.1 MB）
+- **SHA-256**：`71254dd3cc9c6183cd1d95f5859d879560788db1efff2ddc7ce3b9fe2a935032`
   - GitHub 校验文件：[LocalAIHub-Setup-0.29.5.exe.sha256](https://github.com/i-am-cie/local-ai-hub-next/releases/download/v0.29.5/LocalAIHub-Setup-0.29.5.exe.sha256)
-  - 图床校验文件：[SHA-256](https://aka.doubaocdn.com/s/jzxPc9mGUW)
+  - 图床校验文件：[SHA-256](https://aka.doubaocdn.com/s/jmV4UcHWLO)
 
 下载后建议先核对校验值：
 
