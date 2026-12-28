@@ -159,6 +159,7 @@ def _split(hashes: dict[str, str]) -> tuple[list[str], list[str]]:
         ("目录 内/数据 文件.bin", "中文与空格路径内容".encode()),
         ("файл.txt", b"cyrillic-name"),
     ],
+    ids=["empty", "one", "big-blob", "unicode-path", "cyrillic-name"],
 )
 def test_sha256_file_matches_hashlib(core: Any, tmp_path: Path, rel: str, data: bytes) -> None:
     target = tmp_path / rel
