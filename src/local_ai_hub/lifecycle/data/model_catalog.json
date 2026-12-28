@@ -3871,8 +3871,8 @@
       "best_for": "查官方实现、工作流与版本更新",
       "featured_links": [
         {
-          "label": "Local AI Hub 展示页",
-          "url": "https://github.com/i-am-cie/local-ai-hub-showcase"
+          "label": "Local AI Hub 主仓",
+          "url": "https://github.com/i-am-cie/local-ai-hub-next"
         }
       ]
     },

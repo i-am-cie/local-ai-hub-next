@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.29.4] - 2026-12-29
+
+### Changed
+
+- **收敛为单一 GitHub 主仓**：`i-am-cie/local-ai-hub-next` 成为唯一源码仓、唯一发布仓与唯一下载入口（仓库名保持不变，避免旧链接与更新链风险）；主仓 README 顶部新增下载与安装区：最新版本、GitHub Releases 安装包与图床镜像、SHA-256、系统要求、简短功能/快速开始、文档入口与 AGPL-3.0-only 许可证。
+- 全项目移除展示仓主下载引用：`settings.py` 的 `DOC_FALLBACK_URLS` 改为主仓 `main` 分支文档 blob 链接（`docs/USER_GUIDE.md` / `docs/USAGE.md`），移除 `SHOWCASE_URL`；`community.py` 的 `USER_AGENT`、模型目录内 Local AI Hub 入口、`pyproject.toml` 的 Homepage/Repository/Issues、安装器 `AppPublisherURL/AppSupportURL/AppUpdatesURL` 全部改指主仓。
+- 发布流程与 `latest.json` 的 `download_urls` 保持指向主仓 Release 资产与图床镜像（`make-release-assets` 默认 canonical URL 即主仓），旧版自动更新继续从主仓 `releases/latest/download/latest.json` 与既有清单获取更新。
+- 展示仓 `local-ai-hub-showcase`：README 顶部改为明确合并/前往主仓下载的说明，保留既有 Release 与旧资产避免已安装用户更新链立即失效；随后通过 GitHub API 将仓库归档为只读、不再维护，不删除仓库避免旧链接 404。
+- 示例/Profile：检查并处理 GitHub Profile 置顶与简介/README 中的展示仓链接。
+- 测试更新设置页/文档回退/仓库链接断言；README / CHANGELOG 同步。
+
 ## [0.29.3] - 2026-12-28
 
 ### Fixed

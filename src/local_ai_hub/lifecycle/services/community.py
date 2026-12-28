@@ -40,7 +40,7 @@ from local_ai_hub.lifecycle.services.settings_service import DEFAULT_COMMUNITY_S
 
 logger = logging.getLogger("local_ai_hub.community")
 
-USER_AGENT = "LocalAIHub/0.16 community-reader (+https://github.com/i-am-cie/local-ai-hub-showcase)"
+USER_AGENT = "LocalAIHub/0.16 community-reader (+https://github.com/i-am-cie/local-ai-hub-next)"
 MAX_RESPONSE_BYTES = 2_000_000
 MAX_SOURCE_REDIRECTS = 5
 MAX_SUMMARY_CHARS = 240

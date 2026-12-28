@@ -166,15 +166,19 @@ def test_star_url_is_exactly_the_public_https_repo() -> None:
     assert url.userInfo() == "" and url.query() == ""
 
 
-def test_settings_repo_link_and_doc_fallback_are_separated() -> None:
-    """v0.29.3: settings repo copy points to source; docs fallback stays on showcase."""
+def test_settings_repo_link_and_doc_fallback_use_single_main_repo() -> None:
+    """v0.29.4: repo copy and docs fallback both live on the main source repo."""
     from local_ai_hub.desktop.pages import settings as settings_page
+    from local_ai_hub.lifecycle.services import community as community_service
 
     assert settings_page.GITHUB_URL == EXPECTED_URL
-    assert settings_page.SHOWCASE_URL == "https://github.com/i-am-cie/local-ai-hub-showcase"
-    assert settings_page.GITHUB_URL != settings_page.SHOWCASE_URL
+    assert not hasattr(settings_page, "SHOWCASE_URL")
     assert settings_page.DOC_FALLBACK_URLS
-    assert all(url.startswith(settings_page.SHOWCASE_URL) for url in settings_page.DOC_FALLBACK_URLS.values())
+    assert all(url.startswith(f"{EXPECTED_URL}/blob/main/") for url in settings_page.DOC_FALLBACK_URLS.values())
+    assert (
+        community_service.USER_AGENT
+        == "LocalAIHub/0.16 community-reader (+https://github.com/i-am-cie/local-ai-hub-next)"
+    )
 
 
 def test_star_entries_use_external_browser_only() -> None:

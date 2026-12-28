@@ -41,14 +41,12 @@ from ..widgets import (
     make_button,
 )
 
-#: Open-source repository (used by the "复制仓库链接" action, never for showcase downloads/docs).
+#: Single main repository for source, downloads, docs and Star links.
 GITHUB_URL = "https://github.com/i-am-cie/local-ai-hub-next"
-#: Public download-only showcase page; kept separate from the source/Star repository.
-SHOWCASE_URL = "https://github.com/i-am-cie/local-ai-hub-showcase"
-#: Remote fallbacks for local docs: the showcase repository hosts the public README only.
+#: Remote fallbacks for local docs: all docs live on the main repository's main branch.
 DOC_FALLBACK_URLS = {
-    "USER_GUIDE.md": f"{SHOWCASE_URL}#readme",
-    "USAGE.md": f"{SHOWCASE_URL}#readme",
+    "USER_GUIDE.md": f"{GITHUB_URL}/blob/main/docs/USER_GUIDE.md",
+    "USAGE.md": f"{GITHUB_URL}/blob/main/docs/USAGE.md",
 }
 
 _EP_STATUS_META = {
@@ -1109,7 +1107,7 @@ class SettingsPage(BasePage):
         if local is not None and local.is_file():
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(local)))
             return
-        fallback = DOC_FALLBACK_URLS.get(filename, f"{SHOWCASE_URL}#readme")
+        fallback = DOC_FALLBACK_URLS.get(filename, f"{GITHUB_URL}/blob/main/README.md")
         open_external_url(fallback)
 
     def _copy_github(self) -> None:

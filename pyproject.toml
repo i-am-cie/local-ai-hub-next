@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "local-ai-hub"
-version = "0.29.3"
+version = "0.29.4"
 description = "本地 AI 模型四档位配置管家：硬件探测、目录匹配、档位方案与本地服务"
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -37,9 +37,9 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/i-am-cie/local-ai-hub-showcase"
-Repository = "https://github.com/i-am-cie/local-ai-hub-showcase"
-Issues = "https://github.com/i-am-cie/local-ai-hub-showcase/issues"
+Homepage = "https://github.com/i-am-cie/local-ai-hub-next"
+Repository = "https://github.com/i-am-cie/local-ai-hub-next"
+Issues = "https://github.com/i-am-cie/local-ai-hub-next/issues"
 
 [project.scripts]
 local-ai-hub = "local_ai_hub.cli:main"
