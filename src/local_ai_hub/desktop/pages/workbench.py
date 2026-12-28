@@ -942,13 +942,19 @@ class WorkbenchPage(ScrollPage):
         actions.addStretch(1)
         folder_btn = make_button("打开工作流目录", "secondary", size="sm", icon_name="folder")
         folder_btn.clicked.connect(self._open_comfy_workflows)
-        folder_btn.setVisible(bool(st.get("workflows_dir")))
-        folder_btn.setEnabled(bool(st.get("workflows_dir")))
+        has_workflows_dir = bool(st.get("workflows_dir"))
+        folder_btn.setEnabled(has_workflows_dir)
+        # 按钮尚未挂进父级布局时不要 setVisible(True)，否则 Windows 会把它
+        # 当作独立顶层窗口闪一下；默认隐藏，父级显示时会自动出现。
+        if not has_workflows_dir:
+            folder_btn.setVisible(False)
         self._comfy_folder_btn = folder_btn
         actions.addWidget(folder_btn)
         config_btn = make_button("配置目录", "ghost", size="sm")
         config_btn.clicked.connect(lambda: self.ctx.navigate("runtime_settings"))
-        config_btn.setVisible(not bool(st.get("installed")) or bool(st.get("configured_missing")))
+        show_config = not bool(st.get("installed")) or bool(st.get("configured_missing"))
+        if not show_config:
+            config_btn.setVisible(False)
         self._comfy_config_btn = config_btn
         actions.addWidget(config_btn)
         stop_btn = make_button("停止 ComfyUI / 释放显存", "secondary", size="sm")
@@ -1180,8 +1186,9 @@ class WorkbenchPage(ScrollPage):
             has_dir = bool(st.get("workflows_dir"))
             folder_btn = make_button("打开工作流目录", "secondary", size="sm", icon_name="folder")
             folder_btn.clicked.connect(self._open_comfy_workflows)
-            folder_btn.setVisible(has_dir)
             folder_btn.setEnabled(has_dir)
+            if not has_dir:
+                folder_btn.setVisible(False)
             row.addWidget(folder_btn)
 
             if not installed or bool(st.get("configured_missing")):

@@ -352,8 +352,8 @@ class FeedbackPage(QWidget):
         body.addWidget(list_card)
 
         self._insights_card = self._build_insights_card()
-        self._insights_card.setVisible(not self._is_simple_mode())
         body.addWidget(self._insights_card)
+        self._insights_card.setVisible(not self._is_simple_mode())
         body.addStretch(1)
 
         if self._service is None:

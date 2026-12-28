@@ -4,11 +4,24 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.26.2] - 2026-12-28
+
+### Fixed
+
+- **真正修复首次点进多个页面时闪出一个独立窗口、且窗口短暂残留的问题**：
+  - `clear_layout()` 以及模式切换重建侧栏时，对仍处于可见状态的控件直接 `setParent(None)`；Qt 会立刻把它变成可见的顶层窗口，直到 `deleteLater()` 被事件循环处理前都留在屏幕上。页面首次异步渲染（工作台、模型目录、导航重建等）会批量触发这一现象。现在控件先 `hide()` 再 `setParent(None)` + `deleteLater()`，页面删除前也先隐藏。
+  - 多处页面构造时，在控件还没加入父级布局前调用 `setVisible(True)`（工作台「打开工作流目录 / 配置目录」、社区「管理新闻来源 / 清空已存内容」、问题与建议的洞察卡、使用自定义 HF 镜像时的输入框）。Windows 会把无父级控件当作独立顶层窗口闪一下。现在构造阶段只对需要隐藏的控件调用 `setVisible(False)`，默认隐藏的控件在挂入父级布局并显示页面时自然出现；自定义 HF 输入框则在加入布局后再同步显示状态。
+- 保留 v0.26.1 的启动同步不弹提示条、不重置首次加载页面，以及 AI 漫剧 TTS 端口并发探测优化。
+
+### Tests
+
+- 新增 `tests/test_desktop.py::test_clear_layout_hides_widgets_before_detaching` 与 `test_first_page_visits_do_not_open_stray_top_level_windows`；离屏遍历简单/专业模式全部页面，未再出现意外顶层窗口的 Show 事件。
+
 ## [0.26.1] - 2026-12-28
 
 ### Fixed
 
-- **修复首次点进 AI 漫剧等页面时像“弹出窗口一下”的问题**：启动后的后台模型扫描/同步完成时，原本会在用户刚打开页面时弹出“已同步本机模型”提示条，并以 `force=True` 强制重载当前页，清空并重启页面首次加载；现后台同步不再弹常规提示条，只对已加载且支持静默刷新的页面（工作台 / AI 漫剧 / 作品库）做无闪烁更新，仍在首次加载中的页面不打断。
+- **启动同步不再打断刚打开的页面**：启动后的后台模型扫描/同步完成时，不再弹出“已同步本机模型”提示条，也不再以 `force=True` 强制重载当前页；只对已加载且支持静默刷新的页面（工作台 / AI 漫剧 / 作品库）做无闪烁刷新，仍在首次加载中的页面不打断。
 - **AI 漫剧首次加载提速**：本地 TTS 端口探测由串行改为并发，避免多个 127.0.0.1 探测各自等待超时；实测能力探测耗时由约 7.9s 降到约 4.3s。
 
 ### Tests

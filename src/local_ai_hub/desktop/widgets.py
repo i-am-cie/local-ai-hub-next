@@ -1428,6 +1428,11 @@ def clear_layout(layout: QLayout) -> None:
             continue
         widget = item.widget()
         if widget is not None:
+            # Important: setParent(None) on a visible widget makes it a visible
+            # top-level window until deleteLater() runs.  On Windows that shows
+            # up as a stray window flashing/lingering over the app, so hide it
+            # first and only then detach it from the layout.
+            widget.hide()
             widget.setParent(None)
             widget.deleteLater()
             continue

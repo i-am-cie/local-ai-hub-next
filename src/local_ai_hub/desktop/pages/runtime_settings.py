@@ -528,13 +528,15 @@ class SettingsPage(ScrollPage):
             hf_custom_edit.setVisible(str(hf_combo.currentData()) == "__custom__")
 
         hf_combo.currentIndexChanged.connect(_on_hf_mode)
-        _on_hf_mode(0)
         hf_combo.setToolTip(
             "仅影响 huggingface.co 权重下载（ComfyUI / Python 模型）；下载失败会自动尝试另一个源并复用断点。Ollama 模型仍走 Ollama 拉取。"
         )
         row3.addWidget(hf_combo, 1)
         card.layout.addLayout(row3)
+        # 先挂到 Card 布局，再同步自定义地址输入框的显示状态；
+        # 否则“自定义镜像”用户进入本页时，无父级的输入框会以独立窗口弹一下。
         card.layout.addWidget(hf_custom_edit)
+        _on_hf_mode(hf_combo.currentIndex())
 
         actions = QHBoxLayout()
         actions.addStretch(1)

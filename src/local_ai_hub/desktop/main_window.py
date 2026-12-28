@@ -383,6 +383,9 @@ class MainWindow(QMainWindow):
             return
         old = self._sidebar
         self._outer_layout.removeWidget(old)
+        # hide before detaching: a visible parentless widget becomes a stray
+        # top-level window until deleteLater() is processed on Windows.
+        old.hide()
         old.setParent(None)
         old.deleteLater()
         self.nav_buttons.clear()
@@ -396,6 +399,7 @@ class MainWindow(QMainWindow):
             if hasattr(page, "on_hide"):
                 with contextlib.suppress(Exception):
                     page.on_hide()
+            page.hide()
             self.stack.removeWidget(page)
             page.deleteLater()
         self.pages.clear()

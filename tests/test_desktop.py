@@ -20,8 +20,18 @@ os.environ.setdefault("LAH_DISABLE_NETWORK", "1")
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QPoint, Qt  # noqa: E402
-from PySide6.QtWidgets import QApplication, QComboBox, QFileDialog, QLabel, QPushButton, QVBoxLayout, QWidget  # noqa: E402
+from PySide6.QtCore import QEvent, QObject, QPoint, Qt  # noqa: E402
+from PySide6.QtWidgets import (  # noqa: E402
+    QApplication,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QLabel,
+    QMenu,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from local_ai_hub.desktop.base import BasePage  # noqa: E402
 from local_ai_hub.desktop.main_window import NAV_GROUPS, NAV_ITEMS, MainWindow  # noqa: E402
@@ -1236,6 +1246,63 @@ def test_startup_refresh_never_restarts_loading_page(qapp: QApplication, service
             else:
                 window.pages["drama"] = original
     finally:
+        window.close()
+        qapp.processEvents()
+
+
+def test_clear_layout_hides_widgets_before_detaching(qapp: QApplication) -> None:
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    child = QWidget()
+    layout.addWidget(child)
+    host.show()
+    qapp.processEvents()
+    try:
+        assert child.isVisible()
+        clear_layout(layout)
+        # Detaching a visible widget via setParent(None) would turn it into a
+        # visible top-level window until deleteLater() runs (a stray window flash).
+        assert not child.isVisible()
+        assert child.parent() is None
+    finally:
+        host.close()
+        qapp.processEvents()
+
+
+def test_first_page_visits_do_not_open_stray_top_level_windows(qapp: QApplication, service) -> None:
+    window = make_window(qapp, service)
+    seen: list[str] = []
+
+    class _StrayWindowSpy(QObject):
+        def eventFilter(self, obj, event):  # noqa: N802
+            if (
+                event.type() == QEvent.Type.Show
+                and isinstance(obj, QWidget)
+                and obj.isWindow()
+                and type(obj).__name__ != "MainWindow"
+                and not isinstance(obj, (QDialog, QMenu))
+                and obj.windowType() in (Qt.WindowType.Widget, Qt.WindowType.Window)
+            ):
+                seen.append(type(obj).__name__)
+            return False
+
+    spy = _StrayWindowSpy()
+    qapp.installEventFilter(spy)
+    try:
+        for key in ("community", "catalog", "feedback", "runtime_settings"):
+            window.navigate(key)
+            page = window.pages[key]
+            wait_until(
+                qapp,
+                lambda p=page: bool(getattr(p, "loaded", False) or getattr(p, "_loaded", False)),
+            )
+            # Allow deferred layout/animations and async re-renders (clear_layout) to run.
+            for _ in range(20):
+                qapp.processEvents()
+                time.sleep(0.01)
+        assert seen == []
+    finally:
+        qapp.removeEventFilter(spy)
         window.close()
         qapp.processEvents()
 

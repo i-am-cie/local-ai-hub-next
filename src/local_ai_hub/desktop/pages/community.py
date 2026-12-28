@@ -267,8 +267,11 @@ class CommunityPage(QWidget):
         clear_btn = make_button("清空已存内容", "ghost", size="sm")
         clear_btn.clicked.connect(self._clear_cache)
         action_row.addWidget(clear_btn)
-        for btn in (manage_btn, clear_btn):
-            btn.setVisible(not simple_mode)
+        # 此时按钮还挂在没有父级的子布局里，只隐藏不要显式显示：
+        # 在 Windows 上对无父级控件 setVisible(True) 会创建顶层窗口闪一下。
+        if simple_mode:
+            for btn in (manage_btn, clear_btn):
+                btn.setVisible(False)
         action_row.addStretch(1)
         actions.addLayout(action_row)
         head.addLayout(actions, 0)
