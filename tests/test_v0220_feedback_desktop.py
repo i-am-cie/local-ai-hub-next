@@ -103,11 +103,13 @@ def test_navigation_registration_covers_both_modes() -> None:
     simple_keys = [key for _group, _label, _icon, children in SIMPLE_NAV_GROUPS for key, _t, _i in children]
     assert "feedback" in complex_keys
     assert "feedback" in simple_keys
-    # v0.24.1: 一级入口，位于「设置」上方，不再挂在 preferences 子项里。
-    assert [g[0] for g in NAV_GROUPS].index("feedback") == [g[0] for g in NAV_GROUPS].index("preferences") - 1
-    assert [g[0] for g in SIMPLE_NAV_GROUPS].index("feedback") == [g[0] for g in SIMPLE_NAV_GROUPS].index(
-        "preferences"
-    ) - 1
+    # v0.24.1: 一级入口，位于「设置」上方；v0.29.0 起「云服务」独立位于问题与建议与设置之间。
+    complex_groups = [g[0] for g in NAV_GROUPS]
+    assert complex_groups.index("feedback") == complex_groups.index("cloud") - 1
+    assert complex_groups.index("cloud") == complex_groups.index("preferences") - 1
+    simple_groups = [g[0] for g in SIMPLE_NAV_GROUPS]
+    assert simple_groups.index("feedback") == simple_groups.index("cloud") - 1
+    assert simple_groups.index("cloud") == simple_groups.index("preferences") - 1
     assert [c[0] for c in next(g for g in NAV_GROUPS if g[0] == "feedback")[3]] == ["feedback"]
     assert [c[0] for c in next(g for g in SIMPLE_NAV_GROUPS if g[0] == "feedback")[3]] == ["feedback"]
     assert "feedback" not in [c[0] for g in NAV_GROUPS if g[0] == "preferences" for c in g[3]]
