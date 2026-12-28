@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.29.0] - 2026-12-28
+
+### Added
+
+- **账号与云服务 MVP（可选、本地优先）**：新增 `src/local_ai_hub/cloud.py`（`CloudService`）与 `lifecycle/api/routes_cloud.py`，并在简单/专业模式侧栏新增「云服务」页（`desktop/pages/cloud.py`）。未配置或离线时所有本地功能照常可用，云操作只返回明确错误提示。
+- **账号**：可选 Supabase Auth 邮箱+密码注册/登录/刷新/退出；access/refresh token 仅以 Windows DPAPI 加密写入 `data/cloud/session.bin`（非 Windows 回退为带前缀编码并在状态中如实标注），不写明文日志、不由 API 返回；客户端只接受公开 anon/publishable key，拒绝 `service_role` 与非法主机。
+- **配置同步**：仅白名单字段（`mode`、`ui.theme`、`ui.animations`、`features` 布尔开关、`assistant.model_uid`），明确排除 API key/token/代理/绝对路径/日志/密码；按 `user_id + device_id` 同步，冲突按 `updated_at` 最后写入，可列出设备并手动恢复指定设备，本地配置始终可离线使用。
+- **任务历史**：Agent 任务摘要（标题、状态、引擎、产物文件名、时间）同步云端，自动去除本机绝对路径与日志内容；支持跨设备查看与删除。
+- **远程查看/手机端有限控制 MVP**：桌面端生成 6 位一次性配对码（10 分钟过期、最多 5 次尝试、服务端只存哈希，界面只显示一次）与手机链接；`src/local_ai_hub/static/mobile/index.html` 响应式深色手机网页可查看任务并发送允许指令（暂停/继续/取消/审批已有任务），桌面轮询执行并回执；禁止任意 shell 或下发布料之外的指令。
+- **团队共享工作区**：`workspaces / workspace_members / workspace_tasks / workspace_audit` 表；安全定义者函数 `is_workspace_member` / `is_workspace_owner` 防递归与越权；所有者创建/轮换邀请码（仅哈希+过期）/调整角色/移除成员；成员可共享任务摘要与产物元数据（自动去除本机路径）；写操作走 RPC 并带频率/大小限制，邀请、角色变更、成员变化与任务共享均写审计。
+- **公开迁移** `supabase/migrations/20261228_cloud_v0290.sql`（幂等）：建表、所有私有表启用 RLS 与明确策略、`REVOKE/GRANT`、限流表与 `cloud_rate_hit`、认证 JWT 仅由 Supabase 校验；手机端配对/查看/发指令走短时配对令牌 RPC 与 RLS 校验。
+- **测试**：新增 `tests/test_v0290_cloud_service.py` 9 项全部使用本地 mock（不访问真实 Supabase），覆盖 DPAPI 存储与服务密钥拒绝、白名单、同步冲突/手动恢复、路径脱敏、配对过期/尝试次数/撤销、命令白名单与限流/过期、工作区角色/RLS/邀请过期/审计、桌面云服务页与手机页。
+
+### Known boundaries
+
+- 本机无 Supabase 管理凭据/CLI，`20261228_cloud_v0290.sql` **未远程应用**到用户项目；需在 Supabase SQL Editor 手动执行（见 `docs/CLOUD.md` 与 `docs/SUPABASE.md` 11.7）。
+- 桌面端显示配对链接（`二维码/链接` 中的链接形式），未内置二维码图片生成；手机需能访问桌面端配置的 `mobile_base_url`。
+- 远程控制为显式轮询 MVP（非推送）；单次轮询最多处理 10 条、待处理最多 5 条、每分钟最多 20 条。
+
 ## [0.28.0] - 2026-12-28
 
 ### Added

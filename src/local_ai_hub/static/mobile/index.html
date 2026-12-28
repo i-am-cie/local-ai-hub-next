@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Local AI Hub · 手机远程</title>
+<style>
+  :root { color-scheme: dark; --bg:#0f1115; --card:#181b22; --line:#2a2f3a; --text:#f3f4f6; --muted:#9aa3b2; --accent:#6ea8fe; --ok:#7dd3a7; --warn:#f5c26b; --err:#f28b82; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; padding:16px; }
+  main { max-width:520px; margin:0 auto; }
+  h1 { font-size:20px; margin:4px 0 4px; }
+  p.sub { color:var(--muted); margin:0 0 16px; font-size:13px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:12px; }
+  label { display:block; font-size:13px; color:var(--muted); margin-bottom:6px; }
+  input { width:100%; padding:12px; font-size:18px; letter-spacing:.28em; text-align:center; border-radius:10px; border:1px solid var(--line); background:#11141a; color:var(--text); }
+  button { border:1px solid var(--line); background:#222836; color:var(--text); border-radius:10px; padding:10px 14px; font-size:14px; min-height:42px; cursor:pointer; }
+  button.primary { background:#2c5aa0; border-color:#2c5aa0; color:#fff; width:100%; margin-top:10px; }
+  button.warn { color:var(--warn); } button.danger { color:var(--err); }
+  button:disabled { opacity:.45; cursor:default; }
+  .task { border-top:1px solid var(--line); padding:12px 0; }
+  .task:first-child { border-top:0; padding-top:0; }
+  .task-title { font-weight:600; word-break:break-word; }
+  .meta { color:var(--muted); font-size:12px; margin-top:2px; }
+  .actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
+  .actions button { flex:1 1 42%; }
+  .badge { display:inline-block; font-size:12px; border:1px solid var(--line); border-radius:999px; padding:1px 8px; margin-left:6px; color:var(--muted); }
+  .status { min-height:20px; font-size:13px; margin-top:8px; color:var(--muted); }
+  .status.ok { color:var(--ok); } .status.err { color:var(--err); }
+  .empty { color:var(--muted); font-size:13px; }
+  .hidden { display:none; }
+  .row { display:flex; gap:8px; align-items:center; justify-content:space-between; }
+  .small { font-size:12px; color:var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Local AI Hub 手机远程</h1>
+  <p class="sub">只读查看任务状态，并可对已有任务执行：暂停 / 继续 / 取消 / 审批。不支持任意命令或 shell。</p>
+
+  <section id="pair-view" class="card">
+    <label for="code">输入桌面端显示的 6 位一次性配对码</label>
+    <input id="code" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" placeholder="000000">
+    <button id="pair-btn" class="primary" type="button">配对并查看任务</button>
+    <div id="pair-msg" class="status"></div>
+    <p class="small">配对码 10 分钟内有效、最多尝试 5 次；配对成功后手机仅获得 24 小时短期只读+有限控制令牌。</p>
+  </section>
+
+  <section id="app-view" class="hidden">
+    <div class="card">
+      <div class="row"><strong>任务列表</strong><button id="refresh-btn" type="button">刷新</button></div>
+      <div id="task-msg" class="status"></div>
+      <div id="tasks"></div>
+    </div>
+    <div class="card">
+      <strong>最近指令回执</strong>
+      <div id="commands" class="empty" style="margin-top:8px;">暂无指令</div>
+    </div>
+    <div class="card row">
+      <span class="small" id="device-label">设备：-</span>
+      <button id="unpair-btn" type="button" class="danger">断开配对</button>
+    </div>
+  </section>
+</main>
+<script>
+(() => {
+  const BASE = location.pathname.replace(/\/mobile\/?$/, '') + '/mobile';
+  const params = new URLSearchParams(location.search);
+  const device = params.get('device') || params.get('device_id') || '';
+  const KEY = 'lah_mobile_pair_' + device;
+  const $ = (id) => document.getElementById(id);
+  let timer = null;
+  let busy = false;
+
+  function setStatus(el, text, kind) { el.textContent = text || ''; el.className = 'status' + (kind ? ' ' + kind : ''); }
+  function token() { return sessionStorage.getItem(KEY) || ''; }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+  async function api(path, opts) {
+    const res = await fetch(BASE + path, Object.assign({ headers: { 'Content-Type': 'application/json' } }, opts || {}));
+    let data = null;
+    try { data = await res.json(); } catch (e) { data = null; }
+    if (!res.ok) throw new Error((data && (data.detail || data.message)) || ('HTTP ' + res.status));
+    return data;
+  }
+
+  async function doPair() {
+    const code = ($('code').value || '').trim();
+    if (!/^\d{6}$/.test(code)) { setStatus($('pair-msg'), '请输入 6 位数字配对码', 'err'); return; }
+    if (!device) { setStatus($('pair-msg'), '缺少设备参数，请重新扫描桌面端显示的链接', 'err'); return; }
+    $('pair-btn').disabled = true;
+    setStatus($('pair-msg'), '正在配对…');
+    try {
+      const data = await api('/pair', { method: 'POST', body: JSON.stringify({ device_id: device, code }) });
+      if (!data.token) throw new Error('未获取到令牌');
+      sessionStorage.setItem(KEY, data.token);
+      setStatus($('pair-msg'), '');
+      showApp();
+    } catch (e) {
+      setStatus($('pair-msg'), '配对失败：' + e.message, 'err');
+    } finally { $('pair-btn').disabled = false; }
+  }
+
+  function showApp() {
+    $('pair-view').classList.add('hidden');
+    $('app-view').classList.remove('hidden');
+    $('device-label').textContent = '设备：' + (device || '-');
+    refresh();
+    if (timer) clearInterval(timer);
+    timer = setInterval(refresh, 4000);
+  }
+
+  function actionButtons(t) {
+    const id = esc(t.task_id);
+    return `<div class="actions">
+      <button type="button" data-task="${id}" data-action="pause">暂停</button>
+      <button type="button" data-task="${id}" data-action="resume">继续</button>
+      <button type="button" data-task="${id}" data-action="cancel" class="danger">取消</button>
+      <button type="button" data-task="${id}" data-action="approve">审批通过</button>
+    </div>`;
+  }
+
+  async function refresh() {
+    const tk = token();
+    if (!tk || busy) return;
+    busy = true;
+    try {
+      const [tasks, cmds] = await Promise.all([
+        api('/tasks?token=' + encodeURIComponent(tk)),
+        api('/commands?token=' + encodeURIComponent(tk)),
+      ]);
+      const items = tasks.items || [];
+      const box = $('tasks');
+      if (!items.length) {
+        box.innerHTML = '<p class="empty">暂无已同步的任务历史。请先在桌面端完成一次“同步任务历史”。</p>';
+      } else {
+        box.innerHTML = items.map(t => `<div class="task">
+          <div class="task-title">${esc(t.title || t.task_id)}<span class="badge">${esc(t.status || '未知')}</span></div>
+          <div class="meta">${esc(t.engine || '引擎未记录')} · 更新 ${esc(t.updated_at || '-')}${(t.artifacts && t.artifacts.length) ? ' · 产物 ' + t.artifacts.map(esc).join('、') : ''}</div>
+          ${actionButtons(t)}
+        </div>`).join('');
+      }
+      setStatus($('task-msg'), '已更新 ' + new Date().toLocaleTimeString(), 'ok');
+      const cl = cmds.items || [];
+      $('commands').innerHTML = cl.length ? cl.map(c => `<div class="task"><div>${esc(c.action)} → ${esc(c.task_id)}<span class="badge">${esc(c.status)}</span></div><div class="meta">${esc(c.created_at || '')}${c.result && c.result.error ? ' · ' + esc(c.result.error) : ''}</div></div>`).join('') : '<span class="empty">暂无指令</span>';
+    } catch (e) {
+      setStatus($('task-msg'), '刷新失败：' + e.message, 'err');
+    } finally { busy = false; }
+  }
+
+  async function sendCommand(taskId, action) {
+    const labels = { pause: '暂停', resume: '继续', cancel: '取消', approve: '审批通过' };
+    if (!confirm(`确认对任务 ${taskId} 执行「${labels[action] || action}」？`)) return;
+    try {
+      await api('/commands', { method: 'POST', body: JSON.stringify({ token: token(), task_id: taskId, action }) });
+      setStatus($('task-msg'), '已发送「' + (labels[action] || action) + '」，等待桌面端轮询执行…', 'ok');
+      refresh();
+    } catch (e) { setStatus($('task-msg'), '发送失败：' + e.message, 'err'); }
+  }
+
+  $('pair-btn').addEventListener('click', doPair);
+  $('code').addEventListener('keydown', e => { if (e.key === 'Enter') doPair(); });
+  $('refresh-btn').addEventListener('click', refresh);
+  $('unpair-btn').addEventListener('click', () => {
+    sessionStorage.removeItem(KEY);
+    if (timer) clearInterval(timer);
+    $('app-view').classList.add('hidden');
+    $('pair-view').classList.remove('hidden');
+    $('code').value = '';
+  });
+  $('tasks').addEventListener('click', e => {
+    const b = e.target.closest('button[data-action]');
+    if (b) sendCommand(b.dataset.task, b.dataset.action);
+  });
+  if (token()) showApp();
+})();
+</script>
+</body>
+</html>

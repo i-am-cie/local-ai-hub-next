@@ -115,6 +115,8 @@ NAV_GROUPS: list[tuple[str, str, str, list[tuple[str, str, str]]]] = [
     # v0.24.1: 问题与建议 promoted to a first-class top-level entry so it is
     # reachable in one click from either mode's sidebar (no sub-navigation).
     ("feedback", "问题与建议", "info", [("feedback", "问题与建议", "info")]),
+    # v0.29.0: optional cloud services entry in both modes.
+    ("cloud", "云服务", "sync", [("cloud", "云服务", "sync")]),
     (
         "preferences",
         "系统设置",
@@ -137,6 +139,7 @@ SIMPLE_NAV_GROUPS: list[tuple[str, str, str, list[tuple[str, str, str]]]] = [
     ("model_hub", "模型下载", "box", [("model_plaza", "模型下载", "box")]),
     ("drama", "AI 漫剧", "film", [("drama", "AI 漫剧", "film")]),
     ("feedback", "问题与建议", "info", [("feedback", "问题与建议", "info")]),
+    ("cloud", "云服务", "sync", [("cloud", "云服务", "sync")]),
     ("preferences", "设置", "settings", [("settings", "设置", "settings")]),
 ]
 
@@ -181,6 +184,7 @@ PAGE_MODULES = {
     "settings": ("local_ai_hub.desktop.pages.settings", "SettingsPage"),
     "diagnostics": ("local_ai_hub.desktop.pages.diagnostics", "DiagnosticsPage"),
     "feedback": ("local_ai_hub.desktop.pages.feedback", "FeedbackPage"),
+    "cloud": ("local_ai_hub.desktop.pages.cloud", "CloudPage"),
 }
 
 # v0.14.0 simple-mode page classes override selected keys only in simple mode.
@@ -201,6 +205,7 @@ SIMPLE_PAGE_META = {
     "community": ("AI 新鲜事", "看看 AI 圈最近的新鲜事，点标题就能看原文"),
     "settings": ("设置", "模式切换、新手引导、在线更新、数据目录与帮助"),
     "feedback": ("问题与建议", "匿名提交问题与建议，可选绑定账号，查看工单处理进度"),
+    "cloud": ("云服务", "可选的账号登录、配置同步、任务历史、手机远程查看与团队工作区"),
 }
 
 # Restored lifecycle pages use the legacy ``(container, main_window)`` signature.
@@ -223,6 +228,7 @@ LEGACY_PAGE_KEYS = {
     "runtime_settings",
     "diagnostics",
     "feedback",
+    "cloud",
 }
 
 PAGE_META = {

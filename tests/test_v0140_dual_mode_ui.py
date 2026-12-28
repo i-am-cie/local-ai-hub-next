@@ -171,6 +171,7 @@ def test_nav_group_and_child_order_matches_v0140() -> None:
         "planning",
         "control",
         "feedback",
+        "cloud",
         "preferences",
     ]
     assert [c[0] for c in NAV_GROUPS[0][3]] == ["dashboard"]
@@ -188,7 +189,9 @@ def test_nav_group_and_child_order_matches_v0140() -> None:
     ]
     # v0.24.1: 问题与建议 is its own top-level group, no longer a settings child.
     assert [c[0] for c in NAV_GROUPS[9][3]] == ["feedback"]
-    assert [c[0] for c in NAV_GROUPS[10][3]] == ["settings", "runtime_settings", "diagnostics"]
+    # v0.29.0: 云服务 is a top-level optional entry right below 问题与建议.
+    assert [c[0] for c in NAV_GROUPS[10][3]] == ["cloud"]
+    assert [c[0] for c in NAV_GROUPS[11][3]] == ["settings", "runtime_settings", "diagnostics"]
     assert [g[0] for g in SIMPLE_NAV_GROUPS] == [
         "dashboard",
         "agent",
@@ -197,6 +200,7 @@ def test_nav_group_and_child_order_matches_v0140() -> None:
         "model_hub",
         "drama",
         "feedback",
+        "cloud",
         "preferences",
     ]
     assert [c[0] for g in SIMPLE_NAV_GROUPS for c in g[3]] == [
@@ -207,6 +211,7 @@ def test_nav_group_and_child_order_matches_v0140() -> None:
         "model_plaza",
         "drama",
         "feedback",
+        "cloud",
         "settings",
     ]
 
@@ -219,7 +224,8 @@ def test_feedback_top_level_entry_opens_directly_in_both_modes(qapp, service) ->
         try:
             buttons = list(window.nav_buttons)
             assert "feedback" in buttons, mode
-            assert buttons.index("feedback") == buttons.index("preferences") - 1, mode
+            assert buttons.index("feedback") == buttons.index("cloud") - 1, mode
+            assert buttons.index("cloud") == buttons.index("preferences") - 1, mode
             assert window.nav_labels["feedback"] == "问题与建议"
             assert window.nav_buttons["feedback"].isCheckable()
 
@@ -248,6 +254,7 @@ def test_simple_mode_uses_seven_item_sidebar_and_lands_on_workbench(qapp, servic
             "model_hub",
             "drama",
             "feedback",
+            "cloud",
             "preferences",
         ]
         for hidden in (
@@ -287,7 +294,7 @@ def test_complex_mode_keeps_full_eight_group_navigation_and_lands_on_workbench(q
     try:
         wait_until(qapp, lambda: window.current_key == "workbench")
         assert list(window.nav_buttons) == [g[0] for g in NAV_GROUPS]
-        assert len(window.nav_buttons) == 11
+        assert len(window.nav_buttons) == 12
         assert window.nav_buttons["workspace"].isChecked()
         window.navigate("dashboard")
         assert window.pages["dashboard"].__class__.__name__ == "DashboardPage"
@@ -314,7 +321,7 @@ def test_mode_switch_rebuilds_whole_shell_and_pages(qapp, service) -> None:
                 window._mode == "complex"
                 and not window._mode_busy
                 and window.current_key == "workbench"
-                and len(window.nav_buttons) == 11
+                and len(window.nav_buttons) == 12
             ),
         )
         window.navigate("dashboard")
@@ -329,7 +336,7 @@ def test_mode_switch_rebuilds_whole_shell_and_pages(qapp, service) -> None:
                 window._mode == "simple"
                 and not window._mode_busy
                 and window.current_key == "workbench"
-                and len(window.nav_buttons) == 8
+                and len(window.nav_buttons) == 9
             ),
         )
         window.navigate("dashboard")

@@ -3,6 +3,7 @@
 from local_ai_hub.lifecycle.api.routes_agent_mode import router as agent_mode_router
 from local_ai_hub.lifecycle.api.routes_assistant import router as assistant_router
 from local_ai_hub.lifecycle.api.routes_coding_tools import router as coding_tools_router
+from local_ai_hub.lifecycle.api.routes_cloud import router as cloud_router
 from local_ai_hub.lifecycle.api.routes_community import router as community_router
 from local_ai_hub.lifecycle.api.routes_core import health_router
 from local_ai_hub.lifecycle.api.routes_core import router as core_router
@@ -40,6 +41,7 @@ LIFECYCLE_ROUTERS = [
     storage_router,
     community_router,
     trust_snapshot_router,
+    cloud_router,
 ]
 
 ALL_ROUTERS = [health_router, *LIFECYCLE_ROUTERS]

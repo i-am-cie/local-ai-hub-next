@@ -375,3 +375,12 @@ python scripts/publish_release.py --exe dist\LocalAIHub.exe `
 - 旧 `model_benchmark_stats(p_model_ids)` 保持兼容（`samples >= 3`），已收回 `public` 执行权限并仅授权 `anon, authenticated`。
 - 发布器使用服务端私有 `service_role` key（仅环境变量 `LAH_SUPABASE_SERVICE_ROLE_KEY`）读取聚合结果写入签名快照；客户端只使用 `anon` key，`service_role` 不随包、不进公开仓库。
 - 可信快照格式、验签、缓存与黑名单详见 [`docs/TRUST_SNAPSHOT.md`](TRUST_SNAPSHOT.md)。
+
+### 11.7 账号与云服务 MVP（v0.29.0，可选）
+
+- 公开迁移：`supabase/migrations/20261228_cloud_v0290.sql`（幂等；**本机无 Supabase 管理凭据/CLI，尚未远程应用**，需在 Supabase SQL Editor 手动执行）。
+- 表：`user_settings`（按 `user_id + device_id` 的白名单配置）、`task_history`（任务摘要，无本机绝对路径/日志）、`remote_sessions` / `remote_commands`（手机配对会话与有限控制指令）、`workspaces` / `workspace_members` / `workspace_tasks` / `workspace_audit`（团队共享工作区）、`cloud_rate_limits`（内部限流计数）。
+- RLS 与权限：所有私有表启用 RLS；`user_settings`/`task_history`/`remote_sessions`/`remote_commands` 仅本人（`user_id = auth.uid()`）；工作区表仅成员 `SELECT`（`SECURITY DEFINER` 函数 `is_workspace_member` / `is_workspace_owner` 防递归）；`workspaces/workspace_members/workspace_tasks/workspace_audit` 对 `authenticated` 仅授予 `SELECT`，全部写入走带限流与角色校验的 SECURITY DEFINER RPC；`cloud_rate_hit` 已撤销 public/anon/authenticated 执行权限。
+- 手机端：`pair_remote_session`（6 位一次性配对码 → 24 小时短时令牌，服务端仅存哈希、10 分钟过期、最多 5 次尝试）、`mobile_list_tasks`、`mobile_enqueue_command`（仅 `pause/resume/cancel/approve`，校验任务归属、待处理上限 5、每分钟限流）、`mobile_list_commands`；`desktop_poll_commands` 仅 `authenticated` 并用 `auth.uid()` 限定本人设备。
+- 客户端只使用公开 anon / publishable key，拒绝 `service_role`；令牌用 Windows DPAPI 存于本机 `data/cloud/session.bin`，不写日志。
+- 详细配置、API 与验证步骤见 [`docs/CLOUD.md`](CLOUD.md)。

@@ -19,6 +19,7 @@ from local_ai_hub.lifecycle.deploy.engine import DeploymentEngine
 from local_ai_hub.lifecycle.deploy.process_manager import ProcessManager
 from local_ai_hub.lifecycle.deploy.runner import CommandRunner
 from local_ai_hub.lifecycle.services.agent_mode import AgentModeService
+from local_ai_hub.cloud import CloudService
 from local_ai_hub.lifecycle.services.assistant import AssistantService
 from local_ai_hub.lifecycle.services.coding_tools import CodingToolsService
 from local_ai_hub.lifecycle.services.community import CommunityService
@@ -84,6 +85,7 @@ class AppContainer:
         self.assistant = AssistantService(self)
         self.agent_mode = AgentModeService(self)
         self.onboarding = OnboardingService(self)
+        self.cloud = CloudService(self)
         self._feedback: Any | None = None
 
     # ------------------------------------------------------------ feedback
