@@ -373,8 +373,8 @@ def test_navigation_groups_new_order() -> None:
     assert control_children == ["access_overview", "assistant", "external_mcp", "mcp", "skills"]
 
     simple_keys = [group[0] for group in SIMPLE_NAV_GROUPS]
-    assert simple_keys == ["dashboard", "workspace", "works", "model_hub", "drama", "feedback", "preferences"]
-    assert len(SIMPLE_NAV_GROUPS) == 7
+    assert simple_keys == ["dashboard", "agent", "workspace", "works", "model_hub", "drama", "feedback", "preferences"]
+    assert len(SIMPLE_NAV_GROUPS) == 8
     simple_preferences = next(group for group in SIMPLE_NAV_GROUPS if group[0] == "preferences")
     assert [child[0] for child in simple_preferences[3]] == ["settings"]
 

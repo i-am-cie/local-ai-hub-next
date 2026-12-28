@@ -1,5 +1,6 @@
 """HTTP API layer (FastAPI routers)."""
 
+from local_ai_hub.lifecycle.api.routes_agent_mode import router as agent_mode_router
 from local_ai_hub.lifecycle.api.routes_assistant import router as assistant_router
 from local_ai_hub.lifecycle.api.routes_coding_tools import router as coding_tools_router
 from local_ai_hub.lifecycle.api.routes_community import router as community_router
@@ -28,6 +29,7 @@ LIFECYCLE_ROUTERS = [
     coding_tools_router,
     mcp_router,
     assistant_router,
+    agent_mode_router,
     onboarding_router,
     external_mcp_router,
     diagnostics_router,

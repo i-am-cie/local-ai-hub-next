@@ -191,6 +191,7 @@ def test_nav_group_and_child_order_matches_v0140() -> None:
     assert [c[0] for c in NAV_GROUPS[10][3]] == ["settings", "runtime_settings", "diagnostics"]
     assert [g[0] for g in SIMPLE_NAV_GROUPS] == [
         "dashboard",
+        "agent",
         "workspace",
         "works",
         "model_hub",
@@ -200,6 +201,7 @@ def test_nav_group_and_child_order_matches_v0140() -> None:
     ]
     assert [c[0] for g in SIMPLE_NAV_GROUPS for c in g[3]] == [
         "dashboard",
+        "agent",
         "workbench",
         "works",
         "model_plaza",
@@ -240,6 +242,7 @@ def test_simple_mode_uses_seven_item_sidebar_and_lands_on_workbench(qapp, servic
         wait_until(qapp, lambda: window.current_key == "workbench")
         assert list(window.nav_buttons) == [
             "dashboard",
+            "agent",
             "workspace",
             "works",
             "model_hub",
@@ -326,7 +329,7 @@ def test_mode_switch_rebuilds_whole_shell_and_pages(qapp, service) -> None:
                 window._mode == "simple"
                 and not window._mode_busy
                 and window.current_key == "workbench"
-                and len(window.nav_buttons) == 7
+                and len(window.nav_buttons) == 8
             ),
         )
         window.navigate("dashboard")

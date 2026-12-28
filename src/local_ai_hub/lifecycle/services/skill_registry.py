@@ -49,6 +49,10 @@ class SkillRegistryService:
         self.paths = paths
         self.skills_dir = paths.skills_dir
         self.registry_file = self.skills_dir / "registry.json"
+        # v0.27.0: user-installed skills (Agent mode) live in the data dir and
+        # are merged into the registry view without touching the bundled file.
+        self.user_skills_dir = (paths.data_dir / "skills").resolve()
+        self.user_registry_file = self.user_skills_dir / "registry.json"
         self.state_file = paths.skill_state_file
         self.timeout_seconds = timeout_seconds
         self._lock = threading.RLock()
@@ -74,7 +78,26 @@ class SkillRegistryService:
             if entry["id"] in ids:
                 raise SkillValidationError(f"Duplicate skill id: {entry['id']}")
             ids.add(entry["id"])
+        user_entries: list[dict[str, Any]] = []
+        if self.user_registry_file.is_file():
+            try:
+                user_data = json.loads(self.user_registry_file.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                user_data = {}
+            for entry in (user_data.get("skills") if isinstance(user_data, dict) else None) or []:
+                if not isinstance(entry, dict) or not entry.get("id") or not SKILL_ID_RE.match(str(entry["id"])):
+                    continue
+                if entry["id"] in ids or not entry.get("path"):
+                    continue
+                if not all(field in entry for field in ("name", "version", "enabled")):
+                    continue
+                ids.add(str(entry["id"]))
+                user_entries.append({**entry, "_base": "user"})
+        data = {**data, "skills": [*data.get("skills", []), *user_entries]}
         return data
+
+    def _base_for(self, entry: dict[str, Any]) -> Path:
+        return self.user_skills_dir if entry.get("_base") == "user" else self.skills_dir
 
     def _registry_data(self, refresh: bool = False) -> dict[str, Any]:
         with self._lock:
@@ -99,14 +122,16 @@ class SkillRegistryService:
         )
 
     def _resolve_skill_dir(self, entry: dict[str, Any]) -> Path:
-        skill_dir = (self.skills_dir / str(entry["path"])).resolve()
-        root = self.skills_dir.resolve()
+        base = self._base_for(entry)
+        skill_dir = (base / str(entry["path"])).resolve()
+        root = base.resolve()
         if skill_dir != root and root not in skill_dir.parents:
             raise SkillValidationError(f"Skill path escapes skills directory: {entry['path']}")
         return skill_dir
 
     def _decorate(self, entry: dict[str, Any], state: dict[str, bool]) -> dict[str, Any]:
         data = dict(entry)
+        base = self._base_for(entry)
         skill_dir = self._resolve_skill_dir(entry)
         data["enabled"] = bool(state.get(entry["id"], entry.get("enabled", False)))
         data["manifest_enabled"] = bool(entry.get("enabled", False))
@@ -114,13 +139,13 @@ class SkillRegistryService:
         data["dir"] = str(skill_dir)
         doc_status = []
         for doc in entry.get("docs", []) or []:
-            doc_path = (self.skills_dir / str(doc.get("path", ""))).resolve()
-            doc_status.append({**doc, "exists": doc_path.is_file() and (self.skills_dir.resolve() in doc_path.parents)})
+            doc_path = (base / str(doc.get("path", ""))).resolve()
+            doc_status.append({**doc, "exists": doc_path.is_file() and (base.resolve() in doc_path.parents)})
         data["docs"] = doc_status
         search_script = (entry.get("entrypoints") or {}).get("search_script")
-        data["search_available"] = bool(search_script and (self.skills_dir / search_script).is_file())
+        data["search_available"] = bool(search_script and (base / search_script).is_file())
         doc_path = (entry.get("entrypoints") or {}).get("skill_doc")
-        data["skill_doc_available"] = bool(doc_path and (self.skills_dir / doc_path).is_file())
+        data["skill_doc_available"] = bool(doc_path and (base / doc_path).is_file())
         return data
 
     # --------------------------------------------------------------- queries
@@ -158,6 +183,7 @@ class SkillRegistryService:
         skill = self.get_skill(skill_id)
         if not skill["available"]:
             raise SkillValidationError(f"Skill directory missing: {skill['dir']}")
+        base = self._base_for(skill)
         docs = skill.get("docs") or []
         if doc_id in {"skill", "readme"}:
             entrypoints = skill.get("entrypoints") or {}
@@ -165,16 +191,18 @@ class SkillRegistryService:
             if not path_rel:
                 raise SkillNotFound(f"Document not registered: {doc_id}")
             title = "SKILL.md" if doc_id == "skill" else "README"
-            doc_path = (self.skills_dir / str(path_rel)).resolve()
+            doc_path = (base / str(path_rel)).resolve()
         else:
             doc = next((d for d in docs if d.get("id") == doc_id), None)
             if not doc:
                 raise SkillNotFound(f"Document not registered: {doc_id}")
             path_rel = doc.get("path")
             title = doc.get("title", doc_id)
-            doc_path = (self.skills_dir / str(path_rel)).resolve()
-        # Traversal guard: must live under skills/ or design-system/ or docs/.
+            doc_path = (base / str(path_rel)).resolve()
+        # Traversal guard: must live under the skill base or bundled roots.
         allowed_roots = [
+            base.resolve(),
+            self.user_skills_dir,
             self.skills_dir.resolve(),
             (self.paths.root / "design-system").resolve(),
             (self.paths.root / "docs").resolve(),
@@ -196,7 +224,7 @@ class SkillRegistryService:
 
     # ------------------------------------------------------------- toggle
     def set_enabled(self, skill_id: str, enabled: bool) -> dict[str, Any]:
-        skill = self.get_skill(skill_id)
+        self.get_skill(skill_id)
         with self._lock:
             state = self._read_state()
             state[skill_id] = bool(enabled)
@@ -340,7 +368,8 @@ class SkillRegistryService:
                 if not (self.paths.root / "skills" / rel).exists():
                     issues.append(f"entrypoint missing: {name} -> {rel}")
                 continue
-            if isinstance(rel, str) and not (self.skills_dir / rel).is_file():
+            base = self._base_for(skill)
+            if isinstance(rel, str) and not (base / rel).is_file():
                 issues.append(f"entrypoint missing: {name} -> {rel}")
         for doc in skill.get("docs") or []:
             if not doc.get("exists"):

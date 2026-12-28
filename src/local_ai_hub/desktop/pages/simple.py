@@ -294,6 +294,16 @@ class SimpleHomePage(ScrollPage):
 
         cards = [
             self._task_card(
+                title="交给 AI 做事",
+                badge_text="Agent 模式",
+                tone="blue",
+                desc="说一句你想完成什么，AI 自动规划、查缺并先征得你的同意，再一步步完成并交付结果。",
+                status="可以一句话安排任务，随时暂停、继续或回滚",
+                ready=True,
+                action_text="开始安排",
+                action=lambda: self.ctx.navigate("agent"),
+            ),
+            self._task_card(
                 title="和 AI 聊天",
                 badge_text="聊天",
                 tone="blue",
@@ -324,7 +334,7 @@ class SimpleHomePage(ScrollPage):
                 action=_drama_action,
             ),
         ]
-        grid = ResponsiveGrid(cards, max_cols=3, min_col_width=280, spacing=14, col_options=(3, 2, 1))
+        grid = ResponsiveGrid(cards, max_cols=2, min_col_width=300, spacing=14, col_options=(2, 1))
         self.body.addWidget(grid)
 
         works_card = Card(margins=(24, 20, 24, 20), spacing=12)

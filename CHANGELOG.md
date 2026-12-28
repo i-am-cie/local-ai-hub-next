@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.27.0] - 2026-12-28
+
+### Added
+
+- **简单模式「Agent 模式 / 交给 AI 做事」MVP**：首页新增显眼任务卡片，左侧栏新增一级入口「交给 AI 做事」，页面包含自然语言输入框、示例提示、可选工作目录与任务时间线（非聊天界面）。
+  - 自动理解与能力盘点：根据需求关键词 + 本机快照（工作台模型、工具链、git/node/npm/uv/python、Claude Code / Codex / OpenCode / OpenClaw / DSH、技能与外部 MCP）生成「目标 → 缺少的模型/工具/技能 → 计划步骤」；无本地文本模型时使用确定性规则规划，有本地聊天模型时可选语义增强（6 秒超时、失败自动回退规则，不阻塞 UI）。
+  - 统一审批门：只读盘点/规划自动执行；下载模型、安装工具、修改配置、安装第三方 skill、登记 MCP、启动外部引擎全部汇总到一张同意卡，逐项展示用途、来源、体积、预计耗时、风险，并提供「同意并继续 / 只装必要项 / 取消」。需要管理员权限或运行第三方代码的项单独进入二次确认（勾选风险确认后才可继续）。
+  - 受控执行器：复用现有部署引擎提交/轮询模型下载（可取消/暂停）、按白名单调用 `winget` 安装 Git / Node.js LTS / uv / Python 3.12（拒绝白名单外命令）、备份并接入编程工具配置、写入任务工作区 `brief.md` 与 `result.md` 并记录历史；支持暂停、继续、取消、失败重试、回滚。
+  - 自动发现与安全安装 Skills / MCP：内置精选列表 + 可选 GitHub 搜索（`topic:claude-skills` / `mcp-server`，按关键词匹配、stars 与更新时间排序，6 小时本地缓存，限流/离线自动回退精选与缓存）；第三方技能固定 commit SHA、下载后校验 SHA-256、解压防穿越、静态审计 `SKILL.md` 与脚本（危险命令、凭据访问、提示注入均拦截），通过后安装到应用数据目录 `skills/` 并合并进技能注册表视图（不修改内置 `registry.json`）；MCP 登记前备份应用状态与目标配置，合并写入时保留用户已有键与其它服务器。
+  - 引擎交接：检测到已安装的 Claude Code / Codex / OpenCode / OpenClaw / DSH 且任务涉及代码/网页/MCP 时优先交接，生成任务简报、工作区与 `continue_in_engine.md`，经二次确认后才执行交接步骤；页面提供「在 <引擎> 中继续」（复制继续命令并打开工作区）、「重新运行」与「回滚更改」；否则使用内置受控执行器完成步骤并生成结果摘要。
+  - 新增后端服务 `lifecycle/services/agent_mode.py`、路由 `lifecycle/api/routes_agent_mode.py`（`/api/agent-mode/status|plan|tasks|approve|pause|resume|cancel|retry|rollback|engine|skills|mcp`）与桌面页面 `desktop/pages/agent_mode.py`；`SkillRegistryService` 合并 `data_dir/skills/registry.json` 用户技能（校验路径不越界），原有内置技能注册表不变。
+  - 安全边界：所有写操作限制在任务工作区、应用数据目录或用户明确选择的工作目录（拒绝盘符根目录与系统目录）；配置/技能/MCP 变更前自动备份并可回滚；第三方 skill/MCP 内容按不可信数据处理，安装阶段不执行其脚本；外部引擎不自动注入任意命令，只生成简报与继续入口。
+  - MVP 说明：工具安装通过白名单 winget 命令执行；第三方 MCP 仅登记配置并探测连通性，不自动下载 npm/uv 包；GitHub 技能搜索与下载为可选联网能力，离线时回退内置精选与缓存；外部编程引擎为「简报 + 工作区 + 继续命令」交接，不代替其交互式会话。
+
+### Tests
+
+- 新增 `tests/test_v0270_agent_mode.py`（21 项）：规划与无改动自动执行、模型下载审批与回滚、外部引擎二次确认/配置备份回滚、缺件工具白名单与“只装必要项”、非法命令拒绝、暂停/继续/取消/重试、失败重试、LLM 增强回退、工作目录校验、技能审计（危险脚本/提示注入/未固定 commit）、内置技能安装注册回滚、GitHub 技能固定 commit + SHA-256 + 恶意包拦截、技能搜索排序/缓存/离线回退、技能注册表合并用户技能、MCP 配置合并备份、MCP 计划探测回滚、MCP 搜索离线回退、状态与历史、简单模式页面提交/审批/结果 UI 冒烟、路由注册。全部使用临时目录、模拟服务与模拟 HTTP，不触发真实下载/安装/联网/模型生成。
+- 简单模式导航相关既有测试更新为包含新一级入口 `agent`（8 项）。
+
 ## [0.26.4] - 2026-12-28
 
 ### Fixed
