@@ -844,6 +844,7 @@ def test_cloud_page_renders_offline_and_actions() -> None:
     page.on_show({})
     assert page.url_edit is not None and page.auth_status.text().startswith("未登录")
     assert "未配置（可选）" in page.config_status.text()
+    assert "不配置也能完整使用本地功能" in page.config_status.text()
     assert "windows_dpapi" in page.config_status.text()
     assert "暂停 / 继续 / 取消 / 审批" in page.pair_code_label.text() or page.pair_code_label.text() == "尚未生成配对码"
     assert page.ws_list_label is not None and page.task_combo is not None

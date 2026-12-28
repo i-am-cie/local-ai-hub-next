@@ -24,7 +24,7 @@
 
 提交与存储前统一脱敏（`feedback/sanitize.py`）：
 
-- API Key / Token：`sk-…`、`sb_secret_…`、`sb_publishable_…`、`Bearer …`、`api_key/token/secret/password/authorization` 赋值或查询参数、`appkey=…`；v0.25.0 起补齐：GitHub token（`ghp_/gho_/ghu_/ghs_/ghr_/github_pat_`）、GitLab `glpat-`、Slack `xox[baprs]-`、JWT（`eyJ...`）、通用 `KEY=VALUE` / `KEY: VALUE`（键名含 `KEY/TOKEN/SECRET/PASSWORD/PASSWD` 时值替换为 `***`）；
+- API Key / Token：`sk-…`、`sb_secret_…`、`sb_publishable…`、`Bearer …`、`api_key/token/secret/password/authorization` 赋值或查询参数、`appkey=…`；v0.25.0 起补齐：GitHub token（`ghp_/gho_/ghu_/ghs_/ghr_/github_pat_`）、GitLab `glpat-`、Slack `xox[baprs]-`、JWT（`eyJ...`）、通用 `KEY=VALUE` / `KEY: VALUE`（键名含 `KEY/TOKEN/SECRET/PASSWORD/PASSWD` 时值替换为 `***`）；
 - 网络地址：IPv4（保留首段，如 `192.*.*.*`）与 IPv6（替换为 `<IPv6>`，时间格式 `12:30:45` 不会误伤）；
 - 邮箱（保留首字符 + 域名）、中国大陆手机号；
 - 用户名：`C:\Users\<名>`、`/home/<名>`、`/Users/<名>` 中的用户名不会原样保留；它们属于下方绝对路径规则，路径整体折叠后不暴露任何用户名或中间目录；
@@ -64,7 +64,7 @@ local-ai-hub feedback config --backend supabase --supabase-url https://xxxxx.sup
 - **配置解析优先级**：反馈配置（`feedback_config.json` 的 `supabase_url` / `supabase_anon_key`）→ 环境变量 `SUPABASE_URL` + `SUPABASE_ANON_KEY` / `SUPABASE_PUBLISHABLE_KEY` → 既有应用 settings 文件（`<数据目录>/settings.json`、`~/.local-ai-hub/settings.json`、`%LOCALAPPDATA%\LocalAIHub\data\settings.json` 的 `supabase.url` / `supabase.anon_key`）。已复用应用现有 Supabase 配置时无需重复填写；后端切到 `supabase` 但未配置时不报错，提交进入本机 outbox，预览 / 健康检查会提示未配置。
 - **写入链路（成功时）**：生成工单号 `FB-YYYYMMDD-XXXXXXXX`（8 位大写 hex，v0.25.0 起；旧 6 位工单仍可查询）与一次性查询令牌 → **先写 `feedback` 工单行**（只发送列级 INSERT 授权内的业务列，不再显式传 `status` 等管理列，由远端默认值填充；v0.25.0 加固迁移要求父工单先存在，Storage 与附件元信息策略才放行）→ 逐个上传有内容的附件到私有桶（对象路径 `{ticket}/{sha256}-{idx:02d}-{safe_name}`，`x-upsert: false`，409 视为幂等重试成功）→ 写 `feedback_attachments` 元信息行。本机随后写一条只读镜像保留 `client_lookup_token`，供 `sync()` 调 RPC `feedback_status` 回查状态。重试复用同一 ticket：工单写入（409）与附件上传（409）均幂等，上传失败时 outbox 重试会再写同一工单并复用相同 Storage 路径。
 - **v0.25.0 远端加固迁移**：旧迁移 `supabase/migrations/20261227_feedback.sql` 保留不变，需在其后追加执行幂等迁移 `supabase/migrations/20261227_feedback_hardening.sql`（列级 INSERT 授权、严格 INSERT 策略、附件归属校验、Storage 路径正则、按 `client_id` 数据库端限流触发器与清理函数）；详见 [`SUPABASE.md`](SUPABASE.md)「反馈中心」一节。
-- **迁移当前状态**：项目 owner 已在 Supabase SQL Editor 执行并校验反馈中心迁移：`public.feedback` / `public.feedback_attachments` 两表、anon/authenticated 仅 INSERT 无 SELECT、6 条 RLS 策略、`feedback_status` RPC、私有桶 `feedback-attachments`。端到端冒烟已验证含 PNG + 日志附件的工单写入与状态回查（`sync()` refreshed=1）。本机仍无 service_role / secret key：该权限仅用于服务端运维与孤儿对象清理，不进客户端；新项目的部署指引见 [`SUPABASE.md`](SUPABASE.md)「反馈中心（v0.24.0）」一节。
+- **迁移说明**：反馈中心迁移以公开 SQL 提供（`supabase/migrations/20261227_feedback.sql` 与 `20261227_feedback_hardening.sql`），需要在你自己的 Supabase 项目中通过 SQL Editor 执行；两表仅允许 anon/authenticated INSERT、无 SELECT，查询状态走 `feedback_status` RPC，附件写入私有桶 `feedback-attachments`。仓库与客户端只使用公开 anon key，不包含 service_role / secret key；部署步骤见 [`SUPABASE.md`](SUPABASE.md)「反馈中心（v0.24.0）」一节。
 - **健康检查**：`remote_health()` 对 Supabase 后端以 `POST /rest/v1/rpc/feedback_status` 携带哑参数探测（迁移已撤销 anon 的 SELECT 权限，不能再查表）；200 且响应为合法 JSON → 就绪；404 或 `PGRST202` / `PGRST205` → 提示执行 `supabase/migrations/20261227_feedback.sql`；401 / 403 → 检查公开 key 与 RPC 执行授权；其他失败给出中文说明。
 
 ### 2.3 启动服务端（自建）

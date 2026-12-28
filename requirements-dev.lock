@@ -76,7 +76,9 @@ pytest-cov==7.1.0
 python-dotenv==1.2.4
     # via uvicorn
 pyyaml==6.0.5
-    # via uvicorn
+    # via
+    #   local-ai-hub
+    #   uvicorn
 ruff==0.17.7
     # via local-ai-hub
 starlette==1.10.0

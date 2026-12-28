@@ -66,7 +66,7 @@ class CloudPage(ScrollPage):
             self.url_edit.setText(str(info.get("supabase_url") or ""))
         if self.mobile_edit is not None and not self.mobile_edit.text():
             self.mobile_edit.setText(str(info.get("mobile_base_url") or ""))
-        configured = "已配置" if info.get("configured") else "未配置（可选）"
+        configured = "已配置" if info.get("configured") else "未配置（可选）· 不配置也能完整使用本地功能"
         self.config_status.setText(
             f"云服务：{configured} · 设备 ID：{info.get('device_id')} · 令牌保护：{info.get('token_storage')}"
         )

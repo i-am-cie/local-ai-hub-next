@@ -337,7 +337,7 @@ python scripts/publish_release.py --exe dist\LocalAIHub.exe `
 2. v0.25.0 起在**旧迁移之后**再执行 `supabase/migrations/20261227_feedback_hardening.sql` 全文（幂等，可重复运行）。文件末尾注释带有迁移后自检 SQL：预期 `bucket=1`、`anon_insert_columns=18`（`feedback` 表 18 个可写列）、`private_functions=3`，且 anon 写管理列会被列级权限拒绝（`permission denied` / 42501）。
 3. 脚本幂等：建表、索引、RLS 策略、触发器、RPC 与桶均使用 `if not exists` / `drop policy if exists` / `on conflict do update` / `create or replace`，可重复运行。
 4. 非 Supabase 的自建 Postgres 环境若没有 `storage` schema，Storage 桶与对象策略段会报错，可跳过该段（两张 `public.feedback*` 表与 RPC 不依赖 storage）。
-5. 客户端在反馈设置或 CLI 填写 **Project URL + 公开 anon / publishable key**（`sb_publishable_…` 或旧版 anon JWT，JWT 的 `role` 必须为 `anon` 或 `authenticated`，缺失或其他 role 一律拒绝）；客户端在构造请求前拒绝 `sb_secret_…` / `service_role` / JWT `role=service_role` 的密钥。`service_role` secret key 只放服务端环境变量，不进客户端、不进 Git、不进 `settings.json`。
+5. 客户端在反馈设置或 CLI 填写 **Project URL + 公开 anon / publishable key**（`sb_publishable…` 或旧版 anon JWT，JWT 的 `role` 必须为 `anon` 或 `authenticated`，缺失或其他 role 一律拒绝）；客户端在构造请求前拒绝 `sb_secret_…` / `service_role` / JWT `role=service_role` 的密钥。`service_role` secret key 只放服务端环境变量，不进客户端、不进 Git、不进 `settings.json`。
 6. v0.25.0 客户端不再向 Supabase 显式写入 `status` 等管理列（由表默认值填充），与列级 INSERT 授权一致。
 
 ### 11.3 健康检查与排错
@@ -358,7 +358,7 @@ python scripts/publish_release.py --exe dist\LocalAIHub.exe `
   - 正面：用 v0.25.0 `FeedbackService`（`backend=supabase`，独立 `client_id=smoke0250-20261227-main`）提交含真实 PNG 截图 + 日志附件（日志内 `api_key=sk-…` 已脱敏）的工单 **`FB-YYYYMMDD-XXXXXXXX`** 成功（8 位 hex 工单号、`queued=False`、`status=pending`）；本地镜像记录 2 个 Storage 路径：`FB-YYYYMMDD-XXXXXXXX/c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77-00-smoke-screenshot.png`、`FB-YYYYMMDD-XXXXXXXX/5d15dafc2417b2f522fc6c1afea1560bbbe0fde14e184e92d64ff25cd704121d-01-smoke-client.log`；`sync()` 回查 `refreshed=1`；RPC `feedback_status` 用正确令牌返回 `status=pending`（`fix_version/admin_note` 为空，`created_at/updated_at` 由数据库默认值填充），错误令牌返回空。
   - 说明：该冒烟工单为测试数据，可由维护者用 `select * from feedback_private.prune_old_feedback(...)` 以外的手工 SQL（`service_role` / SQL Editor）按需清理；触发限流（同 `client_id` 10 分钟 3 条 / 24 小时 20 条）在冒烟中未触发。
 - 旧版测试工单已由 owner 在 SQL Editor 清理（`remaining_old_smoke=0`）；其 Storage 对象因 RLS 无 SELECT 且 Supabase 禁止直接 SQL 删除，不在本轮处理。
-- 本机环境仍没有 service_role / secret key、没有 Supabase CLI 登录态或 Postgres 连接串；`service_role` 权限仅用于服务端运维与桶内孤儿对象清理，不进客户端；后续同类新项目可按 11.2 的步骤部署。
+- 服务端运维所需的 `service_role` 权限仅用于后台管理与桶内孤儿对象清理，不进入客户端；部署新项目时请按 11.2 的步骤在你自己的 Supabase 项目中执行。
 
 ### 11.5 引导模型实测匿名数据集（v0.26.0）
 
@@ -368,7 +368,7 @@ python scripts/publish_release.py --exe dist\LocalAIHub.exe `
 
 ### 11.6 信任快照与硬件实测排行（v0.28.0）
 
-- 公开迁移：`supabase/migrations/20261228_trust_snapshot_v0280.sql`（幂等；**本机无 Supabase 管理凭据/CLI，尚未远程应用**，可在 Supabase SQL Editor 直接粘贴执行）。
+- 公开迁移：`supabase/migrations/20261228_trust_snapshot_v0280.sql`（幂等；默认不自动应用，需在你自己的 Supabase 项目 SQL Editor 中手动执行）。
 - 新增列：`quant`（1–48 字符，`[A-Za-z0-9_. +-]`）、`gpu_key`（1–64 小写 slug `[a-z0-9-]`）、`gpu_label`（1–64，check 约束拒绝 serial/uuid/hostname/users 路径/盘符路径/home 路径）。
 - 权限：表 `REVOKE ALL`（含 `public`）后仅对 `anon, authenticated` 授予 15 个白名单列的 `INSERT`；RLS 仅 `model_benchmarks_insert_anon` INSERT 策略（带长度校验）；无 `SELECT / UPDATE / DELETE` 表或列权限。写入只能走 PostgREST INSERT，读取只能走聚合 RPC。
 - `model_benchmark_rankings(p_model_ids text[], p_gpu_key text, p_min_samples integer)`（`security definer set search_path=public`）：按 `(model_id, gpu_key, RAM 8GB 档位, quant)` 聚合，阈值 `greatest(3, least(5, p_min_samples))`，返回 `samples / avg_tokens_per_sec / median_tokens_per_sec / avg_ttft_s / median_ttft_s / avg_time_512_s`；小样本组不返回（抑制指纹化）。
@@ -378,7 +378,7 @@ python scripts/publish_release.py --exe dist\LocalAIHub.exe `
 
 ### 11.7 账号与云服务 MVP（v0.29.0，可选）
 
-- 公开迁移：`supabase/migrations/20261228_cloud_v0290.sql`（幂等；**本机无 Supabase 管理凭据/CLI，尚未远程应用**，需在 Supabase SQL Editor 手动执行）。
+- 公开迁移：`supabase/migrations/20261228_cloud_v0290.sql`（幂等；默认不自动应用，需在你自己的 Supabase 项目 SQL Editor 中手动执行）。
 - 表：`user_settings`（按 `user_id + device_id` 的白名单配置）、`task_history`（任务摘要，无本机绝对路径/日志）、`remote_sessions` / `remote_commands`（手机配对会话与有限控制指令）、`workspaces` / `workspace_members` / `workspace_tasks` / `workspace_audit`（团队共享工作区）、`cloud_rate_limits`（内部限流计数）。
 - RLS 与权限：所有私有表启用 RLS；`user_settings`/`task_history`/`remote_sessions`/`remote_commands` 仅本人（`user_id = auth.uid()`）；工作区表仅成员 `SELECT`（`SECURITY DEFINER` 函数 `is_workspace_member` / `is_workspace_owner` 防递归）；`workspaces/workspace_members/workspace_tasks/workspace_audit` 对 `authenticated` 仅授予 `SELECT`，全部写入走带限流与角色校验的 SECURITY DEFINER RPC；`cloud_rate_hit` 已撤销 public/anon/authenticated 执行权限。
 - 手机端：`pair_remote_session`（6 位一次性配对码 → 24 小时短时令牌，服务端仅存哈希、10 分钟过期、最多 5 次尝试）、`mobile_list_tasks`、`mobile_enqueue_command`（仅 `pause/resume/cancel/approve`，校验任务归属、待处理上限 5、每分钟限流）、`mobile_list_commands`；`desktop_poll_commands` 仅 `authenticated` 并用 `auth.uid()` 限定本人设备。

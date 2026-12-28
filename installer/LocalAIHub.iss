@@ -63,6 +63,10 @@ Name: "startmenuicon"; Description: "创建开始菜单快捷方式"; GroupDescr
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; AGPL-3.0-only compliance files: license text, third-party notices, and source offer.
+Source: "{#ProjectRoot}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#ProjectRoot}\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#ProjectRoot}\SOURCE.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Dirs]
 Name: "{code:GetDataDir}"; Flags: uninsneveruninstall
@@ -196,6 +200,12 @@ begin
       Missing.Add('完整性清单 (integrity_manifest.json)');
     if not FileExists(Internal + '\local_ai_hub\data\integrity_manifest.json.sig') then
       Missing.Add('完整性清单签名 (integrity_manifest.json.sig)');
+    if not FileExists(AppDir + '\LICENSE') then
+      Missing.Add('许可证文件 (LICENSE)');
+    if not FileExists(AppDir + '\THIRD_PARTY_NOTICES.md') then
+      Missing.Add('第三方声明 (THIRD_PARTY_NOTICES.md)');
+    if not FileExists(AppDir + '\SOURCE.txt') then
+      Missing.Add('源码说明 (SOURCE.txt)');
     Result := Missing.Text;
   finally
     Missing.Free;

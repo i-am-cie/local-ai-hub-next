@@ -60,9 +60,32 @@ def test_inno_script_contract() -> None:
         "InitializeUninstall",
         "UsePreviousAppDir=yes",
         "UsePreviousTasks=yes",
+        r'Source: "{#ProjectRoot}\LICENSE"; DestDir: "{app}"',
+        r'Source: "{#ProjectRoot}\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"',
+        r'Source: "{#ProjectRoot}\SOURCE.txt"; DestDir: "{app}"',
+        "许可证文件 (LICENSE)",
+        "第三方声明 (THIRD_PARTY_NOTICES.md)",
+        "源码说明 (SOURCE.txt)",
     ]
     for snippet in required:
         assert snippet in iss, snippet
+    assert (ROOT / "SOURCE.txt").is_file()
+    source_note = (ROOT / "SOURCE.txt").read_text(encoding="utf-8")
+    assert "https://github.com/i-am-cie/local-ai-hub-next/tree/v" in source_note
+    assert "AGPL-3.0-only" in source_note
+    assert (ROOT / "LICENSE").is_file()
+    assert (ROOT / "THIRD_PARTY_NOTICES.md").is_file()
+
+
+def test_release_workflow_builds_artifacts_without_creating_release() -> None:
+    workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert "workflow_dispatch:" in workflow
+    assert "contents: read" in workflow
+    assert "softprops/action-gh-release" not in workflow
+    assert "action-gh-release" not in workflow
+    assert "actions/upload-artifact@" in workflow
+    assert "python-package-dist" in workflow
+    assert "push:" not in workflow or "tags:" not in workflow
 
 
 def test_build_scripts_onedir_and_manifest_refresh() -> None:

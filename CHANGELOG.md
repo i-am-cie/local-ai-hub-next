@@ -4,6 +4,23 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.29.5] - 2026-12-29
+
+### Fixed
+
+- **CI / Release 根因修复**：`pyproject.toml` 移除与 PEP 639 `license = "AGPL-3.0-only"` 冲突的 `License :: OSI Approved :: GNU Affero General Public License v3` classifier；`uv.lock` 从官方 `https://pypi.org/simple` 重新解析并同步 `requirements-dev.lock`，`scripts/check_locks.py` 校验一致（依赖版本保持稳定，仅 `httpx` 随官方 PyPI 锁定到可用版本）。
+- **发布工作流不再创建残缺 Release**：`.github/workflows/release.yml` 改为 `workflow_dispatch` 的 **Build Artifacts**，`permissions.contents: read`，构建 sdist/wheel 后仅上传 workflow artifacts（`python-package-dist`），不再在 push tag 时创建仅含源码包的 GitHub Release；正式 Release 统一由本地签名流程上传安装包与完整校验资产。
+
+### Added
+
+- **AGPL 合规附档**：Windows 安装包安装目录随附 `LICENSE`、`THIRD_PARTY_NOTICES.md` 与 `SOURCE.txt`（标注对应 `v0.29.5` 源码 tag 与 AGPL-3.0-only 说明），安装器安装后自检上述文件；仓库根目录新增 `SOURCE.txt`。
+
+### Changed
+
+- **公开主页与文档整理**：重写精简 `README.md` 为面向新访客的开源主页（下载安装、SHA-256、系统要求、核心功能、快速开始、文档索引、安全与云服务边界、许可证），移除过时的 v0.20/v0.21 截图与版本摘要堆叠；公开文档清理真实 Supabase 项目 ref 与内部运维口吻，统一为可选自托管说明；更新 Issue 模板的版本占位、操作系统选项与功能分类。
+- **云服务页提示**：未配置时显示「未配置（可选）· 不配置也能完整使用本地功能」，并补充界面断言确认不崩溃。
+- 更新 README / 安装器 / 云服务页相关测试断言；GitHub 仓库 topics 移除 `mit-license`、补充 `agplv3` 等准确标签，并启用 vulnerability alerts、Dependabot alerts 与 private vulnerability reporting（Profile 置顶仍需在 GitHub 网页手动切换）。
+
 ## [0.29.4] - 2026-12-29
 
 ### Changed
@@ -60,7 +77,7 @@ All notable changes to this project are documented here. The project follows
 
 ### Known boundaries
 
-- 本机无 Supabase 管理凭据/CLI，`20261228_cloud_v0290.sql` **未远程应用**到用户项目；需在 Supabase SQL Editor 手动执行（见 `docs/CLOUD.md` 与 `docs/SUPABASE.md` 11.7）。
+- 迁移以公开 SQL 提供（`20261228_cloud_v0290.sql`），需在自托管 Supabase 项目的 SQL Editor 中手动应用（见 `docs/CLOUD.md` 与 `docs/SUPABASE.md` 11.7）；未配置云服务时全部本地功能完整可用。
 - 桌面端显示配对链接（`二维码/链接` 中的链接形式），未内置二维码图片生成；手机需能访问桌面端配置的 `mobile_base_url`。
 - 远程控制为显式轮询 MVP（非推送）；单次轮询最多处理 10 条、待处理最多 5 条、每分钟最多 20 条。
 
@@ -78,7 +95,7 @@ All notable changes to this project are documented here. The project follows
 
 - 新增 `tests/test_v0280_trust_snapshot.py`（7 项，全部 mock 网络）：Ed25519 域分离签名与验签、篡改、错公钥、错 schema、过期；旧版本回滚拒绝、缓存原子写（含 `os.replace` 失败回滚与无临时文件残留）、离线缓存回退、内置初始快照回退、过期缓存不覆盖配方；benchmark 上传字段白名单与隐私（hostname/路径/序列号不出现）、异常 GPU 名回落、排行最小样本过滤与客户端二次过滤；可信索引命中、黑名单拦截（安装前不联网）、未审核需二次确认、审核通过项安装与本地静态审计、MCP/技能搜索标注、Agent 计划项「未审核」标签；引导社区排行卡片「暂无样本」/有样本/来源版本 UI 渲染。
 - 聚焦回归（v0.27.1/v0.27.0 Agent、v0.28.0、model_trials、引导桌面/服务、UI、API lifecycle）**135 passed**。
-- 已知边界：本机无 Supabase 管理凭据/CLI，因此 `20261228_trust_snapshot_v0280.sql` 仅作为可直接执行的公开迁移交付，**未远程应用**到用户 Supabase 项目；本版签名快照的 `benchmarks` 为空（无服务 role key 聚合数据），客户端排行在配置 Supabase 或后续发布器聚合后才有样本；私有发布器位于 `secrets/trust_publisher.py`（不随公开仓/安装包分发）。
+- 已知边界：`20261228_trust_snapshot_v0280.sql` 作为可直接执行的公开迁移交付，需在自托管 Supabase 项目中手动应用；本版签名快照的 `benchmarks` 为空（默认未拉取服务端聚合数据），客户端排行在配置 Supabase 或后续发布器聚合后才有样本；私有发布器位于 `secrets/trust_publisher.py`（不随公开仓/安装包分发）。
 
 ## [0.27.1] - 2026-12-28
 
@@ -258,7 +275,7 @@ All notable changes to this project are documented here. The project follows
 - **SSRF 与重定向**：社区自定义源禁止内网/回环/link-local/reserved 目标（保存与抓取前双重复核，含 DNS 解析），HTTP 抓取改为手动逐跳重定向（≤5 跳）每跳复检；`community_ai` 与 `endpoints` 私有主机判定补 IPv4-mapped 与 DNS；漫剧适配器 URL 校验（远程须 https、禁凭据）与 `_http_open` 拦截非 http(s) scheme 及重定向复检。
 - **本地 TTS 启动**：新增 `_tts_start_argv` 纯参数列表，桌面漫剧页直接 `Popen(list)`，不再拼接 `cmd /c` 字符串。
 - **桌面端**：新增 `desktop/url_safety.py`，全部外链打开统一走 `open_external_url`（仅 http/https 且 host 非空，拒绝 `javascript:`/`file:`/`data:`/控制字符/凭据）；工作台新增 `on_hide()` 在切页与模式重建时停止流式任务；`widgets.label()` 强制纯文本，模型输出不被当 HTML 渲染。
-- **诊断脱敏与导出**：`_redact_diagnostic_text` 增补 Bearer/Authorization、GitHub/GitLab/Slack token、`sk-`、`sb_secret_/sb_publishable_`、JWT、通用 `key/token/secret/password/apikey=` 脱敏；`/api/endpoints/preset/export` 与 `/api/backup/export` 由 GET 改为 POST（请求体显式声明 `include_secrets` / `redact`）；移除生命周期 API 宽松 `CORSMiddleware`；默认 API 将 `/docs`、`/redoc`、`/openapi.json` 纳入 token 与同源守卫。
+- **诊断脱敏与导出**：`_redact_diagnostic_text` 增补 Bearer/Authorization、GitHub/GitLab/Slack token、`sk-`、`sb_secret_…` / `sb_publishable…`、JWT、通用 `key/token/secret/password/apikey=` 脱敏；`/api/endpoints/preset/export` 与 `/api/backup/export` 由 GET 改为 POST（请求体显式声明 `include_secrets` / `redact`）；移除生命周期 API 宽松 `CORSMiddleware`；默认 API 将 `/docs`、`/redoc`、`/openapi.json` 纳入 token 与同源守卫。
 - **反馈脱敏**：`feedback/sanitize.py` 增补平台 token、JWT、IPv4（保留首段）、IPv6（不误伤时间）与通用 `KEY=VALUE` 脱敏。
 
 ### Tests
@@ -381,7 +398,7 @@ v0.22.0 反馈中心的发布治理与版本一致性修复（功能与 v0.22.0 
 
 - **反馈域核心** `src/local_ai_hub/feedback/`：
   - `models.py`：类型（问题/Bug、功能建议、性能卡顿、界面体验、其他）、状态（待处理/已确认/处理中/已修复/不采纳/重复/待补充 + 别名归一）、优先级 P0–P3、工单号 `FB-YYYYMMDD-XXXXXX`、`normalize_submission` 校验（标题 4–80、描述 6–4000、附件仅元信息且白名单后缀 ≤3 个、联系方式仅勾选允许时保留）。
-  - `sanitize.py`：`sanitize_text` 脱敏 `sk-…` / `sb_secret_…` / `sb_publishable_…` / `Bearer …` / 赋值式或查询式 api_key·token·secret·password·authorization·appkey / 邮箱 / 中国大陆手机号 / `X:\Users\<名>`、`/home/<名>`、`/Users/<名>` / 任意绝对路径 → `<本地路径>\basename`；`sanitize_environment` 白名单键；`collect_log_tail` 读取 `logs/app.log` 尾部并脱敏。
+  - `sanitize.py`：`sanitize_text` 脱敏 `sk-…` / `sb_secret_…` / `sb_publishable…` / `Bearer …` / 赋值式或查询式 api_key·token·secret·password·authorization·appkey / 邮箱 / 中国大陆手机号 / `X:\Users\<名>`、`/home/<名>`、`/Users/<名>` / 任意绝对路径 → `<本地路径>\basename`；`sanitize_environment` 白名单键；`collect_log_tail` 读取 `logs/app.log` 尾部并脱敏。
   - `store.py`：`FeedbackStore`（SQLite，`:memory:` 支持、RLock、WAL）4 张表 `feedback` / `feedback_events` / `feedback_accounts` / `feedback_tokens`；状态流转事件、分拣回写、重复合并、账号与 token（只存 SHA-256 哈希，默认视图剥离 `lookup_token_hash`）。
   - `service.py`：`FeedbackService` 离线优先门面——`preview`（完整将发送内容：环境摘要 + 脱敏日志 + 发送目标 + 离线预览提示）、`submit`（local 落库返回工单号；remote POST 失败或 `LAH_DISABLE_NETWORK` 时写 outbox 返回 `queued=True`）、`flush_outbox`、`list_tickets/get_ticket/set_status/sync`、`account_status/unbind_account`、`oauth_start`（本机 `127.0.0.1` 随机端口回环 + 后台换取账号令牌）/`oauth_poll/oauth_cancel`、`remote_health`（`/health`）、`llm_config/update_llm_config`（环境变量优先）、`triage`、`cached_triage`、`report`；配置文件 `feedback_config.json`、`feedback_outbox.json`、`feedback_account.json`、`feedback_llm.json`、`feedback_triage.json` 均落核心数据目录。
   - `HubService.feedback` 懒加载属性、`AppContainer.feedback` 与 `lifecycle_bridge` 共享同一实例（lifecycle 视图与核心共用 `<core data_dir>/feedback.db`）。新增 `tests/test_v0220_feedback_core.py` 13 项。

@@ -7,6 +7,7 @@ body:
     attributes:
       value: |
         欢迎提出建议！请说明使用场景、期望效果与可行的实现方向。
+        请勿粘贴密钥、令牌、账号信息或私有路径。
 
   - type: textarea
     id: problem
@@ -35,8 +36,9 @@ body:
     attributes:
       label: 影响范围
       options:
-        - label: 硬件探测 / 环境检测
-        - label: 模型目录 / 档位方案
-        - label: Web 服务 / 前端页面
-        - label: Supabase 同步
-        - label: 打包 / 安装 / 脚本
+        - label: 桌面界面 / 简单模式 / 专业模式
+        - label: 交给 AI（Agent 时间线、审批与回滚）
+        - label: 模型下载 / 部署 / 硬件推荐 / 在线更新
+        - label: AI 漫剧 / 画图工作台
+        - label: 云服务（可选自托管）
+        - label: 安装 / 打包 / 更新器 / 文档

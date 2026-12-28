@@ -1,7 +1,7 @@
 # 账号与云服务 MVP（v0.29.0，可选且本地优先）
 
 > 所有云功能都是**可选项**。不配置、不登录、断网时，本地模型、Agent、漫剧、工作台等功能照常可用。  
-> 本机没有 Supabase 管理凭据/CLI，公开迁移 `supabase/migrations/20261228_cloud_v0290.sql` **未远程应用**；需用户自行在 Supabase SQL Editor 执行（见下文）。仓库与安装包不包含任何 `service_role` key。
+> 本应用不内置任何 Supabase 项目或密钥。云服务为**可选自托管 MVP**：默认未配置，需要你在自己的 Supabase 项目中应用公开迁移并填写项目 URL 与公开 anon key；未配置、未应用迁移或未登录时，本地模型、Agent、漫剧、工作台等功能完整可用，页面会明确显示未配置提示。仓库与安装包不包含任何 `service_role` key。
 
 ## 1. 能力总览
 
@@ -27,9 +27,9 @@
 
 ## 3. 公开迁移：`supabase/migrations/20261228_cloud_v0290.sql`
 
-本机无 Supabase 管理凭据/CLI，**迁移未远程应用**。应用步骤：
+仓库只提供迁移 SQL，不会代替你远程执行。请在你自己的 Supabase 项目中手动应用：
 
-1. 打开 Supabase Dashboard → 对应项目（用户项目 ref `gtierelonbbqgqjswuns`）→ SQL Editor → New query。
+1. 打开你自己的 Supabase Dashboard → 目标项目（项目 ref 形如 `<your-project-ref>`）→ SQL Editor → New query。
 2. 粘贴 `supabase/migrations/20261228_cloud_v0290.sql` 全部内容并 Run（幂等，可重复执行；依赖 `pgcrypto`，迁移开头已 `create extension if not exists pgcrypto`）。
 3. 执行后预期 `Success. No rows returned`。验证建议：
    - 表 `user_settings / task_history / remote_sessions / remote_commands / workspaces / workspace_members / workspace_tasks / workspace_audit` 全部已启用 RLS；
@@ -72,4 +72,4 @@
 ## 6. 验证与边界
 
 - 自动化测试：`tests/test_v0290_cloud_service.py` 9 项全部使用本地 `FakeSupabase`（模拟 RLS/限流/RPC），不访问真实 Supabase；覆盖服务密钥拒绝、DPAPI 加密、白名单、同步冲突/手动恢复、路径脱敏、配对过期/尝试次数/撤销/令牌过期、命令白名单与限流、工作区非成员/非所有者拒绝、邀请过期、审计、UI 冒烟。
-- 已知边界：手机链接需要桌面端网络可达（桌面本机 HTTP 服务端口由用户自己的配置/代理决定，`mobile_base_url` 需自行配置为手机可访问的地址）；二维码未生成为图片（使用链接+6 位配对码）；远程控制为显式轮询；迁移尚未远程应用到用户项目，因此**当前版本不能宣称云服务已在生产 Supabase 上线**；应用迁移后即可在云服务页配置使用。
+- 已知边界：手机链接需要桌面端网络可达（桌面本机 HTTP 服务端口由用户自己的配置/代理决定，`mobile_base_url` 需自行配置为手机可访问的地址）；二维码未生成为图片（使用链接+6 位配对码）；远程控制为显式轮询；云服务默认未配置且处于自托管 MVP 阶段，应用迁移并配置项目 URL 与公开 anon key 后即可使用，不配置不影响任何本地功能。

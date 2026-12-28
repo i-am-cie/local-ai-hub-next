@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from local_ai_hub import instance
+from local_ai_hub.config import APP_VERSION
 from local_ai_hub.drama import workflow_graph
 from local_ai_hub.lifecycle.core.hardware import HardwareSnapshot
 from local_ai_hub.lifecycle.core.recommender import Recommender
@@ -193,11 +194,23 @@ def test_instance_pid_reuse_multi_window_and_dev_fallback(monkeypatch: pytest.Mo
 def test_public_docs_are_sanitized_and_current() -> None:
     """P1-3/P1-4/P1-9/P2-9/P2-10: public docs contain no personal paths and match v0.21.0."""
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert "LocalAIHub-Setup-0.21.1.exe" in readme
+    assert f"LocalAIHub-Setup-{APP_VERSION}.exe" in readme
     assert "SmartScreen" in readme and "Get-FileHash" in readme
-    assert "releases/download/v0.21.1/LocalAIHub-Setup-0.21.1.exe" in readme
+    assert f"releases/download/v{APP_VERSION}/LocalAIHub-Setup-{APP_VERSION}.exe" in readme
+    assert f"releases/tag/v{APP_VERSION}" in readme
     assert "开箱即用模板生态" not in readme
     assert "开箱即用" not in readme or "模板" not in readme.split("开箱即用", 1)[1][:10]
+    assert "docs/screenshots/" not in readme
+    assert "v0.21.0 界面截图" not in readme
+    bug_template = (ROOT / ".github" / "ISSUE_TEMPLATE" / "bug_report.yml").read_text(encoding="utf-8")
+    feature_template = (ROOT / ".github" / "ISSUE_TEMPLATE" / "feature_request.yml").read_text(encoding="utf-8")
+    assert "placeholder: 0.3.0" not in bug_template
+    assert "Web 服务 / 前端页面" not in feature_template
+    assert "Supabase 同步" not in feature_template
+    cloud_doc = (ROOT / "docs" / "CLOUD.md").read_text(encoding="utf-8")
+    assert "用户项目 ref" not in cloud_doc
+    assert "未远程应用" not in cloud_doc
+    assert "本机无 Supabase 管理凭据" not in cloud_doc
 
     docs = [ROOT / "README.md", ROOT / "CHANGELOG.md", ROOT / "SECURITY.md", *sorted((ROOT / "docs").glob("*.md"))]
     forbidden = (

@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         感谢反馈！请尽量填写完整，方便我们复现与定位。
-        请勿在本 issue 中粘贴任何密钥、令牌或私有路径。
+        请勿在本 issue 中粘贴任何密钥、令牌、账号信息或私有路径。
 
   - type: textarea
     id: description
@@ -23,9 +23,10 @@ body:
       label: 复现步骤
       description: 按顺序列出操作步骤
       placeholder: |
-        1. 运行 `local-ai-hub doctor`
-        2. 点击 / 执行 ...
-        3. 观察到 ...
+        1. 启动 LocalAIHub.exe（或从源码运行）
+        2. 进入「首页 / 交给 AI / 模型下载 / 设置」等页面
+        3. 执行……
+        4. 观察到……
     validations:
       required: true
 
@@ -41,19 +42,22 @@ body:
     id: version
     attributes:
       label: 版本
-      description: "local-ai-hub --version 的输出"
-      placeholder: 0.3.0
+      description: "LocalAIHub.exe --version（或 local-ai-hub --version）的输出"
+      placeholder: "例如 0.29.5"
     validations:
       required: true
 
   - type: dropdown
     id: os
     attributes:
-      label: 操作系统
+      label: 运行环境
       options:
-        - Windows
-        - macOS
-        - Linux
+        - Windows 10 (x64 桌面安装版)
+        - Windows 11 (x64 桌面安装版)
+        - Windows (x64 源码 / 便携运行)
+        - macOS (CLI / 源码)
+        - Linux (CLI / 源码)
+        - 其他
     validations:
       required: true
 
@@ -61,5 +65,5 @@ body:
     id: logs
     attributes:
       label: 日志 / 截图
-      description: 粘贴相关报错堆栈或截图（注意打码敏感信息）
+      description: 粘贴相关报错堆栈或截图（注意打码用户名、私人路径、密钥与令牌）
       render: shell
