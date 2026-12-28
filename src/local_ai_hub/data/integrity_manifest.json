@@ -1,8 +1,8 @@
 {
   "algorithm": "ed25519",
-  "created_at": "2026-12-28T13:24:44+00:00",
+  "created_at": "2026-12-28T13:45:12+00:00",
   "files": {
-    "LocalAIHub.exe": "6ecdb82d96377f568a41506ce97bdcd7981cd423bc681dddf636ead05cbd9a3c",
+    "LocalAIHub.exe": "66902bd1a1a96144b1656f03ffea0728fb23d88455e5917cfd2412050d3fc083",
     "_internal/PySide6/Qt6Core.dll": "2ddd0de52a60683fb8ae000e81755334a2892eb75e3b7a720a5cf721e6539835",
     "_internal/PySide6/Qt6Gui.dll": "a03a55835fc415136c6853b3606dbf2bfb54869deffefb7b9529a2c56a8ca62e",
     "_internal/PySide6/Qt6Widgets.dll": "2cc6d2221d25d95c2571baabf6afbf7f014f2831e38939f1a206883db264ac76",
@@ -29,15 +29,17 @@
     "_internal/_wmi.pyd": "6fb2c6316628664319b2abcf961f0cbbac809966a65b653c86e7864ad8701496",
     "_internal/_zoneinfo.pyd": "d3c5adfed715d0a0510a85f5a333fd02e0e77f7d7463e17c1a419aa2042ffe5a",
     "_internal/_zstd.pyd": "54e6acfbc1cb27c9afea0e133cadac68b89869ff1a14eb0c678d40eb9c655347",
-    "_internal/base_library.zip": "74f75a54888669f8cb42e27cd16b3e8c14bd0ccdd76c039974b68b9762bfc8d9",
+    "_internal/base_library.zip": "e32df98a4f863bcceff2579ccb437d673070a817cda0b0d2e2ff5ef06b0a54ab",
     "_internal/httptools/parser/parser.cp314-win_amd64.pyd": "bdcb73e9154d6deb2bbc3bea2adb4855348f2e9099cf064bcbad95bbf9de0134",
     "_internal/httptools/parser/url_parser.cp314-win_amd64.pyd": "7f301c16f7bfea652ca1b31bb659dfea0e6f0796fa102fc4c91706f4fc961f22",
-    "_internal/local_ai_hub/_native_core.cp314-win_amd64.pyd": "1f0bb3a6b826e48caa5805bff818753811d5a9393f705e6dfd66852a492a990c",
+    "_internal/local_ai_hub/_native_core.cp314-win_amd64.pyd": "7b7d9e4190efa3342b4e6db992891816142d91fa8bfc2402658f9f2aea469186",
     "_internal/local_ai_hub/assets/app.ico": "f157e6d9363a34ca77a80c818b5dc2aa603c8016c12be6cfdc6a3df4cebaf4f7",
     "_internal/local_ai_hub/assets/app.png": "e85f7b249b47f4c404883dd90dc1ecd9e3b95d40ac5a85709d00334e7c0b31df",
     "_internal/local_ai_hub/data/gpu_catalog.json": "dc1ce8600f017bfd4e77b949f5d1fb272a09c79a0162c456ae6826e7a4db2132",
     "_internal/local_ai_hub/data/model_catalog.json": "8a1c66e081c4f3aa28635abe817e4e899d24e134768d030bdc6ed0392b5a8352",
     "_internal/local_ai_hub/data/tiers.json": "1026abbafc7ba64df7ab3a4204bea95c40139355d15da4f57c12eacaea20b12e",
+    "_internal/local_ai_hub/data/trust_snapshot.json": "037534577865062c6714834e3938bdf8a327bc1cbe83926d872fb4beafc1cfd0",
+    "_internal/local_ai_hub/data/trust_snapshot.json.sig": "93d95f5b4f770f888dc30afb11b87039764f292bcd4dcab370acd0e32ad3bfaa",
     "_internal/local_ai_hub/drama/data/action_templates.json": "59bd9ee49ca2c01f93eccbaf130910146bb63d46b7b0104f7ece1c67267ad32e",
     "_internal/local_ai_hub/drama/data/genres.json": "176f4a93a4a62c77954b624ba9c06bf649d4d1bb10c8ef693eee33817b215c4a",
     "_internal/local_ai_hub/drama/data/project_templates.json": "3ec0e82c6d2fcd3af8f7a1f2f65b8d26e13cb90d429cb603aea535c69cfff6ee",
@@ -48,7 +50,7 @@
     "_internal/local_ai_hub/lifecycle/data/model_catalog.json": "181552332abe822ce4123daf113848beb8bd0053bbd39793678472c88ad2e60c",
     "_internal/local_ai_hub/lifecycle/data/onboarding_guide.json": "206b2262b80066dc6b2db5b92b31d98e48fe205deaa71b7dbf739b8de41481f8",
     "_internal/local_ai_hub/lifecycle/data/workflows/checkpoint_txt2img.json": "4f490e428b3ed29e239466a8daaba14bbd4078d5e8d9020a705646e3f84e81f9",
-    "_internal/local_ai_hub/security/integrity.cp314-win_amd64.pyd": "7021f195820ab0c9e6de72156f22136f8f7470b7c261579bb8686a884085f086",
+    "_internal/local_ai_hub/security/integrity.cp314-win_amd64.pyd": "0c8ea98341948bc8eff59d159ed7037abdde0966dd5cbcc7a1523f5d7309258a",
     "_internal/local_ai_hub/static/app.js": "2fecf0f3a85bcc46ae37ab842b966d356e1f476c3f9471d4df94ab74b0a4072a",
     "_internal/local_ai_hub/static/index.html": "5862c79822de1eab38c7b86412736d9494e9d620b413256157146d8391646ddf",
     "_internal/local_ai_hub/static/logo.png": "e85f7b249b47f4c404883dd90dc1ecd9e3b95d40ac5a85709d00334e7c0b31df",
@@ -73,5 +75,5 @@
     "_internal/yaml/_yaml.cp314-win_amd64.pyd": "5ed26c5b45a2010b7cf4e51ddeec87d4bf1362b2c6190693dbc4af69ede2ada2"
   },
   "schema": 1,
-  "version": "0.27.1"
+  "version": "0.28.0"
 }
