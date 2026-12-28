@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.26.3] - 2026-12-28
+
+### Added
+
+- **C++17 原生扩展加速完整性校验**（`native/lah_native.cpp`，纯 Python C API + `std::thread`，无第三方依赖）：
+  - 批量 / 清单校验按文件多线程并行（默认线程数 `min(硬件并发, 8)`，显式线程数封顶 64；工作期释放 GIL）；`CreateFileW` / `GetFinalPathNameByHandleW` 宽字符读取并做 root 归属校验 fail-closed，支持中文 / 空格 / 长路径。
+  - 分发器 `local_ai_hub/native.py` 与纯 Python 回退 `native_core.py` 一一对应同一契约；`LAH_NATIVE_CORE=python/0/off/disable/false/no` 强制回退纯 Python，`native/1/on/enable/true/yes` 强制原生（缺失即报错），默认 `auto`：优先原生，不可用时自动回退并记 debug。
+  - `security/integrity.verify_manifest_files` 走分发器；单文件 `sha256_file` 保留 `hashlib`（实测自研标量 SHA-256 单文件吞吐低于 `hashlib`，故未替换）。
+  - 构建：`scripts/build_native_core.ps1` 自动定位 `vcvars64` / `cl.exe` 编译 `_native_core*.pyd`；`build_desktop.ps1` 打包前调用（`-SkipNativeCore` 可跳过）；`LocalAIHub.spec` 把 `_native_core*.pyd` 打入 onedir，并显式收集 `native` / `native_core` 回退模块。
+- **A/B 基准**（清单 68 文件 / 76.07 MB，`dist/LocalAIHub` 清单，N=9 热态中位）：verify 核心 `215.84ms → 63.93ms`（**3.376×**，1189.8 MB/s，0 mismatch，端到端 64.21ms）；批量 `sha256_files` `120.42ms → 58.51ms`（**2.058×**，1300 MB/s）；单文件 67.11MB `hashlib` 61.77ms（1086.4 MB/s）/ 原生 237.68ms（282.3 MB/s，0.268×）；`scan_local` 中位 134.34ms（50 items / 10 roots），目录筛选子毫秒级，scanner / ModelCatalog 未改 Python。
+
+### Tests
+
+- `tests/test_native_core.py` 58 passed / 2 skipped（symlink 穿越用例需 WinError 1314 特权）；原生后端与强制 `LAH_NATIVE_CORE=python` 回退均通过；聚焦回归 `test_native_core` + `test_security_integrity` + `test_v0250_integrity_update` + `test_scanner` + `test_scan_unification` + `test_packaging_spec` + `test_scripts` 共 166 passed / 2 skipped；`test_security_guard` + catalog + app_update + v015_update_security 114 passed；`ruff check` / `ruff format --check`、`mypy` 改动文件 0 issues。
+
+### Known limits
+
+- 自研 SHA-256 为标量实现，未做 SHA-NI / AVX2 分派；单文件哈希吞吐低于 `hashlib`；symlink 穿越用例本机缺特权未实测。
+
 ## [0.26.2] - 2026-12-28
 
 ### Fixed

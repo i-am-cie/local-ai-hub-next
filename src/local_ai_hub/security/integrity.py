@@ -19,6 +19,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from local_ai_hub import native
+
 from . import ed25519
 from .trusted_keys import release_public_keys
 
@@ -156,25 +158,9 @@ def verify_manifest_files(manifest: Mapping[str, Any], root: Path) -> list[str]:
     files = manifest.get("files")
     if not isinstance(files, Mapping) or not files:
         return ["<manifest:empty>"]
-    mismatches: list[str] = []
-    for raw_rel, expected in files.items():
-        try:
-            rel = normalize_relative_path(str(raw_rel))
-            target = _safe_join(root, rel)
-        except IntegrityError:
-            mismatches.append(f"{raw_rel}:invalid_path")
-            continue
-        if not target.is_file():
-            mismatches.append(f"{rel}:missing")
-            continue
-        try:
-            actual = sha256_file(target)
-        except OSError:
-            mismatches.append(f"{rel}:unreadable")
-            continue
-        if actual != str(expected or "").strip().lower():
-            mismatches.append(f"{rel}:modified")
-    return mismatches
+    raw_rels = [str(raw_rel) for raw_rel in files]
+    expected_hashes = [str(value or "").strip().lower() for value in files.values()]
+    return native.verify_manifest_files(str(root), raw_rels, expected_hashes)
 
 
 def create_signed_manifest(

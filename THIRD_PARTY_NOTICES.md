@@ -2,6 +2,14 @@
 
 本项目自身以 **MIT** 许可证发布，全文见 [`LICENSE`](LICENSE)。本文件汇总本项目直接依赖的第三方 Python 库、可选桌面端组件与前端静态资产的版权与许可证归属；**版权与许可证全文以各上游项目仓库为准**，本文件不替代上游 LICENSE 文本。
 
+## 自研原生扩展（无第三方依赖）
+
+| 组件 | 用途 | 来源 / 许可证 |
+| --- | --- | --- |
+| `_native_core`（`native/lah_native.cpp`，C++17，Python C API + `std::thread`） | 清单 / 批量文件完整性校验的原生加速；含自研标量 FIPS 180-4 SHA-256 | 项目自研，MIT；**未引入任何第三方 C/C++ 库**，编译产物 `_native_core*.pyd` 随安装包分发 |
+
+纯 Python 回退模块 `local_ai_hub/native_core.py` 与上述扩展实现同一契约，不依赖第三方组件。
+
 ## Python 运行时依赖
 
 | 组件 | 用途 | 许可证 |

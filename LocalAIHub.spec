@@ -17,6 +17,11 @@ from PyInstaller.utils.hooks import collect_submodules
 ROOT = Path(SPECPATH)  # noqa: F821 - injected by PyInstaller
 PKG = ROOT / "src" / "local_ai_hub"
 
+# Compiled native core extension (built by scripts/build_native_core.ps1).
+# The pure-Python local_ai_hub.native_core.py fallback stays collectable as source.
+_native_pyds = list(PKG.glob("_native_core*.pyd"))
+_native_binaries = [(str(p), "local_ai_hub") for p in _native_pyds]
+
 datas = [
     (str(PKG / "data"), "local_ai_hub/data"),
     (str(PKG / "assets"), "local_ai_hub/assets"),
@@ -33,6 +38,8 @@ hiddenimports = (
     + collect_submodules("local_ai_hub.drama")
     + collect_submodules("local_ai_hub.feedback")
     + [
+        "local_ai_hub.native",
+        "local_ai_hub.native_core",
         "uvicorn.logging",
         "uvicorn.loops.auto",
         "uvicorn.protocols.http.auto",
@@ -44,7 +51,7 @@ hiddenimports = (
 a = Analysis(
     ["desktop_launcher.py"],
     pathex=[str(ROOT / "src")],
-    binaries=[],
+    binaries=_native_binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],

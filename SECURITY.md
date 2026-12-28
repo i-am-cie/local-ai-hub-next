@@ -342,6 +342,15 @@ v0.25.0 不改变信任根（发布/授权公钥与 Ed25519 流程不变），�
 
 v0.25.0 新增的 `feedback/store.py::_restrict_file_acl()` 在 Windows 调用 `icacls` 时未传 `**hidden_subprocess_kwargs()`，导致应用启动/打开反馈界面初始化 `FeedbackStore`（对 `feedback.db`、`-wal`、`-shm` 逐一收紧 ACL）时闪现控制台窗口。v0.25.1 补齐隐藏参数（与 `lifecycle/services/community_ai.py::_restrict_file_acl` 一致），并新增 `tests/test_v0251_windowless_regression.py` 7 项回归测试，覆盖 `icacls`、`FeedbackStore` / `FeedbackService` 启动、更新 `.bat` 脚本（`start "" /B`、`powershell -WindowStyle Hidden`、`Start-Process -WindowStyle Hidden`、无 `cmd /k`）、安装器快捷方式（仅指向 `LocalAIHub.exe` / 卸载器）、安装后自检 `SW_HIDE` 以及桌面本地路径打开不指向脚本文件；同时把 `tests/test_windowless_v0131.py`（全源码 AST 子进程审计）纳入发布门禁。本版不改变信任根、更新签名、完整性清单范围、反馈中心数据契约或其他安全边界。
 
+## 8.4 v0.26.3 C++17 原生完整性校验扩展
+
+v0.26.3 引入自研 C++17 扩展 `_native_core`（源码 `native/lah_native.cpp`，纯 Python C API + `std::thread`，**无新增第三方依赖**），仅用于清单 / 批量文件完整性校验：
+
+- **构建与纳入清单**：`scripts/build_native_core.ps1` 在打包前定位 `vcvars64` / `cl.exe` 编译 `_native_core.cp314-win_amd64.pyd`；`LocalAIHub.spec` 把该 `.pyd` 打入 onedir 并显式收集 `native` / `native_core` 模块。编译产物与纯 Python 回退模块一并进入完整性清单（`integrity_manifest.json`），随安装包签名校验；缺失 / 被篡改仍由既有 Ed25519 清单 + SHA-256 信任根拦截。
+- **纯 Python 回退**：`local_ai_hub/native_core.py` 与扩展一一对应同一契约；`native.py` 为分发器。`LAH_NATIVE_CORE=python/0/off/disable/false/no` 强制回退纯 Python，`native/1/on/enable/true/yes` 强制原生（加载失败即报错），默认 `auto` 优先原生、不可用时自动回退并记 debug。
+- **安全实现要点**：批量 / 清单校验按文件多线程并行（默认 `min(硬件并发, 8)`，显式线程数封顶 64），哈希工作期释放 GIL；`CreateFileW` 宽字符读取支持中文 / 空格 / 长路径；root 归属校验用 `GetFinalPathNameByHandleW` 比对解析后路径，越界（含 junction / symlink 逃逸）按 `invalid_path` fail-closed，不跟随出根目录。
+- **未替换的部分**：单文件 `sha256_file` 仍走标准库 `hashlib`——自研为标量 FIPS 180-4 实现，未做 SHA-NI / AVX2 分派，单文件吞吐低于 `hashlib`；scanner / 模型目录查询未改 Python。本版不改变信任根、签名流程、更新校验与反馈中心边界。
+
 ## 9. 相关文档
 
 - [`USER_GUIDE.md`](USER_GUIDE.md)：用户侧「安全与完整性」章节、排障表

@@ -13,7 +13,8 @@
 param(
     [switch]$SkipNativeSecurity,
     [switch]$SkipIntegrityManifest,
-    [switch]$AllowNativeFallback
+    [switch]$AllowNativeFallback,
+    [switch]$SkipNativeCore
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,6 +27,20 @@ if (-not (Test-Path -LiteralPath $python)) {
 }
 
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
+
+if (-not $SkipNativeCore) {
+    $nativeCoreScript = Join-Path $root 'scripts\build_native_core.ps1'
+    $coreArgs = @('-ExecutionPolicy', 'Bypass', '-File', $nativeCoreScript)
+    if ($AllowNativeFallback) {
+        $coreArgs += '-AllowFallback'
+    }
+    & powershell @coreArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "Native core compilation failed with exit code $LASTEXITCODE"
+    }
+} else {
+    Write-Host 'Skipping native core compilation (-SkipNativeCore).'
+}
 
 if (-not $SkipNativeSecurity) {
     $nativeScript = Join-Path $root 'scripts\build_native_security.ps1'
