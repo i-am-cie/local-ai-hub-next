@@ -424,7 +424,8 @@ def test_simple_downloads_summarizes_all_installed_models(qapp: Any) -> None:
         assert "聊天 2 个" in joined
         assert "画图 2 个" in joined
         assert "其他 2 个" in joined
-        buttons = [b for b in page.findChildren(QPushButton) if b.text() == "去工作台查看和切换"]
+        assert "工作台" not in joined
+        buttons = [b for b in page.findChildren(QPushButton) if b.text() == "去使用已安装模型"]
         assert buttons
         buttons[0].click()
         assert ctx.nav_calls[-1][0] == "workbench"

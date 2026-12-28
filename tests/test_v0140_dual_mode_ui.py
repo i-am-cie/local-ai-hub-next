@@ -192,10 +192,10 @@ def test_nav_group_and_child_order_matches_v0140() -> None:
     # v0.29.0: 云服务 is a top-level optional entry right below 问题与建议.
     assert [c[0] for c in NAV_GROUPS[10][3]] == ["cloud"]
     assert [c[0] for c in NAV_GROUPS[11][3]] == ["settings", "runtime_settings", "diagnostics"]
+    # v0.29.2: simple mode hides 工作台 from the sidebar; professional mode keeps it.
     assert [g[0] for g in SIMPLE_NAV_GROUPS] == [
         "dashboard",
         "agent",
-        "workspace",
         "works",
         "model_hub",
         "drama",
@@ -206,7 +206,6 @@ def test_nav_group_and_child_order_matches_v0140() -> None:
     assert [c[0] for g in SIMPLE_NAV_GROUPS for c in g[3]] == [
         "dashboard",
         "agent",
-        "workbench",
         "works",
         "model_plaza",
         "drama",
@@ -214,6 +213,9 @@ def test_nav_group_and_child_order_matches_v0140() -> None:
         "cloud",
         "settings",
     ]
+    assert "workspace" not in [g[0] for g in SIMPLE_NAV_GROUPS]
+    assert "workbench" not in [c[0] for g in SIMPLE_NAV_GROUPS for c in g[3]]
+    assert NAV_GROUPS[1][0] == "workspace" and [c[0] for c in NAV_GROUPS[1][3]] == ["workbench", "coding_tools"]
 
 
 def test_feedback_top_level_entry_opens_directly_in_both_modes(qapp, service) -> None:
@@ -242,14 +244,13 @@ def test_feedback_top_level_entry_opens_directly_in_both_modes(qapp, service) ->
             qapp.processEvents()
 
 
-def test_simple_mode_uses_seven_item_sidebar_and_lands_on_workbench(qapp, service) -> None:
+def test_simple_mode_uses_eight_item_sidebar_without_workbench_and_lands_on_home(qapp, service) -> None:
     window = make_window(qapp, service, "simple")
     try:
-        wait_until(qapp, lambda: window.current_key == "workbench")
+        wait_until(qapp, lambda: window.current_key == "dashboard")
         assert list(window.nav_buttons) == [
             "dashboard",
             "agent",
-            "workspace",
             "works",
             "model_hub",
             "drama",
@@ -257,6 +258,8 @@ def test_simple_mode_uses_seven_item_sidebar_and_lands_on_workbench(qapp, servic
             "cloud",
             "preferences",
         ]
+        assert "workspace" not in window.nav_buttons and "workbench" not in window.nav_buttons
+        assert window.nav_buttons["dashboard"].isChecked()
         for hidden in (
             "tiers",
             "runtime_settings",
@@ -269,8 +272,18 @@ def test_simple_mode_uses_seven_item_sidebar_and_lands_on_workbench(qapp, servic
             assert hidden not in window.nav_buttons
         assert not window.catalog_chip.isVisibleTo(window)
         assert not window.top_scan_btn.isVisibleTo(window)
-        assert window.top_title.text() == "工作台"
+        assert window.top_title.text() == "首页"
         assert window.subnav_bar.isHidden()
+
+        # 工作台 is still an internal page reachable from home/task buttons,
+        # with no sidebar entry and no misplaced highlight; 首页 returns home.
+        window.navigate("workbench")
+        assert window.current_key == "workbench"
+        assert not any(btn.isChecked() for btn in window.nav_buttons.values())
+        assert window.subnav_bar.isHidden()
+        window.nav_buttons["dashboard"].click()
+        wait_until(qapp, lambda: window.current_key == "dashboard")
+        assert window.nav_buttons["dashboard"].isChecked()
 
         window.navigate("dashboard")
         page = window.pages["dashboard"]
@@ -282,6 +295,7 @@ def test_simple_mode_uses_seven_item_sidebar_and_lands_on_workbench(qapp, servic
         # Simple mode may surface the detected GPU/VRAM in plain language, but
         # must keep ports/logs and other operator jargon out of the home page.
         assert "端口" not in joined and "日志" not in joined
+        assert "去工作台" not in joined and "工作台" not in joined
         card_buttons = [b.text() for b in page.findChildren(QPushButton)]
         assert "去下载模型" in card_buttons
     finally:
@@ -310,7 +324,7 @@ def test_complex_mode_keeps_full_eight_group_navigation_and_lands_on_workbench(q
 def test_mode_switch_rebuilds_whole_shell_and_pages(qapp, service) -> None:
     window = make_window(qapp, service, "simple")
     try:
-        wait_until(qapp, lambda: window.current_key == "workbench")
+        wait_until(qapp, lambda: window.current_key == "dashboard")
         window.navigate("dashboard")
         assert isinstance(window.pages["dashboard"], SimpleHomePage)
 
@@ -324,6 +338,7 @@ def test_mode_switch_rebuilds_whole_shell_and_pages(qapp, service) -> None:
                 and len(window.nav_buttons) == 12
             ),
         )
+        assert "workspace" in window.nav_buttons and window.nav_buttons["workspace"].isChecked()
         window.navigate("dashboard")
         assert window.pages["dashboard"].__class__.__name__ == "DashboardPage"
         window.navigate("model_plaza")
@@ -335,10 +350,11 @@ def test_mode_switch_rebuilds_whole_shell_and_pages(qapp, service) -> None:
             lambda: (
                 window._mode == "simple"
                 and not window._mode_busy
-                and window.current_key == "workbench"
-                and len(window.nav_buttons) == 9
+                and window.current_key == "dashboard"
+                and len(window.nav_buttons) == 8
             ),
         )
+        assert "workspace" not in window.nav_buttons and window.nav_buttons["dashboard"].isChecked()
         window.navigate("dashboard")
         assert isinstance(window.pages["dashboard"], SimpleHomePage)
         window.navigate("model_plaza")

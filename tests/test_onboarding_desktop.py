@@ -832,7 +832,7 @@ def test_main_window_auto_opens_wizard_on_first_launch(qapp, tmp_paths, offline,
         try:
             second.show()
             qapp.processEvents()
-            assert second.current_key == "workbench"
+            assert second.current_key == "dashboard"
         finally:
             second.close()
             qapp.processEvents()
@@ -844,7 +844,7 @@ def test_main_window_auto_opens_wizard_on_first_launch(qapp, tmp_paths, offline,
         try:
             third.show()
             qapp.processEvents()
-            assert third.current_key == "workbench"
+            assert third.current_key == "dashboard"
         finally:
             third.close()
             qapp.processEvents()
@@ -875,7 +875,7 @@ def test_first_launch_skip_persists_and_settings_entry_reopens(qapp, tmp_paths, 
         monkeypatch.setattr(window, "confirm", lambda *args, **kwargs: True)
         page._skip()
         qapp.processEvents()
-        assert window.current_key == "workbench"
+        assert window.current_key == "dashboard"
         assert lifecycle.onboarding.state()["status"] == "dismissed"
     finally:
         window.close()
@@ -885,7 +885,7 @@ def test_first_launch_skip_persists_and_settings_entry_reopens(qapp, tmp_paths, 
     try:
         second.show()
         qapp.processEvents()
-        assert second.current_key == "workbench"
+        assert second.current_key == "dashboard"
         second.navigate("settings")
         settings_page = second.pages["settings"]
         qapp.processEvents()
@@ -922,7 +922,7 @@ def test_legacy_settings_user_does_not_get_auto_wizard(qapp, tmp_paths, offline,
     try:
         window.show()
         qapp.processEvents()
-        assert window.current_key == "workbench"
+        assert window.current_key == "dashboard"
         assert lifecycle.settings.onboarding_first_run_done() is True
         assert "onboarding" not in window.pages
     finally:

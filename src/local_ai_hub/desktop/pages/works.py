@@ -164,10 +164,11 @@ class WorksPage(QWidget):
                     wrap=True,
                 )
             )
+            complex_mode = getattr(self.ctx, "_mode", "complex") == "complex"
             row = QHBoxLayout()
             row.setSpacing(8)
             for text, key, tone in (
-                ("去工作台生成", "workbench", "primary"),
+                ("去工作台生成" if complex_mode else "开始聊天或画图", "workbench", "primary"),
                 ("下载推荐模型", "model_plaza", "secondary"),
                 ("做 AI 漫剧", "drama", "secondary"),
             ):

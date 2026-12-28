@@ -1,8 +1,9 @@
 """Simple-mode regression tests: model plaza + workbench task entries.
 
 Simple mode collapses the professional filters and exposes a single primary
-action per plaza card; the workbench becomes three task entries (chat / image /
-AI drama) with auto-selected models and no advanced parameter controls.
+action per plaza card; the workbench becomes two task entries (chat / image)
+with auto-selected models and no advanced parameter controls. AI 漫剧 has its own
+sidebar/home entry, so simple workbench hides the duplicate drama pill/card.
 Complex mode keeps the existing controls, covered by ``test_desktop.py``.
 """
 
@@ -179,7 +180,7 @@ def test_plaza_complex_mode_keeps_professional_filters(qapp, service) -> None:
 
 
 # ------------------------------------------------------------------ workbench
-def test_workbench_simple_shows_three_entries_and_hides_advanced(qapp, service) -> None:
+def test_workbench_simple_shows_two_entries_and_hides_duplicate_drama_and_advanced(qapp, service) -> None:
     window = make_window(qapp, service, mode="simple")
     try:
         window.navigate("workbench")
@@ -190,10 +191,12 @@ def test_workbench_simple_shows_three_entries_and_hides_advanced(qapp, service) 
         button_texts = [btn.text() for btn in page.findChildren(QPushButton)]
         assert any("聊天" in t for t in button_texts)
         assert any("画图" in t for t in button_texts)
-        assert any("AI 漫剧" in t for t in button_texts)
+        # AI 漫剧 already lives in simple sidebar/home; workbench must not duplicate it.
+        assert not any("AI 漫剧" in t for t in button_texts)
         texts = [lbl.text() for lbl in page.findChildren(QLabel)]
         assert any("聊天" in t for t in texts)
         assert any("画图" in t for t in texts)
+        assert not any("AI 漫剧" in t for t in texts)
 
         # No model selector combo or advanced parameter controls in simple workbench.
         assert page._model_combo is None
@@ -249,24 +252,27 @@ def test_workbench_simple_chat_auto_selects_model_and_uses_defaults(qapp, servic
         qapp.processEvents()
 
 
-def test_workbench_simple_drama_entry_navigates_to_drama(qapp, service) -> None:
-    window = make_window(qapp, service, mode="simple")
+def test_workbench_simple_has_no_drama_pill_or_card_and_complex_keeps_it(qapp, service) -> None:
+    simple_window = make_window(qapp, service, mode="simple")
     try:
-        window.navigate("workbench")
-        page = window.pages["workbench"]
+        simple_window.navigate("workbench")
+        page = simple_window.pages["workbench"]
         wait_until(qapp, lambda: page._loaded)
-
-        drama_btn = next(b for b in page.findChildren(QPushButton) if b.text() == "AI 漫剧")
-        nav_calls: list[str] = []
-        original_navigate = window.navigate
-        window.navigate = lambda key, params=None: (  # type: ignore[method-assign]
-            nav_calls.append(str(key)) or original_navigate(key, params)
-        )
-        drama_btn.click()
-        wait_until(qapp, lambda: nav_calls)
-        assert nav_calls[0] == "drama"
+        assert not any("AI 漫剧" in b.text() for b in page.findChildren(QPushButton))
+        assert not any("AI 漫剧" in lbl.text() for lbl in page.findChildren(QLabel))
     finally:
-        window.close()
+        simple_window.close()
+        qapp.processEvents()
+
+    complex_window = make_window(qapp, service, mode="complex")
+    try:
+        complex_window.navigate("workbench")
+        page = complex_window.pages["workbench"]
+        wait_until(qapp, lambda: page._loaded)
+        assert any("AI 漫剧创作" in lbl.text() for lbl in page.findChildren(QLabel))
+    finally:
+        cleanup_complex = complex_window
+        cleanup_complex.close()
         qapp.processEvents()
 
 
@@ -279,6 +285,7 @@ def test_workbench_complex_mode_keeps_controls_and_comfyui_card(qapp, service) -
 
         assert page._mode == "complex"
         assert page._model_combo is not None
+        assert any("AI 漫剧创作" in lbl.text() for lbl in page.findChildren(QLabel))
         # ComfyUI card parts are retained in complex mode.
         assert page._comfy_enter_btn is not None
     finally:

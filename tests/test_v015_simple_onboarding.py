@@ -192,13 +192,13 @@ def test_simple_start_records_purposes_and_deploys(qapp: QApplication) -> None:
         qapp.processEvents()
 
 
-def test_simple_skip_navigates_workbench_and_toast(qapp: QApplication) -> None:
+def test_simple_skip_navigates_home_and_toast(qapp: QApplication) -> None:
     container = _StubContainer(mode="simple")
     ctx = _StubCtx()
     page = OnboardingPage(container, ctx)
     try:
         page._simple_skip()
-        assert ctx.navigate_calls == ["workbench"]
+        assert ctx.navigate_calls == ["dashboard"]
         assert container.onboarding.calls == [("skip", None)]
         assert any("设置" in toast for toast in ctx.toasts)
     finally:

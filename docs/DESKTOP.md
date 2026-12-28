@@ -161,9 +161,9 @@ requirements-desktop.txt         # -r requirements.txt + PySide6-Essentials + py
 
 ## v0.14.0 界面变化（简单 / 专业双模式）
 
-- **模式与入口**：`SIMPLE_NAV_GROUPS` 仅保留 首页 / 工作台 / 模型下载 / AI 漫剧 / 设置；`NAV_GROUPS` 专业模式保留 8 组 19 页并重排为 总览 → 工作台 → AI 漫剧 → 模型中心 → 部署与资产 → 方案与性能 → 智能管控 → 系统设置。
-- **默认页面**：启动与首次引导完成后默认进入 `workbench`（总览/首页仍可点击）；模式切换即时重建整套侧栏与页面并回到工作台。
-- **简单模式页面**：`SimpleHomePage`（3 大卡片：聊天/画图/漫剧）、`SimpleDownloadsPage`（按用途大卡片，直接提交部署，显示进度，已安装可打开使用）、`SimpleSettingsPage`（模式切换/新手引导/在线更新/数据目录/关于帮助）；工作台简单视图提供任务胶囊 + 大输入框 + 一个大按钮，参数全自动。
+- **模式与入口**：`SIMPLE_NAV_GROUPS`（v0.29.2 起 8 项）为 首页 / 交给 AI / 我的作品 / 模型下载 / AI 漫剧 / 问题与建议 / 云服务 / 设置；工作台不再是简单模式侧栏一级入口，但仍保留在 `PAGE_MODULES`，从首页任务卡片、已安装模型「打开使用」等按钮进入（进入时无侧栏高亮，点击首页返回）。`NAV_GROUPS` 专业模式保留工作台分组（共 12 组）并重排为 总览 → 工作台 → AI 漫剧 → 我的作品 → 社区动态 → 模型中心 → 部署与资产 → 方案与性能 → 智能管控 → 问题与建议 → 云服务 → 系统设置。
+- **默认页面**：v0.29.2 起简单模式启动/模式切换/引导完成后默认进入 `dashboard`（首页），专业模式默认进入 `workbench`（工作台）；模式切换即时重建整套侧栏与页面并落到对应模式默认页。
+- **简单模式页面**：`SimpleHomePage`（卡片：交给 AI / 聊天 / 画图 / 漫剧；首页卡片可直接进入 `drama`）、`SimpleDownloadsPage`（按用途大卡片，直接提交部署，显示进度，已安装可打开使用）、`SimpleSettingsPage`（模式切换/新手引导/在线更新/数据目录/关于帮助）；简单工作台作为内部任务页只保留聊天/画图任务胶囊 + 大输入框 + 一个大按钮，隐藏与首页/侧栏重复的「AI 漫剧」胶囊与「AI 漫剧创作」卡片（专业模式保留），参数全自动。
 - **焦点方框**：`theme.py` 中所有按钮/胶囊/复选框/单选框 `:focus` 使用 `outline: 0`，`make_button` / `pill_button` 点击 `clearFocus()`；输入框、下拉框保留焦点边框。
 - **新图标**：`assets/app.ico` 9 帧（16/20/24/32/40/48/64/128/256）与 512px `assets/app.png`，由 `scripts/generate_app_icon.py --variant a --install` 生成，安装器 / 窗口 / 任务栏 / 托盘统一使用；应用显示名保持 `Local AI Hub`。
 - **v0.15.2 图标重做**：v0.14.0 的深蓝「叠层窗口 + 部署节点」图标已按反馈替换为浅色极简「中心节点」（A 候选，3 候选内评选优）：`docs/design/app-icon-a|b|c.png` 与 `app-icon-preview.png` 记录候选，`app-icon-sizes.png` 在浅色 / 深色背景检查 16–256 尺寸，`docs/assets/app-icon.png` 供 README；侧栏 `BrandMark` 同步绘制同一浅色标记，`theme.py` 的 `brand_*` 令牌在 DARK / LIGHT 下一致。

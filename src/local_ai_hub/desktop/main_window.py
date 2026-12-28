@@ -134,7 +134,6 @@ NAV_GROUPS: list[tuple[str, str, str, list[tuple[str, str, str]]]] = [
 SIMPLE_NAV_GROUPS: list[tuple[str, str, str, list[tuple[str, str, str]]]] = [
     ("dashboard", "首页", "overview", [("dashboard", "首页", "overview")]),
     ("agent", "交给 AI", "bot", [("agent", "交给 AI", "bot")]),
-    ("workspace", "工作台", "terminal", [("workbench", "工作台", "terminal")]),
     ("works", "我的作品", "image", [("works", "我的作品", "image")]),
     ("model_hub", "模型下载", "box", [("model_plaza", "模型下载", "box")]),
     ("drama", "AI 漫剧", "film", [("drama", "AI 漫剧", "film")]),
@@ -154,6 +153,10 @@ NAV_GROUP_DEFAULT: dict[str, str] = {
 SIMPLE_CHILD_TO_GROUP: dict[str, str] = {
     key: group_key for group_key, _label, _icon, children in SIMPLE_NAV_GROUPS for key, _t, _i in children
 }
+# v0.29.2: simple mode hides the workbench from the sidebar; it stays an
+# internal page opened from home/task buttons and intentionally has no
+# sidebar highlight (never fall back to a wrong group).
+SIMPLE_CHILD_TO_GROUP["workbench"] = ""
 SIMPLE_GROUP_DEFAULT: dict[str, str] = {
     group_key: children[0][0] for group_key, _label, _icon, children in SIMPLE_NAV_GROUPS if children
 }
@@ -341,8 +344,9 @@ class MainWindow(QMainWindow):
         self._toast.setWordWrap(True)
         self._toast.hide()
 
-        # v0.14.0: default landing is the workbench (simple and complex); 首页/总览 stays clickable.
-        self.navigate("workbench")
+        # v0.29.2: simple mode lands on 首页 (workbench is an internal task page),
+        # professional mode keeps landing on 工作台.
+        self.navigate(self._default_page_key())
         if self._should_auto_start_onboarding():
             self.navigate("onboarding")
         self.refresh_chrome()
@@ -387,6 +391,11 @@ class MainWindow(QMainWindow):
 
     def _active_group_default(self) -> dict[str, str]:
         return SIMPLE_GROUP_DEFAULT if self._mode == "simple" else NAV_GROUP_DEFAULT
+
+    def _default_page_key(self) -> str:
+        """Landing page after startup/mode switch: 首页 in simple, 工作台 in complex."""
+
+        return "dashboard" if self._mode == "simple" else "workbench"
 
     def _rebuild_nav_for_mode(self) -> None:
         """Rebuild the whole navigation and lazily loaded pages after a mode switch."""
@@ -1058,8 +1067,8 @@ class MainWindow(QMainWindow):
             )
             self._apply_mode_ui(str(data.get("mode") or "simple"))
             if self.current_key == "":
-                # A startup mode switch rebuilt the empty shell; land on the workbench.
-                self.navigate("workbench")
+                # A startup mode switch rebuilt the empty shell; land on the mode's default page.
+                self.navigate(self._default_page_key())
             self._active_deploys = int(data.get("active") or 0)
             self._update_deploy_nav()
             self._sync_tray_status()
@@ -1203,7 +1212,7 @@ class MainWindow(QMainWindow):
             self.toast(f"已切换到{'简单模式' if mode == 'simple' else '专业模式'}", "success", 2000)
             self._apply_mode_ui(mode)
             if self.current_key == "":
-                self.navigate("workbench")
+                self.navigate(self._default_page_key())
             self._sync_tray_status(mode)
             self.settings_changed()
 
@@ -1751,7 +1760,7 @@ class MainWindow(QMainWindow):
         if self.lifecycle is None:
             self._apply_mode_ui(target)
             if self.current_key == "":
-                self.navigate("workbench")
+                self.navigate(self._default_page_key())
             self._sync_tray_status(target)
             return
         self._quick_mode(target)

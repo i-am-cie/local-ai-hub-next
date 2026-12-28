@@ -205,7 +205,7 @@ class WorkbenchPage(ScrollPage):
         self._token += 1
         token = self._token
         if not quiet:
-            self.loading("正在读取工作台模型…")
+            self.loading("正在读取本机模型…")
 
         def _work() -> dict[str, Any]:
             return {
@@ -688,11 +688,14 @@ class WorkbenchPage(ScrollPage):
         image_pill = pill_button("画图")
         image_pill.setChecked(view == "image")
         image_pill.clicked.connect(lambda: self._enter_simple_view("image"))
-        drama_pill = pill_button("AI 漫剧")
-        drama_pill.clicked.connect(lambda: self.ctx.navigate("drama"))
+        # v0.29.2: AI 漫剧 already has its own sidebar/home entry in simple mode;
+        # keep the workbench pill only in professional mode to avoid duplication.
+        if self._mode != "simple":
+            drama_pill = pill_button("AI 漫剧")
+            drama_pill.clicked.connect(lambda: self.ctx.navigate("drama"))
+            tab_row.addWidget(drama_pill)
         tab_row.addWidget(chat_pill)
         tab_row.addWidget(image_pill)
-        tab_row.addWidget(drama_pill)
         tab_row.addStretch(1)
         self.body.addWidget(tabs)
 

@@ -197,7 +197,8 @@ def test_sidebar_star_entry_visible_in_both_modes_and_opens_only_on_click(
             assert btn.parentWidget() is window.sidebar_version_label.parentWidget()
             assert btn.isVisible()
             # Opening the app/navigating must never auto-open the browser.
-            wait_until(qapp, lambda w=window: w.current_key == "workbench")
+            expected_landing = "dashboard" if mode == "simple" else "workbench"
+            wait_until(qapp, lambda w=window, expected=expected_landing: w.current_key == expected)
             assert opened == [], mode
             before_key = window.current_key
 
@@ -215,7 +216,7 @@ def test_sidebar_star_entry_visible_in_both_modes_and_opens_only_on_click(
     try:
         window._quick_mode("simple")
         wait_until(
-            qapp, lambda: window._mode == "simple" and not window._mode_busy and window.current_key == "workbench"
+            qapp, lambda: window._mode == "simple" and not window._mode_busy and window.current_key == "dashboard"
         )
         opened.clear()
         window.sidebar_star_btn.click()
@@ -327,10 +328,10 @@ def test_simple_done_page_has_skippable_star_button_and_still_completes(qapp: QA
         assert container.onboarding.calls == [("complete", None, False)]
         assert ctx.navigate_calls == []
 
-        # Not clicking Star: the primary action still enters the workbench.
+        # Not clicking Star: the primary action enters the simple home page.
         start_btns[0].click()
         qapp.processEvents()
-        assert ctx.navigate_calls == ["workbench"]
+        assert ctx.navigate_calls == ["dashboard"]
     finally:
         page.deleteLater()
         qapp.processEvents()
@@ -345,7 +346,7 @@ def test_simple_onboarding_skip_writes_only_skip_and_never_opens_repo(qapp: QApp
         page._simple_skip()
         qapp.processEvents()
         assert container.onboarding.calls == [("skip",)]
-        assert ctx.navigate_calls == ["workbench"]
+        assert ctx.navigate_calls == ["dashboard"]
         assert opened == []
     finally:
         page.deleteLater()

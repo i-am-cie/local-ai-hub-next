@@ -188,7 +188,7 @@ class SimpleHomePage(ScrollPage):
         self._token += 1
         token = self._token
         if not quiet:
-            self.loading("正在准备你的工作台…")
+            self.loading("正在准备你的首页…")
 
         def _work() -> dict[str, Any]:
             models: list[dict[str, Any]] = []
@@ -351,7 +351,7 @@ class SimpleHomePage(ScrollPage):
         tip_row.setSpacing(8)
         tip_row.addWidget(
             label(
-                "小提示：第一次使用建议先到「模型下载」里下载推荐模型；电脑里已有的模型会自动出现在工作台，可直接查看和切换。",
+                "小提示：第一次使用建议先到「模型下载」里下载推荐模型；电脑里已有的模型也可以直接选用。",
                 "muted",
                 wrap=True,
             ),
@@ -542,9 +542,9 @@ class SimpleDownloadsPage(ScrollPage):
             installed_card.box.addWidget(label(f"已安装在本机的模型（{len(self._installed)} 个）", "h3", wrap=True))
             summary = "、".join(parts) if parts else "暂无分类"
             installed_card.box.addWidget(
-                label(f"{summary}。全部已安装模型都能在工作台查看和切换。", "muted", wrap=True)
+                label(f"{summary}。这些模型可以直接选用，聊天和画图模型可以随时切换。", "muted", wrap=True)
             )
-            installed_btn = make_button("去工作台查看和切换", "secondary")
+            installed_btn = make_button("去使用已安装模型", "secondary")
             installed_btn.clicked.connect(lambda: self.ctx.navigate("workbench"))
             installed_card.box.addWidget(installed_btn)
             self.body.addWidget(installed_card)

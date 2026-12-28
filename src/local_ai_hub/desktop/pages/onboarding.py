@@ -352,6 +352,14 @@ class OnboardingPage(ScrollPage):
             for pid, _title, _desc in SIMPLE_PURPOSE_CARDS:
                 self._simple_purposes[pid] = pid in saved_purposes
 
+    def _landing_page_key(self) -> str:
+        """Post-wizard landing: 首页 in simple mode, 工作台 in professional mode."""
+        try:
+            simple = self._is_simple()
+        except Exception:  # noqa: BLE001 - lightweight test stubs have no container
+            simple = False
+        return "dashboard" if simple else "workbench"
+
     def _is_simple(self) -> bool:
         """简单模式走极简向导；只有显式 complex 才保留原 6 步技术向导。"""
 
@@ -815,7 +823,8 @@ class OnboardingPage(ScrollPage):
         with contextlib.suppress(Exception):
             self.onboarding.skip()
         self.ctx.toast("已跳过引导，可随时从「设置」页重新开始", "info", 2600)
-        self.ctx.navigate("workbench")
+        landing = getattr(self, "_landing_page_key", None)
+        self.ctx.navigate(landing() if callable(landing) else "workbench")
 
     def _restart(self) -> None:
         if not self.ctx.confirm(
@@ -1112,8 +1121,9 @@ class OnboardingPage(ScrollPage):
             if hasattr(self.ctx, "mark_stale"):
                 self.ctx.mark_stale(key)
         self._reload_plan()
-        # v0.14.0: after first-run setup finishes, land directly on the workbench.
-        self.ctx.navigate("workbench")
+        # v0.29.2: simple mode lands on 首页; professional mode still lands on 工作台.
+        landing = getattr(self, "_landing_page_key", None)
+        self.ctx.navigate(landing() if callable(landing) else "workbench")
 
     def _start_using(self, key: str) -> None:
         self.ctx.navigate(key)
@@ -1388,7 +1398,7 @@ class OnboardingPage(ScrollPage):
         with contextlib.suppress(Exception):
             self.onboarding.skip()
         self.ctx.toast("可随时在「设置」里重新打开新手引导", "info", 2800)
-        self.ctx.navigate("workbench")
+        self.ctx.navigate("dashboard")
 
     def _simple_status_text(self, dep: dict[str, Any]) -> tuple[str, str]:
         status = str(dep.get("status") or "")
@@ -1438,7 +1448,7 @@ class OnboardingPage(ScrollPage):
         status = self._deploy_status or []
         hero = Card(object_name="hero", margins=(24, 20, 24, 20), spacing=8)
         hero.box.addWidget(label("正在为你准备…", "heroTitle", wrap=True))
-        hero.box.addWidget(label("不用一直守着，准备好后会提示你；期间可以先去工作台看看。", "muted", wrap=True))
+        hero.box.addWidget(label("不用一直守着，准备好后会提示你；期间可以先回首页看看。", "muted", wrap=True))
         if status:
             total = len(status)
             done_count = sum(1 for d in status if d.get("status") == "succeeded")
@@ -1518,13 +1528,13 @@ class OnboardingPage(ScrollPage):
         row.setSpacing(8)
         row.addStretch(1)
         start = make_button("开始使用", "primary", size="sm")
-        start.clicked.connect(lambda _=False: self._simple_enter_workbench())
+        start.clicked.connect(lambda _=False: self._simple_enter_home())
         row.addWidget(start)
         actions.box.addLayout(row)
         self.body.addWidget(actions)
 
-    def _simple_enter_workbench(self) -> None:
-        self.ctx.navigate("workbench")
+    def _simple_enter_home(self) -> None:
+        self.ctx.navigate("dashboard")
 
     def _simple_retry(self, component_id: str | None) -> None:
         if self._simple_busy:
