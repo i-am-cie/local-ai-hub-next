@@ -1,4 +1,4 @@
-"""Simple-mode "交给 AI 做事" (Agent mode) service (v0.27.0 MVP).
+"""Simple-mode "交给 AI" (Agent mode) service (v0.27.0 MVP).
 
 The service turns a plain-language request into a visible task timeline:
 
@@ -2150,7 +2150,7 @@ class AgentModeService:
                 f"找不到 {engine.get('name') or engine_id} 的可执行文件。",
                 repair_steps=[
                     f"在终端运行 {engine_id.replace('_', '-')} --version 确认已安装",
-                    "重新打开「交给 AI 做事」页面刷新引擎探测结果",
+                    "重新打开「交给 AI」页面刷新引擎探测结果",
                     "或在「本地模型」工作台部署并启动一个文本模型，改用内置本地 AI 助手",
                 ],
             )

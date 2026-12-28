@@ -133,7 +133,7 @@ NAV_GROUPS: list[tuple[str, str, str, list[tuple[str, str, str]]]] = [
 # standalone top-level entry since v0.24.1 (directly above 设置).
 SIMPLE_NAV_GROUPS: list[tuple[str, str, str, list[tuple[str, str, str]]]] = [
     ("dashboard", "首页", "overview", [("dashboard", "首页", "overview")]),
-    ("agent", "交给 AI 做事", "bot", [("agent", "交给 AI 做事", "bot")]),
+    ("agent", "交给 AI", "bot", [("agent", "交给 AI", "bot")]),
     ("workspace", "工作台", "terminal", [("workbench", "工作台", "terminal")]),
     ("works", "我的作品", "image", [("works", "我的作品", "image")]),
     ("model_hub", "模型下载", "box", [("model_plaza", "模型下载", "box")]),
@@ -196,8 +196,8 @@ SIMPLE_PAGE_CLASSES = {
 }
 
 SIMPLE_PAGE_META = {
-    "dashboard": ("首页", "从这里开始：交给 AI 做事、聊天、画图、做 AI 漫剧"),
-    "agent": ("交给 AI 做事", "说出需求，AI 自动规划、查缺并先征得你的同意，再一步步完成并交付结果"),
+    "dashboard": ("首页", "从这里开始：交给 AI、聊天、画图、做 AI 漫剧"),
+    "agent": ("交给 AI", "说出需求，AI 自动规划、查缺并先征得你的同意，再一步步完成并交付结果"),
     "workbench": ("工作台", "选一个任务，直接开始；模型和参数已自动帮你准备好"),
     "works": ("我的作品", "这里是你生成过的图片、对话与漫剧，可随时删除清理"),
     "model_plaza": ("模型下载", "按用途挑一个模型，一键下载并使用"),
@@ -233,7 +233,7 @@ LEGACY_PAGE_KEYS = {
 
 PAGE_META = {
     "dashboard": ("总览", "这台电脑的硬件、能跑的模型和推荐方案一览"),
-    "agent": ("交给 AI 做事", "用一句话描述需求，自动盘点本机能力、列出缺件与计划，经你同意后执行并交付结果"),
+    "agent": ("交给 AI", "用一句话描述需求，自动盘点本机能力、列出缺件与计划，经你同意后执行并交付结果"),
     "onboarding": ("环境引导", "第一次使用时跟着向导做：电脑体检 → 找模型和工具 → 选路线 → 挑组件 → 安装 → 开始使用"),
     "drama": ("AI 漫剧", "写一句话或一个题材，一步步做成 AI 漫剧；专业模式可管理角色、分镜与成片导出"),
     "tiers": ("四档位方案", "从轻松到榨干，逐品类给出模型清单、规划依据与可复制启动命令"),

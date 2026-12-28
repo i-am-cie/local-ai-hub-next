@@ -1,4 +1,4 @@
-"""Simple-mode Agent page ("交给 AI 做事", v0.27.0).
+"""Simple-mode Agent page ("交给 AI", v0.27.0).
 
 The page is intentionally task-first: the user describes the outcome, picks an
 optional working folder, and then watches a task timeline with one approval
@@ -114,7 +114,7 @@ class SimpleAgentPage(ScrollPage):
         head.addWidget(label("夸克式一句话，交给 AI 安排", "muted"))
         head.addStretch(1)
         hero.box.addLayout(head)
-        hero.box.addWidget(label("交给 AI 做事", "h1"))
+        hero.box.addWidget(label("交给 AI", "h1"))
         hero.box.addWidget(
             label(
                 "直接告诉 AI 你想完成什么。它会先检查电脑里已有的模型和工具，把需要下载、安装或修改配置的步骤列成一张清单，经你同意后再执行，并交付结果文件。",  # noqa: E501

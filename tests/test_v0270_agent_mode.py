@@ -1,4 +1,4 @@
-"""Regression tests for v0.27.0 Agent mode ("交给 AI 做事" MVP).
+"""Regression tests for v0.27.0 Agent mode ("交给 AI" MVP).
 
 All external effects are mocked: no real downloads, installs, network calls,
 MCP probes or GPU/model executions happen here.
@@ -825,7 +825,8 @@ def test_simple_agent_page_submit_approve_and_history(qapp: Any, agent_env: Simp
         time.sleep(0.01)
     assert page._task is not None and page._task["status"] == "awaiting_approval"
     text = _texts(page)
-    assert "交给 AI 做事" in text and "需要你的同意" in text and "同意并继续" in text and "只装必要项" in text
+    assert "交给 AI" in text and "AI 做事" not in text
+    assert "需要你的同意" in text and "同意并继续" in text and "只装必要项" in text
     page._approve("all")
     deadline = time.time() + 5.0
     while time.time() < deadline:

@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.29.1] - 2026-12-28
+
+### Changed
+
+- 简单模式首页卡片、Agent 页面主标题、侧栏一级入口、页面元信息/描述与相关提示文案中的「交给 AI 做事」统一更名为更简洁的 **「交给 AI」**；说明文案含义不变，主名称不再使用旧叫法。
+- 同步更新测试断言（确认页面文本含「交给 AI」且不含旧称）、README 与历史文档中的名称引用。
+
 ## [0.29.0] - 2026-12-28
 
 ### Added
@@ -61,7 +68,7 @@ All notable changes to this project are documented here. The project follows
 
 ### Added
 
-- **简单模式「Agent 模式 / 交给 AI 做事」MVP**：首页新增显眼任务卡片，左侧栏新增一级入口「交给 AI 做事」，页面包含自然语言输入框、示例提示、可选工作目录与任务时间线（非聊天界面）。
+- **简单模式「Agent 模式 / 交给 AI」MVP**：首页新增显眼任务卡片，左侧栏新增一级入口「交给 AI」，页面包含自然语言输入框、示例提示、可选工作目录与任务时间线（非聊天界面）。
   - 自动理解与能力盘点：根据需求关键词 + 本机快照（工作台模型、工具链、git/node/npm/uv/python、Claude Code / Codex / OpenCode / OpenClaw / DSH、技能与外部 MCP）生成「目标 → 缺少的模型/工具/技能 → 计划步骤」；无本地文本模型时使用确定性规则规划，有本地聊天模型时可选语义增强（6 秒超时、失败自动回退规则，不阻塞 UI）。
   - 统一审批门：只读盘点/规划自动执行；下载模型、安装工具、修改配置、安装第三方 skill、登记 MCP、启动外部引擎全部汇总到一张同意卡，逐项展示用途、来源、体积、预计耗时、风险，并提供「同意并继续 / 只装必要项 / 取消」。需要管理员权限或运行第三方代码的项单独进入二次确认（勾选风险确认后才可继续）。
   - 受控执行器：复用现有部署引擎提交/轮询模型下载（可取消/暂停）、按白名单调用 `winget` 安装 Git / Node.js LTS / uv / Python 3.12（拒绝白名单外命令）、备份并接入编程工具配置、写入任务工作区 `brief.md` 与 `result.md` 并记录历史；支持暂停、继续、取消、失败重试、回滚。

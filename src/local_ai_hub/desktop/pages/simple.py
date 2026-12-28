@@ -294,7 +294,7 @@ class SimpleHomePage(ScrollPage):
 
         cards = [
             self._task_card(
-                title="交给 AI 做事",
+                title="交给 AI",
                 badge_text="Agent 模式",
                 tone="blue",
                 desc="说一句你想完成什么，AI 自动规划、查缺并先征得你的同意，再一步步完成并交付结果。",

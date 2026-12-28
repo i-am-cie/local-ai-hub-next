@@ -1,4 +1,4 @@
-"""Agent mode ("交给 AI 做事") HTTP routes (v0.27.0)."""
+"""Agent mode ("交给 AI") HTTP routes (v0.27.0)."""
 
 from __future__ import annotations
 
