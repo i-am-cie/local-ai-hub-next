@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.29.3] - 2026-12-28
+
+### Fixed
+
+- **GitHub Star 链接改回开源源码仓**：`desktop/links.py` 的 `GITHUB_REPO_URL` 改为 `https://github.com/i-am-cie/local-ai-hub-next`；左侧栏「去 GitHub 点个 Star」、专业/简单模式引导完成页「去项目点个 Star」、tooltip 与打开失败 toast 全部指向源码仓。
+- 设置页「复制仓库链接」同步指向源码仓；远程文档回退（`DOC_FALLBACK_URLS`）单独使用 `SHOWCASE_URL` 展示仓，不与 Star/源码链接混用；设置页「关于」许可证徽标由过期的 MIT 更正为 AGPL-3.0-only。
+- 展示仓 `local-ai-hub-showcase` README 增加源码仓库与 AGPL-3.0-only 许可证说明（链接源码仓对应 tag），页面仍仅放安装包与校验文件。
+- 测试新增设置页源码/展示链接分离断言并更新 Star URL 断言；README / docs 同步。
+
 ## [0.29.2] - 2026-12-28
 
 ### Changed

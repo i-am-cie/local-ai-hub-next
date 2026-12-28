@@ -41,11 +41,14 @@ from ..widgets import (
     make_button,
 )
 
-GITHUB_URL = "https://github.com/i-am-cie/local-ai-hub-showcase"
-#: Remote fallbacks for local docs: the showcase repository hosts public docs/readme only.
+#: Open-source repository (used by the "复制仓库链接" action, never for showcase downloads/docs).
+GITHUB_URL = "https://github.com/i-am-cie/local-ai-hub-next"
+#: Public download-only showcase page; kept separate from the source/Star repository.
+SHOWCASE_URL = "https://github.com/i-am-cie/local-ai-hub-showcase"
+#: Remote fallbacks for local docs: the showcase repository hosts the public README only.
 DOC_FALLBACK_URLS = {
-    "USER_GUIDE.md": f"{GITHUB_URL}#readme",
-    "USAGE.md": f"{GITHUB_URL}#readme",
+    "USER_GUIDE.md": f"{SHOWCASE_URL}#readme",
+    "USAGE.md": f"{SHOWCASE_URL}#readme",
 }
 
 _EP_STATUS_META = {
@@ -931,7 +934,7 @@ class SettingsPage(BasePage):
         copy_link.clicked.connect(self._copy_github)
         row.addWidget(copy_link)
         row.addStretch(1)
-        row.addWidget(badge("MIT License", "gray"))
+        row.addWidget(badge("AGPL-3.0-only", "gray"))
         row.addWidget(badge(f"v{APP_VERSION}", "lime"))
         card.box.addLayout(row)
         card.box.addWidget(
@@ -1106,7 +1109,7 @@ class SettingsPage(BasePage):
         if local is not None and local.is_file():
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(local)))
             return
-        fallback = DOC_FALLBACK_URLS.get(filename, f"{GITHUB_URL}#readme")
+        fallback = DOC_FALLBACK_URLS.get(filename, f"{SHOWCASE_URL}#readme")
         open_external_url(fallback)
 
     def _copy_github(self) -> None:

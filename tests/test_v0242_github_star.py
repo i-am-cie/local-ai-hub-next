@@ -33,7 +33,7 @@ from local_ai_hub.desktop.main_window import MainWindow  # noqa: E402
 from local_ai_hub.desktop.pages.onboarding import OnboardingPage  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_URL = "https://github.com/i-am-cie/local-ai-hub-showcase"
+EXPECTED_URL = "https://github.com/i-am-cie/local-ai-hub-next"
 STAR_TEXT = "去项目点个 Star"
 SIDEBAR_STAR_TEXT = "去 GitHub 点个 Star"
 
@@ -162,8 +162,19 @@ def test_star_url_is_exactly_the_public_https_repo() -> None:
     url = QUrl(GITHUB_REPO_URL)
     assert url.scheme() == "https"
     assert url.host() == "github.com"
-    assert url.path() == "/i-am-cie/local-ai-hub-showcase"
+    assert url.path() == "/i-am-cie/local-ai-hub-next"
     assert url.userInfo() == "" and url.query() == ""
+
+
+def test_settings_repo_link_and_doc_fallback_are_separated() -> None:
+    """v0.29.3: settings repo copy points to source; docs fallback stays on showcase."""
+    from local_ai_hub.desktop.pages import settings as settings_page
+
+    assert settings_page.GITHUB_URL == EXPECTED_URL
+    assert settings_page.SHOWCASE_URL == "https://github.com/i-am-cie/local-ai-hub-showcase"
+    assert settings_page.GITHUB_URL != settings_page.SHOWCASE_URL
+    assert settings_page.DOC_FALLBACK_URLS
+    assert all(url.startswith(settings_page.SHOWCASE_URL) for url in settings_page.DOC_FALLBACK_URLS.values())
 
 
 def test_star_entries_use_external_browser_only() -> None:

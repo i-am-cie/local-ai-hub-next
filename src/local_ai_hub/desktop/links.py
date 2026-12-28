@@ -11,8 +11,8 @@ from __future__ import annotations
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 
-#: Public showcase repository of Local AI Hub (the only external URL this module opens).
-GITHUB_REPO_URL = "https://github.com/i-am-cie/local-ai-hub-showcase"
+#: Public open-source repository of Local AI Hub; every in-app Star entry opens this.
+GITHUB_REPO_URL = "https://github.com/i-am-cie/local-ai-hub-next"
 
 
 def open_github_repo() -> bool:
