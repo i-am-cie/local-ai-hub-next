@@ -98,6 +98,9 @@ def simple_model_advice(model: dict[str, Any]) -> str:
 
     if model.get("supported"):
         return ""
+    custom = str(model.get("simple_advice") or "").strip()
+    if custom:
+        return custom
     kind = simple_model_kind(model)
     category = str(model.get("category") or "").strip().lower()
     runtime = str(model.get("runtime") or "").strip().lower()

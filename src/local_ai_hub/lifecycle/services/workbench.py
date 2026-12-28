@@ -26,7 +26,14 @@ try:  # pragma: no cover - psutil is an optional runtime dep
 except Exception:  # pragma: no cover
     psutil = None  # type: ignore
 
+from local_ai_hub.comfy_stacks import (
+    QWEN_STACK_DEFAULTS,
+    build_qwen_image_graph,
+    find_qwen_image_stack,
+    inspect_qwen_image_stack,
+)
 from local_ai_hub.fsutil import atomic_write_json
+from local_ai_hub.model_dir_catalog import classify_comfy_folder
 from local_ai_hub.lifecycle.config import AppPaths
 from local_ai_hub.lifecycle.core.catalog import ModelCatalog
 from local_ai_hub.lifecycle.core.store import ModelStore
@@ -840,11 +847,44 @@ class WorkbenchService:
         return model.get("workbench") or {}
 
     @staticmethod
+    def _comfy_filename(record: dict[str, Any]) -> str:
+        meta = record.get("metadata") or {}
+        raw = str(
+            meta.get("file_name")
+            or record.get("runtime_model")
+            or meta.get("checkpoint_name")
+            or record.get("model_id")
+            or record.get("name")
+            or ""
+        ).strip()
+        return Path(raw).name if raw else ""
+
+    @staticmethod
+    def _effective_category(record: dict[str, Any]) -> str:
+        """Category corrected by the current classifier for ComfyUI records.
+
+        Discovery records created by older versions kept ``direct3d`` /
+        ``pixal3d`` / ``sdforcer`` diffusion weights under ``image``; the
+        workbench re-derives the category from the folder + filename so those
+        entries immediately leave the image picker without waiting for a
+        rescan.
+        """
+
+        stored = str(record.get("category") or "")
+        meta = record.get("metadata") or {}
+        folder = str(meta.get("folder") or "").strip()
+        if record.get("runtime") == "comfyui" and folder:
+            inferred = classify_comfy_folder(folder, WorkbenchService._comfy_filename(record))
+            if inferred and inferred != "other":
+                return inferred
+        return stored
+
+    @staticmethod
     def _workbench_type(record: dict[str, Any]) -> str:
         meta = record.get("metadata") or {}
         if meta.get("workbench_type"):
             return str(meta["workbench_type"])
-        category = record.get("category") or ""
+        category = WorkbenchService._effective_category(record)
         if category == "audio":
             return "audio"
         # Never default unknown categories (upscale / component / other) to
@@ -852,8 +892,124 @@ class WorkbenchService:
         # text models.
         return WORKBENCH_TYPES.get(category, "other")
 
+    def _resolve_comfy_models_dir(self, record: dict[str, Any]) -> Path | None:
+        meta = record.get("metadata") or {}
+        root = str(meta.get("comfyui_root") or "").strip()
+        if root:
+            candidate = Path(root) / "models"
+            if candidate.is_dir():
+                return candidate
+        install = str(record.get("install_path") or "").strip()
+        if install:
+            install_path = Path(install)
+            for cand in [install_path, *install_path.parents]:
+                if cand.name.lower() == "models" and cand.is_dir():
+                    return cand
+        root_path, _configured = self._find_comfyui_root()
+        return (root_path / "models") if root_path else None
+
+    def _support_image(
+        self,
+        record: dict[str, Any],
+        stack_cache: dict[str, dict[str, Any]] | None = None,
+    ) -> tuple[bool, str | None, str]:
+        """Support check for ComfyUI image models plus plain simple-mode advice."""
+
+        meta = record.get("metadata") or {}
+        if meta.get("checkpoint_name"):
+            return True, None, ""
+        folder = str(meta.get("folder") or "").strip()
+        if folder not in {"diffusion_models", "unet"}:
+            if meta.get("needs_workflow_template"):
+                return (
+                    False,
+                    "该模型需要 ComfyUI 工作流模板（高级模式）才能出图；位于 checkpoints 目录的模型可直接使用。",
+                    "",
+                )
+            return False, "未找到 ComfyUI checkpoint 名称，无法提交默认文生图工作流。", ""
+        filename = self._comfy_filename(record)
+        low = filename.lower()
+        if any(tok in low for tok in ("edit", "i2i", "2511", "inpaint", "kontext")):
+            return (
+                False,
+                f"这是图像编辑模型（{filename}），需要输入原图才能编辑；当前工作台的文生图只支持 checkpoints 通用模型与本机 Qwen-Image 2.1 自动组图。",
+                "这是图像编辑模型，需要先选一张原图才能修改；当前画图页只能按文字从零生成图片，可以到「AI 漫剧」或专业模式里使用。",
+            )
+        if low.endswith(".gguf"):
+            return (
+                False,
+                f"该模型是 GGUF 扩散权重（{filename}），需要自定义 GGUF 加载节点，当前工作台未适配；请使用 safetensors 的 Qwen-Image 2.1 主模型或 checkpoints 模型。",
+                "这个画图模型是压缩格式，当前画图页还不能直接加载；可以换用同一款模型的普通版本，或到 AI 漫剧里试试。",
+            )
+        models_dir = self._resolve_comfy_models_dir(record)
+        if models_dir is None:
+            return (
+                False,
+                "未找到 ComfyUI 的 models 目录，无法检查配套的 Qwen-Image 文本编码器与 VAE。",
+                "还没有找到放画图模型的文件夹，暂时无法确认配套文件是否齐全。",
+            )
+        key = str(models_dir)
+        info = stack_cache.get(key) if stack_cache is not None else None
+        if info is None:
+            info = inspect_qwen_image_stack(models_dir)
+            if stack_cache is not None:
+                stack_cache[key] = info
+        if "qwen" in low and "image" in low:
+            picked_unet = str(info.get("unet") or "")
+            matched = bool(picked_unet) and (picked_unet == filename or Path(picked_unet).name == filename)
+            if info.get("ready") and matched:
+                return True, None, ""
+            missing = list(info.get("missing") or [])
+            if not missing and not matched:
+                return (
+                    False,
+                    f"该 Qwen-Image 权重不是本机自动选用的主模型（当前组合使用 {picked_unet or '未识别文件'}）；请保留 qwen_image_2.1 主模型。",
+                    "这个 Qwen 画图模型不是当前自动选用的版本，请切换到已标为可用的 Qwen-Image 2.1 主模型。",
+                )
+            technical: list[str] = []
+            plain: list[str] = []
+            if "unet" in missing:
+                technical.append("Qwen-Image 扩散模型权重（diffusion_models / unet）")
+                plain.append("画图主模型")
+            if "clip" in missing:
+                technical.append("qwen 文本编码器（text_encoders / clip 中的 qwen 权重）")
+                plain.append("配套的 qwen 文本编码器")
+            if "vae" in missing:
+                technical.append("qwen VAE（vae 目录中的 qwen 权重）")
+                plain.append("配套的 qwen VAE")
+            return (
+                False,
+                "已找到 Qwen-Image 扩散模型，但本机还缺少：" + "、".join(technical) + "。补齐后会自动组图出图。",
+                "已经找到 Qwen-Image 画图主模型，但还缺少"
+                + "、".join(plain)
+                + "。补齐这些文件并重新扫描后就能直接画图，不需要重新下载画图模型。",
+            )
+        return (
+            False,
+            f"该模型位于 {folder} 目录，当前版本没有适用于它的内置 ComfyUI 工作流模板（仅内置 checkpoints 通用模板与本机 Qwen-Image 2.1 自动组图）；需要该模型专属的工作流（在高级模式 / AI 漫剧绑定）或改用已适配的模型。",
+            "这个画图模型需要专属的工作流模板，当前版本还没有适配它；可以改用已适配的 Qwen-Image 2.1 或推荐画图模型，或进入 AI 漫剧绑定工作流。",
+        )
+
+    def _support_and_advice(
+        self,
+        record: dict[str, Any],
+        stack_cache: dict[str, dict[str, Any]] | None = None,
+    ) -> tuple[bool, str | None, str]:
+        wtype = self._workbench_type(record)
+        runtime = record.get("runtime")
+        if wtype == "image" and runtime == "comfyui":
+            return self._support_image(record, stack_cache)
+        supported, reason = self._support_basic(record)
+        return supported, reason, ""
+
     def support(self, record: dict[str, Any]) -> tuple[bool, str | None]:
         """Return (supported, reason_if_unsupported)."""
+
+        supported, reason, _advice = self._support_and_advice(record)
+        return supported, reason
+
+    def _support_basic(self, record: dict[str, Any]) -> tuple[bool, str | None]:
+        """Support rules for non-ComfyUI-image workbench types."""
 
         wtype = self._workbench_type(record)
         runtime = record.get("runtime")
@@ -908,17 +1064,21 @@ class WorkbenchService:
 
     def list_models(self) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
+        stack_cache: dict[str, dict[str, Any]] = {}
         for record in self.store.list_models():
             wtype = self._workbench_type(record)
-            supported, reason = self.support(record)
+            supported, reason, simple_advice = self._support_and_advice(record, stack_cache)
             wb = self._catalog_workbench(record.get("model_id"))
             defaults = dict(wb.get("defaults") or {})
+            meta = record.get("metadata") or {}
+            if wtype == "image" and supported and not meta.get("checkpoint_name"):
+                defaults = {**QWEN_STACK_DEFAULTS, **defaults}
             items.append(
                 {
                     "uid": record["uid"],
                     "name": record.get("name") or record.get("model_id"),
                     "model_id": record.get("model_id"),
-                    "category": record.get("category"),
+                    "category": self._effective_category(record),
                     "source": record.get("source"),
                     "runtime": record.get("runtime"),
                     "runtime_model": record.get("runtime_model"),
@@ -927,6 +1087,7 @@ class WorkbenchService:
                     "workbench_type": wtype,
                     "supported": supported,
                     "reason": reason,
+                    "simple_advice": simple_advice,
                     "defaults": defaults,
                 }
             )
@@ -1384,11 +1545,26 @@ class WorkbenchService:
         cancel_event: threading.Event | None = None,
     ) -> dict[str, Any]:
         meta = record.get("metadata") or {}
-        checkpoint = meta.get("checkpoint_name") or record.get("runtime_model")
+        folder = str(meta.get("folder") or "").strip()
+        checkpoint = str(meta.get("checkpoint_name") or "").strip()
+        if not checkpoint and not meta.get("needs_workflow_template") and folder not in {"diffusion_models", "unet"}:
+            checkpoint = str(record.get("runtime_model") or "").strip()
+        qwen_stack: dict[str, str] | None = None
         if not checkpoint:
-            raise WorkbenchError("未找到 ComfyUI checkpoint 名称")
+            filename = self._comfy_filename(record)
+            models_dir = self._resolve_comfy_models_dir(record)
+            stack = find_qwen_image_stack(models_dir) if models_dir is not None else None
+            matched_stack = bool(stack) and (stack["unet"] == filename or Path(stack["unet"]).name == filename)
+            if not matched_stack:
+                raise WorkbenchError(
+                    "该模型没有可用的 ComfyUI 工作流模板或配套组件：需要 checkpoints 模型，"
+                    "或完整的 Qwen-Image 2.1 + qwen 文本编码器 + qwen VAE。"
+                )
+            qwen_stack = stack
         _port, endpoint = resolve_comfyui_endpoint(record, self.settings.get())
         defaults = self._catalog_workbench(record.get("model_id")).get("defaults") or {}
+        if qwen_stack is not None:
+            defaults = {**QWEN_STACK_DEFAULTS, **defaults}
         prompt = str(payload.get("prompt") or "").strip()
         if not prompt:
             raise WorkbenchError("请输入图像描述（prompt）")
@@ -1417,37 +1593,69 @@ class WorkbenchService:
             seed = -1
         if seed < 0:
             seed = secrets.randbelow(2**31 - 1)
-        sampler = str(payload.get("sampler") or "dpmpp_2m")
-        scheduler = str(payload.get("scheduler") or "karras")
+        sampler = str(payload.get("sampler") or defaults.get("sampler") or "dpmpp_2m")
+        scheduler = str(payload.get("scheduler") or defaults.get("scheduler") or "karras")
 
-        template = self._load_template("checkpoint_txt2img.json")
-        mapping = {
-            "__CHECKPOINT__": checkpoint,
-            "__PROMPT__": prompt,
-            "__NEGATIVE__": negative,
-            "__SEED__": seed,
-            "__STEPS__": steps,
-            "__CFG__": cfg,
-            "__WIDTH__": width,
-            "__HEIGHT__": height,
-        }
-        graph = _fill_template(template, mapping)
-        if isinstance(graph.get("3"), dict):
-            graph["3"]["inputs"]["sampler_name"] = sampler
-            graph["3"]["inputs"]["scheduler"] = scheduler
-
-        params = {
-            "checkpoint": checkpoint,
-            "negative_prompt": negative,
-            "width": width,
-            "height": height,
-            "steps": steps,
-            "cfg": cfg,
-            "seed": seed,
-            "sampler": sampler,
-            "scheduler": scheduler,
-            "endpoint": endpoint,
-        }
+        if qwen_stack is not None:
+            graph = build_qwen_image_graph(
+                qwen_stack["unet"],
+                qwen_stack["clip"],
+                qwen_stack["vae"],
+                prompt=prompt,
+                negative_prompt=negative,
+                width=width,
+                height=height,
+                steps=steps,
+                cfg=cfg,
+                seed=seed,
+                sampler=sampler,
+                scheduler=scheduler,
+                filename_prefix="LocalAIHub",
+            )
+            params: dict[str, Any] = {
+                "workflow": "qwen_image_2.1",
+                "unet": qwen_stack["unet"],
+                "clip": qwen_stack["clip"],
+                "vae": qwen_stack["vae"],
+                "negative_prompt": negative,
+                "width": width,
+                "height": height,
+                "steps": steps,
+                "cfg": cfg,
+                "seed": seed,
+                "sampler": sampler,
+                "scheduler": scheduler,
+                "endpoint": endpoint,
+            }
+        else:
+            template = self._load_template("checkpoint_txt2img.json")
+            mapping = {
+                "__CHECKPOINT__": checkpoint,
+                "__PROMPT__": prompt,
+                "__NEGATIVE__": negative,
+                "__SEED__": seed,
+                "__STEPS__": steps,
+                "__CFG__": cfg,
+                "__WIDTH__": width,
+                "__HEIGHT__": height,
+            }
+            graph = _fill_template(template, mapping)
+            if isinstance(graph.get("3"), dict):
+                graph["3"]["inputs"]["sampler_name"] = sampler
+                graph["3"]["inputs"]["scheduler"] = scheduler
+            params = {
+                "workflow": "checkpoint",
+                "checkpoint": checkpoint,
+                "negative_prompt": negative,
+                "width": width,
+                "height": height,
+                "steps": steps,
+                "cfg": cfg,
+                "seed": seed,
+                "sampler": sampler,
+                "scheduler": scheduler,
+                "endpoint": endpoint,
+            }
 
         def _check_cancel() -> None:
             if cancel_event is not None and cancel_event.is_set():

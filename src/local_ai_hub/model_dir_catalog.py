@@ -68,6 +68,9 @@ THREE_D_HINTS: tuple[str, ...] = (
     "shap-e",
     "shap_e",
     "instantmesh",
+    "direct3d",
+    "pixal3d",
+    "sdforcer",
 )
 
 AUDIO_HINTS: tuple[str, ...] = (

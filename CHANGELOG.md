@@ -4,6 +4,26 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.26.4] - 2026-12-28
+
+### Fixed
+
+- **统一工作台（简单 + 专业模式）画图页把本机 Qwen-Image 2.1 误判为「需先准备」**：
+  - 根因一：`WorkbenchService.support()` 对 `category=image, runtime=comfyui` 只认 `metadata.checkpoint_name`，否则 `needs_workflow_template` 直接返回不支持；`_run_image()` 也只加载 `checkpoint_txt2img.json`，导致所有位于 `diffusion_models` / `unet` 的模型（含本机 `qwen_image_2.1_int8_convrot.safetensors`）永远不可用。
+  - 根因二：`model_dir_catalog.classify_comfy_folder()` 对 `diffusion_models` 中未识别的名字一律归为 `image`，而 Direct3D-V3 1.1（图/粗网格 → 3D 网格）、Pixal3D（腾讯 ARC 单图生成 PBR 3D）、SDForcer（图像转 3D 管线）都是 3D 生成模型，被误列为图像模型且按名称排在 Qwen 之前，被简单模式默认选中并显示「需先准备」。
+  - 根因三：`simple_model_advice()` 对未就绪的 ComfyUI 图像模型固定输出「还没准备好画图环境」，没有说明真实缺的是什么。
+  - 新增共享模块 `local_ai_hub/comfy_stacks.py`：检测 ComfyUI `models` 目录下的 Qwen-Image 2.1 栈（`diffusion_models`/`unet` 中的 qwen 主模型 + `text_encoders`/`clip` 中的 qwen 文本编码器 + `vae` 中的 qwen VAE，沿用 AI 漫剧原有的 16MB 阈值、评分与排除规则），并构建 `UNETLoader / CLIPLoader(qwen_image) / VAELoader / ModelSamplingAuraFlow / CLIPTextEncode ×2 / EmptySD3LatentImage / KSampler / VAEDecode / SaveImage` API 工作流。AI 漫剧 `drama/providers.py` 改为复用同一模块，两处选中的文件与节点图保持一致。
+  - 工作台：`list_models()` 对完整的 Qwen-Image 2.1 栈标记 `supported=True`，并在 `defaults` 中给出 1024×1024 / 30 步 / CFG 1.0 / euler / simple；`_run_image()` 在无 checkpoint 时自动装配上述工作流，支持宽高、步数、CFG、seed、sampler、scheduler、取消标记、提交前 `/system_stats` 可达检查，生成结果仍保存到 `outputs/workbench` 并写入 history（`params.workflow="qwen_image_2.1"` 及选用的权重文件名）。仅 `checkpoints` 通用模板路径保持原样（`params.workflow="checkpoint"`）。
+  - 缺件文案：Qwen 栈缺文本编码器 / VAE / 主模型时，`reason` 逐项列出真实缺失组件，`simple_advice` 用通俗表述说明缺什么；图像编辑模型（edit / i2i / 2511 / inpaint / kontext）与 GGUF 权重分别说明不支持原因；其他 diffusion/unet 模型明确说明缺少「模型专属 ComfyUI 工作流模板」，不再笼统说「画图环境」。
+- **3D 模型分类**：`model_dir_catalog.THREE_D_HINTS` 增加 `direct3d`、`pixal3d`、`sdforcer`，扫描与品类统计同步归入 `3d`；工作台对旧数据库记录按当前分类器即时重算 `category` / `workbench_type`，旧记录无需重扫即可从画图列表移除。`simulator` 与发现路径自动共享该分类。
+- **简单模式选模型与提示**：`simple.py::simple_model_advice()` 优先使用工作台返回的 `simple_advice`，保留旧兜底文案兼容；`list_models()` 仍把已支持模型排在前面，简单画图默认选中可用的 Qwen-Image 2.1。
+
+### Tests
+
+- 新增 `tests/test_v0264_workbench_qwen_stack.py`：覆盖 Qwen 栈识别与缺件报告、权重点评（排除 edit / GGUF / minimax / seedvr 等）、API 图 JSON 校验、`list_models()` 对 Qwen 的 `supported` / `defaults` / 3D 分类即时修正、`_run_image()` 组图与参数透传 / 取消 / 不可达检查 / 未匹配权重拒绝、简单模式文案、drama pack 与共享模块一致。全部使用临时目录与模拟 HTTP，不触发真实 GPU 生成。
+- 既有 `tests/lifecycle/test_workbench.py::test_workbench_comfyui_starts_portable_service` 增加 `LAH_DISABLE_NETWORK=1` 环境隔离，避免本机正在运行的 ComfyUI 干扰测试。
+- 实际验证：聚焦回归（`test_v0264_workbench_qwen_stack`、workbench、simple、drama discovery/pipeline、scanner、catalog、packaging_spec、scripts、discovery、drama_deletion）**214 passed / 1 skipped**（跳过项为环境无本机 ComfyUI 测试目录的既有用例）；`ruff check` / `ruff format --check`、`mypy` 改动文件 0 issues，`check_version.py`（0.26.4）与 `check_locks.py` 通过；另用真实用户数据库副本 + 本机真实 ComfyUI 模型目录做只读验证：`qwen_image_2.1_int8_convrot` 为唯一 `supported=True` 的图像模型（默认 1024×1024/30/euler/simple），`direct3d` ×3、`pixal3d`、`sdforcer` 均即时归为 `3d`，`qwen-image-edit-2511-Q4_K_M` 提示为图像编辑模型。
+
 ## [0.26.3] - 2026-12-28
 
 ### Added

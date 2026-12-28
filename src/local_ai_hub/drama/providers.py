@@ -41,6 +41,12 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Protocol
 
+from local_ai_hub.comfy_stacks import (
+    build_qwen_image_graph,
+    local_weight_files,
+    pick_qwen_image_weights,
+)
+
 from . import workflow_graph
 from .models import PROVIDER_KINDS, STAGE_LABELS, DramaValidationError
 
@@ -415,25 +421,7 @@ class ProviderRegistry:
     def _local_weight_files(models_dir: Path, folders: tuple[str, ...]) -> list[str]:
         """Relative names of substantial weight files in ComfyUI model subfolders."""
 
-        found: list[str] = []
-        suffixes = {".safetensors", ".ckpt", ".pt", ".pth", ".gguf", ".bin"}
-        for folder in folders:
-            base = models_dir / folder
-            if not base.is_dir():
-                continue
-            try:
-                for path in base.rglob("*"):
-                    if not path.is_file() or path.suffix.lower() not in suffixes:
-                        continue
-                    if path.name.lower().startswith("put_"):
-                        continue
-                    with contextlib.suppress(OSError):
-                        if path.stat().st_size < 16 * 1024 * 1024:
-                            continue
-                        found.append(path.relative_to(base).as_posix())
-            except OSError:
-                continue
-        return sorted(set(found))
+        return local_weight_files(models_dir, folders)
 
     @staticmethod
     def _pick_local_weight(
@@ -471,55 +459,29 @@ class ProviderRegistry:
         if not root:
             return None
         models_dir = Path(root) / "models"
-        unet = cls._pick_local_weight(
+        picked = pick_qwen_image_weights(
             cls._local_weight_files(models_dir, ("diffusion_models", "unet")),
-            required=("qwen",),
-            prefer=(("image", 10), ("2.1", 8), ("2_1", 8), ("convrot", 2), ("int8", 2)),
-            exclude=("edit", "minimax", "seedvr", "trellis", "relay", "wan", "ltx", "h3"),
-        )
-        clip = cls._pick_local_weight(
             cls._local_weight_files(models_dir, ("text_encoders", "clip")),
-            required=("qwen",),
-            prefer=(("qwen3vl_8b", 20), ("qwen3.5_9b", 8), ("qwen_2.5_vl", 4), ("int8", 2), ("fp8", 1)),
-            exclude=("minimax", "edit", "pe_i2i", "32b", "h3"),
-        )
-        vae = cls._pick_local_weight(
             cls._local_weight_files(models_dir, ("vae",)),
-            required=("qwen",),
-            prefer=(("image", 10), ("2.1", 8), ("2_1", 8)),
-            exclude=("seedvr", "minimax", "trellis", "relay", "h3"),
         )
-        if not (unet and clip and vae):
+        if not picked:
             return None
-        graph: dict[str, Any] = {
-            "1": {"class_type": "UNETLoader", "inputs": {"unet_name": unet, "weight_dtype": "default"}},
-            "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": clip, "type": "qwen_image"}},
-            "3": {"class_type": "VAELoader", "inputs": {"vae_name": vae}},
-            "4": {"class_type": "ModelSamplingAuraFlow", "inputs": {"shift": 3.1, "model": ["1", 0]}},
-            "5": {"class_type": "CLIPTextEncode", "inputs": {"text": "{{prompt}}", "clip": ["2", 0]}},
-            "6": {"class_type": "CLIPTextEncode", "inputs": {"text": "{{negative_prompt}}", "clip": ["2", 0]}},
-            "7": {
-                "class_type": "EmptySD3LatentImage",
-                "inputs": {"width": "{{width}}", "height": "{{height}}", "batch_size": 1},
-            },
-            "8": {
-                "class_type": "KSampler",
-                "inputs": {
-                    "seed": "{{seed}}",
-                    "steps": 30,
-                    "cfg": 1.0,
-                    "sampler_name": "euler",
-                    "scheduler": "simple",
-                    "denoise": 1.0,
-                    "model": ["4", 0],
-                    "positive": ["5", 0],
-                    "negative": ["6", 0],
-                    "latent_image": ["7", 0],
-                },
-            },
-            "9": {"class_type": "VAEDecode", "inputs": {"samples": ["8", 0], "vae": ["3", 0]}},
-            "10": {"class_type": "SaveImage", "inputs": {"filename_prefix": "lah-keyframe", "images": ["9", 0]}},
-        }
+        unet, clip, vae = picked["unet"], picked["clip"], picked["vae"]
+        graph = build_qwen_image_graph(
+            unet,
+            clip,
+            vae,
+            prompt="{{prompt}}",
+            negative_prompt="{{negative_prompt}}",
+            width="{{width}}",
+            height="{{height}}",
+            seed="{{seed}}",
+            steps=30,
+            cfg=1.0,
+            sampler="euler",
+            scheduler="simple",
+            filename_prefix="lah-keyframe",
+        )
         return {
             "id": "comfyui-qwen-image-2.1",
             "name": "Qwen-Image 2.1 本机文生图（关键帧）",

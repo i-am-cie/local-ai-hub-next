@@ -69,7 +69,16 @@ def test_workbench_chat_calls_ollama_and_records_history(wb_container, monkeypat
     assert history[0]["output"]["text"] == "你好，我是本地模型。"
 
     # Multi-turn messages pass through without adding a default system prompt
-    wb_container.workbench.run(uid, {"messages": [{"role": "user", "content": "第一句"}, {"role": "assistant", "content": "回复"}, {"role": "user", "content": "继续"}]})
+    wb_container.workbench.run(
+        uid,
+        {
+            "messages": [
+                {"role": "user", "content": "第一句"},
+                {"role": "assistant", "content": "回复"},
+                {"role": "user", "content": "继续"},
+            ]
+        },
+    )
     assert [m["role"] for m in captured["body"]["messages"]] == ["user", "assistant", "user"]
 
 
@@ -178,7 +187,9 @@ def test_workbench_image_builds_graph_and_saves_output(wb_container, monkeypatch
             return {
                 "p-123": {
                     "status": {"status_str": "success", "completed": True},
-                    "outputs": {"9": {"images": [{"filename": "LocalAIHub_00001_.png", "subfolder": "", "type": "output"}]}},
+                    "outputs": {
+                        "9": {"images": [{"filename": "LocalAIHub_00001_.png", "subfolder": "", "type": "output"}]}
+                    },
                 }
             }
         raise AssertionError(f"unexpected url {url}")
@@ -193,7 +204,15 @@ def test_workbench_image_builds_graph_and_saves_output(wb_container, monkeypatch
 
     result = wb_container.workbench.run(
         uid,
-        {"prompt": "a cat astronaut, cinematic", "negative_prompt": "blurry", "width": 768, "height": 512, "steps": 30, "cfg": 6.5, "seed": 42},
+        {
+            "prompt": "a cat astronaut, cinematic",
+            "negative_prompt": "blurry",
+            "width": 768,
+            "height": 512,
+            "steps": 30,
+            "cfg": 6.5,
+            "seed": 42,
+        },
     )
     assert result["kind"] == "image" and result["status"] == "succeeded"
     assert result["params"]["seed"] == 42 and result["params"]["width"] == 768
@@ -207,7 +226,11 @@ def test_workbench_image_builds_graph_and_saves_output(wb_container, monkeypatch
     assert graph["4"]["inputs"]["ckpt_name"] == "sdxl-base-1.0.safetensors"
     assert graph["6"]["inputs"]["text"] == "a cat astronaut, cinematic"
     assert graph["7"]["inputs"]["text"] == "blurry"
-    assert graph["3"]["inputs"]["seed"] == 42 and graph["3"]["inputs"]["steps"] == 30 and graph["3"]["inputs"]["cfg"] == 6.5
+    assert (
+        graph["3"]["inputs"]["seed"] == 42
+        and graph["3"]["inputs"]["steps"] == 30
+        and graph["3"]["inputs"]["cfg"] == 6.5
+    )
     assert graph["5"]["inputs"]["width"] == 768 and graph["5"]["inputs"]["height"] == 512
     assert isinstance(graph["3"]["inputs"]["seed"], int)
 
@@ -381,11 +404,15 @@ def test_workbench_comfyui_status_and_enter_existing(wb_container, tmp_path, mon
     assert status["port"] == 8199 and status["url"] == "http://127.0.0.1:8199"
     assert status["workflow_count"] == 2
     assert status["workflows"] == ["sun/favorite/a.json", "sun/favorite/b.jsonc"]
-    assert status["workflows_dir"].endswith("user\\default\\workflows") or status["workflows_dir"].endswith("user/default/workflows")
+    assert status["workflows_dir"].endswith("user\\default\\workflows") or status["workflows_dir"].endswith(
+        "user/default/workflows"
+    )
     assert status["python"].endswith("python.exe")
 
     called: list[dict] = []
-    monkeypatch.setattr(wb_container.workbench._proc, "start_background", lambda *a, **k: called.append({"a": a, "k": k}) or 111)
+    monkeypatch.setattr(
+        wb_container.workbench._proc, "start_background", lambda *a, **k: called.append({"a": a, "k": k}) or 111
+    )
     entered = wb_container.workbench.enter_comfyui()
     assert entered["started"] is False and entered["pid"] is None
     assert entered["url"] == "http://127.0.0.1:8199"
@@ -393,6 +420,8 @@ def test_workbench_comfyui_status_and_enter_existing(wb_container, tmp_path, mon
 
 
 def test_workbench_comfyui_starts_portable_service(wb_container, tmp_path, monkeypatch):
+    # Keep this test independent of a real ComfyUI listening on the workstation.
+    monkeypatch.setenv("LAH_DISABLE_NETWORK", "1")
     root = _make_fake_comfyui(tmp_path)
     wb_container.settings.update({"workbench": {"comfyui_dir": str(root), "comfyui_port": 8199}})
     state = {"started": False}

@@ -11,6 +11,8 @@
 
 面向所有主流 NVIDIA / AMD / Intel / Apple Silicon / 核显 / 无独显电脑的本地 AI 配置与全生命周期管家（不再只针对 8GB 显存 + 16GB 内存参考机）。CLI/Web 核心负责三件事：**看清本机资产、给出四档位可执行配置、把模型目录做成可联网更新的活数据**；原生 Windows 桌面端进一步提供一键确认部署、应用内工作台（简单/专业双模式）、第三方模型统一接入、智能管家、MCP 与技能管理（含 UI/UX Pro Max），以及 v0.10.0 的 **AI 漫剧端到端创作系统**（剧本/分镜 → 资产设定 → 白模预演 → 关键帧 → 图生视频 → 配音 → 超分 → 合成导出，含随包内置模板/示例与四端入口；模板与示例已包含在安装包内，实际生成需按向导准备 ComfyUI 等运行环境）。v0.11.0 的 **首启向导（Onboarding 2.0）** 按「用途（多选）+ 模型档位」给出分组推荐清单（模型 / 工具 / 依赖 / 复用项 / 跳过项，兼容徽标与替代方案），并以「前置工具检查 → 模型/组件部署 → 后置验证」编排一键安装。v0.12.0 的 **在线更新 2.0** 让模型目录与软件本体都能在线刷新：模型目录支持 Supabase + GitHub（仓库 / raw 直链 / Release 资产）双源、优先/回退与后台定时轮询；软件本体支持从 Supabase `app_release` 或 GitHub Releases 检查、下载（https + SHA-256 校验）并确认后安装重启。v0.12.1 的 **双主题与界面精简** 提供深色 / 浅色两套完整主题（v0.18.0 起默认浅色，已保存深色偏好保留）（顶栏一键切换、设置页可选、`ui.theme` 持久化重启恢复），并精简左下角侧栏——简单/专业模式开关与模型目录版本胶囊移到顶栏，侧栏只留轻量 GitHub Star 入口与版本号。
 
+**v0.26.4 修复（工作台 Qwen-Image 2.1 自动组图与 3D 模型分类）**：修复简单/专业模式「画图」页把本机已装好的 Qwen-Image 2.1 误判为「需先准备」的问题。根因是工作台原先只接受 `checkpoints` 通用模型（依赖 `checkpoint_name` 与 `checkpoint_txt2img.json`），不识别 `diffusion_models` 栈；同时 Direct3D / Pixal3D / SDForcer 三个 3D 生成模型被误归为 `image` 并按名称排在 Qwen 前被默认选中。现新增共享模块 `comfy_stacks.py`，自动检测 `diffusion_models` + `text_encoders` + `vae` 的 Qwen-Image 2.1 组合并组装 `UNETLoader / CLIPLoader(qwen_image) / VAELoader / ModelSamplingAuraFlow / KSampler / VAEDecode / SaveImage` API 工作流，工作台与 AI 漫剧共用同一选件与节点图；支持宽高 / 步数 / CFG / seed / sampler / scheduler、取消、可达检查、保存 `outputs/workbench` 与 history。三个 3D 模型改归 `3d`（旧数据库记录即时重算，无需重扫）；缺件文案逐项说明真实缺少的组件或工作流模板，不再笼统提示「画图环境未准备」。
+
 **v0.26.3 摘要（C++17 原生扩展加速完整性校验）**：新增无第三方依赖的自研 C++17 扩展 `_native_core`（纯 Python C API + `std::thread`，自定义 FIPS 180-4 标量 SHA-256，宽字符读取与 root 归属校验 fail-closed，校验工作期释放 GIL），用于安装包清单 / 批量文件完整性校验；纯 Python 回退 `native_core.py` + 分发器 `native.py` 自动兜底，`LAH_NATIVE_CORE` 环境变量可强制回退或强制原生。68 文件 / 76.1MB 清单热态中位：verify 核心 **3.376×**（215.84ms→63.93ms）、批量哈希 **2.058×**（120.42ms→58.51ms）；单文件哈希仍保留 `hashlib`（自研标量实现单文件吞吐更低）。scanner / 模型目录查询未改 Python。
 
 **v0.26.2 修复（首次进入页面弹出独立窗口）**：修复首次点进工作台、模型目录、问题与建议、系统设置等多个页面时闪出一个独立窗口、且窗口短暂残留的问题。根因是 `clear_layout()` / 模式切换重建侧栏时，把仍可见的控件直接 `setParent(None)` 使其变成顶层窗口，以及若干页面在控件尚未加入父级布局时调用 `setVisible(True)`。现控件先隐藏再移除，构造阶段只做必要隐藏、挂入父级布局后再显示；并保留 v0.26.1 的启动同步不弹提示条、不重置首次加载页面与 AI 漫剧 TTS 端口并发探测优化。
@@ -152,11 +154,11 @@
 
 ## 快速安装
 
-### Windows 安装版（v0.26.3 推荐）
+### Windows 安装版（v0.26.4 推荐）
 
-下载 [`LocalAIHub-Setup-0.26.3.exe`](https://github.com/i-am-cie/local-ai-hub-next/releases/download/v0.26.3/LocalAIHub-Setup-0.26.3.exe) 双击安装（默认用户级安装到 `%LOCALAPPDATA%\Programs\Local AI Hub`，可改目录；支持 `/VERYSILENT`、`/DIR=`、`/DATADIR=`、`/ALLUSERS`）。安装器会创建开始菜单/桌面快捷方式、卸载项与 App Paths，并在安装后自检运行文件完整性。卸载默认保留数据目录，可勾选或传 `/DELETEDATA=1` 删除。详细说明见 [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md)；安全性验证见 [`docs/SECURITY.md`](docs/SECURITY.md)。
+下载 [`LocalAIHub-Setup-0.26.4.exe`](https://github.com/i-am-cie/local-ai-hub-next/releases/download/v0.26.4/LocalAIHub-Setup-0.26.4.exe) 双击安装（默认用户级安装到 `%LOCALAPPDATA%\Programs\Local AI Hub`，可改目录；支持 `/VERYSILENT`、`/DIR=`、`/DATADIR=`、`/ALLUSERS`）。安装器会创建开始菜单/桌面快捷方式、卸载项与 App Paths，并在安装后自检运行文件完整性。卸载默认保留数据目录，可勾选或传 `/DELETEDATA=1` 删除。详细说明见 [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md)；安全性验证见 [`docs/SECURITY.md`](docs/SECURITY.md)。
 
-> **首次运行与校验（尚无 Authenticode 证书）**：当前安装包未购买 Windows 代码签名证书，SmartScreen 可能显示「Windows 已保护你的电脑」；请点「更多信息 → 仍要运行」，或先核对 SHA-256 后再安装。发布页同时提供 `LocalAIHub-Setup-0.26.3.exe.sha256`、`LocalAIHub-Setup-0.26.3.exe.sig`（Ed25519）、`integrity.json` 与 `latest.json`：PowerShell 执行 `Get-FileHash .\LocalAIHub-Setup-0.26.3.exe -Algorithm SHA256`，与 `.sha256` 文件比对一致即说明下载未被篡改。应用内更新同样先校验 Ed25519 签名再校验 SHA-256；完整边界见 [`docs/SECURITY.md`](docs/SECURITY.md)。
+> **首次运行与校验（尚无 Authenticode 证书）**：当前安装包未购买 Windows 代码签名证书，SmartScreen 可能显示「Windows 已保护你的电脑」；请点「更多信息 → 仍要运行」，或先核对 SHA-256 后再安装。发布页同时提供 `LocalAIHub-Setup-0.26.4.exe.sha256`、`LocalAIHub-Setup-0.26.4.exe.sig`（Ed25519）、`integrity.json` 与 `latest.json`：PowerShell 执行 `Get-FileHash .\LocalAIHub-Setup-0.26.4.exe -Algorithm SHA256`，与 `.sha256` 文件比对一致即说明下载未被篡改。应用内更新同样先校验 Ed25519 签名再校验 SHA-256；完整边界见 [`docs/SECURITY.md`](docs/SECURITY.md)。
 
 源码开发/便携运行需要 **Python 3.11+**（推荐 3.12）与 Git。
 
