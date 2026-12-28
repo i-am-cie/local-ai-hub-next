@@ -201,6 +201,7 @@ class OnboardingService:
         self._core_catalog: Any | None = None
         self._core_tiers: dict[str, Any] | None = None
         self._community_stats_cache: tuple[float, dict[str, dict[str, Any]]] | None = None
+        self._community_rankings_cache: tuple[float, list[dict[str, Any]]] | None = None
 
     # ------------------------------------------------------------------ guide
     def guide(self) -> dict[str, Any]:
@@ -2412,6 +2413,18 @@ class OnboardingService:
         self._community_stats_cache = (now, stats)
         return stats
 
+    def _community_rankings_cached(self, model_ids: list[str], gpu_key: str) -> list[dict[str, Any]]:
+        url, key = self._trial_upload_config()
+        if not url or not key or not model_ids:
+            return []
+        now = time.monotonic()
+        cached = self._community_rankings_cache
+        if cached and now - cached[0] < 60.0:
+            return cached[1]
+        rankings = trials.fetch_benchmark_rankings(url, key, model_ids, gpu_key=gpu_key, min_samples=3, timeout=1.2)
+        self._community_rankings_cache = (now, rankings)
+        return rankings
+
     def _trial_status_locked(self) -> dict[str, Any]:
         state = trials.load_trial_state(self._trials_file)
         run = state["run"]
@@ -2466,6 +2479,83 @@ class OnboardingService:
         options["upload"] = trial_state["upload"]
         options["upload_configured"] = bool(url and key)
         options["trial_state"] = trial_state
+        # v0.28.0: same-GPU/RAM/quant community rankings (never fabricated) and
+        # verified fresh snapshot recipes merged over local safe defaults.
+        from local_ai_hub.model_trials import _safe_gpu_fields
+        from local_ai_hub.trust_snapshot import (
+            TrustSnapshotClient,
+            build_recipes,
+            merge_recipes,
+        )
+
+        gpu_key, gpu_label = _safe_gpu_fields(hw)
+        rankings = self._community_rankings_cached(model_ids, gpu_key) if include_community else []
+        try:
+            trust_client = TrustSnapshotClient(self.paths.data_dir)
+            trust = trust_client.load_offline()
+        except Exception:  # noqa: BLE001 - trust data is optional
+            trust = {"verified": False, "fresh": False, "payload": {}}
+        payload = trust.get("payload") if isinstance(trust.get("payload"), dict) else {}
+        if not rankings and isinstance(payload.get("benchmarks"), list):
+            for row in payload["benchmarks"]:
+                if not isinstance(row, dict):
+                    continue
+                if str(row.get("gpu_key") or "") != gpu_key:
+                    continue
+                if model_ids and str(row.get("model_id") or "") not in model_ids:
+                    continue
+                try:
+                    samples = int(row.get("samples") or 0)
+                except (TypeError, ValueError):
+                    continue
+                if samples < 3:
+                    continue
+                rankings.append(
+                    {
+                        "model_id": str(row.get("model_id") or ""),
+                        "gpu_key": gpu_key,
+                        "gpu_label": gpu_label,
+                        "ram_bucket": str(row.get("ram_bucket") or ""),
+                        "quant": str(row.get("quant") or "unknown"),
+                        "samples": samples,
+                        "avg_tokens_per_sec": float(row.get("avg_tokens_per_sec") or 0.0),
+                        "median_tokens_per_sec": float(row.get("median_tokens_per_sec") or 0.0),
+                        "avg_ttft_s": float(row.get("avg_ttft_s") or 0.0),
+                    }
+                )
+            rankings.sort(key=lambda x: (-float(x.get("avg_tokens_per_sec") or 0.0), str(x.get("model_id") or "")))
+        merged_recipes, recipe_source = merge_recipes(build_recipes(), trust)
+        options["community_rankings"] = rankings[:8]
+        options["community_gpu"] = {
+            "gpu_key": gpu_key,
+            "gpu_label": gpu_label,
+            "ram_bucket": f"{int(float((hw.get('memory') or {}).get('total_gb') or 0.0) // 8 * 8)}GB",
+        }
+        options["trust_recipes"] = merged_recipes
+        options["recipe_source"] = recipe_source
+        options["trust_snapshot"] = {
+            "verified": bool(trust.get("verified")),
+            "fresh": bool(trust.get("fresh")),
+            "source": str(trust.get("source") or ""),
+            "version": int(trust.get("version") or 0),
+            "generated_at": trust.get("generated_at"),
+            "expires_at": trust.get("expires_at"),
+            "note": str(trust.get("note") or ""),
+        }
+        for tier in options.get("tiers") or []:
+            for cfg in tier.get("configs") or []:
+                match = next(
+                    (
+                        r
+                        for r in merged_recipes
+                        if str(r.get("tier_id")) == str(tier.get("id"))
+                        and str(r.get("model_id")) == str(cfg.get("model_id"))
+                        and str(r.get("quant")) == str(cfg.get("quant"))
+                    ),
+                    None,
+                )
+                if match:
+                    cfg["trust_recipe"] = match
         return options
 
     def trial_status(self) -> dict[str, Any]:

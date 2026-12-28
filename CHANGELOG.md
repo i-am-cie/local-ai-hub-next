@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.28.0] - 2026-12-28
+
+### Added
+
+- **签名可信快照（trust snapshot）**：新增 `src/local_ai_hub/trust_snapshot.py`，定义 `schema="lah.trust_snapshot"` 的 JSON envelope（`schema / version / generated_at / expires_at / payload`），复用现有 Ed25519 密钥做域分离签名（前缀 `lah-trust-snapshot-v1:`）。客户端严格校验签名、schema、大小上限（2MB）、有效期、单调版本（记录最高版本，拒绝回滚）；验签失败绝不覆盖缓存；缓存以临时文件 + `os.replace` 原子写入数据目录 `trust/`；离线回退最近一次已验签缓存或包内已签名初始快照；URL 与公钥可配置（`LAH_TRUST_SNAPSHOT_URLS` / `LAH_TRUST_SNAPSHOT_URL`），默认指向源码仓 GitHub Release 的 `trust-snapshot.json` + `.sig`。新增路由 `GET /api/v1/trust-snapshot`、`POST /trust-snapshot/refresh`、`GET /trust-snapshot/recipes`、`GET /trust-snapshot/index`。
+- **硬件实测库扩展**：`model_trials.anonymized_upload_rows` / `post_benchmark_upload` 上传白名单新增 `quant`、`gpu_key`（规范显卡型号 slug）、`gpu_label`（仅探测到的显示型号）；严格拒绝 serial/UUID/hostname/用户名/路径样式文本（异常回落 `unknown`），额外字段一律丢弃。新增幂等迁移 `supabase/migrations/20261228_trust_snapshot_v0280.sql`：新增列与约束、RLS 仅 INSERT、列级 grant、无 SELECT/UPDATE/DELETE；聚合 RPC `model_benchmark_rankings(p_model_ids, p_gpu_key, p_min_samples)` 按 (gpu_key, RAM 档, quant, model_id) 返回样本数/均值/中位数/吞吐/TTFT/耗时，最小样本阈值强制 3（可提高到 5），输出小样本组直接不返回；旧 `model_benchmark_stats` 保持兼容（样本 ≥3）。客户端新增 `fetch_benchmark_rankings` 并在二次过滤小样本。
+- **兼容配方**：快照 `payload.recipes` 由私有发布器基于 `gpu_catalog / model_catalog / tiers` 与实测聚合生成；客户端 `merge_recipes` 仅在快照已验签且未过期时覆盖/合并本地安全默认值（附带来源版本与更新时间），未验签/过期不覆盖。引导实测选项返回 `community_rankings`、`community_gpu`、`trust_recipes`、`recipe_source`、`trust_snapshot`，并合并进各档位配置 `trust_recipe`。
+- **Skill/MCP 可信索引与黑名单**：快照新增 `skill_index`、`mcp_index`、`blacklist`（id/name/repo/url/version/commit/sha256/stars/score/audit 状态与发现/权限/更新时间；黑名单支持 repo/url/sha256/commit/id/name 匹配）。Agent 模式搜索优先展示审核通过项并标注「审核通过 / 未审核」，过滤黑名单；安装技能、登记 MCP 前强制查索引：黑名单直接拒绝（不发起网络请求），未审核来源默认拦截，仅在 `second_confirmed` 二次显式确认后允许并标记「未审核」；通过后仍执行本地 SHA-256、解压防穿越与 `SKILL.md` 静态审计；计划项标题/风险标注可信索引状态。
+- **桌面 UI**：引导/实测页新增「同显卡 + 内存 + 量化：社区实测排行」卡片，展示样本数、均值/中位数与可信快照版本/更新时间；无样本时明确显示「暂无…不使用伪造数据」；离线过期缓存标注。安装包内置一份已签名初始 `trust_snapshot.json` + `.sig`（随 `local_ai_hub/data` 打包），构建/发布时由私有服务端发布器生成版本递增的新快照与签名并作为源码仓 Release 资产上传。发布器、私有精选索引数据、聚合脚本与服务 role key 仅存放在服务端私有目录/环境变量（`secrets/` 已忽略，不进公开源码仓与安装包）。
+
+### Tests
+
+- 新增 `tests/test_v0280_trust_snapshot.py`（7 项，全部 mock 网络）：Ed25519 域分离签名与验签、篡改、错公钥、错 schema、过期；旧版本回滚拒绝、缓存原子写（含 `os.replace` 失败回滚与无临时文件残留）、离线缓存回退、内置初始快照回退、过期缓存不覆盖配方；benchmark 上传字段白名单与隐私（hostname/路径/序列号不出现）、异常 GPU 名回落、排行最小样本过滤与客户端二次过滤；可信索引命中、黑名单拦截（安装前不联网）、未审核需二次确认、审核通过项安装与本地静态审计、MCP/技能搜索标注、Agent 计划项「未审核」标签；引导社区排行卡片「暂无样本」/有样本/来源版本 UI 渲染。
+- 聚焦回归（v0.27.1/v0.27.0 Agent、v0.28.0、model_trials、引导桌面/服务、UI、API lifecycle）**135 passed**。
+- 已知边界：本机无 Supabase 管理凭据/CLI，因此 `20261228_trust_snapshot_v0280.sql` 仅作为可直接执行的公开迁移交付，**未远程应用**到用户 Supabase 项目；本版签名快照的 `benchmarks` 为空（无服务 role key 聚合数据），客户端排行在配置 Supabase 或后续发布器聚合后才有样本；私有发布器位于 `secrets/trust_publisher.py`（不随公开仓/安装包分发）。
+
 ## [0.27.1] - 2026-12-28
 
 ### Changed

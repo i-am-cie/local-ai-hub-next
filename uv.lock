@@ -547,7 +547,7 @@ wheels = [
 
 [[package]]
 name = "local-ai-hub"
-version = "0.27.1"
+version = "0.28.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },

@@ -15,6 +15,7 @@ from local_ai_hub.lifecycle.api.routes_external_mcp import router as external_mc
 from local_ai_hub.lifecycle.api.routes_mcp import router as mcp_router
 from local_ai_hub.lifecycle.api.routes_onboarding import router as onboarding_router
 from local_ai_hub.lifecycle.api.routes_storage import router as storage_router
+from local_ai_hub.lifecycle.api.routes_trust_snapshot import router as trust_snapshot_router
 from local_ai_hub.lifecycle.api.routes_workbench import router as workbench_router
 from local_ai_hub.lifecycle.api.routes_works import router as works_router
 
@@ -38,6 +39,7 @@ LIFECYCLE_ROUTERS = [
     works_router,
     storage_router,
     community_router,
+    trust_snapshot_router,
 ]
 
 ALL_ROUTERS = [health_router, *LIFECYCLE_ROUTERS]

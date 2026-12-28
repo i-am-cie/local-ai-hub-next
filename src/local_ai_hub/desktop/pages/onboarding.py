@@ -2743,6 +2743,9 @@ class OnboardingPage(ScrollPage):
         run_status = str(run.get("status") or "idle")
 
         self.body.addWidget(self._trial_header_card(opts, run, running))
+        rankings_card = self._community_rankings_card(opts)
+        if rankings_card is not None:
+            self.body.addWidget(rankings_card)
         if running or run_status in {"running"}:
             self.body.addWidget(self._trial_progress_card(run, items, running=True))
         for tier in tiers:
@@ -2759,6 +2762,54 @@ class OnboardingPage(ScrollPage):
             upload_card = self._trial_upload_card(opts, state.get("upload") or {})
             if upload_card is not None:
                 self.body.addWidget(upload_card)
+
+    def _community_rankings_card(self, opts: dict[str, Any]) -> Card | None:
+        raw_gpu = opts.get("community_gpu")
+        gpu: dict[str, Any] = raw_gpu if isinstance(raw_gpu, dict) else {}
+        raw_rankings = opts.get("community_rankings")
+        rankings: list[Any] = raw_rankings if isinstance(raw_rankings, list) else []
+        raw_trust = opts.get("trust_snapshot")
+        trust: dict[str, Any] = raw_trust if isinstance(raw_trust, dict) else {}
+        card = Card(margins=(16, 12, 16, 12), spacing=5)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        top.addWidget(label("同显卡 + 内存 + 量化：社区实测排行", "h3"), 1)
+        if trust.get("verified"):
+            tone = "green" if trust.get("fresh") else "gray"
+            text = f"可信快照 v{int(trust.get('version') or 0)}" + (
+                "" if trust.get("fresh") else "（离线缓存/可能过期）"
+            )
+            top.addWidget(badge(text, tone))
+        card.box.addLayout(top)
+        gpu_text = " ".join(
+            part for part in (str(gpu.get("gpu_label") or ""), str(gpu.get("ram_bucket") or "")) if part
+        )
+        if gpu_text:
+            card.box.addWidget(label(f"本机基准：{gpu_text}（仅统计样本数 ≥ 3 的匿名聚合）", "small", wrap=True))
+        if not rankings:
+            card.box.addWidget(
+                label("暂无同显卡 + 内存 + 量化配置的社区实测样本，不使用伪造数据。", "muted", wrap=True)
+            )
+            return card
+        for idx, row in enumerate(rankings[:8], start=1):
+            card.box.addWidget(
+                label(
+                    f"{idx}. {row.get('model_id')} · {row.get('quant')} · {row.get('ram_bucket') or ''} · "
+                    f"均值 {float(row.get('avg_tokens_per_sec') or 0):g} tokens/s"
+                    f"（中位 {float(row.get('median_tokens_per_sec') or 0):g}）· "
+                    f"首 token {float(row.get('avg_ttft_s') or 0):g}s · {int(row.get('samples') or 0)} 个样本",
+                    "small",
+                    wrap=True,
+                )
+            )
+        source_text = str(opts.get("recipe_source") or "local-default")
+        generated = str(trust.get("generated_at") or "")
+        card.box.addWidget(
+            label(
+                f"推荐配方来源：{source_text}" + (f" · 更新时间 {generated}" if generated else ""), "muted", wrap=True
+            )
+        )
+        return card
 
     def _trial_header_card(self, opts: dict[str, Any], run: dict[str, Any], running: bool) -> Card:
         card = Card(margins=(20, 16, 20, 16), spacing=7)

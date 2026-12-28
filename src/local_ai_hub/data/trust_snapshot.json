@@ -1,0 +1,666 @@
+{
+  "schema": "lah.trust_snapshot",
+  "version": 1,
+  "generated_at": "2026-12-28T13:34:58Z",
+  "expires_at": "2027-01-11T13:34:58Z",
+  "payload": {
+    "benchmarks": [],
+    "recipes": [
+      {
+        "tier_id": "easy",
+        "model_id": "qwen3.5-4b",
+        "quant": "Q4_K_M",
+        "min_vram_gb": 3.0,
+        "min_ram_gb": 6.0,
+        "recommended": {
+          "fit": "full_gpu",
+          "num_ctx": 4096,
+          "ram_offload_gb": 0.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "easy",
+        "model_id": "gemma4-e2b",
+        "quant": "QAT GGUF Q4_0",
+        "min_vram_gb": 3.0,
+        "min_ram_gb": 6.0,
+        "recommended": {
+          "fit": "full_gpu",
+          "num_ctx": 4096,
+          "ram_offload_gb": 0.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "easy",
+        "model_id": "gemma4-e4b",
+        "quant": "QAT GGUF Q4_0",
+        "min_vram_gb": 5.0,
+        "min_ram_gb": 8.0,
+        "recommended": {
+          "fit": "full_gpu",
+          "num_ctx": 4096,
+          "ram_offload_gb": 0.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "easy",
+        "model_id": "qwen3.5-9b",
+        "quant": "Q4_K_M",
+        "min_vram_gb": 6.0,
+        "min_ram_gb": 10.0,
+        "recommended": {
+          "fit": "full_gpu",
+          "num_ctx": 4096,
+          "ram_offload_gb": 0.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "easy",
+        "model_id": "gemma4-12b",
+        "quant": "QAT GGUF Q4_0",
+        "min_vram_gb": 7.0,
+        "min_ram_gb": 12.0,
+        "recommended": {
+          "fit": "full_gpu",
+          "num_ctx": 4096,
+          "ram_offload_gb": 0.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "easy",
+        "model_id": "qwen3.8-27b",
+        "quant": "UD-IQ3_S",
+        "min_vram_gb": 8.0,
+        "min_ram_gb": 14.0,
+        "recommended": {
+          "fit": "full_gpu",
+          "num_ctx": 4096,
+          "ram_offload_gb": 0.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "easy",
+        "model_id": "qwen3.6-35b-a3b",
+        "quant": "UD-Q4_K_M",
+        "min_vram_gb": 8.0,
+        "min_ram_gb": 16.0,
+        "recommended": {
+          "fit": "full_gpu",
+          "num_ctx": 4096,
+          "ram_offload_gb": 0.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "easy",
+        "model_id": "qwen4-35b-a3b",
+        "quant": "AD-IQ2_XS（8–10GB 档推荐）",
+        "min_vram_gb": 8.0,
+        "min_ram_gb": 16.0,
+        "recommended": {
+          "fit": "full_gpu",
+          "num_ctx": 4096,
+          "ram_offload_gb": 0.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "easy",
+        "model_id": "qwen4-35b-a3b-local",
+        "quant": "AD-IQ3_S（Q3 动态量化，2 分片）",
+        "min_vram_gb": 8.0,
+        "min_ram_gb": 15.5,
+        "recommended": {
+          "fit": "full_gpu",
+          "num_ctx": 4096,
+          "ram_offload_gb": 0.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "balanced",
+        "model_id": "qwen3.5-4b",
+        "quant": "Q4_K_M",
+        "min_vram_gb": 3.0,
+        "min_ram_gb": 6.0,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 3.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "balanced",
+        "model_id": "gemma4-e2b",
+        "quant": "QAT GGUF Q4_0",
+        "min_vram_gb": 3.0,
+        "min_ram_gb": 6.0,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 3.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "balanced",
+        "model_id": "gemma4-e4b",
+        "quant": "QAT GGUF Q4_0",
+        "min_vram_gb": 5.0,
+        "min_ram_gb": 8.0,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 3.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "balanced",
+        "model_id": "qwen3.5-9b",
+        "quant": "Q4_K_M",
+        "min_vram_gb": 6.0,
+        "min_ram_gb": 10.0,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 3.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "balanced",
+        "model_id": "gemma4-12b",
+        "quant": "QAT GGUF Q4_0",
+        "min_vram_gb": 7.0,
+        "min_ram_gb": 12.0,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 3.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "balanced",
+        "model_id": "qwen3.8-27b",
+        "quant": "UD-IQ3_S",
+        "min_vram_gb": 8.0,
+        "min_ram_gb": 14.0,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 3.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "balanced",
+        "model_id": "qwen3.6-35b-a3b",
+        "quant": "UD-Q4_K_M",
+        "min_vram_gb": 8.0,
+        "min_ram_gb": 16.0,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 3.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "balanced",
+        "model_id": "qwen4-35b-a3b",
+        "quant": "AD-IQ2_XS（8–10GB 档推荐）",
+        "min_vram_gb": 8.0,
+        "min_ram_gb": 16.0,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 3.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "balanced",
+        "model_id": "qwen4-35b-a3b-local",
+        "quant": "AD-IQ3_S（Q3 动态量化，2 分片）",
+        "min_vram_gb": 8.0,
+        "min_ram_gb": 15.5,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 3.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "hard",
+        "model_id": "qwen3.5-4b",
+        "quant": "Q4_K_M",
+        "min_vram_gb": 3.0,
+        "min_ram_gb": 6.0,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 12.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "hard",
+        "model_id": "gemma4-e2b",
+        "quant": "QAT GGUF Q4_0",
+        "min_vram_gb": 3.0,
+        "min_ram_gb": 6.0,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 12.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "hard",
+        "model_id": "gemma4-e4b",
+        "quant": "QAT GGUF Q4_0",
+        "min_vram_gb": 5.0,
+        "min_ram_gb": 8.0,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 12.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "hard",
+        "model_id": "qwen3.5-9b",
+        "quant": "Q4_K_M",
+        "min_vram_gb": 6.0,
+        "min_ram_gb": 10.0,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 12.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "hard",
+        "model_id": "gemma4-12b",
+        "quant": "QAT GGUF Q4_0",
+        "min_vram_gb": 7.0,
+        "min_ram_gb": 12.0,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 12.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "hard",
+        "model_id": "qwen3.8-27b",
+        "quant": "UD-IQ3_S",
+        "min_vram_gb": 8.0,
+        "min_ram_gb": 14.0,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 12.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "hard",
+        "model_id": "qwen3.6-35b-a3b",
+        "quant": "UD-Q4_K_M",
+        "min_vram_gb": 8.0,
+        "min_ram_gb": 16.0,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 12.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "hard",
+        "model_id": "qwen4-35b-a3b",
+        "quant": "AD-IQ2_XS（8–10GB 档推荐）",
+        "min_vram_gb": 8.0,
+        "min_ram_gb": 16.0,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 12.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "hard",
+        "model_id": "qwen4-35b-a3b-local",
+        "quant": "AD-IQ3_S（Q3 动态量化，2 分片）",
+        "min_vram_gb": 8.0,
+        "min_ram_gb": 15.5,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 12.0,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "extreme",
+        "model_id": "qwen3.5-4b",
+        "quant": "Q4_K_M",
+        "min_vram_gb": 3.0,
+        "min_ram_gb": 6.0,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 12.5,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "extreme",
+        "model_id": "gemma4-e2b",
+        "quant": "QAT GGUF Q4_0",
+        "min_vram_gb": 3.0,
+        "min_ram_gb": 6.0,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 12.5,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "extreme",
+        "model_id": "gemma4-e4b",
+        "quant": "QAT GGUF Q4_0",
+        "min_vram_gb": 5.0,
+        "min_ram_gb": 8.0,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 12.5,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "extreme",
+        "model_id": "qwen3.5-9b",
+        "quant": "Q4_K_M",
+        "min_vram_gb": 6.0,
+        "min_ram_gb": 10.0,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 12.5,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "extreme",
+        "model_id": "gemma4-12b",
+        "quant": "QAT GGUF Q4_0",
+        "min_vram_gb": 7.0,
+        "min_ram_gb": 12.0,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 12.5,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "extreme",
+        "model_id": "qwen3.8-27b",
+        "quant": "UD-IQ3_S",
+        "min_vram_gb": 8.0,
+        "min_ram_gb": 14.0,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 12.5,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "extreme",
+        "model_id": "qwen3.6-35b-a3b",
+        "quant": "UD-Q4_K_M",
+        "min_vram_gb": 8.0,
+        "min_ram_gb": 16.0,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 12.5,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "extreme",
+        "model_id": "qwen4-35b-a3b",
+        "quant": "AD-IQ2_XS（8–10GB 档推荐）",
+        "min_vram_gb": 8.0,
+        "min_ram_gb": 16.0,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 12.5,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      },
+      {
+        "tier_id": "extreme",
+        "model_id": "qwen4-35b-a3b-local",
+        "quant": "AD-IQ3_S（Q3 动态量化，2 分片）",
+        "min_vram_gb": 8.0,
+        "min_ram_gb": 15.5,
+        "recommended": {
+          "fit": "partial_offload",
+          "num_ctx": 2048,
+          "ram_offload_gb": 12.5,
+          "vram_reserve_gb": 0.8,
+          "source": "catalog-default"
+        }
+      }
+    ],
+    "skill_index": [
+      {
+        "id": "prompt-refiner",
+        "name": "需求润色助手",
+        "repo": "builtin/prompt-refiner",
+        "url": "",
+        "version": "builtin",
+        "commit": "builtin",
+        "sha256": "",
+        "stars": null,
+        "score": null,
+        "audit": {
+          "status": "approved",
+          "findings": [],
+          "note": "内置精选/官方参考实现；安装时仍执行本地 SHA-256 与 SKILL.md 静态审计"
+        },
+        "permissions": [
+          "只读：不访问网络、不写文件"
+        ],
+        "updated_at": "2026-12-28T13:34:58Z"
+      },
+      {
+        "id": "file-organizer",
+        "name": "文件夹整理助手",
+        "repo": "builtin/file-organizer",
+        "url": "",
+        "version": "builtin",
+        "commit": "builtin",
+        "sha256": "",
+        "stars": null,
+        "score": null,
+        "audit": {
+          "status": "approved",
+          "findings": [],
+          "note": "内置精选/官方参考实现；安装时仍执行本地 SHA-256 与 SKILL.md 静态审计"
+        },
+        "permissions": [
+          "只读：仅生成整理建议，不自动移动文件"
+        ],
+        "updated_at": "2026-12-28T13:34:58Z"
+      },
+      {
+        "id": "anthropics-skills",
+        "name": "Anthropic 官方 Skills 合集",
+        "repo": "anthropics/skills",
+        "url": "",
+        "version": "builtin",
+        "commit": "",
+        "sha256": "",
+        "stars": null,
+        "score": null,
+        "audit": {
+          "status": "approved",
+          "findings": [],
+          "note": "内置精选/官方参考实现；安装时仍执行本地 SHA-256 与 SKILL.md 静态审计"
+        },
+        "permissions": [
+          "安装前自动审计：可能包含 Python 脚本与文档处理工具"
+        ],
+        "updated_at": "2026-12-28T13:34:58Z"
+      },
+      {
+        "id": "obra-superpowers",
+        "name": "Superpowers 技能集",
+        "repo": "obra/superpowers",
+        "url": "",
+        "version": "builtin",
+        "commit": "",
+        "sha256": "",
+        "stars": null,
+        "score": null,
+        "audit": {
+          "status": "approved",
+          "findings": [],
+          "note": "内置精选/官方参考实现；安装时仍执行本地 SHA-256 与 SKILL.md 静态审计"
+        },
+        "permissions": [
+          "第三方代码：安装前自动审计并需要二次确认"
+        ],
+        "updated_at": "2026-12-28T13:34:58Z"
+      },
+      {
+        "id": "awesome-claude-skills",
+        "name": "Awesome Claude Skills 索引",
+        "repo": "ComposioHQ/awesome-claude-skills",
+        "url": "",
+        "version": "builtin",
+        "commit": "",
+        "sha256": "",
+        "stars": null,
+        "score": null,
+        "audit": {
+          "status": "approved",
+          "findings": [],
+          "note": "内置精选/官方参考实现；安装时仍执行本地 SHA-256 与 SKILL.md 静态审计"
+        },
+        "permissions": [
+          "第三方内容：仅作参考，安装前自动审计"
+        ],
+        "updated_at": "2026-12-28T13:34:58Z"
+      }
+    ],
+    "mcp_index": [
+      {
+        "id": "filesystem",
+        "name": "文件系统 MCP（官方参考实现）",
+        "repo": "",
+        "url": "",
+        "version": "curated",
+        "commit": "",
+        "sha256": "",
+        "stars": null,
+        "score": null,
+        "audit": {
+          "status": "approved",
+          "findings": [],
+          "note": "精选 MCP 参考实现；登记前仍需二次确认并做连通性探测"
+        },
+        "permissions": [
+          "读取并修改授权目录中的文件"
+        ],
+        "updated_at": "2026-12-28T13:34:58Z"
+      },
+      {
+        "id": "fetch",
+        "name": "网页读取 MCP（官方参考实现）",
+        "repo": "",
+        "url": "",
+        "version": "curated",
+        "commit": "",
+        "sha256": "",
+        "stars": null,
+        "score": null,
+        "audit": {
+          "status": "approved",
+          "findings": [],
+          "note": "精选 MCP 参考实现；登记前仍需二次确认并做连通性探测"
+        },
+        "permissions": [
+          "访问网络读取网页"
+        ],
+        "updated_at": "2026-12-28T13:34:58Z"
+      }
+    ],
+    "blacklist": [],
+    "sources": {
+      "catalog_updated_at": "2026-12-28T13:34:58Z",
+      "publisher": "trust-publisher-v1",
+      "benchmark_min_samples": 3,
+      "benchmarks_source": "empty"
+    }
+  }
+}

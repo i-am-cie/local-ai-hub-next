@@ -365,3 +365,13 @@ python scripts/publish_release.py --exe dist\LocalAIHub.exe `
 - 迁移文件：`supabase/migrations/20261228_model_benchmarks.sql`（幂等）。表 `public.model_benchmarks` 只保存 `report_id / model_id / tier_id / tokens_per_sec / ttft_s / time_512_s / vram_gb / ram_gb / cpu_only / os_name / app_version / created_at`，不含用户名、主机名、路径、提示词、生成内容或 GPU/CPU 型号。
 - 权限：`REVOKE ALL` 后仅对 `anon, authenticated` 授予上述 12 列的 `INSERT`；RLS 策略 `model_benchmarks_insert_anon` 允许插入；表与列均无 `SELECT / UPDATE / DELETE`。聚合 RPC `public.model_benchmark_stats(p_model_ids text[])` 仅返回 `samples >= 3` 的每模型样本数、平均生成速度与平均首 token 延迟。
 - 已应用并验证：迁移在 Supabase SQL Editor 返回 `Success. No rows returned`；匿名 RPC 返回 200 `[]`；匿名直接 `SELECT` 返回 401 `42501`；匿名插入负数速度在权限通过后被 check 约束拒绝（400 `23514`，未写入脏行）。
+
+### 11.6 信任快照与硬件实测排行（v0.28.0）
+
+- 公开迁移：`supabase/migrations/20261228_trust_snapshot_v0280.sql`（幂等；**本机无 Supabase 管理凭据/CLI，尚未远程应用**，可在 Supabase SQL Editor 直接粘贴执行）。
+- 新增列：`quant`（1–48 字符，`[A-Za-z0-9_. +-]`）、`gpu_key`（1–64 小写 slug `[a-z0-9-]`）、`gpu_label`（1–64，check 约束拒绝 serial/uuid/hostname/users 路径/盘符路径/home 路径）。
+- 权限：表 `REVOKE ALL`（含 `public`）后仅对 `anon, authenticated` 授予 15 个白名单列的 `INSERT`；RLS 仅 `model_benchmarks_insert_anon` INSERT 策略（带长度校验）；无 `SELECT / UPDATE / DELETE` 表或列权限。写入只能走 PostgREST INSERT，读取只能走聚合 RPC。
+- `model_benchmark_rankings(p_model_ids text[], p_gpu_key text, p_min_samples integer)`（`security definer set search_path=public`）：按 `(model_id, gpu_key, RAM 8GB 档位, quant)` 聚合，阈值 `greatest(3, least(5, p_min_samples))`，返回 `samples / avg_tokens_per_sec / median_tokens_per_sec / avg_ttft_s / median_ttft_s / avg_time_512_s`；小样本组不返回（抑制指纹化）。
+- 旧 `model_benchmark_stats(p_model_ids)` 保持兼容（`samples >= 3`），已收回 `public` 执行权限并仅授权 `anon, authenticated`。
+- 发布器使用服务端私有 `service_role` key（仅环境变量 `LAH_SUPABASE_SERVICE_ROLE_KEY`）读取聚合结果写入签名快照；客户端只使用 `anon` key，`service_role` 不随包、不进公开仓库。
+- 可信快照格式、验签、缓存与黑名单详见 [`docs/TRUST_SNAPSHOT.md`](TRUST_SNAPSHOT.md)。

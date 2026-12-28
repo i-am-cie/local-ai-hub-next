@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import platform
+import re
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -33,16 +34,47 @@ _ANON_ROW_ALLOWED = (
     "report_id",
     "model_id",
     "tier_id",
+    "quant",
     "tokens_per_sec",
     "ttft_s",
     "time_512_s",
     "vram_gb",
     "ram_gb",
+    "gpu_key",
+    "gpu_label",
     "cpu_only",
     "os_name",
     "app_version",
     "created_at",
 )
+
+
+def _safe_gpu_fields(hardware: dict[str, Any]) -> tuple[str, str]:
+    """Return canonical GPU key and display label from probed GPU name only.
+
+    Never accepts serial/UUID/hostname/username/path-like text: anything that
+    does not look like a hardware model name is dropped to ``unknown``.
+    """
+
+    acc = hardware.get("accelerator") or {}
+    raw = str(acc.get("primary_gpu") or "").strip()
+    if not raw or acc.get("has_cuda") is False and "cpu" in raw.lower():
+        return "cpu", "CPU"
+    lowered = raw.lower()
+    if any(tok in lowered for tok in ("serial", "uuid", "hostname", "users\\", "users/", "c:\\", "/home/")):
+        return "unknown", "unknown"
+    cleaned = re.sub(r"[^A-Za-z0-9 +._-]", " ", raw)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()[:64]
+    if not cleaned:
+        return "unknown", "unknown"
+    key = re.sub(r"[^a-z0-9]+", "-", cleaned.lower()).strip("-")[:64] or "unknown"
+    return key, cleaned
+
+
+def _safe_quant(item: dict[str, Any], result: dict[str, Any]) -> str:
+    raw = str(item.get("quant") or result.get("quant") or "unknown").strip()
+    cleaned = re.sub(r"[^A-Za-z0-9_. +-]", "", raw).strip()[:48]
+    return cleaned or "unknown"
 
 
 def _now() -> str:
@@ -366,6 +398,7 @@ def anonymized_upload_rows(
     ram = round(float(memory.get("total_gb") or 0.0), 1)
     cpu_only = not bool(acc.get("has_cuda")) or vram <= 0
     platform_name = str(os_name or platform.system() or "unknown").strip().lower()[:24] or "unknown"
+    gpu_key, gpu_label = _safe_gpu_fields(hardware)
     rows: list[dict[str, Any]] = []
     for item in items:
         if str(item.get("status") or "") != "done":
@@ -380,11 +413,14 @@ def anonymized_upload_rows(
             "report_id": uuid.uuid4().hex,
             "model_id": model_id[:120],
             "tier_id": str(item.get("tier_id") or "")[:24],
+            "quant": _safe_quant(item, result),
             "tokens_per_sec": round(max(0.0, float(result["tokens_per_sec"])), 2),
             "ttft_s": round(max(0.0, float(result.get("ttft_s") or 0.0)), 3),
             "time_512_s": round(max(0.0, float(result.get("total_s") or result.get("time_512_s") or 0.0)), 2),
             "vram_gb": vram,
             "ram_gb": ram,
+            "gpu_key": gpu_key,
+            "gpu_label": gpu_label,
             "cpu_only": cpu_only,
             "os_name": platform_name,
             "app_version": str(app_version or "")[:32],
@@ -451,6 +487,77 @@ def fetch_community_stats(
         except (TypeError, ValueError):
             continue
     return stats
+
+
+def fetch_benchmark_rankings(
+    url: str,
+    anon_key: str,
+    model_ids: list[str],
+    *,
+    gpu_key: str = "",
+    min_samples: int = 3,
+    timeout: float = 1.5,
+) -> list[dict[str, Any]]:
+    """Fetch per-(gpu, RAM bucket, quant, model) community rankings.
+
+    Rows below ``min_samples`` are never returned by the server RPC; this
+    function also filters defensively in case a mock/misconfigured backend
+    returns tiny samples.
+    """
+
+    base = str(url or "").strip().rstrip("/")
+    key = str(anon_key or "").strip()
+    if not base or not key:
+        return []
+    threshold = max(3, int(min_samples))
+    try:
+        import httpx
+
+        response = httpx.post(
+            f"{base}/rest/v1/rpc/model_benchmark_rankings",
+            headers=_headers(key),
+            json={
+                "p_model_ids": [str(m) for m in model_ids],
+                "p_gpu_key": gpu_key or None,
+                "p_min_samples": threshold,
+            },
+            timeout=timeout,
+        )
+        if response.status_code >= 400:
+            return []
+        rows = response.json()
+    except Exception:  # noqa: BLE001 - optional community data
+        return []
+    if not isinstance(rows, list):
+        return []
+    result: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        try:
+            samples = int(row.get("samples") or 0)
+        except (TypeError, ValueError):
+            continue
+        if samples < threshold:
+            continue
+        result.append(
+            {
+                "model_id": str(row.get("model_id") or ""),
+                "gpu_key": str(row.get("gpu_key") or "unknown"),
+                "gpu_label": str(row.get("gpu_label") or ""),
+                "ram_gb": float(row.get("ram_gb") or 0.0),
+                "ram_bucket": str(row.get("ram_bucket") or ""),
+                "quant": str(row.get("quant") or "unknown"),
+                "samples": samples,
+                "avg_tokens_per_sec": round(float(row.get("avg_tokens_per_sec") or 0.0), 2),
+                "median_tokens_per_sec": round(float(row.get("median_tokens_per_sec") or 0.0), 2),
+                "avg_ttft_s": round(float(row.get("avg_ttft_s") or 0.0), 3),
+                "median_ttft_s": round(float(row.get("median_ttft_s") or 0.0), 3),
+                "avg_time_512_s": round(float(row.get("avg_time_512_s") or 0.0), 2),
+            }
+        )
+    result.sort(key=lambda item: (-item["avg_tokens_per_sec"], item["model_id"]))
+    return result
 
 
 def post_benchmark_upload(

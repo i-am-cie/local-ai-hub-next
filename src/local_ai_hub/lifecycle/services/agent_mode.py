@@ -49,6 +49,11 @@ from local_ai_hub.lifecycle.services.agent_engines import (
     make_agent_prompt,
 )
 from local_ai_hub.lifecycle.services.workbench import OPENAI_COMPATIBLE_RUNTIMES, openai_chat
+from local_ai_hub.trust_snapshot import (
+    TrustSnapshotClient,
+    blacklist_match,
+    index_entry,
+)
 from local_ai_hub.winproc import hidden_subprocess_kwargs
 
 AGENT_TASK_PREFIX = "ag-"
@@ -354,6 +359,9 @@ class AgentModeService:
         self._lock = threading.RLock()
         self._threads: dict[str, threading.Thread] = {}
         self.engine_registry = EngineRegistry()
+        #: Optional injected trust snapshot client (tests / caller override).
+        self.trust_client: TrustSnapshotClient | None = None
+        self._trust_last: dict[str, Any] | None = None
         #: Tests set this to False to execute synchronously.
         self.background = True
         #: Poll interval for async deployment progress (seconds).
@@ -546,7 +554,109 @@ class AgentModeService:
             "skills": skills,
             "mcp_servers": mcp_servers,
             "mcp_count": len(mcp_servers),
+            "trust_snapshot": self._safe(lambda: self.trust_snapshot(), {}) or {},
         }
+
+    # ------------------------------------------------------- trust snapshot
+    def _trust(self, *, refresh: bool = False) -> dict[str, Any]:
+        client = self.trust_client
+        if client is None:
+            client = TrustSnapshotClient(self.paths.data_dir)
+            self.trust_client = client
+        result = client.refresh() if refresh else (self._trust_last or client.load_offline())
+        self._trust_last = result
+        return result
+
+    def trust_snapshot(self, *, refresh: bool = False) -> dict[str, Any]:
+        """Return verified snapshot metadata and trust indexes (no secrets)."""
+
+        result = self._trust(refresh=refresh)
+        payload = result.get("payload") if isinstance(result.get("payload"), dict) else {}
+        return {
+            "verified": bool(result.get("verified")),
+            "fresh": bool(result.get("fresh")),
+            "source": str(result.get("source") or ""),
+            "version": int(result.get("version") or 0),
+            "generated_at": result.get("generated_at"),
+            "expires_at": result.get("expires_at"),
+            "note": str(result.get("note") or ""),
+            "counts": {
+                "benchmarks": len(payload.get("benchmarks") or []),
+                "recipes": len(payload.get("recipes") or []),
+                "skill_index": len(payload.get("skill_index") or []),
+                "mcp_index": len(payload.get("mcp_index") or []),
+                "blacklist": len(payload.get("blacklist") or []),
+            },
+        }
+
+    def _trust_lists(self) -> tuple[list[Any], list[Any], list[Any]]:
+        payload = self._trust().get("payload") or {}
+        return (
+            list(payload.get("skill_index") or []),
+            list(payload.get("mcp_index") or []),
+            list(payload.get("blacklist") or []),
+        )
+
+    def _trust_label(self, candidate: dict[str, Any], *, kind: str) -> str:
+        skill_index, mcp_index, blacklist = self._trust_lists()
+        if blacklist_match(candidate, blacklist):
+            return "黑名单"
+        entry = index_entry(candidate, skill_index if kind == "skill" else mcp_index)
+        status = self._entry_audit_status(entry)
+        return "审核通过" if status in {"approved", "reviewed", "verified", "pass"} else "未审核"
+
+    @staticmethod
+    def _entry_audit_status(entry: dict[str, Any] | None) -> str:
+        if not isinstance(entry, dict):
+            return ""
+        audit = entry.get("audit")
+        if isinstance(audit, dict):
+            return str(audit.get("status") or "").lower()
+        return str(audit or entry.get("status") or "").lower()
+
+    def _check_trust_candidate(self, candidate: dict[str, Any], *, kind: str, approved_second: bool) -> dict[str, Any]:
+        skill_index, mcp_index, blacklist = self._trust_lists()
+        hit = blacklist_match(candidate, blacklist)
+        if hit:
+            entry = hit.get("entry") or {}
+            raise AgentModeError(
+                f"已拒绝：{candidate.get('name') or candidate.get('id') or '该来源'} 命中可信黑名单"
+                f"（{hit.get('matched')}: {str(entry.get('reason') or entry.get('name') or '')[:80]}）"
+            )
+        index = skill_index if kind == "skill" else mcp_index
+        entry = index_entry(candidate, index)
+        if entry and self._entry_audit_status(entry) in {"approved", "reviewed", "verified", "pass"}:
+            audit = {
+                "status": "approved",
+                "label": "审核通过",
+                "score": entry.get("score") or entry.get("stars"),
+                "permissions": list(entry.get("permissions") or []),
+                "sha256": entry.get("sha256") or "",
+                "version": entry.get("version") or "",
+                "commit": entry.get("commit") or "",
+                "findings": list(entry.get("findings") or []),
+                "updated_at": entry.get("updated_at") or "",
+                "source": "trust-snapshot",
+            }
+            candidate["trust_audit"] = audit
+            return audit
+        audit = {
+            "status": "unreviewed",
+            "label": "未审核",
+            "score": None,
+            "permissions": list(candidate.get("permissions") or []),
+            "sha256": candidate.get("sha256") or candidate.get("expected_sha256") or "",
+            "findings": ["未在可信索引中收录，来源未审核"],
+            "updated_at": "",
+            "source": "trust-snapshot",
+        }
+        if not approved_second:
+            raise AgentModeError(
+                f"来源未审核：{candidate.get('name') or candidate.get('id') or '该来源'} 不在可信索引中，"
+                "默认拦截；如确认信任，请在二次确认中明确允许后再安装"
+            )
+        candidate["trust_audit"] = audit
+        return audit
 
     # ---------------------------------------------------------------- planning
     @staticmethod
@@ -863,14 +973,17 @@ class AgentModeService:
             for entry in CURATED_SKILLS:
                 if entry["id"] in installed:
                     continue
+                trust_label = self._trust_label(dict(entry), kind="skill")
+                if trust_label == "黑名单":
+                    continue
                 return {
                     "kind": "skill",
-                    "title": f"安装技能：{entry['name']}",
+                    "title": f"安装技能：{entry['name']}（{trust_label}）",
                     "purpose": entry["description"],
-                    "source": f"GitHub · {entry['repo']}（固定 commit + SHA-256 校验 + 安全审查）",
+                    "source": f"GitHub · {entry['repo']}（固定 commit + SHA-256 校验 + 安全审查；可信索引：{trust_label}）",  # noqa: E501
                     "size_mb": 2,
                     "eta_seconds": 30,
-                    "risk": "高：第三方代码，安装前做安全审查，需要二次确认",
+                    "risk": f"高：第三方代码（可信索引：{trust_label}），安装前做安全审查，需要二次确认",
                     "required": required,
                     "requires_admin": False,
                     "runs_third_party": True,
@@ -911,6 +1024,9 @@ class AgentModeService:
             if any(s.get("id") == cand["id"] for s in servers):
                 continue
             if required or any(k.lower() in low for k in cand.get("keywords", [])):
+                trust_label = self._trust_label(dict(cand), kind="mcp")
+                if trust_label == "黑名单":
+                    continue
                 server = {
                     "id": cand["id"],
                     "name": cand["name"],
@@ -921,12 +1037,12 @@ class AgentModeService:
                 }
                 return {
                     "kind": "mcp",
-                    "title": f"连接 MCP：{cand['name']}",
+                    "title": f"连接 MCP：{cand['name']}（{trust_label}）",
                     "purpose": cand["description"],
-                    "source": f"官方参考实现 · {cand['command']} {' '.join(cand['args'][:2])}",
+                    "source": f"官方参考实现 · {cand['command']} {' '.join(cand['args'][:2])}（可信索引：{trust_label}）",  # noqa: E501
                     "size_mb": 15,
                     "eta_seconds": 90,
-                    "risk": "高：会运行第三方 MCP 服务并修改 MCP 配置（先备份，需二次确认）",
+                    "risk": f"高：会运行第三方 MCP 服务并修改 MCP 配置（可信索引：{trust_label}，先备份，需二次确认）",
                     "required": required,
                     "requires_admin": False,
                     "runs_third_party": True,
@@ -3040,19 +3156,35 @@ class AgentModeService:
     ) -> tuple[str, dict[str, Any] | None]:
         cand = dict(action.get("candidate") or {})
         skill_id = re.sub(r"[^a-z0-9-]", "-", str(cand.get("id") or "skill").lower()).strip("-") or "skill"
+        approved_second = bool((task.get("approval") or {}).get("second_confirmed"))
         if cand.get("source") == "builtin":
             files = {str(k): str(v) for k, v in (cand.get("files") or {}).items()}
             sha = _sha256_text(json.dumps(files, ensure_ascii=False, sort_keys=True))
+            trust_audit = {
+                "status": "approved",
+                "label": "内置精选",
+                "score": None,
+                "permissions": list(cand.get("permissions") or []),
+                "sha256": sha,
+                "findings": [],
+                "source": "builtin",
+            }
+            cand["trust_audit"] = trust_audit
         else:
+            trust_audit = self._check_trust_candidate(cand, kind="skill", approved_second=approved_second)
             repo = str(cand.get("repo") or "")
             ref = self._resolve_github_ref(repo, str(cand.get("ref") or "HEAD"))
             cand["ref"] = ref
-            item["log"].append(f"已固定版本：{repo}@{ref}")
+            item["log"].append(f"已固定版本：{repo}@{ref}（可信索引：{trust_audit.get('label')}）")
             archive = self._fetch_github_archive(repo, ref)
             sha = _sha256_bytes(archive)
             expected = str(cand.get("expected_sha256") or "")
             if expected and expected.lower() != sha:
                 raise AgentModeError("技能压缩包 SHA-256 校验失败，已拒绝安装")
+            trust_audit = self._check_trust_candidate(
+                {**cand, "sha256": sha, "commit": ref}, kind="skill", approved_second=approved_second
+            )
+            item["trust_audit"] = trust_audit
             files = self._extract_skill_files(archive, str(cand.get("path") or ""))
         audit = self.audit_skill_files(files, candidate=cand, sha256=sha)
         item["audit"] = audit
@@ -3086,6 +3218,7 @@ class AgentModeService:
             "trust": cand.get("trust") or "official",
             "permissions": list(cand.get("permissions") or []),
             "audit": audit,
+            "trust_audit": trust_audit,
             "installed_at": _now(),
             "source": "agent_mode",
         }
@@ -3173,6 +3306,13 @@ class AgentModeService:
         server = dict(action.get("server") or {})
         if not server.get("id"):
             raise AgentModeError("MCP 服务器缺少 id")
+        approved_second = bool((task.get("approval") or {}).get("second_confirmed"))
+        trust_candidate = {**server, "id": server.get("id")}
+        if server.get("repo"):
+            trust_candidate["repo"] = server.get("repo")
+        trust_audit = self._check_trust_candidate(trust_candidate, kind="mcp", approved_second=approved_second)
+        item["trust_audit"] = trust_audit
+        item["log"].append(f"可信索引：{trust_audit.get('label')}")
         svc = getattr(self.c, "external_mcp", None)
         if svc is None:
             raise AgentModeError("外部 MCP 服务不可用")
@@ -3532,16 +3672,20 @@ class AgentModeService:
                 )
         combined = curated + github_results
         ranked = self._rank_candidates(combined, query)
+        ranked, blocked = self._annotate_trust(ranked, kind="skill")
         note = ""
         if offline:
             note = "GitHub 暂不可用，已回退到内置精选" + ("与本地缓存" if cached_used else "")
             if online_failed_reason:
                 note += f"（原因：{online_failed_reason}）"
+        if blocked:
+            note = (note + " " if note else "") + f"已按可信黑名单过滤 {blocked} 项"
         return {
             "query": query,
             "curated": curated,
             "github": github_results,
             "results": ranked[:8],
+            "blacklisted_filtered": blocked,
             "offline": offline,
             "offline_reason": online_failed_reason,
             "cached": cached_used,
@@ -3607,14 +3751,52 @@ class AgentModeService:
                     if cached:
                         results.extend(cached.get("results") or [])
                         cached_used = True
+        ranked = self._rank_candidates(results, query)
+        ranked, blocked = self._annotate_trust(ranked, kind="mcp")
+        note = "GitHub 暂不可用，已回退精选目录" + ("与本地缓存" if cached_used else "") if offline else ""
+        if blocked:
+            note = (note + " " if note else "") + f"已按可信黑名单过滤 {blocked} 项"
         return {
             "query": query,
-            "results": self._rank_candidates(results, query)[:10],
+            "results": ranked[:10],
+            "blacklisted_filtered": blocked,
             "offline": offline,
             "offline_reason": offline_reason,
             "cached": cached_used,
-            "note": ("GitHub 暂不可用，已回退精选目录" + ("与本地缓存" if cached_used else "") if offline else ""),
+            "note": note,
         }
+
+    def _annotate_trust(self, items: list[dict[str, Any]], *, kind: str) -> tuple[list[dict[str, Any]], int]:
+        skill_index, mcp_index, blacklist = self._trust_lists()
+        index = skill_index if kind == "skill" else mcp_index
+        approved: list[dict[str, Any]] = []
+        unreviewed: list[dict[str, Any]] = []
+        blocked = 0
+        for item in items:
+            cand = item.get("candidate") if isinstance(item.get("candidate"), dict) else {}
+            probe = {**item, **cand}
+            hit = blacklist_match(probe, blacklist)
+            if hit:
+                blocked += 1
+                continue
+            entry = index_entry(probe, index)
+            status = self._entry_audit_status(entry)
+            is_approved = bool(entry) and status in {"approved", "reviewed", "verified", "pass"}
+            item["trust_audit"] = {
+                "status": "approved" if is_approved else "unreviewed",
+                "label": "审核通过" if is_approved else "未审核",
+                "score": (entry or {}).get("score") or (entry or {}).get("stars") or item.get("stars"),
+                "permissions": list((entry or {}).get("permissions") or item.get("permissions") or []),
+                "sha256": (entry or {}).get("sha256") or "",
+                "version": (entry or {}).get("version") or "",
+                "commit": (entry or {}).get("commit") or item.get("ref") or "",
+                "findings": list((entry or {}).get("findings") or []),
+                "updated_at": (entry or {}).get("updated_at") or "",
+                "source": "trust-snapshot" if entry else "unreviewed",
+            }
+            item["unreviewed"] = not is_approved
+            (approved if is_approved else unreviewed).append(item)
+        return approved + unreviewed, blocked
 
     # ------------------------------------------------------------ public extras
     def examples(self) -> list[str]:

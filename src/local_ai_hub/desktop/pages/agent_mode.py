@@ -297,7 +297,8 @@ class SimpleAgentPage(ScrollPage):
             QMessageBox.question(
                 self,
                 "回滚更改",
-                "会撤销这个任务做过的配置/技能/MCP 更改，并删除或恢复工作区中由该任务新建/修改的文件（工具安装与模型下载可能仍需手动处理），确定回滚吗？",
+                "会撤销这个任务做过的配置/技能/MCP 更改，并删除或恢复工作区中由该任务新建/修改的文件"
+                "（工具安装与模型下载可能仍需手动处理），确定回滚吗？",
             )
             != QMessageBox.StandardButton.Yes
         ):
