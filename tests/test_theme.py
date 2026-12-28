@@ -607,8 +607,11 @@ def test_simple_community_nav_does_not_highlight_unrelated_entry(qapp: QApplicat
 
     window = make_window(qapp, service, mode="simple")
     try:
-        window.navigate("workbench")
+        window.navigate("dashboard")
         assert any(btn.isChecked() for btn in window.nav_buttons.values())
+        # v0.29.2: 简单模式侧栏不再有工作台入口；从首页进入工作台时不高亮任何侧栏项。
+        window.navigate("workbench")
+        assert not any(btn.isChecked() for btn in window.nav_buttons.values())
         window.navigate("community")
         qapp.processEvents()
         assert window.top_title.text() == "AI 新鲜事"
