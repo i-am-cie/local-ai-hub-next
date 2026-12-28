@@ -9,6 +9,38 @@
 [![Python](https://img.shields.io/badge/Python-3.11%2B-6b8f88.svg)](pyproject.toml)
 [![FastAPI](https://img.shields.io/badge/API-FastAPI-009688.svg)](https://fastapi.tiangolo.com/)
 
+## 下载与安装
+
+- **最新版本**：[v0.29.4](https://github.com/i-am-cie/local-ai-hub-next/releases/tag/v0.29.4) · [Releases 发布页](https://github.com/i-am-cie/local-ai-hub-next/releases/latest)
+- **Windows 10 / 11 x64**：下载安装包即可使用，无需另装 Python / Node，本地功能可离线运行。
+- **安装包下载**：
+  - [GitHub Releases（主渠道）](https://github.com/i-am-cie/local-ai-hub-next/releases/latest/download/LocalAIHub-Setup-0.29.4.exe)
+  - [图床镜像下载](https://aka.doubaocdn.com/s/dkJluFBCTf)
+- **文件大小**：43,089,331 字节（约 41.1 MB）
+- **SHA-256**：`d756a03786c361621d225df9aec0565f9f31431fff3dc30a7febce43b168e745`（可对照 [SHA-256 校验文件](https://github.com/i-am-cie/local-ai-hub-next/releases/latest/download/LocalAIHub-Setup-0.29.4.exe.sha256) 或 [图床校验文件](https://aka.doubaocdn.com/s/8UQtfHKUhh)）
+
+```powershell
+Get-FileHash .\LocalAIHub-Setup-0.29.4.exe -Algorithm SHA256
+```
+
+### 快速开始
+
+1. 下载并运行安装包，完成后打开 **Local AI Hub**。
+2. 首次启动按向导检查硬件、选择用途与模型档位，一键复用或部署推荐模型（简单模式可跳过，之后在「模型下载」继续）。
+3. 在首页使用「交给 AI」「和 AI 聊天」「画一张图」「做 AI 漫剧」；需要细调时在右上角切到「专业模式」。
+4. 可选：在「云服务」页登录账号并同步设置/查看任务；不登录也完整可用。
+
+### 主要功能
+
+- 本地模型扫描、四档位硬件适配、一键部署与在线更新（Supabase + GitHub 双源，哈希/签名校验、失败回滚）。
+- 原生 Windows 桌面端（PySide6）：简单/专业双模式、AI 漫剧端到端创作、交给 AI（Agent 时间线/受控执行/审批）、第三方编程工具接入、MCP 与技能管理。
+- 安全与隐私：本地优先、API key 本地保存、云同步白名单、配对码与桌面端命令白名单（暂停/继续/取消/审批）。
+- 许可证：[GNU AGPL v3.0（AGPL-3.0-only）](LICENSE)；更早历史版本保持其原许可证。
+
+### 文档入口
+
+- [用户指南](docs/USER_GUIDE.md) · [桌面端说明](docs/DESKTOP.md) · [云服务](docs/CLOUD.md) · [Supabase 部署](docs/SUPABASE.md) · [更新日志](CHANGELOG.md) · [问题与反馈](https://github.com/i-am-cie/local-ai-hub-next/issues)
+
 面向所有主流 NVIDIA / AMD / Intel / Apple Silicon / 核显 / 无独显电脑的本地 AI 配置与全生命周期管家（不再只针对 8GB 显存 + 16GB 内存参考机）。CLI/Web 核心负责三件事：**看清本机资产、给出四档位可执行配置、把模型目录做成可联网更新的活数据**；原生 Windows 桌面端进一步提供一键确认部署、应用内工作台（简单/专业双模式）、第三方模型统一接入、智能管家、MCP 与技能管理（含 UI/UX Pro Max），以及 v0.10.0 的 **AI 漫剧端到端创作系统**（剧本/分镜 → 资产设定 → 白模预演 → 关键帧 → 图生视频 → 配音 → 超分 → 合成导出，含随包内置模板/示例与四端入口；模板与示例已包含在安装包内，实际生成需按向导准备 ComfyUI 等运行环境）。v0.11.0 的 **首启向导（Onboarding 2.0）** 按「用途（多选）+ 模型档位」给出分组推荐清单（模型 / 工具 / 依赖 / 复用项 / 跳过项，兼容徽标与替代方案），并以「前置工具检查 → 模型/组件部署 → 后置验证」编排一键安装。v0.12.0 的 **在线更新 2.0** 让模型目录与软件本体都能在线刷新：模型目录支持 Supabase + GitHub（仓库 / raw 直链 / Release 资产）双源、优先/回退与后台定时轮询；软件本体支持从 Supabase `app_release` 或 GitHub Releases 检查、下载（https + SHA-256 校验）并确认后安装重启。v0.12.1 的 **双主题与界面精简** 提供深色 / 浅色两套完整主题（v0.18.0 起默认浅色，已保存深色偏好保留）（顶栏一键切换、设置页可选、`ui.theme` 持久化重启恢复），并精简左下角侧栏——简单/专业模式开关与模型目录版本胶囊移到顶栏，侧栏只留轻量 GitHub Star 入口与版本号。
 
 **v0.29.4 单一主仓收敛**：全项目收敛至唯一主仓 `https://github.com/i-am-cie/local-ai-hub-next`（源码、README 下载入口、Releases、Issues、文档与星标统一入口）；设置页文档回退、安装器元数据、`pyproject.toml`、模型目录链接与社区 USER_AGENT 全部改指主仓 Releases / main 分支；独立展示仓 `local-ai-hub-showcase` 仅保留历史旧资产并归档不再维护。主仓 README 顶部新增下载与安装区（最新版本、GitHub Releases 与图床安装包、SHA-256、系统要求、快速开始、许可证与文档入口）。
