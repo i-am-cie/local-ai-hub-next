@@ -1,0 +1,288 @@
+{
+  "schema": "local-ai-hub.drama.project",
+  "schema_version": 1,
+  "id": "prj_a1b2c3d4",
+  "title": "十分钟的底牌",
+  "genre": "urban-reversal",
+  "template_id": "tpl-urban-reversal-quick",
+  "logline": "被当众抢功的年轻人，在地下车库接到一通改变局面的电话。",
+  "synopsis": "发布会后台，林川被周经理当众抢功并羞辱。他压住情绪离开，在地下车库接到合作方王总的电话——真正被点名负责项目的人，是他。周经理追来变脸讨好，林川只说了一句：明天当面聊。",
+  "style": {
+    "style_pack": "cinematic-real",
+    "aspect_ratio": "16:9",
+    "resolution": [960, 540],
+    "language": "zh-CN",
+    "palette": "冷青灰为主，暖色只点在高光与情绪转折处",
+    "notes": "画面语义以中文为主，结构标签按工作流规范写。",
+    "positive": "电影剧照质感，写实光影，浅景深，细腻皮肤质感，协调低饱和配色",
+    "negative": "卡通，3D 渲染，过曝，廉价滤镜，塑料感皮肤，水印，文字乱码"
+  },
+  "settings": {
+    "style": {
+      "style_pack": "cinematic-real",
+      "aspect_ratio": "16:9",
+      "resolution": [960, 540],
+      "language": "zh-CN",
+      "palette": "冷青灰为主，暖色只点在高光与情绪转折处",
+      "notes": "画面语义以中文为主，结构标签按工作流规范写。",
+      "positive": "电影剧照质感，写实光影，浅景深，细腻皮肤质感，协调低饱和配色",
+      "negative": "卡通，3D 渲染，过曝，廉价滤镜，塑料感皮肤，水印，文字乱码"
+    }
+  },
+  "characters": [
+    {
+      "id": "chr_d1000001",
+      "name": "林川",
+      "role": "lead",
+      "gender": "男",
+      "age": "26",
+      "appearance": "清瘦、短黑发、洗得发白的浅灰衬衫，眼神沉静但藏着一股狠劲；左腕旧帆布表带。",
+      "personality": "话少、面冷心亮；不主动解释，被逼到墙角才亮底牌。",
+      "outfit": "浅灰衬衫 + 深色旧夹克，活动后外套略显褶皱。",
+      "voice": {"provider": "", "voice_id": "", "timbre": "低沉克制，语速偏慢", "speed": 0.95},
+      "state_changes": []
+    },
+    {
+      "id": "chr_d1000002",
+      "name": "周经理",
+      "role": "support",
+      "gender": "男",
+      "age": "38",
+      "appearance": "油头、定制西装、金丝眼镜，习惯性抬下巴看人。",
+      "personality": "功利、爱抢功，遇到比他有来头的人立刻变脸。",
+      "outfit": "深蓝定制西装，腕表醒目。",
+      "voice": {"provider": "", "voice_id": "", "timbre": "尖亮、语速快，带讥讽", "speed": 1.1},
+      "state_changes": []
+    },
+    {
+      "id": "chr_d1000003",
+      "name": "接待员",
+      "role": "extra",
+      "gender": "女",
+      "age": "23",
+      "appearance": "职业套装、盘发、工牌端正，表情礼貌克制。",
+      "personality": "认真、客气，与主角保持礼貌距离。",
+      "outfit": "黑色职业套装。",
+      "voice": {"provider": "", "voice_id": "", "timbre": "清晰温和", "speed": 1.0},
+      "state_changes": []
+    }
+  ],
+  "assets": [
+    {
+      "id": "ast_d1000101",
+      "kind": "scene",
+      "name": "发布会现场后台",
+      "description": "冷白顶光的会议厅后台，临时签到桌、堆叠的物料箱、半开的侧门透出走廊光。",
+      "tags": ["现代", "室内", "发布会"]
+    },
+    {
+      "id": "ast_d1000102",
+      "kind": "scene",
+      "name": "写字楼地下车库",
+      "description": "夜晚冷白灯管下的地下车库，B2 层立柱上写着编号，水泥地面有轻微反光。",
+      "tags": ["现代", "夜景", "车库"]
+    },
+    {
+      "id": "ast_d1000103",
+      "kind": "prop",
+      "name": "旧帆布表带",
+      "description": "洗得发白的旧帆布表带，边缘磨损，是主角身上唯一不被身份左右的物件。",
+      "tags": ["特写", "情感道具"]
+    }
+  ],
+  "episodes": [
+    {
+      "id": "ep_d1000201",
+      "title": "第一集：十分钟的底牌",
+      "summary": "当众受辱 → 隐忍离场 → 反手亮牌。",
+      "scenes": [
+        {
+          "id": "scn_d1000301",
+          "title": "发布会后台",
+          "location": "发布会现场后台",
+          "time_of_day": "傍晚",
+          "characters": ["林川", "周经理", "接待员"],
+          "summary": "周经理当众抢功并羞辱林川，接待员尴尬回避，林川沉默离开。",
+          "mood": "压抑、暗涌",
+          "shots": [
+            {
+              "id": "sht_d1000401",
+              "title": "签到桌前的冷场",
+              "duration_sec": 4.0,
+              "shot_size": "中景",
+              "camera_move": "固定",
+              "camera_angle": "平视",
+              "composition": "林川居左，周经理居中偏右，接待员在画面右后方，签到桌横切画面下三分之一。",
+              "lighting": "冷白顶光，人物轮廓光偏硬。",
+              "location": "发布会现场后台",
+              "time_of_day": "傍晚",
+              "characters": ["林川", "周经理", "接待员"],
+              "asset_refs": ["ast_d1000101"],
+              "action": "周经理把一份方案推到签到桌边，抬下巴示意林川去搬物料；林川的手停在半空。",
+              "dialogue": [
+                {"speaker": "周经理", "text": "这点小事还要我教你？", "emotion": "轻慢、不耐烦"},
+                {"speaker": "接待员", "text": "周经理，发布会马上开始了。", "emotion": "尴尬、轻声"}
+              ],
+              "inner_monologue": "林川（旁白）：再忍十分钟。今天不是我的场子。",
+              "sfx": ["纸张摩擦", "远处会场人声"],
+              "bgm": "低频弦乐铺底",
+              "whitebox": {"action_template": "stand-off", "motion": "A 推物递向 B，B 后撤半步低头", "frames": 8}
+            },
+            {
+              "id": "sht_d1000402",
+              "title": "被抢功的侧脸",
+              "duration_sec": 3.5,
+              "shot_size": "近景",
+              "camera_move": "推",
+              "camera_angle": "过肩",
+              "composition": "越过周经理的肩头拍林川的侧脸，背景是虚化的会场灯带。",
+              "lighting": "侧逆光，林川半边脸落在阴影里。",
+              "location": "发布会现场后台",
+              "time_of_day": "傍晚",
+              "characters": ["林川", "周经理"],
+              "asset_refs": ["ast_d1000101"],
+              "action": "周经理转身对众人宣布方案是他做的；林川听在耳里，低头整理物料，指节攥紧。",
+              "dialogue": [
+                {"speaker": "周经理", "text": "这个方案，是我带着团队熬了三个通宵做出来的。", "emotion": "得意、拔高音量"}
+              ],
+              "inner_monologue": "林川（旁白）：熬了三个通宵的人，现在正蹲在门口搬箱子。",
+              "sfx": ["闷响的掌声"],
+              "bgm": "低频弦乐加重",
+              "whitebox": {"action_template": "slow-push", "motion": "镜头缓慢推近，人物头部微低", "frames": 6}
+            },
+            {
+              "id": "sht_d1000403",
+              "title": "接待员的回避",
+              "duration_sec": 3.0,
+              "shot_size": "中近景",
+              "camera_move": "移",
+              "camera_angle": "平视",
+              "composition": "接待员站在画面右侧，林川从左侧出画，中间留白。",
+              "lighting": "冷白顶光。",
+              "location": "发布会现场后台",
+              "time_of_day": "傍晚",
+              "characters": ["接待员", "林川"],
+              "asset_refs": ["ast_d1000101"],
+              "action": "接待员欲言又止，最终只是侧身让开；林川抱着物料箱从她身后经过。",
+              "dialogue": [
+                {"speaker": "接待员", "text": "你……要不要我去叫一下主管？", "emotion": "犹豫"},
+                {"speaker": "林川", "text": "不用。谢谢。", "emotion": "平静"}
+              ],
+              "inner_monologue": "",
+              "sfx": ["纸箱摩擦衣料"],
+              "bgm": "弦乐减弱",
+              "whitebox": {"action_template": "pass-by", "motion": "B 侧身让位，A 抱箱从左向右横移经过", "frames": 8}
+            },
+            {
+              "id": "sht_d1000404",
+              "title": "旧帆布表带特写",
+              "duration_sec": 2.5,
+              "shot_size": "特写",
+              "camera_move": "固定",
+              "camera_angle": "俯拍",
+              "composition": "画面只留林川的手腕与旧帆布表带，背景全暗。",
+              "lighting": "一束窄光打在表带上。",
+              "location": "发布会现场后台",
+              "time_of_day": "傍晚",
+              "characters": ["林川"],
+              "asset_refs": ["ast_d1000103"],
+              "action": "林川把物料箱放下，露出手腕上洗得发白的旧帆布表带，手指停了一瞬。",
+              "dialogue": [],
+              "inner_monologue": "林川（旁白）：表是旧的，记性可不旧。",
+              "sfx": ["纸箱落地闷响"],
+              "bgm": "弦乐骤停",
+              "whitebox": {"action_template": "detail-hold", "motion": "静帧微推，手指轻触表带", "frames": 4}
+            }
+          ]
+        },
+        {
+          "id": "scn_d1000302",
+          "title": "地下车库的来电",
+          "location": "写字楼地下车库",
+          "time_of_day": "夜晚",
+          "characters": ["林川", "周经理"],
+          "summary": "林川走到车库，手机亮起——合作方负责人直接点名要他接电话。",
+          "mood": "转折、笃定",
+          "shots": [
+            {
+              "id": "sht_d1000405",
+              "title": "空车库里响起的铃声",
+              "duration_sec": 4.0,
+              "shot_size": "全景",
+              "camera_move": "跟",
+              "camera_angle": "低角度",
+              "composition": "林川独自走在空旷车道上，立柱编号 B2 在画面右侧，顶灯拉出长影。",
+              "lighting": "冷白灯管与远处红色尾灯形成对比。",
+              "location": "写字楼地下车库",
+              "time_of_day": "夜晚",
+              "characters": ["林川"],
+              "asset_refs": ["ast_d1000102"],
+              "action": "林川一手插兜走在车道边，手机在口袋里震动，他停下脚步。",
+              "dialogue": [],
+              "inner_monologue": "林川（旁白）：这个点打来的，不会是来道歉的。",
+              "sfx": ["手机震动", "脚步声回响"],
+              "bgm": "单音钢琴进入",
+              "whitebox": {"action_template": "walk-follow", "motion": "镜头低位跟拍人物步行 5 步后停住", "frames": 10}
+            },
+            {
+              "id": "sht_d1000406",
+              "title": "接听的侧影",
+              "duration_sec": 4.0,
+              "shot_size": "近景",
+              "camera_move": "环绕",
+              "camera_angle": "平视",
+              "composition": "林川站在立柱旁接电话，镜头缓慢半环绕，背景灯管虚化。",
+              "lighting": "顶光在人物肩上形成亮边。",
+              "location": "写字楼地下车库",
+              "time_of_day": "夜晚",
+              "characters": ["林川"],
+              "asset_refs": ["ast_d1000102"],
+              "action": "林川接起电话，只听不说；嘴角很轻地动了一下。",
+              "dialogue": [
+                {"speaker": "林川", "text": "王总，方案署名的事，明天当面聊。", "emotion": "平静、笃定"}
+              ],
+              "inner_monologue": "林川（旁白）：有些话，不必在这里说给人听。",
+              "sfx": ["电话听筒里的细微电流声"],
+              "bgm": "钢琴加入低音弦乐",
+              "whitebox": {"action_template": "orbit-phone", "motion": "人物站立，镜头半环绕 30 度", "frames": 10}
+            },
+            {
+              "id": "sht_d1000407",
+              "title": "周经理追来变脸",
+              "duration_sec": 4.5,
+              "shot_size": "中景",
+              "camera_move": "摇",
+              "camera_angle": "仰拍",
+              "composition": "周经理从画面左侧快步入画，林川在右侧逆光站立，两人一高一低。",
+              "lighting": "仰拍强化两人的气势对比。",
+              "location": "写字楼地下车库",
+              "time_of_day": "夜晚",
+              "characters": ["周经理", "林川"],
+              "asset_refs": ["ast_d1000102"],
+              "action": "周经理小跑追来，脸上的轻慢收得一干二净，双手递上名片；林川没有接。",
+              "dialogue": [
+                {"speaker": "周经理", "text": "林川，刚才都是误会，王总那边……你看？", "emotion": "讨好、急切"},
+                {"speaker": "林川", "text": "明天当面聊。", "emotion": "克制"}
+              ],
+              "inner_monologue": "林川（旁白）：他要的从来不是道歉，是谁手里有牌。",
+              "sfx": ["急促脚步声", "名片盒轻响"],
+              "bgm": "弦乐推至高潮后收住",
+              "whitebox": {"action_template": "confront", "motion": "A 快步入画递物，B 不动；镜头由左向右摇", "frames": 12}
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "pipeline": {
+    "script": {"status": "done", "task_id": null, "attempts": 1, "simulated": false, "note": "示例项目自带完整分镜", "error": null, "updated_at": null},
+    "assets": {"status": "pending", "task_id": null, "attempts": 0, "simulated": false, "note": "", "error": null, "updated_at": null},
+    "compose": {"status": "pending", "task_id": null, "attempts": 0, "simulated": false, "note": "", "error": null, "updated_at": null}
+  },
+  "exports": [],
+  "summary": {},
+  "notes": "示例项目包：可直接导入 DramaService.import_project 后继续走白模预演、出图、视频、配音与超分。",
+  "revision": 1,
+  "created_at": "2026-12-21T10:00:00+08:00",
+  "updated_at": "2026-12-21T10:00:00+08:00"
+}

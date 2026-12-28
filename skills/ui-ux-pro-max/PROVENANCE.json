@@ -1,0 +1,19 @@
+{
+  "skill_id": "ui-ux-pro-max",
+  "source_repository": "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill",
+  "source_commit": "a998fdd65285114bf17fd79e608201307db60550",
+  "source_version": "2.15.0",
+  "license": "MIT",
+  "copyright": "Copyright (c) NextLevelBuilder",
+  "vendored_at": "2026-12-17",
+  "vendored_from": [
+    ".claude/skills/ui-ux-pro-max/  -> skills/ui-ux-pro-max/ (SKILL.md, data/, references/, scripts/)",
+    "src/ui-ux-pro-max/templates/   -> skills/ui-ux-pro-max/templates/",
+    "docs/                          -> skills/ui-ux-pro-max/docs/",
+    "skill.json                     -> skills/ui-ux-pro-max/skill.json",
+    "LICENSE                        -> skills/ui-ux-pro-max/LICENSE.upstream",
+    "README.zh.md                   -> skills/ui-ux-pro-max/UPSTREAM_README.zh.md"
+  ],
+  "modifications": "未修改任何上游文件。仅在项目根 skills/registry.json 中登记元数据、文档索引、检索入口与完整性校验信息。",
+  "file_count": 129
+}

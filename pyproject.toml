@@ -1,0 +1,136 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "local-ai-hub"
+version = "0.26.0"
+description = "本地 AI 模型四档位配置管家：硬件探测、目录匹配、档位方案与本地服务"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+authors = [{ name = "Local AI Hub Contributors" }]
+keywords = ["local-ai", "llm", "model-catalog", "comfyui", "ollama"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Operating System :: OS Independent",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "fastapi>=0.116,<1.0",
+    "uvicorn[standard]>=0.30,<1.0",
+    "httpx>=0.27,<1.0",
+    "psutil>=6.0,<8.0",
+    "pyyaml>=6.0,<7.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0,<10",
+    "pytest-cov>=6.0,<8",
+    "ruff==0.17.*",
+    "mypy>=1.10,<3",
+]
+
+[project.urls]
+Homepage = "https://github.com/i-am-cie/local-ai-hub-showcase"
+Repository = "https://github.com/i-am-cie/local-ai-hub-showcase"
+Issues = "https://github.com/i-am-cie/local-ai-hub-showcase/issues"
+
+[project.scripts]
+local-ai-hub = "local_ai_hub.cli:main"
+
+[project.gui-scripts]
+local-ai-hub-desktop = "local_ai_hub.desktop_app:main"
+
+# ---- src 布局 ----
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+local_ai_hub = [
+    "data/*.json",
+    "static/*",
+    "static/vendor/*",
+    "assets/*.ico",
+    "lifecycle/data/*.json",
+    "lifecycle/data/workflows/*.json",
+    "drama/data/*.json",
+    "py.typed",
+]
+
+# ---- Ruff ----
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+src = ["src", "scripts"]
+extend-exclude = [
+    "skills",
+    "design-system",
+    "docs",
+    "src/local_ai_hub/lifecycle",
+    "src/local_ai_hub/desktop/dialogs.py",
+    "src/local_ai_hub/desktop/mcp_http.py",
+    "src/local_ai_hub/desktop/pages/model_plaza.py",
+    "src/local_ai_hub/desktop/pages/runtime_settings.py",
+    "src/local_ai_hub/desktop/pages/deploy.py",
+    "src/local_ai_hub/desktop/pages/models.py",
+    "src/local_ai_hub/desktop/pages/workbench.py",
+    "src/local_ai_hub/desktop/pages/assistant.py",
+    "src/local_ai_hub/desktop/pages/skills.py",
+    "src/local_ai_hub/desktop/pages/mcp.py",
+    "tests/lifecycle",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+"scripts/*.py" = ["E501"]
+
+# ---- mypy ----
+[tool.mypy]
+python_version = "3.11"
+files = ["src/local_ai_hub", "scripts"]
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+
+[[tool.mypy.overrides]]
+module = [
+    "local_ai_hub.lifecycle.*",
+    "local_ai_hub.desktop.dialogs",
+    "local_ai_hub.desktop.mcp_http",
+    "local_ai_hub.desktop.pages.model_plaza",
+    "local_ai_hub.desktop.pages.runtime_settings",
+    "local_ai_hub.desktop.pages.deploy",
+    "local_ai_hub.desktop.pages.models",
+    "local_ai_hub.desktop.pages.workbench",
+    "local_ai_hub.desktop.pages.assistant",
+    "local_ai_hub.desktop.pages.skills",
+    "local_ai_hub.desktop.pages.mcp",
+]
+ignore_errors = true
+
+# ---- pytest ----
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+pythonpath = ["src"]
+
+# Native Qt widgets are exercised by tests/test_desktop.py when PySide6 is installed;
+# keep the core service coverage gate independent of the optional GUI toolkit.
+[tool.coverage.run]
+omit = [
+    "*/local_ai_hub/desktop/*",
+    "*/local_ai_hub/desktop_app.py",
+    "*/local_ai_hub/lifecycle/*",
+]

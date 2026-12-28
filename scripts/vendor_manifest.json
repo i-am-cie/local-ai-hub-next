@@ -1,0 +1,50 @@
+{
+  "files": {
+    "swagger-ui-bundle.js": {
+      "package": "swagger-ui-dist",
+      "version": "5.17.14",
+      "license": "Apache-2.0",
+      "source": "https://unpkg.com/swagger-ui-dist@5.17.14/swagger-ui-bundle.js",
+      "license_file": "swagger-ui-bundle.js.LICENSE.txt",
+      "sha256": "c2e4a9ef08144839ff47c14202063ecfe4e59e70a4e7154a26bd50d880c88ba1"
+    },
+    "swagger-ui.css": {
+      "package": "swagger-ui-dist",
+      "version": "5.17.14",
+      "license": "Apache-2.0",
+      "source": "https://unpkg.com/swagger-ui-dist@5.17.14/swagger-ui.css",
+      "license_file": "swagger-ui-bundle.js.LICENSE.txt",
+      "sha256": "40170f0ee859d17f92131ba707329a88a070e4f66874d11365e9a77d232f6117"
+    },
+    "favicon-32x32.png": {
+      "package": "swagger-ui-dist",
+      "version": "5.17.14",
+      "license": "Apache-2.0",
+      "source": "https://unpkg.com/swagger-ui-dist@5.17.14/favicon-32x32.png",
+      "license_file": "swagger-ui-bundle.js.LICENSE.txt",
+      "sha256": "3ed612f41e050ca5e7000cad6f1cbe7e7da39f65fca99c02e99e6591056e5837"
+    },
+    "redoc.standalone.js": {
+      "package": "redoc",
+      "version": "2.1.5",
+      "license": "MIT",
+      "source": "https://unpkg.com/redoc@2.1.5/bundles/redoc.standalone.js",
+      "license_file": "redoc.standalone.js.LICENSE.txt",
+      "sha256": "be5c3330c8c35b8fceb29a5b7552ad45bffc2fd9494fe2e1a82fa94179eb5f8f"
+    },
+    "swagger-ui-bundle.js.LICENSE.txt": {
+      "package": "swagger-ui-dist",
+      "version": "5.17.14",
+      "license": "Apache-2.0",
+      "source": "https://unpkg.com/swagger-ui-dist@5.17.14/LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    "redoc.standalone.js.LICENSE.txt": {
+      "package": "redoc",
+      "version": "2.1.5",
+      "license": "MIT",
+      "source": "https://raw.githubusercontent.com/Redocly/redoc/v2.1.5/LICENSE",
+      "sha256": "d3026d549cf68ab7355bcfa85877bf8f845b3334a7efbfdc63936432fb34ff0e"
+    }
+  }
+}

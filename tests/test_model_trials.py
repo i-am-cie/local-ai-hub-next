@@ -1,0 +1,304 @@
+"""v0.26.0 引导末尾模型建议 / 实测 / 匿名上传测试。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from local_ai_hub import model_trials as trials
+from local_ai_hub.catalog import ModelCatalog as CoreCatalog
+from local_ai_hub.config import get_paths as core_get_paths
+from local_ai_hub.lifecycle.config import AppPaths as LifecyclePaths
+from local_ai_hub.lifecycle.container import AppContainer
+from local_ai_hub.lifecycle.core.catalog import ModelCatalog as LifecycleCatalog
+from local_ai_hub.tiers import load_tiers
+
+
+def _catalogs() -> tuple[CoreCatalog, LifecycleCatalog, dict[str, Any]]:
+    cp = core_get_paths()
+    root = Path(__file__).resolve().parents[1]
+    return (
+        CoreCatalog(cp.catalog_file),
+        LifecycleCatalog(root / "src" / "local_ai_hub" / "lifecycle" / "data" / "model_catalog.json"),
+        load_tiers(cp.tiers_file),
+    )
+
+
+def test_build_trial_options_four_tiers_with_predictions(reference_hardware: dict[str, Any]) -> None:
+    core, life, tiers = _catalogs()
+    opts = trials.build_trial_options(
+        core_catalog=core,
+        lifecycle_catalog=life,
+        hardware=reference_hardware,
+        installed_map={},
+        tiers_data=tiers,
+        benchmark_records=[],
+        recommended_tier="balanced",
+    )
+    assert opts["recommended_tier"] == "balanced"
+    ids = [t["id"] for t in opts["tiers"]]
+    assert ids == ["easy", "balanced", "hard", "extreme"]
+    assert next(t for t in opts["tiers"] if t["id"] == "balanced")["recommended"] is True
+    configs = [c for t in opts["tiers"] for c in t["configs"]]
+    assert len(configs) >= 8
+    assert all(c["testable"] and c["predicted"]["tokens_per_sec"] > 0 for c in configs)
+    assert all(c["predicted"]["time_512_s"] > 0 for c in configs)
+
+    # Extreme 档位在 8GB/16GB 机器上必须明确标注「可能写入磁盘」，内存卸载档标注不写盘。
+    extreme = [c for t in opts["tiers"] if t["id"] == "extreme" for c in t["configs"]]
+    qwen4 = next(c for c in extreme if c["model_id"] == "qwen4-35b-a3b")
+    assert qwen4["fit"]["uses_disk_streaming"] is True
+    assert "可能写入磁盘" in qwen4["fit"]["resource_label"]
+    hard = [c for t in opts["tiers"] if t["id"] == "hard" for c in t["configs"]]
+    qwen38 = next(c for c in hard if c["model_id"] == "qwen3.8-27b")
+    assert qwen38["fit"]["uses_disk_streaming"] is False
+    assert "不写盘" in qwen38["fit"]["resource_label"]
+    assert "不写盘" in next(t for t in opts["tiers"] if t["id"] == "hard")["resource_label"]
+
+
+def test_high_end_hardware_has_no_disk_streaming_in_extreme(high_end_hardware: dict[str, Any]) -> None:
+    core, life, tiers = _catalogs()
+    opts = trials.build_trial_options(
+        core_catalog=core,
+        lifecycle_catalog=life,
+        hardware=high_end_hardware,
+        installed_map={},
+        tiers_data=tiers,
+        benchmark_records=[],
+    )
+    extreme = [c for t in opts["tiers"] if t["id"] == "extreme" for c in t["configs"]]
+    assert extreme
+    assert all(not c["fit"]["uses_disk_streaming"] for c in extreme)
+
+
+def test_predict_metrics_prefers_local_benchmark(reference_hardware: dict[str, Any]) -> None:
+    model = {"size_gb": 4.2, "speed_score": 8.0}
+    est = trials.predict_text_metrics(model, reference_hardware)
+    assert est["confidence"] == "estimated"
+    measured = trials.predict_text_metrics(
+        model,
+        reference_hardware,
+        benchmark={"tokens_per_sec": 20.0, "ttft_s": 1.5},
+    )
+    assert measured["confidence"] == "local_verified"
+    assert measured["tokens_per_sec"] == 20.0
+    assert measured["time_512_s"] == pytest.approx(27.1, abs=0.1)
+    assert est["tokens_per_sec"] != 20.0
+
+
+def test_anonymized_upload_rows_only_allowlisted_fields(reference_hardware: dict[str, Any]) -> None:
+    items = [
+        {
+            "model_id": "qwen3.5-4b",
+            "tier_id": "easy",
+            "status": "done",
+            "name": "Qwen3.5 4B",
+            "result": {
+                "tokens_per_sec": 31.234,
+                "ttft_s": 0.8123,
+                "total_s": 15.434,
+                "sample": "不应上传的生成文本",
+                "endpoint": "http://127.0.0.1:11434",
+                "hostname": "my-secret-host",
+                "hardware_fingerprint": "abcdef",
+            },
+        },
+        {"model_id": "ignored", "status": "failed", "result": None},
+    ]
+    rows = trials.anonymized_upload_rows(items, hardware=reference_hardware, app_version="0.26.0", os_name="Windows")
+    assert len(rows) == 1
+    row = rows[0]
+    assert set(row) == set(trials._ANON_ROW_ALLOWED)
+    assert row["model_id"] == "qwen3.5-4b"
+    assert row["tokens_per_sec"] == 31.23
+    assert row["vram_gb"] == 8.0
+    assert row["ram_gb"] == 15.7
+    assert row["cpu_only"] is False
+    assert row["os_name"] == "windows"
+    for forbidden in ("sample", "endpoint", "hostname", "hardware_fingerprint", "name"):
+        assert forbidden not in row
+
+
+def test_upload_helpers_use_anon_key_and_degrade_cleanly(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict[str, Any]] = []
+
+    class _Resp:
+        def __init__(self, status: int, payload: Any = None) -> None:
+            self.status_code = status
+            self._payload = payload
+            self.text = ""
+
+        def json(self) -> Any:
+            if self._payload is None:
+                raise ValueError("no json")
+            return self._payload
+
+    def fake_post(url: str, **kwargs: Any) -> _Resp:
+        calls.append({"url": url, **kwargs})
+        if url.endswith("/rpc/model_benchmark_stats"):
+            return _Resp(
+                200, [{"model_id": "qwen3.5-4b", "samples": 12, "avg_tokens_per_sec": 30.5, "avg_ttft_s": 0.9}]
+            )
+        return _Resp(201)
+
+    import httpx
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    stats = trials.fetch_community_stats("https://example.supabase.co/", "anon-key", ["qwen3.5-4b"])
+    assert stats["qwen3.5-4b"]["samples"] == 12
+    assert stats["qwen3.5-4b"]["avg_tokens_per_sec"] == 30.5
+    assert calls[0]["json"] == {"p_model_ids": ["qwen3.5-4b"]}
+    assert calls[0]["headers"]["Authorization"] == "Bearer anon-key"
+
+    rows = [{"report_id": "a" * 32, "model_id": "qwen3.5-4b", "forbidden": "x"}]
+    ok, message = trials.post_benchmark_upload("https://example.supabase.co", "anon-key", rows)
+    assert ok is True
+    assert "1 条" in message
+    assert calls[1]["url"].endswith("/rest/v1/model_benchmarks")
+    assert set(calls[1]["json"][0]) <= set(trials._ANON_ROW_ALLOWED)
+    assert "forbidden" not in calls[1]["json"][0]
+    assert calls[1]["headers"]["apikey"] == "anon-key"
+
+
+def test_trial_state_roundtrip_and_normalize(tmp_path: Path) -> None:
+    state = trials.empty_trial_state()
+    state["run"]["status"] = "completed"
+    state["upload"]["status"] = "uploaded"
+    path = tmp_path / "model_trials.json"
+    trials.save_trial_state(path, state)
+    loaded = trials.load_trial_state(path)
+    assert loaded["run"]["status"] == "completed"
+    assert loaded["upload"]["status"] == "uploaded"
+    broken = trials.normalize_trial_state({"run": "bad", "upload": {"status": "declined"}})
+    assert broken["run"]["status"] == "idle"
+    assert broken["run"]["items"] == []
+    assert broken["upload"]["status"] == "declined"
+
+
+def test_onboarding_trial_thread_downloads_tests_and_uploads(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time
+
+    from local_ai_hub.lifecycle.services import onboarding as onboarding_mod
+
+    paths = LifecyclePaths.resolve(data_dir=tmp_path / "data")
+    paths.ensure_runtime_dirs()
+    container = AppContainer(paths)
+    try:
+        ob = container.onboarding
+        managed_record = {
+            "uid": "managed:qwen3.5-4b",
+            "model_id": "qwen3.5-4b",
+            "runtime_model": "qwen3.5-4b:latest",
+            "endpoint": "http://127.0.0.1:11434",
+        }
+        dep_holder = {"dep": {"id": "dep-1", "status": "queued", "progress": 0, "current_stage": "preflight"}}
+
+        def fake_submit(model_id: str, **kwargs: Any) -> dict[str, Any]:
+            return {"id": "dep-1", "status": "queued"}
+
+        def fake_get_deployment(dep_id: str) -> dict[str, Any]:
+            dep = dep_holder["dep"]
+            if dep["status"] == "succeeded":
+                return dep
+            dep = {"id": "dep-1", "status": "running", "progress": 60, "current_stage": "download"}
+            dep_holder["dep"] = dep
+            # Next poll will complete.
+            dep_holder["dep"] = {**dep, "status": "succeeded", "progress": 100, "current_stage": "verify"}
+            return {**dep, "status": "running", "progress": 60, "current_stage": "download"}
+
+        monkeypatch.setattr(
+            container.store,
+            "get_model",
+            lambda uid: (
+                managed_record if uid == "managed:qwen3.5-4b" and dep_holder["dep"]["status"] == "succeeded" else None
+            ),
+        )
+        monkeypatch.setattr(container.engine, "submit", fake_submit)
+        monkeypatch.setattr(container.store, "get_deployment", fake_get_deployment)
+        monkeypatch.setattr(ob, "_ensure_trial_ollama", lambda uid, managed: "http://127.0.0.1:11434")
+
+        def fake_benchmark(model_id: str, runtime_model: str, **kwargs: Any) -> dict[str, Any]:
+            cb = kwargs.get("progress_cb")
+            if cb:
+                cb({"stage": "load", "percent": 5})
+                cb({"stage": "generate", "percent": 50, "generated_chars": 20, "first_token_s": 0.6})
+                cb({"stage": "verify", "percent": 96})
+            return {
+                "model_id": model_id,
+                "ollama_model": runtime_model,
+                "tokens_per_sec": 33.3,
+                "ttft_s": 0.5,
+                "cold_start_s": 1.1,
+                "total_s": 16.2,
+                "output_tokens": 88,
+                "prompt_tokens": 12,
+            }
+
+        monkeypatch.setattr(onboarding_mod.bench, "run_ollama_benchmark", fake_benchmark)
+        monkeypatch.setattr(onboarding_mod.bench, "load_benchmarks", lambda path: [])
+        saved_records: list[dict[str, Any]] = []
+
+        def fake_save(path: Path, records: list[dict[str, Any]]) -> None:
+            saved_records.extend(records)
+
+        monkeypatch.setattr(onboarding_mod.bench, "save_benchmarks", fake_save)
+
+        state = ob.start_model_trials(["easy:qwen3.5-4b"])
+        assert state["run"]["status"] == "running"
+        deadline = time.time() + 6.0
+        while time.time() < deadline:
+            current = ob.trial_status()
+            if current["run"]["status"] != "running":
+                break
+            time.sleep(0.05)
+        final = ob.trial_status()
+        assert final["run"]["status"] == "completed", final
+        item = final["run"]["items"][0]
+        assert item["status"] == "done"
+        assert item["percent"] == 100
+        assert item["result"]["tokens_per_sec"] == 33.3
+        assert item["result"]["delta_percent"] != 0
+        assert saved_records and saved_records[-1]["source"] == "onboarding_trial"
+
+        captured: dict[str, Any] = {}
+
+        def fake_upload(url: str, key: str, rows: list[dict[str, Any]], **kwargs: Any) -> tuple[bool, str]:
+            captured["url"] = url
+            captured["rows"] = rows
+            return True, f"已匿名上传 {len(rows)} 条实测结果，感谢帮助其他用户优化模型选择"
+
+        monkeypatch.setattr(ob, "_trial_upload_config", lambda: ("https://example.supabase.co", "anon-key"))
+        monkeypatch.setattr(trials, "post_benchmark_upload", fake_upload)
+        uploaded = ob.set_trial_upload_consent(True)
+        assert uploaded["upload"]["status"] == "uploaded"
+        assert uploaded["upload"]["rows"] == 1
+        assert captured["rows"][0]["model_id"] == "qwen3.5-4b"
+        assert set(captured["rows"][0]) == set(trials._ANON_ROW_ALLOWED)
+    finally:
+        container.close()
+
+
+def test_onboarding_trials_validation_and_consent_decline(tmp_path: Path) -> None:
+    paths = LifecyclePaths.resolve(data_dir=tmp_path / "data")
+    paths.ensure_runtime_dirs()
+    container = AppContainer(paths)
+    try:
+        ob = container.onboarding
+        with pytest.raises(Exception, match="至少选择一个"):
+            ob.start_model_trials([])
+        with pytest.raises(Exception, match="不可测试"):
+            ob.start_model_trials(["missing:model"])
+        opts = ob.model_trial_options(include_community=False)
+        assert opts["tiers"]
+        assert "trial_state" in opts
+        state = ob.set_trial_upload_consent(False)
+        assert state["upload"]["consent"] is False
+        assert state["upload"]["status"] == "declined"
+        assert state["upload"]["message"]
+    finally:
+        container.close()

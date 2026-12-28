@@ -1,0 +1,158 @@
+{
+  "kind": "action_templates",
+  "version": 1,
+  "items": [
+    {
+      "id": "stand-off",
+      "name": "对话对峙",
+      "category": "对话",
+      "motion": "A 向 B 递出物件，B 后撤半步低头，镜头固定。",
+      "frames": 8,
+      "prompt_hint": "两个方块人一左一右站立，中间桌面隔开，动作箭头示意递物方向。"
+    },
+    {
+      "id": "slow-push",
+      "name": "缓慢推近",
+      "category": "情绪",
+      "motion": "镜头从全身缓慢推到胸部以上，人物头部微低，呼吸幅度很小。",
+      "frames": 6,
+      "prompt_hint": "方块人正面站立，镜头虚框由大到小表示推近。"
+    },
+    {
+      "id": "pass-by",
+      "name": "擦肩而过",
+      "category": "走位",
+      "motion": "B 侧身让位，A 抱物从画面一侧横移到另一侧，两人肩膀错开。",
+      "frames": 8,
+      "prompt_hint": "两个方块人一静一动，水平箭头表示横移路径。"
+    },
+    {
+      "id": "walk-follow",
+      "name": "低位跟拍",
+      "category": "走位",
+      "motion": "镜头低位跟随人物步行 5 步后停住，人物重心随步伐左右轻微摆动。",
+      "frames": 10,
+      "prompt_hint": "方块人迈步姿态，地面透视线汇聚，跟拍箭头沿路径延伸。"
+    },
+    {
+      "id": "orbit-phone",
+      "name": "接电话环绕",
+      "category": "情绪",
+      "motion": "人物站立抬手贴耳，镜头绕人物半环绕约 30 度，脚步不动。",
+      "frames": 10,
+      "prompt_hint": "方块人抬手贴耳，弧形箭头表示环绕方向。"
+    },
+    {
+      "id": "confront",
+      "name": "追来对峙",
+      "category": "对峙",
+      "motion": "A 快步入画递物，B 原地不动，镜头由左向右横摇收住两人同框。",
+      "frames": 12,
+      "prompt_hint": "两个方块人一进一守，水平摇镜箭头。"
+    },
+    {
+      "id": "detail-hold",
+      "name": "细节定格",
+      "category": "细节",
+      "motion": "静帧微推，手指轻触物件后停住，画面只留手部与道具。",
+      "frames": 4,
+      "prompt_hint": "只保留手部与道具的方块示意，窄光聚焦。"
+    },
+    {
+      "id": "handover",
+      "name": "递物交接",
+      "category": "对话",
+      "motion": "A 双手把物件递到 B 面前，B 抬手接过，视线在物件与对方之间往返一次。",
+      "frames": 8,
+      "prompt_hint": "两个方块人之间以水平箭头连接物件，手部动作位置标注。"
+    },
+    {
+      "id": "look-back",
+      "name": "回头回望",
+      "category": "情绪",
+      "motion": "人物向前走出两步后停住，肩膀先转、头部再缓缓回头，目光落在画外。",
+      "frames": 8,
+      "prompt_hint": "方块人侧身，转头方向以弧线箭头标注。"
+    },
+    {
+      "id": "chase-follow",
+      "name": "追逐跟拍",
+      "category": "追逐",
+      "motion": "前景人物快步向前，镜头在后方跟拍，两人距离先拉开再被追近，脚步节奏急促。",
+      "frames": 12,
+      "prompt_hint": "两个方块人一前一后，路径箭头沿走廊纵深延伸。"
+    },
+    {
+      "id": "run-across",
+      "name": "奔跑横穿",
+      "category": "追逐",
+      "motion": "人物从画面左侧快步横穿到右侧，身体前倾，手臂自然摆动，镜头横移跟随。",
+      "frames": 10,
+      "prompt_hint": "方块人奔跑姿态，横向速度线与位移箭头。"
+    },
+    {
+      "id": "scuffle-restrained",
+      "name": "克制拉扯",
+      "category": "冲突",
+      "motion": "两人在近身位置互相抓住对方手臂，身体角力两下后被旁人拉开；不出现击打、不展示伤口。",
+      "frames": 12,
+      "prompt_hint": "两个方块人近身架住手臂，第三人侧身分隔，动作幅度收小。"
+    },
+    {
+      "id": "embrace-quiet",
+      "name": "安静相拥",
+      "category": "情感",
+      "motion": "两人相向走近后并肩靠近，一方轻轻抱住对方肩背，头部贴近，姿态放松。",
+      "frames": 10,
+      "prompt_hint": "两个方块人并肩靠拢，环抱方向用弧形箭头表示。"
+    },
+    {
+      "id": "hand-hold",
+      "name": "牵手同行",
+      "category": "情感",
+      "motion": "两人并排向前走，内侧手自然牵住，脚步同频，肩膀随步伐轻晃。",
+      "frames": 10,
+      "prompt_hint": "两个方块人并排，牵手位置用小圆点标出，向前箭头。"
+    },
+    {
+      "id": "push-door",
+      "name": "推门而入",
+      "category": "走位",
+      "motion": "人物走到门前抬手推门，门向内打开，人物侧身进入并回头带门，镜头固定。",
+      "frames": 8,
+      "prompt_hint": "方块人站在门板前，门轴与开启角度以扇形示意。"
+    },
+    {
+      "id": "sit-down",
+      "name": "落座",
+      "category": "对话",
+      "motion": "人物走到椅前转身，膝盖弯曲坐下，身体后靠，双手放在桌面或膝上。",
+      "frames": 8,
+      "prompt_hint": "方块人由站立到坐姿，椅子轮廓与下落箭头。"
+    },
+    {
+      "id": "rain-eye-contact",
+      "name": "雨中对视",
+      "category": "情感",
+      "motion": "两人在雨幕中相距两步站立，同时抬眼对上视线，衣发被雨打湿，呼吸化作白雾。",
+      "frames": 10,
+      "prompt_hint": "两个方块人面对面，视线以虚线相连，雨滴斜落线条背景。"
+    },
+    {
+      "id": "memory-dive",
+      "name": "坠入回忆",
+      "category": "转场",
+      "motion": "人物低头，画面由近景虚化开始向回忆画面过渡，人物姿态保持不变，边缘光散开。",
+      "frames": 8,
+      "prompt_hint": "方块人正面，四周以晕开虚框表示进入回忆，转场箭头指向背景。"
+    },
+    {
+      "id": "freeze-frame",
+      "name": "特写定格",
+      "category": "细节",
+      "motion": "镜头推近面部或手部后停住，画面定格 2 拍，人物只有极轻微的眨眼或呼吸。",
+      "frames": 6,
+      "prompt_hint": "方块人局部特写，边框表示定格，静止标记。"
+    }
+  ]
+}

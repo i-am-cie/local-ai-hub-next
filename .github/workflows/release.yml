@@ -1,0 +1,109 @@
+name: Release
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Test, build and publish Release
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.lock build twine
+          pip install "PySide6-Essentials>=6.10,<7"
+
+      - name: Check version consistency
+        run: python scripts/check_version.py "${GITHUB_REF_NAME}"
+
+      - name: Check vendored assets
+        run: python scripts/check_vendor.py
+
+      - name: Check lock files
+        run: python scripts/check_locks.py
+
+      - name: Ruff check
+        run: ruff check .
+
+      - name: Ruff format check
+        run: ruff format --check .
+
+      - name: Mypy
+        run: mypy
+
+      - name: Core test suite (collect coverage data)
+        run: pytest -q --ignore=tests/test_desktop.py --ignore=tests/test_drama_desktop.py --ignore=tests/test_onboarding_desktop.py --ignore=tests/test_theme.py --ignore=tests/test_drama_wizard.py --ignore=tests/test_simple_mode_plaza_workbench.py --ignore=tests/test_desktop_startup.py --ignore=tests/test_compat_desktop.py --ignore=tests/test_diagnostics_desktop.py --ignore=tests/test_endpoints_desktop.py --ignore=tests/test_external_mcp_desktop.py --ignore=tests/test_mcp_http.py --ignore=tests/test_review_features.py --ignore=tests/test_tray_desktop.py --cov=local_ai_hub --cov-branch --cov-report=term
+        env:
+          LAH_DISABLE_NETWORK: "1"
+          QT_QPA_PLATFORM: "offscreen"
+
+      - name: Desktop GUI tests (isolated per file, append coverage)
+        run: python scripts/run_tests_isolated.py --timeout 720 --pytest-args "-q -p no:cacheprovider --tb=short --cov=local_ai_hub --cov-branch --cov-append" tests/test_desktop.py tests/test_drama_desktop.py tests/test_onboarding_desktop.py tests/test_theme.py tests/test_drama_wizard.py tests/test_simple_mode_plaza_workbench.py tests/test_desktop_startup.py tests/test_compat_desktop.py tests/test_diagnostics_desktop.py tests/test_endpoints_desktop.py tests/test_external_mcp_desktop.py tests/test_mcp_http.py tests/test_review_features.py tests/test_tray_desktop.py
+        env:
+          LAH_DISABLE_NETWORK: "1"
+          QT_QPA_PLATFORM: "offscreen"
+
+      - name: Enforce combined coverage gate
+        run: python -m coverage report --fail-under=85
+
+      - name: Build sdist and wheel
+        run: python -m build --outdir dist
+
+      - name: Twine check
+        shell: bash
+        run: twine check dist/*
+
+      - name: Wheel install smoke
+        shell: bash
+        run: |
+          python -m venv .wheel-smoke
+          if [ -x .wheel-smoke/Scripts/python.exe ]; then
+            PY=".wheel-smoke/Scripts/python.exe"
+            PIP=".wheel-smoke/Scripts/pip.exe"
+          else
+            PY=".wheel-smoke/bin/python"
+            PIP=".wheel-smoke/bin/pip"
+          fi
+          "$PY" -m pip install --upgrade pip
+          "$PIP" install dist/*.whl
+          "$PY" - <<'PY'
+          import json
+          from pathlib import Path
+          import local_ai_hub
+          pkg = Path(local_ai_hub.__file__).resolve().parent
+          catalog = json.loads((pkg / "data" / "model_catalog.json").read_text(encoding="utf-8"))
+          assert catalog["version"] >= 1
+          assert (pkg / "data" / "tiers.json").is_file()
+          assert (pkg / "static" / "index.html").is_file()
+          assert (pkg / "static" / "vendor" / "swagger-ui-bundle.js").is_file()
+          assert (pkg / "static" / "vendor" / "VENDORED.md").is_file()
+          assert (pkg / "py.typed").is_file()
+          print("wheel smoke ok: catalog v", catalog["version"])
+          PY
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        with:
+          generate_release_notes: true
+          files: |
+            dist/*.tar.gz
+            dist/*.whl

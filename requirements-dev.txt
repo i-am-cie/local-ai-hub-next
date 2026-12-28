@@ -1,0 +1,2 @@
+# 开发依赖单一来源：pyproject.toml 的 [project.optional-dependencies].dev
+-e .[dev]
