@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QTimer, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QStandardItemModel
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -2218,7 +2218,11 @@ class DramaPage(ScrollPage):
             mode_combo.setCurrentIndex(1)
         if not supported:
             cloud_idx = mode_combo.findData("cloud")
-            mode_combo.model().item(cloud_idx).setEnabled(False)
+            mode_model = mode_combo.model()
+            if isinstance(mode_model, QStandardItemModel):
+                cloud_item = mode_model.item(cloud_idx)
+                if cloud_item is not None:
+                    cloud_item.setEnabled(False)
 
         endpoint_combo = QComboBox()
         endpoint_combo.setMinimumWidth(200)
@@ -2288,7 +2292,8 @@ class DramaPage(ScrollPage):
 
     def _populate_route_models(self, model_combo: QComboBox, endpoint_combo: QComboBox, stage: dict[str, Any]) -> None:
         ep = self._eligible_endpoint(str(endpoint_combo.currentData() or ""))
-        models = [str(m) for m in (ep.get("models") if ep else [])]
+        raw_models = ep.get("models") if ep else []
+        models = [str(m) for m in (raw_models or [])]
         current = str(stage.get("model") or "")
         model_combo.blockSignals(True)
         model_combo.clear()
