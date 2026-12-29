@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The project follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **关闭到托盘后二次启动白屏**：主实例改为监听按 `data_dir` 唯一命名的 `QLocalServer`，次实例通过 `QLocalSocket` 发送 `show` 命令，由 GUI 线程调用 `MainWindow.show_main_window()` 恢复窗口并强制重绘；裸 Win32 `ShowWindowAsync` fallback 现在只允许用于可见/最小化窗口，不再对隐藏到托盘的 Qt 窗口直接显示。启动阶段竞态通过提前监听 + IPC 重试覆盖，退出时清理 socket。
+
 ### Added
 
 - **AI 漫剧分环节本地 / 云端模型路由**：每个项目可在 `settings.stage_routing` 中为 `script / assets / keyframe / voice` 分别选择本机或云端模型（`whitebox / video / upscale / compose` 固定本机）；云端适配器覆盖 OpenAI 兼容文本（`/chat/completions`）、图像（`/images/generations`，支持 `b64_json` 与公网 `url` 下载）与配音（`/audio/speech`）。

@@ -28,7 +28,7 @@ from .config import (
     is_frozen,
     resolve_data_dir,
 )
-from .instance import acquire_single_instance
+from .instance import SingleInstanceIPCServer, acquire_single_instance
 from .observability import log_startup, setup_file_logging
 
 
@@ -562,6 +562,18 @@ def _run_gui(
         # lock.degraded == True: the lock could not be established (IO failure);
         # proceed without enforcement rather than blocking startup.
 
+    ipc_server: SingleInstanceIPCServer | None = None
+    pending_show = False
+    window_holder: list[Any] = [None]
+
+    def _on_ipc_show_request() -> None:
+        nonlocal pending_show
+        target = window_holder[0]
+        if target is None:
+            pending_show = True
+            return
+        target.show_main_window()
+
     try:
         app = cast(QApplication, QApplication.instance() or QApplication([sys.argv[0]]))
         app.setApplicationName(APP_NAME)
@@ -577,12 +589,22 @@ def _run_gui(
         startup_theme = read_persisted_theme(paths.data_dir / "lifecycle" / "settings.json")
         apply_theme(app, startup_theme)
 
+        if lock is not None and lock.held:
+            # Listen early (before heavy MainWindow construction) so a second
+            # launch racing startup is queued and delivered to the GUI thread
+            # instead of failing to find a titled Win32 window yet.
+            ipc_server = SingleInstanceIPCServer(paths.data_dir, _on_ipc_show_request)
+            if not ipc_server.start():
+                logging.getLogger("local_ai_hub").warning("单实例 IPC 启动失败：次实例将无法请求隐藏到托盘的窗口恢复")
+                ipc_server = None
+
         if walk is not None:
             from .lifecycle.services.settings_service import SettingsService
 
             SettingsService(paths.data_dir / "lifecycle" / "settings.json").set_mode(str(walk["mode"]))
         service = HubService(paths=paths, auto_scan=True)
         window = MainWindow(service)
+        window_holder[0] = window
         tray = None
         if not smoke and walk is None:
             try:
@@ -608,6 +630,9 @@ def _run_gui(
         hidden = window.hide_to_tray() if start_hidden else False
         if not hidden:
             window.show()
+        if pending_show:
+            pending_show = False
+            QTimer.singleShot(0, window.show_main_window)
         if security.get("debugger_detected") and not smoke:
             raw_anti = security.get("anti_debug")
             anti_message = (
@@ -624,6 +649,9 @@ def _run_gui(
             return _run_ui_walk(window, app, walk)
         return int(app.exec())
     finally:
+        if ipc_server is not None:
+            with contextlib.suppress(Exception):
+                ipc_server.stop()
         if lock is not None:
             lock.release()
 

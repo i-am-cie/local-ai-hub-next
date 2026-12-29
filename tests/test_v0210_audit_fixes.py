@@ -173,6 +173,9 @@ def test_instance_pid_reuse_multi_window_and_dev_fallback(monkeypatch: pytest.Mo
         def IsIconic(self, hwnd: int) -> bool:
             return hwnd == 102
 
+        def IsWindowVisible(self, hwnd: int) -> bool:
+            return True
+
         def ShowWindowAsync(self, hwnd: int, cmd: int) -> bool:
             calls.append(("show", hwnd, cmd))
             return True

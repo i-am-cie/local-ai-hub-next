@@ -39,6 +39,7 @@ from local_ai_hub.desktop.tray import (  # noqa: E402
     install_system_tray,
     tray_hide_notice_shown,
 )
+from local_ai_hub.instance import SingleInstanceIPCServer, send_show_command  # noqa: E402
 from local_ai_hub.lifecycle.services.settings_service import SettingsError, SettingsService  # noqa: E402
 from local_ai_hub.service import HubService  # noqa: E402
 
@@ -384,6 +385,50 @@ def test_close_hides_to_tray_and_keeps_backend_running(qapp: QApplication, servi
         window.service.stop_polling = orig_poll  # type: ignore[method-assign]
         if window.mcp_http is not None and orig_mcp_stop is not None:
             window.mcp_http.stop = orig_mcp_stop  # type: ignore[method-assign]
+        close_all(qapp, window)
+
+
+def test_single_instance_ipc_restores_tray_hidden_window_and_repaints(
+    qapp: QApplication, service: HubService, tmp_path: Path
+) -> None:
+    """Regression: second launch after close-to-tray must call show_main_window, not raw ShowWindow."""
+
+    window = make_window(qapp, service)
+    try:
+        controller, fake = install_fake(window)
+        assert controller is not None
+
+        # Spy the restore paint path so the Qt show/repaint sequence is asserted.
+        repaint_calls: list[int] = []
+        orig_repaint = window._repaint_after_restore
+
+        def _spy_repaint() -> None:
+            repaint_calls.append(1)
+            orig_repaint()
+
+        window._repaint_after_restore = _spy_repaint  # type: ignore[method-assign]
+        window.close()
+        qapp.processEvents()
+        assert not window.isVisible()
+        assert window._tray_hidden is True
+        assert window._shutdown_done is False
+
+        server = SingleInstanceIPCServer(tmp_path, window.show_main_window)
+        assert server.start() is True
+        try:
+            assert send_show_command(tmp_path, timeout_ms=1500) is True
+            wait_until(qapp, lambda: window.isVisible() and not window._tray_hidden)
+            qapp.processEvents()
+            assert window.isVisible()
+            assert window._tray_hidden is False
+            assert window._shutdown_done is False
+            # No duplicate close-to-tray notice and at least one immediate + one
+            # queued repaint pass ran through show_main_window().
+            assert len(fake.messages) == 1
+            assert len(repaint_calls) >= 2
+        finally:
+            server.stop()
+    finally:
         close_all(qapp, window)
 
 

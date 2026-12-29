@@ -381,6 +381,7 @@ def test_instance_and_fsutil_and_antidebug_helpers(monkeypatch: pytest.MonkeyPat
     assert lock.is_locked_by_other() is True
     assert instance._process_image_basename(0) == ""
     monkeypatch.setattr(instance.sys, "platform", "linux")
+    monkeypatch.setattr(instance, "send_show_command", lambda *_a, **_k: False)
     assert instance._process_image_basename(123) == ""
     assert instance.wake_existing_instance(tmp_path) is False
 
@@ -406,6 +407,7 @@ def test_instance_and_fsutil_and_antidebug_helpers(monkeypatch: pytest.MonkeyPat
 
         return SimpleNamespace(
             IsIconic=lambda *_a: 0,
+            IsWindowVisible=lambda *_a: 1,
             ShowWindowAsync=lambda *_a: 1,
             BringWindowToTop=lambda *_a: 1,
             SetForegroundWindow=lambda *_a: 1,

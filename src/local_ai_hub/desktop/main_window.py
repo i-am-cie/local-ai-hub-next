@@ -1772,6 +1772,18 @@ class MainWindow(QMainWindow):
         self.show_main_window()
         self.navigate(page_key)
 
+    def _repaint_after_restore(self) -> None:
+        """Force a full Qt paint pass after a tray/Windows show transition."""
+
+        if not self.isVisible():
+            return
+        central = self.centralWidget()
+        self.update()
+        if central is not None:
+            central.update()
+            central.repaint()
+        self.repaint()
+
     def show_main_window(self) -> None:
         was_hidden = self._tray_hidden
         self._tray_hidden = False
@@ -1798,6 +1810,11 @@ class MainWindow(QMainWindow):
         if controller is not None:
             with contextlib.suppress(Exception):
                 controller.refresh()
+        # A window hidden via hide() and restored later needs an explicit
+        # paint pass; otherwise Windows can briefly leave the client area
+        # blank when it was revealed outside Qt's show path.
+        self._repaint_after_restore()
+        QTimer.singleShot(0, self._repaint_after_restore)
 
     def hide_to_tray(self) -> bool:
         controller = self._tray_controller
