@@ -60,8 +60,8 @@ cli.py / api.py / mcp_server.py      可选 CLI、HTTP API 与 MCP 入口
 {
   "schema_version": 1,
   "name": "Local AI Hub 2026-12 精选目录",
-  "version": 11,
-  "updated_at": "2026-12-18"
+  "version": 12,
+  "updated_at": "2026-12-29"
 }
 ```
 

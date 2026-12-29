@@ -120,7 +120,7 @@ Accept: application/json
     "id": "latest",
     "version": 2,
     "updated_at": "2026-12-20T08:00:00+00:00",
-    "payload": { "schema_version": 1, "version": 11, "updated_at": "2026-12-18", "models": [] }
+    "payload": { "schema_version": 1, "version": 12, "updated_at": "2026-12-29", "models": [] }
   }
 ]
 ```

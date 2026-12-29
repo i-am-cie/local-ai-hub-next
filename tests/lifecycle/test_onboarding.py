@@ -416,7 +416,8 @@ def test_plan_prefers_local_models_when_available(populated_container):
     drama = ob.plan("drama")
     comps = {c["id"]: c for c in drama["components"]}
     assert comps["video"]["status"] == "ready"
-    assert comps["video"]["selected"]["name"] == "minimax_h3_ref2va_pruned_int8_convrot"
+    assert comps["video"]["selected"]["raw_name"] == "minimax_h3_ref2va_pruned_int8_convrot"
+    assert "INT8（旧）" in comps["video"]["selected"]["name"]
     assert comps["upscale"]["status"] == "ready"
     assert comps["audio"]["status"] == "ready"
     # 3D has no local model, so it falls back to a downloadable catalog model.
