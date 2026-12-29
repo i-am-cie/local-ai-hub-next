@@ -560,8 +560,7 @@ class DramaPipeline:
                     "shot_id": shot.get("id"),
                     "level": "info",
                     "message": (
-                        f"镜头 {shot.get('index')} {shot.get('title')} · "
-                        f"{STAGE_LABELS[stage]}：{SKIPPED_STAGE_NOTE}"
+                        f"镜头 {shot.get('index')} {shot.get('title')} · {STAGE_LABELS[stage]}：{SKIPPED_STAGE_NOTE}"
                     ),
                 },
             )
