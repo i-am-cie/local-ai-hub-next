@@ -25,9 +25,9 @@ skills/
 ## 技能如何被项目使用
 
 1. **注册**：在 `skills/registry.json` 的 `skills[]` 中增加条目（`id`、`version`、`path`、`docs`、`capabilities`、`search` 等）。
-2. **加载**：`app/services/skill_registry.py` 读取清单与 `data/skill_state.json`（运行期启用状态，位于被忽略的 `data/` 目录），校验路径与文档存在性。
+2. **加载**：`src/local_ai_hub/lifecycle/services/skill_registry.py` 读取清单与运行期启用状态文件（默认位于用户数据目录），校验路径与文档存在性。
 3. **调用**：后端 `SkillRegistryService.search()` 以子进程方式运行技能声明的 `search_script`（如 `ui-ux-pro-max/scripts/search.py`），带超时、参数白名单与结果上限。
-4. **呈现**：前端「技能中心」展示技能卡片、数据集统计、文档阅读器与在线检索；「设置」中的功能开关可以整体停用某个技能。
+4. **呈现**：桌面应用专业模式「技能管理」页展示技能卡片、数据集统计、文档阅读器与在线检索；「设置」中的功能开关可以整体停用某个技能。
 
 ## 已登记技能
 
@@ -38,9 +38,9 @@ skills/
 ### UI/UX Pro Max 在本项目中的落地位置
 
 - 设计系统母版：`design-system/local-ai-hub/MASTER.md`（本项目的 Source of Truth）
-- 设计令牌：`design-system/local-ai-hub/tokens.css` / `tokens.json`，并同步到 `web/css/tokens.css`
+- 设计令牌：`design-system/local-ai-hub/tokens.css` / `tokens.json`；桌面端主题令牌实现见 `src/local_ai_hub/desktop/theme.py`
 - 设计说明：`docs/DESIGN_SYSTEM.md`
-- 前端界面：`web/`（深色主题、双模式、符合 pro-rules 交付检查清单）
+- 界面实现：`src/local_ai_hub/desktop/`（PySide6 原生桌面，浅色暖色默认 + 深色主题，符合 pro-rules 交付检查清单）
 
 ## 新增技能（扩展）
 

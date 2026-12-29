@@ -1,5 +1,7 @@
 # 技能管理体系
 
+> **历史参考文档**：本文部分路径沿用早期 `app/` 目录结构；当前技能加载实现位于 `src/local_ai_hub/lifecycle/services/skill_registry.py`，桌面入口在专业模式「技能管理」页。其他架构信息请以 [`ARCHITECTURE.md`](ARCHITECTURE.md) 为准。
+
 Local AI Hub 采用「清单驱动 + 目录约定 + 运行期可开关」的轻量技能体系，UI/UX Pro Max 是首个完整纳入的技能。
 
 ## 1. 体系组成

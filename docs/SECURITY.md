@@ -1,5 +1,7 @@
-# 安全说明（SECURITY）
+# 安全说明
 
-统一安全文档已合并到仓库根目录的 [`SECURITY.md`](../SECURITY.md)（含漏洞报告流程、信任模型与 v0.12.7–v0.22.1 防逆向 / 防篡改说明）。
+本项目的统一安全策略、漏洞报告方式、支持版本与发布校验说明已合并到仓库根目录的 [`SECURITY.md`](../SECURITY.md)。
 
-当前基线：**v0.26.3（2026-12-28，C++17 原生扩展加速完整性校验：自研 `_native_core` 无第三方依赖，编译产物纳入签名清单，纯 Python 自动回退，详见根目录 SECURITY.md §8.4）**。此前 v0.25.1（2026-12-27，终端窗口闪屏热修：`feedback/store.py::_restrict_file_acl` 的 `icacls` 调用补 `hidden_subprocess_kwargs()`（`CREATE_NO_WINDOW` + `STARTF_USESHOWWINDOW` / `SW_HIDE`，与 `community_ai.py` 一致），新增 `tests/test_v0251_windowless_regression.py` 7 项窗口隐藏回归测试并恢复 `tests/test_windowless_v0131.py` 10 项全过；不改变安全边界。此前的 v0.25.0 对外分发前安全加固如下：Supabase 反馈加固迁移 + 列级 INSERT 授权/严格策略/附件归属/Storage 路径正则/DB 端按 client_id 限流；自建反馈服务端强制 lookup_token、流式限额读请求体、查询限流、统一 404、health 去 OAuth；桌面 MCP HTTP 桥允许无 Origin 的非浏览器客户端（仍拦截跨源 Origin / Sec-Fetch-Site）；外部 MCP 写/执行路由受 mcp_write_access 门控 + SSRF 目标筛查 + stdio 参数校验；编程工具别名白名单与命令脚本加引号；社区源 SSRF 与逐跳重定向复检；本地 TTS 去 `cmd /c` 改 argv 启动；外链统一 scheme 校验；工作台 on_hide 停任务；label 纯文本；诊断脱敏扩充；明文导出改 POST；移除宽松 CORS；frozen 忽略信任/自定义宿主环境变量，完整性非 ok 拒绝运行，onedir 完整性覆盖扩大，更新包安装暂存复核防 TOCTOU。详见根目录 SECURITY.md §8.2；v0.24.2 GitHub Star 引导、v0.24.1 反馈一级入口、v0.24.0 反馈真实附件/Supabase 后端等安全边界保持**）。本文件不再单独维护技术正文，避免两份内容漂移。
+- 报告漏洞：请使用 GitHub 私有漏洞报告（Security Advisories），不要公开提交包含敏感细节的 Issue。
+- 当前支持版本：`main` 分支上的最新发布（`0.29.x` 系列）。
+- 历史版本的安全加固记录见根目录 [`CHANGELOG.md`](../CHANGELOG.md)；云服务与反馈中心的数据边界见 [`CLOUD.md`](CLOUD.md) 与 [`FEEDBACK.md`](FEEDBACK.md)。

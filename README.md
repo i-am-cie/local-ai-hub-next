@@ -63,8 +63,8 @@ Get-FileHash .\LocalAIHub-Setup-0.29.5.exe -Algorithm SHA256
 - [用户指南](docs/USER_GUIDE.md) · [桌面端说明](docs/DESKTOP.md) · [使用说明](docs/USAGE.md)
 - [架构说明](docs/ARCHITECTURE.md) · [开发指南](docs/DEVELOPMENT.md) · [兼容性说明](docs/compatibility.md)
 - [AI 漫剧](docs/DRAMA.md) · [模型目录与 Supabase](docs/SUPABASE.md) · [云服务（可选自托管）](docs/CLOUD.md)
-- [安全说明](SECURITY.md) · [信任快照](docs/TRUST_SNAPSHOT.md) · [参与贡献](CONTRIBUTING.md)
-- [更新日志](CHANGELOG.md) · [问题反馈](https://github.com/i-am-cie/local-ai-hub-next/issues)
+- [安全说明](SECURITY.md) · [信任快照](docs/TRUST_SNAPSHOT.md) · [参与贡献](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md)
+- [更新日志](CHANGELOG.md) · [完整文档索引](docs/README.md) · [问题反馈](https://github.com/i-am-cie/local-ai-hub-next/issues) · [讨论区](https://github.com/i-am-cie/local-ai-hub-next/discussions)
 
 ## 从源码运行
 

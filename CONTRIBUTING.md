@@ -41,7 +41,15 @@ pytest -q --cov=local_ai_hub --cov-branch --cov-report=term-missing --cov-fail-u
 ## Commit / PR style
 
 Use focused commits (`fix:`, `feat:`, `docs:`, `test:`, `chore:`). Fill in the
-PR template and mention any security-boundary or catalog-version impact.
+PR template and mention any security-boundary or catalog-version change.
+
+## Security and community
+
+- Report vulnerabilities privately via [SECURITY.md](SECURITY.md); do not post
+  secrets, tokens, or personal paths in public issues or pull requests.
+- Participation is governed by our [Code of Conduct](CODE_OF_CONDUCT.md).
+- See [docs/README.md](docs/README.md) for the documentation map, including
+  which architecture documents reflect the current desktop codebase.
 
 ## License
 
