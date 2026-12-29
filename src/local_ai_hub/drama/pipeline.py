@@ -21,7 +21,7 @@ import json
 import threading
 from typing import Any
 
-from . import models, prompts
+from . import models, prompts, routing
 from .models import (
     CHARACTER_ROLE_LABELS,
     PROJECT_STAGES,
@@ -768,7 +768,8 @@ class DramaPipeline:
         if has_shots and not force:
             prompts.apply_prompt_defaults(project)
             return "skipped", False, "已有分镜，跳过生成"
-        provider = self.service.providers.resolve("llm", project)
+        provider = self.service.providers.resolve("llm", project, stage="script")
+        cloud_script = routing.route_for(project, "script").get("mode") == "cloud"
         note = ""
         simulated = False
         degraded_reason = ""
@@ -786,7 +787,10 @@ class DramaPipeline:
             }
             try:
                 result = provider.execute(request)
-            except Exception as exc:  # noqa: BLE001 - degrade to the built-in template instead of failing the stage
+            except Exception as exc:  # noqa: BLE001 - local providers degrade to the built-in template
+                if cloud_script:
+                    # 显式云端路由失败必须让阶段失败，绝不静默回退本地模板。
+                    raise ProviderError(f"云端剧本生成失败：{exc}") from exc
                 degraded_reason = str(exc)
                 self.service.store.append_log(
                     project["id"],
@@ -870,7 +874,7 @@ class DramaPipeline:
     def _stage_assets(self, project: dict[str, Any], task: dict[str, Any], *, force: bool) -> tuple[str, bool, str]:
         templates: TemplateLibrary = self.service.templates
         policy = (project.get("settings") or {}).get("approval_policy") or {}
-        provider = self.service.providers.resolve("image", project)
+        provider = self.service.providers.resolve("image", project, stage="assets")
         any_simulated = False
         for character in project.get("characters") or []:
             if not force and (character.get("three_view") or {}).get("image"):
@@ -1022,9 +1026,8 @@ class DramaPipeline:
     def _run_shot_stage(
         self, project: dict[str, Any], shot: dict[str, Any], stage: str
     ) -> tuple[str, dict[str, Any] | None, bool, str, str]:
-        provider = self.service.providers.resolve(
-            stage if stage in {"whitebox", "video", "voice", "upscale"} else "image", project
-        )
+        kind = routing.STAGE_KINDS.get(stage, "image")
+        provider = self.service.providers.resolve(kind, project, stage=stage)
         if stage == "whitebox":
             return self._shot_whitebox(project, shot, provider)
         if stage == "keyframe":
@@ -1378,7 +1381,7 @@ class DramaPipeline:
         exports.append(checklist_entry)
 
         final_entry: dict[str, Any] | None = None
-        compose_provider = self.service.providers.resolve("compose", project)
+        compose_provider = self.service.providers.resolve("compose", project, stage="compose")
         if compose_provider is not None:
             try:
                 result = compose_provider.execute(

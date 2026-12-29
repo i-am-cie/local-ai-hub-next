@@ -13,6 +13,8 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from .routing import normalize_stage_routing, sanitize_sensitive
+
 SCHEMA = "local-ai-hub.drama.project"
 SCHEMA_VERSION = 1
 TEMPLATE_PACK_SCHEMA = "local-ai-hub.drama.template_pack"
@@ -537,17 +539,25 @@ def normalize_settings(raw: Any) -> dict[str, Any]:
                     cfg[key] = value
                 elif key != "mode" and isinstance(value, dict):
                     cfg[key] = copy.deepcopy(value)
+        # 旧项目 / 导入包可能把 api_key / secret 等凭据写在 provider 配置里；
+        # 项目文档与导出包一律不得残留任何凭据，递归清洗后再保存。
+        cfg = sanitize_sensitive(cfg)
         providers[kind] = cfg
-    return {
+    auxiliary: dict[str, Any] = {}
+    for key in ("whitebox", "tts", "compose", "llm"):
+        raw_aux = data.get(key)
+        auxiliary[key] = sanitize_sensitive(copy.deepcopy(raw_aux)) if isinstance(raw_aux, dict) else {}
+    settings: dict[str, Any] = {
         "style": style,
         "upscale": upscale,
         "approval_policy": policy,
         "providers": providers,
-        "whitebox": copy.deepcopy(data.get("whitebox")) if isinstance(data.get("whitebox"), dict) else {},
-        "tts": copy.deepcopy(data.get("tts")) if isinstance(data.get("tts"), dict) else {},
-        "compose": copy.deepcopy(data.get("compose")) if isinstance(data.get("compose"), dict) else {},
-        "llm": copy.deepcopy(data.get("llm")) if isinstance(data.get("llm"), dict) else {},
+        "stage_routing": normalize_stage_routing(data.get("stage_routing")),
     }
+    settings.update(auxiliary)
+    # 兜底：整份 settings 再递归清洗一遍，任何残留的凭据类键（含旧项目 / 导入包
+    # 写在未知附属配置里的 api_key / secret / token）都不会落盘或进入导出包。
+    return sanitize_sensitive(settings)
 
 
 def empty_project(

@@ -16,6 +16,7 @@ Adapters currently shipped:
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import json
 import os
@@ -31,7 +32,7 @@ from pathlib import Path
 from typing import Any, TypeAlias
 
 from ..winproc import hidden_subprocess_kwargs
-from . import workflow_graph
+from . import routing, workflow_graph
 from .providers import ProviderError
 
 DEFAULT_COMFY_TIMEOUT = 240.0
@@ -196,15 +197,18 @@ class OpenAICompatibleTextProvider:
         record: dict[str, Any],
         *,
         chat_fn: Callable[..., Any] | None = None,
+        cloud: bool = False,
     ) -> None:
         self._registry = registry
         self._record = dict(record)
         self._chat_fn = chat_fn
+        self._cloud = cloud
         self._api_key: str | None = None
 
     @property
     def provider_id(self) -> str:
-        return f"llm:{self._record.get('id') or 'endpoint'}"
+        prefix = "cloud-llm" if self._cloud else "llm"
+        return f"{prefix}:{self._record.get('id') or 'endpoint'}"
 
     # ----------------------------------------------------------------- protocol
     def execute(self, request: dict[str, Any]) -> dict[str, Any]:
@@ -246,7 +250,9 @@ class OpenAICompatibleTextProvider:
     def _resolve_paths(self) -> Any:
         service = getattr(self._registry, "service", self._registry)
         container = getattr(service, "container", None)
-        return getattr(container, "paths", None) or getattr(service, "paths", None)
+        return (
+            getattr(container, "paths", None) or getattr(service, "paths", None) or getattr(service, "data_dir", None)
+        )
 
     def _load_secret(self) -> None:
         """Read the endpoint key via the sealed endpoint record (never logged/returned)."""
@@ -350,15 +356,45 @@ class OpenAITTSProvider:
         config: dict[str, Any],
         *,
         post_bytes: Callable[..., bytes] | None = None,
+        cloud: bool = False,
     ) -> None:
         self._registry = registry
         self._service = getattr(registry, "service", registry)
         self._cfg = dict(config)
         self._post_bytes = post_bytes or http_post_bytes
+        self._cloud = cloud
+        self._api_key: str | None = None
 
     @property
     def provider_id(self) -> str:
+        if self._cloud:
+            return f"cloud-tts:{self._cfg.get('id') or self._cfg.get('name') or 'openai'}"
         return f"tts:{self._cfg.get('name') or 'openai'}"
+
+    def _resolve_paths(self) -> Any:
+        service = getattr(self._registry, "service", self._registry)
+        container = getattr(service, "container", None)
+        return (
+            getattr(container, "paths", None) or getattr(service, "paths", None) or getattr(service, "data_dir", None)
+        )
+
+    def _load_secret(self) -> None:
+        """Read the endpoint key via the sealed endpoint record (never logged/returned)."""
+
+        record = self._cfg
+        secret = str(record.get("api_key") or record.get("secret") or "")
+        endpoint_id = record.get("id")
+        if not secret and endpoint_id:
+            paths = self._resolve_paths()
+            if paths is not None:
+                with contextlib.suppress(Exception):
+                    from local_ai_hub.lifecycle.services.endpoints import EndpointService
+
+                    detail = EndpointService(paths).get_endpoint(str(endpoint_id), reveal_secret=True)
+                    secret = str(detail.get("api_key") or detail.get("secret") or "")
+                    record.setdefault("base_url", detail.get("base_url"))
+                    record.setdefault("model", detail.get("model") or (detail.get("models") or [None])[0])
+        self._api_key = secret or None
 
     def execute(self, request: dict[str, Any]) -> dict[str, Any]:
         lines = request.get("lines") or []
@@ -370,6 +406,7 @@ class OpenAITTSProvider:
                 "provider": self.provider_id,
                 "note": "无对白行",
             }
+        self._load_secret()
         base = str(self._cfg.get("base_url") or "").rstrip("/")
         if not base:
             raise ProviderError("TTS 适配器未配置 base_url")
@@ -385,9 +422,8 @@ class OpenAITTSProvider:
         shot = request.get("shot") or {}
         shot_id = str(shot.get("id") or request.get("project_id") or "shot")
         headers: dict[str, str] = {}
-        api_key = self._cfg.get("api_key")
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
+        if self._api_key:
+            headers["Authorization"] = f"Bearer {self._api_key}"
 
         files: list[dict[str, Any]] = []
         for index, line in enumerate(lines, start=1):
@@ -427,6 +463,177 @@ class OpenAITTSProvider:
             "provider": self.provider_id,
             "data": {"files": files, "lines": lines},
         }
+
+
+class OpenAIImageProvider:
+    """OpenAI-compatible ``/images/generations`` image adapter (cloud image stage)."""
+
+    kind = "image"
+
+    def __init__(
+        self,
+        registry: Any,
+        record: dict[str, Any],
+        *,
+        post_json: Callable[..., dict[str, Any]] | None = None,
+        get_bytes: Callable[..., bytes] | None = None,
+    ) -> None:
+        self._registry = registry
+        self._service = getattr(registry, "service", registry)
+        self._record = dict(record)
+        self._post = post_json or http_post_json
+        self._get_bytes = get_bytes or http_get_bytes
+        self._api_key: str | None = None
+
+    @property
+    def provider_id(self) -> str:
+        return f"cloud-image:{self._record.get('id') or 'endpoint'}"
+
+    # ----------------------------------------------------------------- secret
+    def _resolve_paths(self) -> Any:
+        service = getattr(self._registry, "service", self._registry)
+        container = getattr(service, "container", None)
+        return (
+            getattr(container, "paths", None) or getattr(service, "paths", None) or getattr(service, "data_dir", None)
+        )
+
+    def _load_secret(self) -> None:
+        """Read the endpoint key via the sealed endpoint record (never logged/returned)."""
+
+        record = self._record
+        secret = str(record.get("api_key") or record.get("secret") or "")
+        endpoint_id = record.get("id")
+        if not secret and endpoint_id:
+            paths = self._resolve_paths()
+            if paths is not None:
+                with contextlib.suppress(Exception):
+                    from local_ai_hub.lifecycle.services.endpoints import EndpointService
+
+                    detail = EndpointService(paths).get_endpoint(str(endpoint_id), reveal_secret=True)
+                    secret = str(detail.get("api_key") or detail.get("secret") or "")
+                    record.setdefault("base_url", detail.get("base_url"))
+                    record.setdefault("model", detail.get("model") or (detail.get("models") or [None])[0])
+        self._api_key = secret or None
+
+    # ----------------------------------------------------------------- protocol
+    def execute(self, request: dict[str, Any]) -> dict[str, Any]:
+        self._load_secret()
+        base = str(self._record.get("base_url") or "").rstrip("/")
+        if not base:
+            raise ProviderError("云端图像端点未配置服务地址")
+        if not base.endswith("/v1"):
+            base += "/v1"
+        model = str(self._record.get("model") or request.get("model") or "").strip()
+        if not model:
+            raise ProviderError("云端图像模型未指定模型名")
+        prompt = str(request.get("prompt") or "").strip()
+        if not prompt:
+            raise ProviderError("缺少画面提示词，无法生成图像")
+        width = int(request.get("width") or 960)
+        height = int(request.get("height") or 540)
+        payload: dict[str, Any] = {
+            "model": model,
+            "prompt": prompt,
+            "size": f"{width}x{height}",
+            "n": 1,
+            "response_format": "b64_json",
+        }
+        headers: dict[str, str] = {}
+        if self._api_key:
+            headers["Authorization"] = f"Bearer {self._api_key}"
+        try:
+            raw = self._post(base + "/images/generations", payload, headers=headers, timeout=DEFAULT_HTTP_TIMEOUT)
+        except Exception as exc:  # noqa: BLE001 - transport/protocol errors wrapped below
+            raise ProviderError(f"云端图像模型调用失败：{exc.__class__.__name__}") from exc
+
+        items = raw.get("data") if isinstance(raw, dict) else None
+        if not isinstance(items, list) or not items:
+            raise ProviderError("图像服务未返回可用图片")
+        image_bytes, mime = self._extract_image(items[0])
+        if not image_bytes:
+            raise ProviderError("图像服务返回的内容无法解析")
+
+        project_id = str(request.get("project_id") or "")
+        shot = request.get("shot") or {}
+        shot_id = str(shot.get("id") or "shot")
+        rel = str(request.get("artifact_rel") or "").strip()
+        if not rel:
+            rel = f"assets/shots/{shot_id}/image.png"
+        rel = self._rel_with_mime(rel, mime)
+        path = self._service.store.write_asset(project_id, rel, image_bytes)
+        artifact = {
+            "kind": "image",
+            "path": path,
+            "mime": mime,
+            "simulated": False,
+            "provider": self.provider_id,
+        }
+        return {
+            "status": "done",
+            "artifact": artifact,
+            "simulated": False,
+            "provider": self.provider_id,
+            "data": {"files": [artifact], "model": model},
+        }
+
+    # ----------------------------------------------------------------- helpers
+    def _extract_image(self, item: Any) -> tuple[bytes, str]:
+        if not isinstance(item, dict):
+            return b"", ""
+        b64 = str(item.get("b64_json") or "").strip()
+        if b64:
+            if b64.startswith("data:"):
+                b64 = b64.split(",", 1)[-1]
+            try:
+                image_bytes = base64.b64decode(b64)
+            except (ValueError, TypeError) as exc:
+                raise ProviderError(f"图片 base64 内容无法解码：{exc.__class__.__name__}") from exc
+            return image_bytes, _image_mime_from_bytes(image_bytes)
+        url = str(item.get("url") or "").strip()
+        if url:
+            if not routing.is_public_url(url):
+                raise ProviderError("图像服务返回的下载地址不是公网 http(s) 地址")
+            headers: dict[str, str] = {}
+            if self._api_key:
+                headers["Authorization"] = f"Bearer {self._api_key}"
+            try:
+                image_bytes = self._get_bytes(url, headers=headers, timeout=DEFAULT_HTTP_TIMEOUT)
+            except Exception as exc:  # noqa: BLE001
+                raise ProviderError(f"下载生成图片失败：{exc.__class__.__name__}") from exc
+            return image_bytes, _image_mime_from_url(url)
+        return b"", ""
+
+    @staticmethod
+    def _rel_with_mime(rel: str, mime: str) -> str:
+        suffix = {
+            "image/jpeg": ".jpg",
+            "image/png": ".png",
+            "image/webp": ".webp",
+        }.get(mime, ".png")
+        if re.search(r"\.(png|jpe?g|webp)$", rel, re.IGNORECASE):
+            rel = re.sub(r"\.(png|jpe?g|webp)$", suffix, rel, flags=re.IGNORECASE)
+        elif not rel.endswith(suffix):
+            rel = rel + suffix
+        return rel
+
+
+def _image_mime_from_bytes(image: bytes) -> str:
+    if image[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if image[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if image[:4] == b"RIFF" and image[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/png"
+
+
+def _image_mime_from_url(url: str) -> str:
+    lowered = url.lower().split("?", 1)[0]
+    if lowered.endswith((".jpg", ".jpeg")):
+        return "image/jpeg"
+    if lowered.endswith(".webp"):
+        return "image/webp"
+    return "image/png"
 
 
 class ComfyUIWorkflowProvider:
@@ -738,6 +945,7 @@ __all__ = [
     "ComfyUIWorkflowProvider",
     "FFmpegComposeProvider",
     "OpenAICompatibleTextProvider",
+    "OpenAIImageProvider",
     "OpenAITTSProvider",
     "http_get_bytes",
     "http_get_json",

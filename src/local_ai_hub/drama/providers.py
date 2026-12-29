@@ -47,7 +47,7 @@ from local_ai_hub.comfy_stacks import (
     pick_qwen_image_weights,
 )
 
-from . import workflow_graph
+from . import routing, workflow_graph
 from .models import PROVIDER_KINDS, STAGE_LABELS, DramaValidationError
 
 PROVIDER_LABELS: dict[str, str] = {
@@ -282,11 +282,42 @@ class ProviderRegistry:
         return getattr(self.service, "templates", None)
 
     # ------------------------------------------------------------- resolving
-    def resolve(self, kind: str, project: dict[str, Any] | None = None) -> Any | None:
-        """Return a real provider for ``kind`` or ``None`` when only preview is possible."""
+    def _endpoint_service(self) -> Any:
+        """Open the sealed :class:`EndpointService`; ``None`` when no data dir exists."""
+
+        paths = self._paths()
+        if paths is None:
+            data_dir = getattr(self.service, "data_dir", None)
+            if data_dir is None:
+                return None
+            paths = data_dir
+        try:
+            from local_ai_hub.lifecycle.services.endpoints import EndpointService
+
+            return EndpointService(paths)
+        except Exception:  # noqa: BLE001 - corrupt / missing registry degrades to unavailable
+            return None
+
+    def resolve(
+        self,
+        kind: str,
+        project: dict[str, Any] | None = None,
+        stage: str | None = None,
+    ) -> Any | None:
+        """Return a real provider for ``kind`` / ``stage`` or ``None`` when only preview is possible.
+
+        ``stage`` accepts a drama stage name (``script`` / ``assets`` / ``keyframe`` ...);
+        omitted stages keep the legacy ``kind`` mapping.  Cloud routes resolve strictly:
+        a misconfigured cloud route raises :class:`ProviderError` and never falls back
+        to a local or placeholder provider.
+        """
 
         if kind not in PROVIDER_KINDS:
             raise DramaValidationError(f"未知能力类型：{kind}")
+        effective_stage = routing.derive_stage(kind, stage)
+        route = routing.route_for(project, effective_stage) if effective_stage else {"mode": "local"}
+        if route.get("mode") == "cloud":
+            return self._resolve_cloud(effective_stage or kind, route)
         if project is not None:
             cfg = ((project.get("settings") or {}).get("providers") or {}).get(kind) or {}
             if cfg.get("mode") == "placeholder":
@@ -301,6 +332,43 @@ class ProviderRegistry:
         if not info.get("available"):
             return None
         return self._build_native(kind, project)
+
+    def _resolve_cloud(self, stage: str, route: dict[str, str]) -> Any:
+        """Build the strict cloud adapter for ``stage``; failures raise ``ProviderError``."""
+
+        label = routing.STAGE_LABELS.get(stage, stage)
+        if stage not in routing.CLOUD_SUPPORTED_STAGES:
+            raise ProviderError(f"「{label}」仅支持本机运行，不能切换为云端模型")
+        endpoint_id = str(route.get("endpoint_id") or "").strip()
+        if not endpoint_id:
+            raise ProviderError(f"「{label}」已切换云端，但尚未选择模型服务端点")
+        service = self._endpoint_service()
+        if service is None:
+            raise ProviderError("当前环境缺少本地数据目录，无法读取模型服务端点配置")
+        try:
+            record = service.get_endpoint(endpoint_id)
+        except Exception:  # noqa: BLE001 - missing / corrupt endpoint record
+            raise ProviderError(f"云端模型服务端点不存在或已损坏：{endpoint_id}") from None
+        ok, reason = routing.cloud_eligible(record)
+        if not ok:
+            raise ProviderError(reason or "云端模型服务端点不可用")
+        model = (
+            str(route.get("model") or "").strip()
+            or str(record.get("model") or (record.get("models") or [None])[0] or "").strip()
+        )
+        if not model:
+            raise ProviderError("云端模型未指定模型名，请在环节设置中选择模型")
+        cloud_record: dict[str, Any] = dict(record)
+        cloud_record["model"] = model
+        if str(route.get("voice") or "").strip():
+            cloud_record["voice"] = str(route["voice"]).strip()
+        if stage == "script":
+            return adapters.OpenAICompatibleTextProvider(self, cloud_record, cloud=True)
+        if stage in {"assets", "keyframe"}:
+            return adapters.OpenAIImageProvider(self, cloud_record)
+        if stage == "voice":
+            return adapters.OpenAITTSProvider(self, cloud_record, cloud=True)
+        raise ProviderError(f"「{label}」不支持云端模型")
 
     def _match_adapter(self, kind: str, project: dict[str, Any] | None) -> dict[str, Any] | None:
         name: Any = None
@@ -367,7 +435,13 @@ class ProviderRegistry:
             probe = entry.get("last_probe") or {}
             return entry.get("status") == "online" or bool(probe.get("ok"))
 
-        eligible = [entry for entry in entries if online(entry)]
+        def local_only(entry: dict[str, Any]) -> bool:
+            host = routing.parse_host(str(entry.get("base_url") or ""))
+            return host is not None and routing.host_is_private(host)
+
+        # Local LLM detection must never pick a public cloud endpoint; only
+        # loopback / private LAN / local DNS registrations qualify.
+        eligible = [entry for entry in entries if online(entry) and local_only(entry)]
         ordered = sorted(eligible, key=lambda e: 0 if e.get("protocol") == "openai" else 1)
         return ordered[0] if ordered else None
 

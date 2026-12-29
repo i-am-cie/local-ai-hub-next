@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The project follows
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-29
+
+### Added
+
+- **AI 漫剧分环节本地 / 云端模型路由**：每个项目可在 `settings.stage_routing` 中为 `script / assets / keyframe / voice` 分别选择本机或云端模型（`whitebox / video / upscale / compose` 固定本机）；云端适配器覆盖 OpenAI 兼容文本（`/chat/completions`）、图像（`/images/generations`，支持 `b64_json` 与公网 `url` 下载）与配音（`/audio/speech`）。
+- 新增 `GET /api/drama/projects/{project_id}/routing` 与 `PUT /api/drama/projects/{project_id}/routing/{stage}`，返回脱敏端点视图与可选模型，不返回任何 API Key。
+- 专业模式新增「分环节模型路由」卡片：逐环节切换本机/云端、选择外部服务与模型；启用云端前二次确认并持续显示素材外发警示。简单模式保持轻量，仅在存在云端路由时显示一行提示。
+
+### Security
+
+- 云端凭据只保存在本机 `EndpointService` 数据目录，项目 JSON、导出包、日志与 API 响应均不保存或回传 `api_key / secret / token / authorization` 等敏感字段；保存路由时只保留 `mode / endpoint_id / model / voice`。
+- 云端端点必须为已启用的公网 OpenAI 兼容服务；本机/局域网地址不可作为云端端点，本地 LLM 自动探测也不会误选公网端点。
+- 云端路由失败（端点缺失、停用、私网、模型为空或调用失败）直接报错，绝不静默回退本地模型或占位预览；云端图像返回的下载 URL 同样限定公网 http(s)。
+
 ### Changed
 
 - **AI 漫剧简单/专业模式分流**：简单模式一键生成省略 `whitebox` 白模预演阶段并标记为 `skipped`，准备清单不再要求白模能力，简单引导跳过 3D / Blender / blender-mcp 可选组件；专业模式保留完整白模预演与工作流绑定。流水线 `continue_project` / 服务层新增可选 `skip_stages` 参数，默认行为不变。

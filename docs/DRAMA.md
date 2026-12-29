@@ -36,7 +36,14 @@ script → assets → whitebox → keyframe → video → voice → upscale → 
 
 阶段状态：`pending | running | done | preview | failed | skipped`；`done / preview / skipped` 视为完成。
 
-**简单模式与专业模式差异**：简单模式的「AI 漫剧」一键生成会省略 `whitebox`（白模预演）阶段，并以 `skipped` 记录，避免要求用户额外准备白模工作流；简单引导也不部署 3D / Blender / blender-mcp 可选组件。专业模式保留完整白模预演、白模工作流绑定与 Blender 相关组件；已有项目中的白模字段与产物不受影响。
+**简单模式与专业模式差异**：简单模式的「AI 漫剧」一键生成会省略 `whitebox`（白模预演）阶段，并以 `skipped` 标记，避免要求用户额外准备白模工作流；简单引导也不部署 3D / Blender / blender-mcp 可选组件。专业模式保留完整白模预演、白模工作流绑定与 Blender 相关组件；已有项目中的白模字段与产物不受影响。
+
+**分环节本地 / 云端模型路由（v0.30.0）**：项目可在 `settings.stage_routing` 中逐环节选择 `local`（默认，本机生成）或 `cloud`（外部模型服务）。云端仅支持 `script`（OpenAI 兼容 `/chat/completions`）、`assets` 与 `keyframe`（`/images/generations`，支持 `b64_json` 或公网 `url` 下载）、`voice`（`/audio/speech`）；`whitebox / video / upscale / compose` 固定本机。云端端点复用「设置 → 外部模型服务」中已启用的公网 OpenAI 兼容服务，且必须显式选择模型；私网/局域网端点不可作为云端服务，默认本机模式也不会自动选中公网端点。
+
+- **凭据边界**：每条路由只保存 `mode / endpoint_id / model / voice`，不保存 `api_key / secret / token / authorization / headers`；凭据只留在本机数据目录的 `endpoints.json`，运行期通过 `EndpointService` 读取。项目文件、导出包、日志与 API 响应均不回传密钥。
+- **不静默回退**：选择了云端后，若端点缺失/停用/非公网/缺模型或调用失败，该阶段直接报错，不会回退本地模型、内置题材模板或占位预览。
+- **显式外发提示**：桌面专业模式提供「分环节模型路由」卡片与保存前确认；简单模式不展示完整配置，仅在已有云端路由时显示一行提示，说明哪些环节会把梗概、提示词、参考图或配音文本发送到外部服务。
+- **REST API**：`GET /api/drama/projects/{project_id}/routing` 返回 8 个环节当前路由、脱敏端点列表与外发提示；`PUT /api/drama/projects/{project_id}/routing/{stage}` 保存单个环节路由（请求体 `{mode, endpoint_id, model, voice}`）。
 
 ## 3. 快速开始
 

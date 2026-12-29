@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import models, prompts
+from . import models, prompts, routing
 from .models import (
     DEFAULT_APPROVAL_POLICY,
     DEFAULT_STYLE,
@@ -502,6 +502,151 @@ class DramaService:
             project["updated_at"] = now_iso()
             refresh_project(project)
             self.store.save_project(project)
+        return _with_edit_hint(project)
+
+    # ------------------------------------------------------- stage routing
+    def _endpoint_service(self) -> Any | None:
+        paths = getattr(self.container, "paths", None) if self.container is not None else None
+        paths = paths or self.data_dir
+        try:
+            from local_ai_hub.lifecycle.services.endpoints import EndpointService
+
+            return EndpointService(paths)
+        except Exception:  # noqa: BLE001 - corrupt / missing registry degrades to empty list
+            return None
+
+    def _list_endpoint_views(self) -> list[dict[str, Any]]:
+        service = self._endpoint_service()
+        if service is None:
+            return []
+        try:
+            entries = service.list_endpoints()
+        except Exception:  # noqa: BLE001
+            return []
+        views: list[dict[str, Any]] = []
+        for record in entries:
+            ok, reason = routing.cloud_eligible(record)
+            views.append(
+                {
+                    "id": record.get("id"),
+                    "name": record.get("name"),
+                    "base_url": record.get("base_url"),
+                    "protocol": record.get("protocol"),
+                    "enabled": bool(record.get("enabled", True)),
+                    "status": record.get("status"),
+                    "api_key_set": bool(record.get("api_key_set")),
+                    "api_key_hint": record.get("api_key_hint"),
+                    "models": list(record.get("models") or []),
+                    "cloud_eligible": ok,
+                    "reason": reason,
+                }
+            )
+        return views
+
+    def routing_options(self, project_id: str | None = None) -> dict[str, Any]:
+        """Stage-level local/cloud routing options for the settings UI.
+
+        ``project_id`` is optional; when omitted every stage defaults to local.
+        Endpoint views never expose the API key — only ``api_key_set`` / hint.
+        """
+
+        project = self.get_project(project_id) if project_id else None
+        capabilities = self.providers.capabilities()
+        endpoints = self._list_endpoint_views()
+        cloud_ready = any(item["cloud_eligible"] for item in endpoints)
+
+        stages_out: list[dict[str, Any]] = []
+        for stage in routing.STAGES:
+            route = routing.route_for(project, stage)
+            kind = routing.STAGE_KINDS[stage]
+            endpoint_id = route["endpoint_id"]
+            endpoint_name = ""
+            if endpoint_id:
+                match = next((item for item in endpoints if item["id"] == endpoint_id), None)
+                endpoint_name = str(match["name"]) if match else ""
+            local_ready = bool((capabilities.get(kind) or {}).get("available"))
+            stages_out.append(
+                {
+                    "stage": stage,
+                    "kind": kind,
+                    "label": routing.STAGE_LABELS[stage],
+                    "mode": route["mode"],
+                    "cloud_supported": stage in routing.CLOUD_SUPPORTED_STAGES,
+                    "endpoint_id": endpoint_id,
+                    "endpoint_name": endpoint_name,
+                    "model": route["model"],
+                    "voice": route["voice"],
+                    "local_ready": local_ready,
+                    "cloud_ready": cloud_ready,
+                    "note": routing.STAGE_NOTES[stage],
+                }
+            )
+        active_cloud = [item["stage"] for item in stages_out if item["mode"] == "cloud"]
+        return {
+            "stages": stages_out,
+            "endpoints": endpoints,
+            "external_notice": (
+                "云端模型为第三方服务；API Key 仅保存在本机「外部模型服务」配置中，"
+                "项目文档、导出包与日志都不会保存任何凭据。"
+            ),
+            "has_cloud_routes": bool(active_cloud),
+            "active_cloud_stages": active_cloud,
+        }
+
+    def update_stage_routing(self, project_id: str, stage: str, config: dict[str, Any]) -> dict[str, Any]:
+        """Validate and persist the per-stage local/cloud route; returns the full project."""
+
+        if stage not in routing.STAGES:
+            raise DramaValidationError(f"未知阶段：{stage}；可选：{', '.join(routing.STAGES)}")
+        raw = _require_dict(config, "环节路由配置")
+        # 仅保留四个允许字段；任何 api_key / secret / token / header 等凭据一律静默丢弃。
+        clean = {
+            "mode": str(raw.get("mode") or "local").strip().lower(),
+            "endpoint_id": str(raw.get("endpoint_id") or "").strip(),
+            "model": str(raw.get("model") or "").strip(),
+            "voice": str(raw.get("voice") or "").strip(),
+        }
+        if clean["mode"] not in routing.VALID_MODES:
+            raise DramaValidationError("模式必须是 local（本机）或 cloud（云端）")
+        if clean["mode"] == "local":
+            clean["endpoint_id"] = ""
+            clean["model"] = ""
+            clean["voice"] = ""
+        else:
+            if stage not in routing.CLOUD_SUPPORTED_STAGES:
+                raise DramaValidationError(f"「{routing.STAGE_LABELS[stage]}」仅支持本机运行，不能切换云端")
+            service = self._endpoint_service()
+            if service is None:
+                raise DramaValidationError("当前环境缺少本地数据目录，无法读取模型服务端点配置")
+            if not clean["endpoint_id"]:
+                raise DramaValidationError("云端路由需要选择一个模型服务端点")
+            try:
+                record = service.get_endpoint(clean["endpoint_id"])
+            except Exception:  # noqa: BLE001 - missing / corrupt endpoint record
+                raise DramaValidationError(f"云端模型服务端点不存在或已损坏：{clean['endpoint_id']}") from None
+            ok, reason = routing.cloud_eligible(record)
+            if not ok:
+                raise DramaValidationError(reason or "云端模型服务端点不可用")
+            if not clean["model"]:
+                clean["model"] = str(record.get("model") or (record.get("models") or [None])[0] or "").strip()
+            if not clean["model"]:
+                raise DramaValidationError("云端模型未指定模型名，请先选择模型")
+        with self.store.lock:
+            project = self.store.load_project(project_id)
+            settings = models.normalize_settings(project.get("settings"))
+            routing_map = settings.setdefault("stage_routing", {})
+            routing_map[stage] = clean
+            settings["stage_routing"] = routing.normalize_stage_routing(settings["stage_routing"])
+            project["settings"] = settings
+            project["revision"] = int(project.get("revision") or 1) + 1
+            project["updated_at"] = now_iso()
+            refresh_project(project)
+            self.store.save_project(project)
+        self._log(
+            project_id,
+            f"环节「{routing.STAGE_LABELS[stage]}」路由已更新为：{clean['mode']}",
+            stage=stage,
+        )
         return _with_edit_hint(project)
 
     # ------------------------------------------------------------- storage / delete

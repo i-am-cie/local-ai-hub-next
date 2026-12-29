@@ -136,7 +136,20 @@ KIND_STAGE_BIND: dict[str, str] = {
     "voice": "voice",
 }
 
-PRIVACY_NOTE = "默认只在这台电脑上生成；如果你在「设置 → 外部模型服务」里加了在线模型，素材会发送到那个服务。"
+PRIVACY_NOTE = (
+    "默认全程在本机生成；只有在「分环节模型路由」里显式把某个环节选为云端，"
+    "该环节的梗概、提示词、参考图或配音文本才会发送到所选外部服务；"
+    "API Key 只保存在本机模型服务配置中，不写入项目文件。"
+)
+
+#: 保存云端路由前的显式外发提示（与设置页的 API Key 说明保持一致）。
+CLOUD_EXFIL_NOTICE = (
+    "启用云端后，本环节的梗概、提示词、参考图或配音文本会发送到所选外部服务；"
+    "API Key 只保存在本机模型服务配置中，不写入项目文件。"
+)
+
+#: 简单模式的轻量本机说明（与 PRIVACY_NOTE 的诚实口径一致）。
+SIMPLE_LOCAL_NOTE = "默认全程在本机生成；只有显式选择云端的环节，才会把对应素材发送到外部服务。"
 
 
 def _fmt_bytes(value: Any) -> str:
@@ -567,6 +580,10 @@ class DramaPage(ScrollPage):
         self._style_combo: QComboBox | None = None
         self._premise_edit: QPlainTextEdit | None = None
         self._mode_combo: QComboBox | None = None
+        # 分环节路由：当前可用于云端的外部端点（每次渲染重建）。
+        self._route_eligible: list[dict[str, Any]] = []
+        # 分环节路由每行的控件引用（每次渲染重建，供交互测试与局部刷新使用）。
+        self._route_rows: list[dict[str, Any]] = []
 
         # ------------------------------------------------- simple 模式向导
         # 简单 / 专业模式来自全局设置（settings.mode，默认 simple）；专业模式保持原有全功能页面。
@@ -837,7 +854,7 @@ class DramaPage(ScrollPage):
         details.setVisible(False)
         detail_btn.clicked.connect(lambda: details.setVisible(not details.isVisible()))
         card.box.addWidget(details)
-        card.box.addWidget(label("默认只在这台电脑上生成，不会上传你的想法。", "muted", wrap=True))
+        card.box.addWidget(label(SIMPLE_LOCAL_NOTE, "muted", wrap=True))
 
     def _simple_prep_action(self, missing: list[dict[str, Any]]) -> None:
         """One primary action: start an installed ComfyUI, re-detect, or go to the prep page."""
@@ -1469,6 +1486,7 @@ class DramaPage(ScrollPage):
         self._render_library()
         if self._project is not None:
             self._render_overview()
+            self._render_routing()
             self._render_setup()
             self._render_stages()
             self._render_board()
@@ -1674,6 +1692,7 @@ class DramaPage(ScrollPage):
         card.box.addLayout(top)
         card.box.addWidget(label("一句话想法 + 选择题材，其余参数自动取默认值，一键开始生成。", "muted", wrap=True))
         self.body.addWidget(card)
+        self._render_simple_routing_notice()
 
         if self._wizard_state == "working" and self._wizard_finished():
             self._wizard_state = "done"
@@ -1736,7 +1755,7 @@ class DramaPage(ScrollPage):
         row.addStretch(1)
         card.box.addLayout(row)
         if not missing:
-            card.box.addWidget(label("默认只在这台电脑上生成，不会上传你的想法。", "muted", wrap=True))
+            card.box.addWidget(label(SIMPLE_LOCAL_NOTE, "muted", wrap=True))
         self.body.addWidget(card)
 
     def _wz_update_genre_hint(self) -> None:
@@ -1808,7 +1827,7 @@ class DramaPage(ScrollPage):
                     wrap=True,
                 )
             )
-        card.box.addWidget(label("默认只在这台电脑上生成，不会上传你的想法。", "muted", wrap=True))
+        card.box.addWidget(label(SIMPLE_LOCAL_NOTE, "muted", wrap=True))
         message, _speed = self._wizard_latest_progress()
         if message:
             card.box.addWidget(label(message, "muted", wrap=True))
@@ -2058,6 +2077,294 @@ class DramaPage(ScrollPage):
         row.addWidget(delete_btn)
         row.addStretch(1)
         card.box.addLayout(row)
+        self._render_overview_cloud_notice(card)
+        self.body.addWidget(card)
+
+    # ------------------------------------------------------------- routing: local / cloud
+    def _routing_data(self) -> dict[str, Any] | None:
+        """Read the stage routing options from the backend; tolerate missing / failing backend."""
+
+        if not self._project_id:
+            return None
+        fetch = getattr(self._drama, "routing_options", None)
+        if not callable(fetch):
+            return None
+        try:
+            data = fetch(self._project_id)
+        except drama_models.DramaError:
+            return None
+        return data if isinstance(data, dict) else None
+
+    def _cloud_stage_labels(self, routing: dict[str, Any], active_ids: list[str]) -> list[str]:
+        """Human labels for the stages currently routed to the cloud."""
+
+        stages = routing.get("stages") or []
+        by_id = {str(s.get("stage")): s for s in stages}
+        labels: list[str] = []
+        for sid in active_ids:
+            stage = by_id.get(str(sid))
+            if stage is None:
+                continue
+            labels.append(str(stage.get("label") or drama_models.STAGE_LABELS.get(str(sid), sid)))
+        if labels:
+            return labels
+        for stage in stages:
+            if str(stage.get("mode") or "local") == "cloud":
+                labels.append(str(stage.get("label") or stage.get("stage")))
+        return labels
+
+    def _render_overview_cloud_notice(self, card: Card) -> None:
+        """Warn next to the continue buttons when any stage is routed to an external service."""
+
+        routing = self._routing_data()
+        if not routing or not routing.get("has_cloud_routes"):
+            return
+        labels = self._cloud_stage_labels(routing, [str(s) for s in (routing.get("active_cloud_stages") or [])])
+        target = "、".join(labels) if labels else "部分环节"
+        card.box.addWidget(label(f"已启用云端：{target}（对应素材将发送到外部服务）", "warn", wrap=True))
+
+    def _render_routing(self) -> None:
+        """专业模式：逐环节选择本机 / 云端模型路由（简单模式不展示完整配置面板）。"""
+
+        routing = self._routing_data()
+        if routing is None:
+            return
+        stages = routing.get("stages") or []
+        if not stages:
+            return
+        endpoints = routing.get("endpoints") or []
+        self._route_eligible = [ep for ep in endpoints if ep.get("cloud_eligible") and ep.get("enabled")]
+        has_cloud = bool(routing.get("has_cloud_routes"))
+        active_ids = [str(s) for s in (routing.get("active_cloud_stages") or [])]
+
+        card = Card()
+        top = QHBoxLayout()
+        top.addWidget(label("分环节模型路由", "h3"))
+        top.addStretch(1)
+        if has_cloud:
+            top.addWidget(badge("已启用云端", "red"))
+        card.box.addLayout(top)
+
+        notice = str(routing.get("external_notice") or "").strip()
+        if notice:
+            card.box.addWidget(label(notice, "muted", wrap=True))
+
+        cloud_labels = self._cloud_stage_labels(routing, active_ids)
+        if has_cloud and cloud_labels:
+            card.box.addWidget(
+                label(f"已启用云端：{'、'.join(cloud_labels)}（素材将发送到外部服务）", "warn", wrap=True)
+            )
+
+        if not self._route_eligible:
+            card.box.addWidget(
+                label(
+                    "当前没有可用的公网外部模型服务；可到「设置 → 外部模型服务」添加兼容 OpenAI 的服务后再选择云端。",
+                    "muted",
+                    wrap=True,
+                )
+            )
+            guide_row = QHBoxLayout()
+            guide_btn = make_button("前往添加外部模型服务", "secondary", size="xs", icon_name="settings")
+            guide_btn.setToolTip("跳转到设置页的外部模型服务配置")
+            guide_btn.clicked.connect(lambda: self._navigate_prep("voice"))
+            guide_row.addWidget(guide_btn)
+            guide_row.addStretch(1)
+            card.box.addLayout(guide_row)
+
+        self._route_rows = []
+        for stage in stages:
+            self._routing_stage_row(card, stage)
+        self.body.addWidget(card)
+
+    def _eligible_endpoint(self, endpoint_id: str) -> dict[str, Any] | None:
+        for ep in getattr(self, "_route_eligible", []) or []:
+            if str(ep.get("id") or "") == endpoint_id:
+                return ep
+        return None
+
+    def _routing_stage_row(self, card: Card, stage: dict[str, Any]) -> None:
+        stage_id = str(stage.get("stage") or "")
+        label_text = str(stage.get("label") or drama_models.STAGE_LABELS.get(stage_id, stage_id))
+        mode = str(stage.get("mode") or "local")
+        supported = bool(stage.get("cloud_supported"))
+        local_ready = bool(stage.get("local_ready"))
+        cloud_ready = bool(stage.get("cloud_ready"))
+        note = str(stage.get("note") or "")
+
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        head.addWidget(label(label_text, "small"), 1)
+        if not supported:
+            head.addWidget(badge("仅本机", "gray"), 0)
+        elif mode == "cloud":
+            head.addWidget(badge("云端", "red"), 0)
+        else:
+            head.addWidget(badge("本机", "green"), 0)
+        status_parts: list[str] = []
+        if local_ready:
+            status_parts.append("本机可用")
+        if cloud_ready:
+            status_parts.append("云端可用")
+        if note:
+            status_parts.append(note)
+        if status_parts:
+            head.addWidget(label(" · ".join(status_parts), "muted"), 0)
+        card.box.addLayout(head)
+
+        mode_combo = QComboBox()
+        mode_combo.addItem("本机", "local")
+        mode_combo.addItem("云端", "cloud")
+        if mode == "cloud":
+            mode_combo.setCurrentIndex(1)
+        if not supported:
+            cloud_idx = mode_combo.findData("cloud")
+            mode_combo.model().item(cloud_idx).setEnabled(False)
+
+        endpoint_combo = QComboBox()
+        endpoint_combo.setMinimumWidth(200)
+        current_ep = str(stage.get("endpoint_id") or "")
+        for ep in self._route_eligible:
+            ep_id = str(ep.get("id") or "")
+            models = [str(m) for m in (ep.get("models") or [])]
+            hint = " · ".join(models[:3])
+            text = str(ep.get("name") or ep_id) + (f"（{hint}）" if hint else "")
+            endpoint_combo.addItem(text, ep_id)
+        ep_idx = endpoint_combo.findData(current_ep)
+        if ep_idx >= 0:
+            endpoint_combo.setCurrentIndex(ep_idx)
+
+        model_combo = QComboBox()
+        model_combo.setEditable(True)
+        model_combo.setMinimumWidth(180)
+        self._populate_route_models(model_combo, endpoint_combo, stage)
+
+        voice_edit: QLineEdit | None = None
+        if stage_id == "voice":
+            voice_edit = QLineEdit(str(stage.get("voice") or ""))
+            voice_edit.setPlaceholderText("音色 / 音色名称（可留空）")
+
+        ctrl = QHBoxLayout()
+        ctrl.setSpacing(8)
+        ctrl.addWidget(label("运行方式", "small"), 0)
+        ctrl.addWidget(mode_combo, 0)
+        ctrl.addWidget(label("外部服务", "small"), 0)
+        ctrl.addWidget(endpoint_combo, 1)
+        ctrl.addWidget(label("模型", "small"), 0)
+        ctrl.addWidget(model_combo, 1)
+        if voice_edit is not None:
+            ctrl.addWidget(label("音色", "small"), 0)
+            ctrl.addWidget(voice_edit, 1)
+        save_btn = make_button("保存", "secondary", size="xs", icon_name="check")
+        save_btn.setToolTip("保存该环节的本机 / 云端路由")
+        ctrl.addWidget(save_btn, 0)
+        card.box.addLayout(ctrl)
+
+        def _sync_controls(*_: Any) -> None:
+            use_cloud = mode_combo.currentData() == "cloud"
+            endpoint_combo.setEnabled(use_cloud)
+            model_combo.setEnabled(use_cloud)
+            if voice_edit is not None:
+                voice_edit.setEnabled(use_cloud)
+            if use_cloud:
+                self._populate_route_models(model_combo, endpoint_combo, stage)
+
+        mode_combo.currentIndexChanged.connect(_sync_controls)
+        endpoint_combo.currentIndexChanged.connect(_sync_controls)
+        _sync_controls()
+
+        save_btn.clicked.connect(
+            lambda _=False: self._save_stage_routing(stage, mode_combo, endpoint_combo, model_combo, voice_edit)
+        )
+        self._route_rows.append(
+            {
+                "stage": stage_id,
+                "mode": mode_combo,
+                "endpoint": endpoint_combo,
+                "model": model_combo,
+                "voice": voice_edit,
+                "save": save_btn,
+            }
+        )
+
+    def _populate_route_models(self, model_combo: QComboBox, endpoint_combo: QComboBox, stage: dict[str, Any]) -> None:
+        ep = self._eligible_endpoint(str(endpoint_combo.currentData() or ""))
+        models = [str(m) for m in (ep.get("models") if ep else [])]
+        current = str(stage.get("model") or "")
+        model_combo.blockSignals(True)
+        model_combo.clear()
+        for model in models:
+            model_combo.addItem(model)
+        if current:
+            hit = model_combo.findText(current)
+            if hit >= 0:
+                model_combo.setCurrentIndex(hit)
+            else:
+                model_combo.setEditText(current)
+        model_combo.blockSignals(False)
+
+    def _save_stage_routing(
+        self,
+        stage: dict[str, Any],
+        mode_combo: QComboBox,
+        endpoint_combo: QComboBox,
+        model_combo: QComboBox,
+        voice_edit: QLineEdit | None,
+    ) -> None:
+        pid = self._project_id
+        if not pid:
+            return
+        stage_id = str(stage.get("stage") or "")
+        mode = str(mode_combo.currentData() or "local")
+        supported = bool(stage.get("cloud_supported"))
+        if mode == "cloud" and not supported:
+            self.notify("该环节只支持本机生成，无法切换到云端", "warn", 2600)
+            return
+
+        payload: dict[str, Any] = {"mode": mode}
+        if voice_edit is not None:
+            payload["voice"] = voice_edit.text().strip()
+
+        if mode == "cloud":
+            endpoint_id = str(endpoint_combo.currentData() or "")
+            model = model_combo.currentText().strip()
+            if not endpoint_id:
+                self.notify("请先选择一个可用的外部模型服务", "warn", 2600)
+                return
+            if not model:
+                self.notify("请填写或选择模型名称", "warn", 2600)
+                return
+            # 保存云端路由前必须显式确认外发；取消则不调用后端保存。
+            if not self._confirm("启用云端生成", CLOUD_EXFIL_NOTICE, ok="继续使用云端"):
+                self.notify("已取消，云端路由未保存", "info", 2600)
+                return
+            payload.update({"endpoint_id": endpoint_id, "model": model})
+
+        update = getattr(self._drama, "update_stage_routing", None)
+        if not callable(update):
+            self.notify("当前版本暂不支持分环节路由保存", "error", 3200)
+            return
+        try:
+            updated = update(pid, stage_id, payload)
+        except drama_models.DramaError as exc:
+            self.notify(f"保存失败：{exc}", "error", 3200)
+            return
+        if isinstance(updated, dict):
+            self._project = updated
+        self._reload_project_state()
+        self.notify("已保存分环节模型路由", "success", 2200)
+
+    def _render_simple_routing_notice(self) -> None:
+        """简单模式：不展示配置面板，仅在已有云端路由时给出一行外发提示。"""
+
+        routing = self._routing_data()
+        if not routing or not routing.get("has_cloud_routes"):
+            return
+        labels = self._cloud_stage_labels(routing, [str(s) for s in (routing.get("active_cloud_stages") or [])])
+        target = "、".join(labels) if labels else "部分环节"
+        card = Card(flat=True, margins=(14, 12, 14, 12), spacing=6)
+        card.box.addWidget(
+            label(f"已启用云端：{target}（对应素材将发送到外部服务）；其余环节仍在本机生成。", "warn", wrap=True)
+        )
         self.body.addWidget(card)
 
     # ------------------------------------------------------------- detail: setup

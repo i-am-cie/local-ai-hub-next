@@ -282,6 +282,33 @@ def drama_project_checklist(request: Request, project_id: str) -> dict[str, Any]
     return _service(request).export_checklist(project_id)
 
 
+# ------------------------------------------------------------- routing
+@router.get("/drama/projects/{project_id}/routing", tags=["drama"])
+def drama_project_routing(request: Request, project_id: str) -> dict[str, Any]:
+    """返回各阶段本地/云端路由选项、可用端点与云端提示（响应不含 api_key 等敏感字段）。"""
+
+    return _service(request).routing_options(project_id)
+
+
+@router.put("/drama/projects/{project_id}/routing/{stage}", tags=["drama"])
+def drama_update_stage_routing(
+    request: Request,
+    project_id: str,
+    stage: str,
+    body: Any = Body(default=None),
+) -> dict[str, Any]:
+    """更新某一阶段的路由配置（mode/endpoint_id/model/voice）。
+
+    非法阶段、私网/未启用端点、缺模型或不支持云端的阶段由服务层抛出
+    ``DramaValidationError``，由既有异常处理器转 400；请求体中夹带的
+    ``api_key``/``secret``/``headers`` 等敏感字段在服务层被丢弃。
+    """
+
+    service = _service(request)
+    project = service.update_stage_routing(project_id, stage, _payload(body))
+    return {"project": project, "routing": service.routing_options(project_id)}
+
+
 @router.get("/drama/projects/{project_id}/logs", tags=["drama"])
 def drama_project_logs(
     request: Request,
