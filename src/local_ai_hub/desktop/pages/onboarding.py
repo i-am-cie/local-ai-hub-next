@@ -2043,13 +2043,13 @@ class OnboardingPage(ScrollPage):
                 and str(p.get("id") or "") not in bulk_ids
             ]
             if excluded_names:
-                note = (
+                bulk_note = (
                     f"一次选中当前清单里的全部用途；「{'、'.join(excluded_names)}」只是已有用途的低配组合，"
                     "不重复勾选，省得重复下载。"
                 )
             else:
-                note = "一次选中当前清单里的全部用途，仍可单独调整。"
-            bulk_card.box.addWidget(label(note, "small", wrap=True))
+                bulk_note = "一次选中当前清单里的全部用途，仍可单独调整。"
+            bulk_card.box.addWidget(label(bulk_note, "small", wrap=True))
             head.box.addWidget(bulk_card)
         self.body.addWidget(head)
         self.body.addWidget(self._purpose_legend_card())
