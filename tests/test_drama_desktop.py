@@ -221,7 +221,6 @@ def test_run_shot_only_touches_target_shot(qapp: QApplication, container: AppCon
         page.select_project(project["id"])
         wait_until(qapp, lambda: page._project is not None)
 
-        before_tasks = len(drama.list_tasks(project["id"]))
         shots = [(ep, scene, shot) for ep, scene, shot in drama_models.iter_shots(project)]
         target = shots[0][2]
         before = {
@@ -233,10 +232,12 @@ def test_run_shot_only_touches_target_shot(qapp: QApplication, container: AppCon
         }
 
         page.run_shot(target["id"])
-        wait_until(qapp, lambda: len(drama.list_tasks(project["id"])) > before_tasks)
-
-        tasks = drama.list_tasks(project["id"])
-        assert any(t["kind"] == "shot" and t["shot_id"] == target["id"] for t in tasks)
+        # The task file is rewritten during execution; poll for the matching
+        # shot record rather than asserting on a single list_tasks snapshot.
+        wait_until(
+            qapp,
+            lambda: any(t["kind"] == "shot" and t["shot_id"] == target["id"] for t in drama.list_tasks(project["id"])),
+        )
 
         def _target_stage_changed() -> bool:
             fresh = drama.get_project(project["id"])
