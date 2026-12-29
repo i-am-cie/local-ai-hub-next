@@ -249,9 +249,11 @@ def test_simple_mode_uses_eight_item_sidebar_without_workbench_and_lands_on_home
     try:
         wait_until(
             qapp,
-            lambda: window.current_key == "dashboard"
-            and not window.catalog_chip.isVisibleTo(window)
-            and not window.top_scan_btn.isVisibleTo(window),
+            lambda: (
+                window.current_key == "dashboard"
+                and not window.catalog_chip.isVisibleTo(window)
+                and not window.top_scan_btn.isVisibleTo(window)
+            ),
         )
         assert list(window.nav_buttons) == [
             "dashboard",
