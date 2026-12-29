@@ -208,6 +208,9 @@ def test_model_mutex_released_after_terminal_state(app_paths) -> None:
         wait_for(lambda: container.engine.get_deployment(dep["id"])["progress"] >= 20)
         container.engine.cancel(dep["id"])
         wait_for(lambda: container.engine.get_deployment(dep["id"])["status"] == "cancelled")
+        # ``cancelled`` is persisted just before the worker's finally block
+        # releases its OS locks; wait for the release to avoid a test-only race.
+        wait_for(lambda: not container.engine.ownership.is_model_held("qwen3-0.6b"))
 
         # The model lock is free after the terminal state: a fresh submit works
         # and later resume is not blocked by a stale lease.
@@ -413,8 +416,10 @@ def test_locks_held_while_terminal_state_persisted(app_paths) -> None:
         )
         # Once the terminal state has landed, the locks are released.
         wait_for(
-            lambda: not container.engine.ownership.is_deployment_held(dep["id"])
-            and not container.engine.ownership.is_model_held("qwen3-0.6b")
+            lambda: (
+                not container.engine.ownership.is_deployment_held(dep["id"])
+                and not container.engine.ownership.is_model_held("qwen3-0.6b")
+            )
         )
     finally:
         container.close()
@@ -434,8 +439,10 @@ def test_shutdown_does_not_release_locks_before_worker_finishes(app_paths) -> No
         # 引擎不在 worker 结束前代其释放。等待 worker 完成后锁应已释放。
         adapter.gate.set()
         wait_for(
-            lambda: not container.engine.ownership.is_deployment_held(dep["id"])
-            and not container.engine.ownership.is_model_held("qwen3-0.6b")
+            lambda: (
+                not container.engine.ownership.is_deployment_held(dep["id"])
+                and not container.engine.ownership.is_model_held("qwen3-0.6b")
+            )
         )
     finally:
         container.close()
