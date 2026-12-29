@@ -77,9 +77,8 @@ node --check src\local_ai_hub\static\app.js
 | Desktop GUI shard 1–4 | PySide6 离屏 GUI 测试（按文件分片、单文件超时） |
 | Coverage gate | 合并核心与 GUI 覆盖率，要求 ≥ 85% |
 | Minimum dependency matrix | 验证声明依赖下界 |
-| macOS smoke | macOS 核心冒烟（push main 时跳过） |
 
-所有 Actions 均固定到 commit SHA；Dependabot 每周更新 GitHub Actions 与 Python 依赖。
+CI 以 Windows 为主要支持平台（桌面应用与安装包均为 Windows 目标）；macOS / Linux 上的核心 CLI 与 API 属于尽力兼容范围，未纳入阻断式 CI。所有 Actions 均固定到 commit SHA；Dependabot 每周更新 GitHub Actions 与 Python 依赖。
 
 ## 4. 代码约定
 
