@@ -6,8 +6,6 @@ All notable changes to this project are documented here. The project follows
 
 ## [Unreleased]
 
-## [0.30.0] - 2026-12-29
-
 ### Added
 
 - **AI 漫剧分环节本地 / 云端模型路由**：每个项目可在 `settings.stage_routing` 中为 `script / assets / keyframe / voice` 分别选择本机或云端模型（`whitebox / video / upscale / compose` 固定本机）；云端适配器覆盖 OpenAI 兼容文本（`/chat/completions`）、图像（`/images/generations`，支持 `b64_json` 与公网 `url` 下载）与配音（`/audio/speech`）。
