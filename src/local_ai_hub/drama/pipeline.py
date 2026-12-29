@@ -46,6 +46,7 @@ from .providers import ProviderError
 from .templates import TemplateLibrary
 
 PLACEHOLDER_NOTE = "未配置真实服务，已生成占位预览（simulated=true），不代表真实生成结果。"
+SKIPPED_STAGE_NOTE = "按当前流程设置省略"
 
 
 # ------------------------------------------------------------------ SVG util
@@ -206,10 +207,18 @@ class DramaPipeline:
         project_id: str,
         *,
         stages: list[str] | None = None,
+        skip_stages: list[str] | None = None,
         force: bool = False,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        return self._run("continue", project_id, stages=stages, force=force, idempotency_key=idempotency_key)
+        return self._run(
+            "continue",
+            project_id,
+            stages=stages,
+            skip_stages=skip_stages,
+            force=force,
+            idempotency_key=idempotency_key,
+        )
 
     def run_shot(
         self,
@@ -292,12 +301,14 @@ class DramaPipeline:
         project_id: str,
         *,
         stages: list[str] | None = None,
+        skip_stages: list[str] | None = None,
         force: bool = False,
         shot_id: str | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         store = self.service.store
         requested = validate_stage_list(stages)
+        skipped = validate_stage_list(skip_stages)
         if kind == "shot" and not requested:
             requested = list(SHOT_STAGES)
         # 幂等复用：终态任务直接返回；本进程内正在跑的 queued/running 任务也复用。
@@ -349,6 +360,8 @@ class DramaPipeline:
                     )
                     return task_brief(task)
             ordered = [s for s in STAGES if s in requested] if requested else list(STAGES)
+            effective_skips = [s for s in skipped if s in ordered]
+            task["skip_stages"] = effective_skips
 
             # 任务先以「排队中」落库，便于界面展示等待状态；串行锁保证同一时刻只有一个任务在跑。
             with store.lock:
@@ -454,6 +467,7 @@ class DramaPipeline:
             _stages, failed_ids = self._collect_failed(project)
             shots = [s for s in shots if s.get("id") in failed_ids]
         cancel_event = self._cancel_events.get(task["id"])
+        skip_stages = set(str(s) for s in (task.get("skip_stages") or []))
         for stage in ordered:
             if cancel_event is not None and cancel_event.is_set():
                 task["status"] = "cancelled"
@@ -463,15 +477,94 @@ class DramaPipeline:
                 store.save_task(task)
                 break
             task["progress"]["current_stage"] = stage
-            task["progress"]["message"] = f"正在执行：{STAGE_LABELS[stage]}"
-            store.save_task(task)
-            if stage in PROJECT_STAGES:
-                self._execute_project_stage(project, task, stage, force=force, kind=kind)
+            if stage in skip_stages:
+                task["progress"]["message"] = f"正在跳过：{STAGE_LABELS[stage]}"
+                store.save_task(task)
+                self._skip_stage(project, task, stage, shots, force=force)
             else:
-                self._execute_shot_stage(project, task, stage, shots, force=force)
+                task["progress"]["message"] = f"正在执行：{STAGE_LABELS[stage]}"
+                store.save_task(task)
+                if stage in PROJECT_STAGES:
+                    self._execute_project_stage(project, task, stage, force=force, kind=kind)
+                else:
+                    self._execute_shot_stage(project, task, stage, shots, force=force)
             store.save_project(project)
             store.save_task(task)
         task["progress"]["current_stage"] = None
+
+    def _skip_stage(
+        self,
+        project: dict[str, Any],
+        task: dict[str, Any],
+        stage: str,
+        shots: list[dict[str, Any]],
+        *,
+        force: bool,
+    ) -> None:
+        """Mark a stage as intentionally skipped without invoking its provider."""
+
+        store = self.service.store
+        if stage in PROJECT_STAGES:
+            pipeline = project.setdefault("pipeline", {})
+            current = pipeline.get(stage) or {}
+            if not force and current.get("status") in models.DONE_STATUSES:
+                self._bump(task, stage, "skipped")
+                return
+            pipeline[stage] = {
+                "status": "skipped",
+                "task_id": task["id"],
+                "attempts": int(current.get("attempts") or 0) + 1,
+                "simulated": False,
+                "note": SKIPPED_STAGE_NOTE,
+                "error": None,
+                "updated_at": now_iso(),
+            }
+            self._bump(task, stage, "skipped")
+            store.append_log(
+                project["id"],
+                {
+                    "task_id": task["id"],
+                    "stage": stage,
+                    "level": "info",
+                    "message": f"{STAGE_LABELS[stage]}：{SKIPPED_STAGE_NOTE}",
+                },
+            )
+            return
+
+        for shot in shots:
+            state = (shot.get("stages") or {}).get(stage) or models.stage_state()
+            if not force and state.get("status") in models.DONE_STATUSES:
+                self._bump(task, stage, "skipped")
+                continue
+            stamp = now_iso()
+            shot.setdefault("stages", {})[stage] = {
+                "status": "skipped",
+                "artifact": None,
+                "attempts": int(state.get("attempts") or 0),
+                "error": None,
+                "simulated": False,
+                "provider": "",
+                "updated_at": stamp,
+            }
+            history = shot.setdefault("history", [])
+            history.append({"ts": stamp, "stage": stage, "status": "skipped", "provider": "", "simulated": False})
+            del history[:-20]
+            refresh_shot_status(shot)
+            shot["updated_at"] = stamp
+            self._bump(task, stage, "skipped")
+            store.append_log(
+                project["id"],
+                {
+                    "task_id": task["id"],
+                    "stage": stage,
+                    "shot_id": shot.get("id"),
+                    "level": "info",
+                    "message": (
+                        f"镜头 {shot.get('index')} {shot.get('title')} · "
+                        f"{STAGE_LABELS[stage]}：{SKIPPED_STAGE_NOTE}"
+                    ),
+                },
+            )
 
     def _bump(self, task: dict[str, Any], stage: str, key: str) -> None:
         results = task["stage_results"].setdefault(

@@ -50,6 +50,9 @@ SIMPLE_PURPOSE_CARDS: list[tuple[str, str, str]] = [
     ("drama", "做 AI 漫剧", "写一句想法、选个题材，一步步带你做出漫剧。"),
 ]
 
+#: 简单模式不部署的可选进阶组件：3D 生成、Blender、blender-mcp（专业模式仍可选择）。
+SIMPLE_OPTIONAL_SKIP_COMPONENTS: frozenset[str] = frozenset({"3d", "blender", "blender_mcp"})
+
 STAGE_TITLES = {
     "preflight": "环境预检",
     "prepare_runtime": "准备运行时",
@@ -1330,6 +1333,25 @@ class OnboardingPage(ScrollPage):
         card.box.addWidget(btn)
         return card
 
+    @staticmethod
+    def _skip_simple_optional_components(ob: Any) -> None:
+        """简单模式跳过 3D / Blender 可选组件，避免引导时下载或安装进阶工具。"""
+
+        set_choice = getattr(ob, "set_choice", None)
+        if not callable(set_choice):
+            return
+        try:
+            plan = ob.plan()
+        except Exception:
+            return
+        for comp in plan.get("components") or []:
+            if not isinstance(comp, dict):
+                continue
+            cid = str(comp.get("id") or "")
+            if cid in SIMPLE_OPTIONAL_SKIP_COMPONENTS and not comp.get("required"):
+                with contextlib.suppress(Exception):
+                    set_choice(cid, "skip")
+
     def _simple_start(self) -> None:
         if self._simple_busy:
             return
@@ -1345,6 +1367,7 @@ class OnboardingPage(ScrollPage):
         def _work() -> dict[str, Any]:
             ob = self.onboarding
             ob.set_purposes(ids)
+            self._skip_simple_optional_components(ob)
             result = ob.deploy()
             plan: dict[str, Any] | None = None
             with contextlib.suppress(Exception):

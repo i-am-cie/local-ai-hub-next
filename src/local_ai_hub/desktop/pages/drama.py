@@ -124,6 +124,9 @@ PREP_TARGETS: dict[str, tuple[str, dict[str, Any]]] = {
     "compose": ("runtime_settings", {}),
 }
 
+#: 简单模式不要求准备白模预演，一键生成时直接省略该阶段；专业模式保留完整白模与工作流绑定。
+SIMPLE_SKIP_STAGES: tuple[str, ...] = ("whitebox",)
+
 #: 能力类型 → 工作流绑定阶段。
 KIND_STAGE_BIND: dict[str, str] = {
     "image": "keyframe",
@@ -699,6 +702,8 @@ class DramaPage(ScrollPage):
 
         missing: list[dict[str, Any]] = []
         for kind in drama_models.PROVIDER_KINDS:
+            if self._mode == "simple" and kind in SIMPLE_SKIP_STAGES:
+                continue
             info = self._capabilities.get(kind) or {}
             if not info.get("available"):
                 item = dict(info)
@@ -764,7 +769,6 @@ class DramaPage(ScrollPage):
         simple_names = {
             "llm": "写故事",
             "image": "生成画面",
-            "whitebox": "分镜草稿",
             "video": "生成镜头视频",
             "voice": "配音与音效",
             "upscale": "画面变高清",
@@ -1893,7 +1897,7 @@ class DramaPage(ScrollPage):
         if drama_models.shot_total(project) == 0:
             self._drama.apply_genre(pid, {"genre": genre_id, "mode": "replace", "premise": idea})
             project = self._drama.get_project(pid)
-        result = self._drama.continue_project(pid)
+        result = self._drama.continue_project(pid, skip_stages=list(SIMPLE_SKIP_STAGES))
         return {"project_id": pid, "result": result}
 
     def _wizard_after_ok(self, result: Any) -> None:
@@ -1939,7 +1943,7 @@ class DramaPage(ScrollPage):
         self._wizard_last_action = "continue"
         self._render_wizard()
         run_task(
-            lambda: self._drama.continue_project(self._project_id),
+            lambda: self._drama.continue_project(self._project_id, skip_stages=list(SIMPLE_SKIP_STAGES)),
             on_ok=self._wizard_after_ok,
             on_err=self._wizard_after_err,
         )

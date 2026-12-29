@@ -1335,10 +1335,17 @@ class DramaService:
         project_id: str,
         *,
         stages: list[str] | None = None,
+        skip_stages: list[str] | None = None,
         force: bool = False,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        return self.pipeline.continue_project(project_id, stages=stages, force=force, idempotency_key=idempotency_key)
+        return self.pipeline.continue_project(
+            project_id,
+            stages=stages,
+            skip_stages=skip_stages,
+            force=force,
+            idempotency_key=idempotency_key,
+        )
 
     def run_shot(
         self,

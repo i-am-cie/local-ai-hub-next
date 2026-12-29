@@ -54,6 +54,7 @@ class _StubSettings:
 class _StubOnboarding:
     def __init__(self) -> None:
         self.calls: list[tuple[str, Any]] = []
+        self.plan_components: list[dict[str, Any]] = []
 
     def state(self) -> dict[str, Any]:
         return {"steps": [], "purposes": []}
@@ -62,13 +63,16 @@ class _StubOnboarding:
         return {}
 
     def plan(self, purpose_ids: list[str] | None = None) -> dict[str, Any]:
-        return {"routes": [], "components": []}
+        return {"routes": [], "components": list(self.plan_components)}
 
     def deployment_status(self) -> list[dict[str, Any]]:
         return []
 
     def set_purposes(self, ids: list[str]) -> None:
         self.calls.append(("set_purposes", list(ids)))
+
+    def set_choice(self, component_id: str, option_key: str | None) -> None:
+        self.calls.append(("set_choice", (component_id, option_key)))
 
     def deploy(self, component_id: str | None = None, purpose_ids: list[str] | None = None) -> dict[str, Any]:
         self.calls.append(("deploy", component_id))
@@ -187,6 +191,32 @@ def test_simple_start_records_purposes_and_deploys(qapp: QApplication) -> None:
         assert ("complete", None) in calls
         assert ctx.navigate_calls == []
         assert page._simple_phase == "done"
+    finally:
+        page.deleteLater()
+        qapp.processEvents()
+
+
+def test_simple_start_skips_3d_and_blender_components(qapp: QApplication) -> None:
+    container = _StubContainer(mode="simple")
+    ctx = _StubCtx()
+    container.onboarding.plan_components = [
+        {"id": "text", "required": True},
+        {"id": "3d", "required": False},
+        {"id": "blender", "required": False},
+        {"id": "blender_mcp", "required": False},
+        {"id": "upscale", "required": False},
+    ]
+    page = OnboardingPage(container, ctx)
+    try:
+        page._simple_purposes = {"text_code": False, "image": False, "drama": True}
+        page._simple_start()
+        wait_until(qapp, lambda: page._simple_phase == "done")
+        skipped = {
+            payload[0]
+            for name, payload in container.onboarding.calls
+            if name == "set_choice" and isinstance(payload, tuple) and payload[1] == "skip"
+        }
+        assert skipped == {"3d", "blender", "blender_mcp"}
     finally:
         page.deleteLater()
         qapp.processEvents()

@@ -177,6 +177,26 @@ def test_full_placeholder_run_writes_artifacts_and_task_records(service: DramaSe
     assert subtitle_files, "应生成字幕文件"
 
 
+def test_skip_stages_marks_whitebox_skipped_and_keeps_progress(service: DramaService) -> None:
+    project = _create_project(service)
+    project_id = project["id"]
+
+    result = service.continue_project(project_id, skip_stages=["whitebox"])
+
+    assert result["status"] == "succeeded"
+    reloaded = service.get_project(project_id)
+    shots = [shot for _e, _s, shot in models.iter_shots(reloaded)]
+    assert shots
+    for shot in shots:
+        stages = shot.get("stages") or {}
+        whitebox = stages.get("whitebox") or {}
+        assert whitebox.get("status") == "skipped"
+        assert whitebox.get("artifact") is None
+        assert (stages.get("keyframe") or {}).get("status") in {"done", "preview"}
+    assert models.project_progress(reloaded)["percent"] == 100
+    assert any("按当前流程设置省略" in str(item.get("message") or "") for item in service.task_logs(result["id"]))
+
+
 # ------------------------------------------------- 2. idempotency / resume / force
 def test_idempotent_replay_resume_and_force_rerun(service: DramaService) -> None:
     project = _create_project(service)

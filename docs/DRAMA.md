@@ -36,6 +36,8 @@ script → assets → whitebox → keyframe → video → voice → upscale → 
 
 阶段状态：`pending | running | done | preview | failed | skipped`；`done / preview / skipped` 视为完成。
 
+**简单模式与专业模式差异**：简单模式的「AI 漫剧」一键生成会省略 `whitebox`（白模预演）阶段，并以 `skipped` 记录，避免要求用户额外准备白模工作流；简单引导也不部署 3D / Blender / blender-mcp 可选组件。专业模式保留完整白模预演、白模工作流绑定与 Blender 相关组件；已有项目中的白模字段与产物不受影响。
+
 ## 3. 快速开始
 
 ### 3.1 桌面端
@@ -230,6 +232,7 @@ curl -X POST http://127.0.0.1:8765/api/drama/templates/import -H "Content-Type: 
 子系统本身不内置模型权重；下列服务接入后，对应阶段才会产出真实结果，否则统一生成明确标注的占位预览。
 
 - **ComfyUI（图像 / 白模 / 视频 / 超分）**：启动本机 ComfyUI，导入带工作流的模板包；图像走关键帧工作流，视频走图生视频工作流（如 MiniMax H3），超分默认 SeedVR2 7B(int8)。工作台「进入 ComfyUI」可直接打开本机实例。
+- **LoRA 加速**：工作流解析支持 `LoraLoader` / `LoraLoaderModelOnly` 节点，模型目录也会记录本机已识别的加速 LoRA（如 Qwen-Image-Edit 2511 的 Lightning 4-step、MiniMax H3 的 turbo LoRA）。内置漫剧工作流包目前不会自动注入 LoRA 加速节点；要启用需使用已包含对应 LoRA 节点并设置好步数 / CFG 的 ComfyUI 工作流。
 - **OpenAI 兼容端点**：在「设置 → 外部模型服务」登记 `/v1/chat/completions` 文本端点，或 `/audio/speech` TTS 端点；登记后能力探测标记为可用。
 - **Ollama / llama.cpp 本地模型**：本机运行 Ollama 或 llama-server（OpenAI 兼容）后，文本剧本阶段可调用真实本地模型；未运行时回退内置题材模板。
 - **ffmpeg（合成导出）**：安装 ffmpeg 且全部镜头已有真实视频后，合成阶段可自动拼接成片；否则仅生成成片清单预览。
@@ -237,7 +240,7 @@ curl -X POST http://127.0.0.1:8765/api/drama/templates/import -H "Content-Type: 
 
 ## 7. 创作规范（所有入口一致）
 
-- **白模预演固定包含**：`whitebox` 阶段先定构图、走位与运镜节奏，动作模板尽量带动作；确认节奏后再出关键帧。
+- **白模预演（专业模式）**：`whitebox` 阶段先定构图、走位与运镜节奏，动作模板尽量带动作；确认节奏后再出关键帧。简单模式一键生成会省略该阶段（记为 `skipped`），不影响后续关键帧与成片流程。
 - **心理活动优先**：短剧多写 `inner_monologue` 内心独白；台词克制自然，不悬浮、不说教。
 - **角色拍板**：主角（`lead`）与有名 / 重复出场配角（`support`）、以及 `state_changes` 非空的角色，置为待拍板（`needs_approval`），需 `approve_character` 定稿后再进入出图；一次性背景角色（`extra`）自动定稿。
 - **含蓄边界**：性与器官裸露含蓄处理；血迹可比照更直接地呈现，但避免特写猎奇、开放性伤口与尸体细节；负面词默认排除低俗猎奇。

@@ -22,6 +22,7 @@ from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QPushButton  # no
 
 from local_ai_hub.desktop.pages.drama import DramaPage  # noqa: E402
 from local_ai_hub.desktop.theme import apply_theme  # noqa: E402
+from local_ai_hub.drama import models as drama_models  # noqa: E402
 from local_ai_hub.lifecycle.config import AppPaths as LifecyclePaths  # noqa: E402
 from local_ai_hub.lifecycle.container import AppContainer  # noqa: E402
 from local_ai_hub.lifecycle.services import discovery as disc_mod  # noqa: E402
@@ -174,6 +175,58 @@ def test_wizard_generates_with_default_params(
         assert project["genre"] == "urban-reversal"
         # 已有继续制作任务记录
         assert any(t["kind"] == "continue" for t in drama.list_tasks(page._project_id))
+    finally:
+        page.deleteLater()
+        qapp.processEvents()
+
+
+def test_simple_mode_omits_whitebox_from_missing_caps(container: AppContainer) -> None:
+    page = _make_page(container)
+    try:
+        page._capabilities = {
+            "whitebox": {"available": False, "label": "白模预演"},
+            "image": {"available": True, "label": "图像"},
+        }
+        page._mode = "simple"
+        assert all(item["kind"] != "whitebox" for item in page._missing_caps())
+        page._mode = "complex"
+        assert any(item["kind"] == "whitebox" for item in page._missing_caps())
+    finally:
+        page.deleteLater()
+
+
+def test_wizard_skips_whitebox_stage_in_simple_mode(
+    qapp: QApplication, container: AppContainer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    drama = container.drama
+    captured: dict[str, Any] = {}
+    orig_continue = drama.continue_project
+
+    def spy_continue(project_id: str, **kwargs: Any) -> dict[str, Any]:
+        captured["project_id"] = project_id
+        captured["kwargs"] = dict(kwargs)
+        return orig_continue(project_id, **kwargs)
+
+    monkeypatch.setattr(drama, "continue_project", spy_continue)
+    page = _make_page(container)
+    try:
+        page.on_show({})
+        wait_until(qapp, lambda: page.loaded)
+        page._wz_idea.setPlainText("开始制作白模可省略的漫剧")
+        combo = page._wz_genre_combo
+        combo.setCurrentIndex(combo.findData("urban-reversal"))
+        _button(page, "先看看预览效果").click()
+
+        wait_until(qapp, lambda: page._wizard_state == "done")
+        wait_until(qapp, lambda: page._progress is not None and int(page._progress.get("percent") or 0) == 100)
+        assert captured["kwargs"].get("skip_stages") == ["whitebox"]
+        project = drama.get_project(page._project_id)
+        shots = [shot for _e, _s, shot in drama_models.iter_shots(project)]
+        assert shots
+        for shot in shots:
+            whitebox = (shot.get("stages") or {}).get("whitebox") or {}
+            assert whitebox.get("status") == "skipped"
+            assert not whitebox.get("artifact")
     finally:
         page.deleteLater()
         qapp.processEvents()

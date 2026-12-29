@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The project follows
 
 ### Changed
 
+- **AI 漫剧简单/专业模式分流**：简单模式一键生成省略 `whitebox` 白模预演阶段并标记为 `skipped`，准备清单不再要求白模能力，简单引导跳过 3D / Blender / blender-mcp 可选组件；专业模式保留完整白模预演与工作流绑定。流水线 `continue_project` / 服务层新增可选 `skip_stages` 参数，默认行为不变。
 - **公开文档与社区健康度整理**：重写 `README` 索引的用户指南、桌面端说明、架构说明、开发指南、CLI 使用指南、分支规范与安全策略，补充 `CODE_OF_CONDUCT.md` 与 `docs/README.md` 文档索引；旧版 `app/` / `web/` 架构文档标注为历史参考，避免与当前 `src/local_ai_hub/` 桌面版结构混淆。
 - **GitHub 公开面维护**：启用 Discussions（Issue 模板「项目讨论」入口恢复可用）、关闭未使用的 Projects 页、开启合并后自动删除分支，并为 `main` 增加防删除 / 防强推规则；CI 增加顶层 `permissions: contents: read`。
 - **CI 与桌面依赖下界**：移除在 PR 上持续因 16 个 Windows 专用用例失败而标红的 macOS 全量测试任务（CI 聚焦 Windows 主平台，其他平台核心 CLI / API 为尽力兼容）；同步将 `requirements-desktop.txt` 下界提升至当前验证版本（PySide6-Essentials ≥6.12.1、pyinstaller ≥6.22.3、imageio-ffmpeg ≥0.8.2）。
