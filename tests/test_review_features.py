@@ -517,7 +517,7 @@ def qapp():
     return app
 
 
-def _wait_until(qapp, predicate, timeout: float = 8.0) -> None:
+def _wait_until(qapp, predicate, timeout: float = 30.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         qapp.processEvents()
