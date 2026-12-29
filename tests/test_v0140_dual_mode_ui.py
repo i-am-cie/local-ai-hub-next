@@ -247,7 +247,12 @@ def test_feedback_top_level_entry_opens_directly_in_both_modes(qapp, service) ->
 def test_simple_mode_uses_eight_item_sidebar_without_workbench_and_lands_on_home(qapp, service) -> None:
     window = make_window(qapp, service, "simple")
     try:
-        wait_until(qapp, lambda: window.current_key == "dashboard")
+        wait_until(
+            qapp,
+            lambda: window.current_key == "dashboard"
+            and not window.catalog_chip.isVisibleTo(window)
+            and not window.top_scan_btn.isVisibleTo(window),
+        )
         assert list(window.nav_buttons) == [
             "dashboard",
             "agent",
