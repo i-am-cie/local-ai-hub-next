@@ -84,6 +84,9 @@ class _StubOnboarding:
     def complete(self, route_id: str | None = None) -> None:
         self.calls.append(("complete", route_id))
 
+    def reset(self) -> None:
+        self.calls.append(("reset", None))
+
 
 class _StubContainer:
     def __init__(self, mode: str = "simple") -> None:
@@ -217,6 +220,138 @@ def test_simple_start_skips_3d_and_blender_components(qapp: QApplication) -> Non
             if name == "set_choice" and isinstance(payload, tuple) and payload[1] == "skip"
         }
         assert skipped == {"3d", "blender", "blender_mcp"}
+    finally:
+        page.deleteLater()
+        qapp.processEvents()
+
+
+def test_simple_all_purpose_card_selects_three_and_submits_exact_ids(qapp: QApplication) -> None:
+    container = _StubContainer(mode="simple")
+    container.onboarding.plan_components = [
+        {"id": "text", "required": True},
+        {"id": "image", "required": True},
+        {"id": "3d", "required": False},
+        {"id": "blender", "required": False},
+        {"id": "blender_mcp", "required": False},
+    ]
+    ctx = _StubCtx()
+    page = OnboardingPage(container, ctx)
+    try:
+        page._render()
+        # 默认仍只勾选聊天 + 画图，不改变既有首启行为。
+        assert page._simple_selected() == ["text_code", "image"]
+        assert "我都要做" in _texts(page)
+        assert "全部选上" in _texts(page)
+        select_all = page.findChild(QPushButton, "selectAllSimpleButton")
+        assert select_all is not None and select_all.text() == "全部选上" and select_all.isEnabled()
+
+        select_all.click()
+        assert page._simple_selected() == ["text_code", "image", "drama"]
+        texts = _texts(page)
+        assert "已全部加入" in texts
+        assert "已选 3/3 项" in texts
+        select_all = page.findChild(QPushButton, "selectAllSimpleButton")
+        assert select_all is not None and select_all.text() == "已全部加入" and not select_all.isEnabled()
+
+        _buttons(page, "一键准备")[0].click()
+        wait_until(qapp, lambda: page._simple_phase == "done")
+        calls = container.onboarding.calls
+        purpose_calls = [payload for name, payload in calls if name == "set_purposes"]
+        assert purpose_calls == [["text_code", "image", "drama"]]
+        assert "all" not in purpose_calls[0]
+        assert any(name == "deploy" for name, _ in calls)
+        assert ("complete", None) in calls
+        skipped = {
+            payload[0]
+            for name, payload in calls
+            if name == "set_choice" and isinstance(payload, tuple) and payload[1] == "skip"
+        }
+        assert skipped == {"3d", "blender", "blender_mcp"}
+        assert page._simple_phase == "done"
+    finally:
+        page.deleteLater()
+        qapp.processEvents()
+
+
+def test_simple_all_card_can_deselect_and_reselect(qapp: QApplication) -> None:
+    container = _StubContainer(mode="simple")
+    ctx = _StubCtx()
+    page = OnboardingPage(container, ctx)
+    try:
+        page._render()
+        page.findChild(QPushButton, "selectAllSimpleButton").click()
+        assert page._simple_selected() == ["text_code", "image", "drama"]
+
+        # 单项卡片仍可取消；取消后大卡恢复「全部选上」，不强制锁定全选。
+        drama_btn = page.findChild(QPushButton, "simplePurposeButton_drama")
+        assert drama_btn is not None and drama_btn.text() == "已加入"
+        drama_btn.click()
+        assert page._simple_selected() == ["text_code", "image"]
+        assert "全部选上" in _texts(page)
+        assert "已全部加入" not in [
+            b.text() for b in page.findChildren(QPushButton) if b.objectName() == "selectAllSimpleButton"
+        ]
+        select_all = page.findChild(QPushButton, "selectAllSimpleButton")
+        assert select_all is not None and select_all.isEnabled()
+
+        # 重新点「全部选上」可恢复三项选择。
+        select_all.click()
+        assert page._simple_selected() == ["text_code", "image", "drama"]
+        assert page.findChild(QPushButton, "selectAllSimpleButton").text() == "已全部加入"
+    finally:
+        page.deleteLater()
+        qapp.processEvents()
+
+
+def test_simple_apply_restores_saved_all_and_reset_returns_to_defaults(qapp: QApplication) -> None:
+    container = _StubContainer(mode="simple")
+    ctx = _StubCtx()
+    page = OnboardingPage(container, ctx)
+    try:
+        page._apply({"state": {"status": "in_progress", "purposes": ["text_code", "image", "drama"]}})
+        page._render()
+        assert page._simple_selected() == ["text_code", "image", "drama"]
+        assert "已全部加入" in _texts(page)
+        assert page.findChild(QPushButton, "selectAllSimpleButton").text() == "已全部加入"
+
+        # 重置后后端 purposes=[]，界面不能残留旧的全选状态。
+        page._apply({"state": {"status": "not_started", "purposes": []}})
+        page._render()
+        assert page._simple_selected() == ["text_code", "image"]
+        assert page.findChild(QPushButton, "selectAllSimpleButton").text() == "全部选上"
+    finally:
+        page.deleteLater()
+        qapp.processEvents()
+
+
+def test_simple_restart_from_done_unsticks_and_runs_again(qapp: QApplication) -> None:
+    container = _StubContainer(mode="simple")
+    ctx = _StubCtx()
+    page = OnboardingPage(container, ctx)
+    try:
+        page._simple_phase = "done"
+        page._simple_busy = True
+        page._simple_purposes = {"text_code": True, "image": True, "drama": True}
+        page._apply({"state": {"status": "completed", "purposes": ["text_code", "image", "drama"]}})
+        page._render()
+
+        page._restart()
+        assert ("reset", None) in container.onboarding.calls
+        assert page._simple_phase == "purpose"
+        assert page._simple_busy is False
+        assert page._simple_selected() == ["text_code", "image"]
+        wait_until(qapp, lambda: not page._loading and page._loaded)
+        texts = _texts(page)
+        assert "我都要做" in texts
+        assert "全部选上" in texts
+        assert page.findChild(QPushButton, "selectAllSimpleButton").isEnabled()
+
+        # 重跑后仍可点「全部选上」并正常提交，不会卡在 done/progress。
+        page.findChild(QPushButton, "selectAllSimpleButton").click()
+        _buttons(page, "一键准备")[0].click()
+        wait_until(qapp, lambda: page._simple_phase == "done")
+        purpose_calls = [payload for name, payload in container.onboarding.calls if name == "set_purposes"]
+        assert purpose_calls[-1] == ["text_code", "image", "drama"]
     finally:
         page.deleteLater()
         qapp.processEvents()

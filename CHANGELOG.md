@@ -12,6 +12,7 @@ All notable changes to this project are documented here. The project follows
 
 ### Added
 
+- **新手引导「我都要做」与专业模式全选用途**：简单模式用途页新增醒目「我都要做」大卡，点「全部选上」一次勾选「和 AI 聊天 + 画一张图 + 做 AI 漫剧」（提交真实用途 id `text_code / image / drama`，不新增虚拟用途，简单模式仍跳过 3D / Blender 可选组件）；三项已选时显示「已全部加入」，仍可取消单项或重新选择，重跑引导会重置阶段与选择避免停在完成态。专业模式用途页新增「全选所有用途」，自动排除与文本/图像/视频重复的「轻量体验」组合，避免重复下载。
 - **AI 漫剧分环节本地 / 云端模型路由**：每个项目可在 `settings.stage_routing` 中为 `script / assets / keyframe / voice` 分别选择本机或云端模型（`whitebox / video / upscale / compose` 固定本机）；云端适配器覆盖 OpenAI 兼容文本（`/chat/completions`）、图像（`/images/generations`，支持 `b64_json` 与公网 `url` 下载）与配音（`/audio/speech`）。
 - 新增 `GET /api/drama/projects/{project_id}/routing` 与 `PUT /api/drama/projects/{project_id}/routing/{stage}`，返回脱敏端点视图与可选模型，不返回任何 API Key。
 - 专业模式新增「分环节模型路由」卡片：逐环节切换本机/云端、选择外部服务与模型；启用云端前二次确认并持续显示素材外发警示。简单模式保持轻量，仅在存在云端路由时显示一行提示。

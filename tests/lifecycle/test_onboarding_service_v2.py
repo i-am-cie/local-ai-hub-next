@@ -58,6 +58,25 @@ def _seed_deployment(ob: OnboardingService, component_id: str, model_id: str, st
 
 
 # --------------------------------------------------------------- validation
+def test_set_purposes_accepts_three_simple_ids_and_builds_plan(
+    container: AppContainer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ob = container.onboarding
+    monkeypatch.setattr(ob, "detect", lambda refresh=False: _CANNED_DETECTED)
+    assert set(ob.state()["purposes"]) == set()
+    ob.set_purposes(["text_code", "image", "drama"])
+    state = ob.state()
+    assert set(state["purposes"]) == {"text_code", "image", "drama"}
+    assert "all" not in state["purposes"]
+    plan = ob.plan()
+    assert set(plan["selected_purpose_ids"]) == {"text_code", "image", "drama"}
+    assert len(plan["selected_purpose_ids"]) == 3
+    purpose_ids = {p["id"] for p in plan["purposes"]}
+    assert {"text_code", "image", "drama"} <= purpose_ids
+    # 前端口径的三项用途都能在真实引导数据中找到对应组件，没有虚构 id。
+    assert {"text", "image", "video"} <= {c["id"] for c in plan["components"]}
+
+
 def test_unknown_purpose_rejected(container: AppContainer) -> None:
     ob = container.onboarding
     with pytest.raises(OnboardingError, match="未知的用途：hacking"):

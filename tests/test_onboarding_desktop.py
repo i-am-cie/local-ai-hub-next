@@ -1051,6 +1051,58 @@ def test_switching_purpose_and_tier_refreshes_plan(qapp, life_paths, offline):
         container.close()
 
 
+def test_select_all_professional_purposes_excludes_light(qapp, life_paths, offline):
+    container = _offline_container(life_paths)
+    stub = StubOnboarding()
+    page, _ctx = _make_page(container, stub)
+    try:
+        page._load()
+        wait_until(qapp, lambda: page._loaded and not page._loading)
+        page._go_step(2)
+        wait_until(qapp, lambda: page._step == 2 and not page._loading)
+
+        from PySide6.QtWidgets import QLabel
+
+        btn = page.findChild(QPushButton, "selectAllProfessionalButton")
+        assert btn is not None and btn.text() == "全选所有用途" and btn.isEnabled()
+        btn.click()
+        expected = ["drama", "text_code", "image", "video", "audio", "3d"]
+        wait_until(
+            qapp,
+            lambda: not page._loading and stub.calls["set_purposes"] == [expected],
+        )
+        assert stub.calls["set_purposes"][-1] == ["drama", "text_code", "image", "video", "audio", "3d"]
+        assert "light" not in stub.calls["set_purposes"][-1]
+        btn = page.findChild(QPushButton, "selectAllProfessionalButton")
+        assert btn is not None and btn.text() == "已全选所有用途" and not btn.isEnabled()
+        labels = [label.text() for label in page.findChildren(QLabel)]
+        assert "当前已选 6/6 项" in labels
+        # 说明文案点明轻量体验是重复组合，不重复勾选。
+        assert any("轻量体验" in text and "不重复" in text for text in labels)
+    finally:
+        page.deleteLater()
+        qapp.processEvents()
+        container.close()
+
+
+def test_select_all_professional_falls_back_to_light_when_only_option(qapp, life_paths, offline):
+    container = _offline_container(life_paths)
+    stub = StubOnboarding()
+    page, _ctx = _make_page(container, stub)
+    try:
+        page._load()
+        wait_until(qapp, lambda: page._loaded and not page._loading)
+        page._plan = {"purposes": [{"id": "light", "name": "轻量体验（低配友好）"}]}
+        assert page._professional_bulk_purpose_ids() == ["light"]
+        page._select_all_professional_purposes()
+        wait_until(qapp, lambda: not page._loading and stub.calls["set_purposes"] == [["light"]])
+        assert stub.calls["set_purposes"][-1] == ["light"]
+    finally:
+        page.deleteLater()
+        qapp.processEvents()
+        container.close()
+
+
 def test_failed_component_retry_only_reruns_failed(qapp, life_paths, offline):
     status = [
         {

@@ -1,8 +1,8 @@
 {
   "algorithm": "ed25519",
-  "created_at": "2026-12-29T10:29:52+00:00",
+  "created_at": "2026-12-29T11:10:09+00:00",
   "files": {
-    "LocalAIHub.exe": "6495c3e6ed33400f69bbb1cd00a9a626e8bd0c3188f5edac65f8dedd1acad16c",
+    "LocalAIHub.exe": "5f1cc37b0fcfee4a9ff0fedbca6d667852aeae7c6553e605b11707db90727ec6",
     "_internal/PySide6/Qt6Core.dll": "2ddd0de52a60683fb8ae000e81755334a2892eb75e3b7a720a5cf721e6539835",
     "_internal/PySide6/Qt6Gui.dll": "a03a55835fc415136c6853b3606dbf2bfb54869deffefb7b9529a2c56a8ca62e",
     "_internal/PySide6/Qt6Widgets.dll": "2cc6d2221d25d95c2571baabf6afbf7f014f2831e38939f1a206883db264ac76",
@@ -29,7 +29,7 @@
     "_internal/_wmi.pyd": "6fb2c6316628664319b2abcf961f0cbbac809966a65b653c86e7864ad8701496",
     "_internal/_zoneinfo.pyd": "d3c5adfed715d0a0510a85f5a333fd02e0e77f7d7463e17c1a419aa2042ffe5a",
     "_internal/_zstd.pyd": "54e6acfbc1cb27c9afea0e133cadac68b89869ff1a14eb0c678d40eb9c655347",
-    "_internal/base_library.zip": "b614ac0fb6879cc5579d109845d007004eff6ca48a2a48946da7ac3bd3ded1a7",
+    "_internal/base_library.zip": "d0752fffb987da09aef0df062ba3e5bff67913070d149ba9e9cae908fc49a63b",
     "_internal/httptools/parser/parser.cp314-win_amd64.pyd": "bdcb73e9154d6deb2bbc3bea2adb4855348f2e9099cf064bcbad95bbf9de0134",
     "_internal/httptools/parser/url_parser.cp314-win_amd64.pyd": "7f301c16f7bfea652ca1b31bb659dfea0e6f0796fa102fc4c91706f4fc961f22",
     "_internal/local_ai_hub/_native_core.cp314-win_amd64.pyd": "fd25cd20826a52011d0e37ed2837e7ca2f682ae763aafe785fb41bda5a08d349",

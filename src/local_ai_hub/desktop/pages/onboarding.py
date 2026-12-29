@@ -52,6 +52,9 @@ SIMPLE_PURPOSE_CARDS: list[tuple[str, str, str]] = [
 
 #: 简单模式不部署的可选进阶组件：3D 生成、Blender、blender-mcp（专业模式仍可选择）。
 SIMPLE_OPTIONAL_SKIP_COMPONENTS: frozenset[str] = frozenset({"3d", "blender", "blender_mcp"})
+SIMPLE_DEFAULT_PURPOSES: dict[str, bool] = {"text_code": True, "image": True, "drama": False}
+#: 专业模式“全选所有用途”排除的低配组合用途：与文本/图像/视频重复，避免重复下载。
+PROFESSIONAL_BULK_EXCLUDED_PURPOSES: frozenset[str] = frozenset({"light"})
 
 STAGE_TITLES = {
     "preflight": "环境预检",
@@ -167,7 +170,7 @@ class OnboardingPage(ScrollPage):
         self._trial_poll.timeout.connect(self._poll_trials)
         # v0.15.0 简单模式极简向导内部状态。
         self._simple_phase: str = "purpose"
-        self._simple_purposes: dict[str, bool] = {"text_code": True, "image": True, "drama": False}
+        self._simple_purposes: dict[str, bool] = dict(SIMPLE_DEFAULT_PURPOSES)
         self._simple_busy = False
 
     # ------------------------------------------------------------------ lifecycle
@@ -354,6 +357,9 @@ class OnboardingPage(ScrollPage):
         if saved_purposes:
             for pid, _title, _desc in SIMPLE_PURPOSE_CARDS:
                 self._simple_purposes[pid] = pid in saved_purposes
+        else:
+            # 重置/重跑后后端不再保留旧选择，界面也回到默认两项，避免沿用旧全选状态。
+            self._simple_purposes = dict(SIMPLE_DEFAULT_PURPOSES)
 
     def _landing_page_key(self) -> str:
         """Post-wizard landing: 首页 in simple mode, 工作台 in professional mode."""
@@ -841,6 +847,9 @@ class OnboardingPage(ScrollPage):
         self._deploy_result = None
         self._verify = None
         self._restore_scroll = None
+        self._simple_phase = "purpose"
+        self._simple_busy = False
+        self._simple_purposes = dict(SIMPLE_DEFAULT_PURPOSES)
         self._go_step(0)
 
     def _choose_route(self, route_id: str) -> None:
@@ -865,6 +874,42 @@ class OnboardingPage(ScrollPage):
         self._reload_plan()
 
     # ------------------------------------------------------------------ purpose / tier actions
+    def _professional_bulk_purpose_ids(self) -> list[str]:
+        """专业模式“全选所有用途”：排除与其他用途重复的轻量组合，避免重复下载。"""
+
+        purposes = self._plan_purposes()
+        all_ids = [str(p.get("id")) for p in purposes if isinstance(p, dict) and p.get("id")]
+        ids = [pid for pid in all_ids if pid not in PROFESSIONAL_BULK_EXCLUDED_PURPOSES]
+        return ids or all_ids
+
+    def _professional_selected_purpose_ids(self, purposes: list[dict[str, Any]] | None = None) -> set[str]:
+        selected = set(self._state_purposes())
+        for purpose in purposes if purposes is not None else self._plan_purposes():
+            if isinstance(purpose, dict) and purpose.get("selected") and purpose.get("id"):
+                selected.add(str(purpose.get("id")))
+        return selected
+
+    def _select_all_professional_purposes(self) -> None:
+        if self._loading:
+            return
+        ids = self._professional_bulk_purpose_ids()
+        if not ids:
+            self.ctx.toast("暂无可选用的用途，请稍后再试", "warn", 2600)
+            return
+        try:
+            self.onboarding.set_purposes(ids)
+        except Exception as exc:  # noqa: BLE001
+            self.ctx.toast(f"无法更新用途：{exc}", "error", 3200)
+            return
+        has_light = any(isinstance(p, dict) and str(p.get("id") or "") == "light" for p in self._plan_purposes())
+        self.ctx.toast(
+            "已全选全部用途（不含重复的轻量体验）" if has_light and "light" not in ids else "已全选全部用途",
+            "success",
+            1800,
+        )
+        self._restore_scroll = self.scroll_area.verticalScrollBar().value()
+        self._reload_plan()
+
     def _toggle_purpose(self, purpose_id: str) -> None:
         current = self._state_purposes()
         if purpose_id in current:
@@ -1289,11 +1334,26 @@ class OnboardingPage(ScrollPage):
     def _simple_selected(self) -> list[str]:
         return [pid for pid, _title, _desc in SIMPLE_PURPOSE_CARDS if self._simple_purposes.get(pid)]
 
+    def _simple_all_selected(self) -> bool:
+        return all(self._simple_purposes.get(pid, False) for pid, _title, _desc in SIMPLE_PURPOSE_CARDS)
+
+    def _simple_select_all(self) -> None:
+        """简单模式“我都要做”：一次勾选现有三项真实用途，不引入虚构 id。"""
+
+        if self._simple_busy:
+            return
+        for pid, _title, _desc in SIMPLE_PURPOSE_CARDS:
+            self._simple_purposes[pid] = True
+        self._restore_scroll = self.scroll_area.verticalScrollBar().value()
+        self._render()
+
     def _simple_view_purpose(self) -> None:
         hero = Card(object_name="hero", margins=(24, 20, 24, 20), spacing=8)
         hero.box.addWidget(label("你想用电脑做什么？", "heroTitle", wrap=True))
         hero.box.addWidget(label("勾选你想做的事，可以多选；剩下的准备工作我们帮你完成。", "muted", wrap=True))
         self.body.addWidget(hero)
+        all_selected = self._simple_all_selected()
+        self.body.addWidget(self._simple_all_purpose_card(all_selected))
         advice = (self._detected or {}).get("personalized") or self._state.get("personalized") or {}
         if isinstance(advice, dict) and advice:
             self.body.addWidget(PersonalizedAdviceCard(advice, simple=True))
@@ -1315,6 +1375,41 @@ class OnboardingPage(ScrollPage):
         actions.box.addLayout(row)
         self.body.addWidget(actions)
 
+    def _simple_all_purpose_card(self, all_selected: bool) -> Card:
+        """新手引导醒目大卡：一键准备「聊天 + 画图 + AI 漫剧」。"""
+
+        card = Card(object_name="modeCard", margins=(24, 20, 24, 20), spacing=10)
+        card.setProperty("allPurposes", "true")
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        top.addWidget(badge("已全部加入" if all_selected else "省心快捷", "green" if all_selected else "cyan"))
+        top.addStretch(1)
+        top.addWidget(label("聊天 + 画图 + AI 漫剧", "small"))
+        card.box.addLayout(top)
+        card.box.addWidget(label("我都要做", "h2", wrap=True))
+        card.box.addWidget(
+            label(
+                "一次选好「和 AI 聊天 + 画一张图 + 做 AI 漫剧」，再点下方「一键准备」；"
+                "3D、Blender 等进阶功能仍会自动跳过。也可以取消其中一项，按自己的需要重新选择。",
+                "muted",
+                wrap=True,
+            )
+        )
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addWidget(label(f"已选 {len(self._simple_selected())}/{len(SIMPLE_PURPOSE_CARDS)} 项", "small"))
+        row.addStretch(1)
+        select_all = make_button(
+            "已全部加入" if all_selected else "全部选上",
+            "secondary" if all_selected else "primary",
+        )
+        select_all.setObjectName("selectAllSimpleButton")
+        select_all.setEnabled(not all_selected and not self._simple_busy)
+        select_all.clicked.connect(self._simple_select_all)
+        row.addWidget(select_all)
+        card.box.addLayout(row)
+        return card
+
     def _simple_purpose_card(self, pid: str, title: str, desc: str) -> Card:
         checked = bool(self._simple_purposes.get(pid, False))
         card = Card(margins=(24, 20, 24, 20), spacing=12)
@@ -1329,6 +1424,7 @@ class OnboardingPage(ScrollPage):
         card.box.addWidget(desc_label)
         card.box.addStretch(1)
         btn = make_button("已加入" if checked else "选择", "primary" if checked else "secondary")
+        btn.setObjectName(f"simplePurposeButton_{pid}")
         btn.clicked.connect(lambda _=False, p=pid: self._simple_toggle(p))
         card.box.addWidget(btn)
         return card
@@ -1903,6 +1999,11 @@ class OnboardingPage(ScrollPage):
 
     # ------------------------------------------------------------------ step 2: purpose + tier
     def _view_purpose(self) -> None:
+        purposes = self._plan_purposes()
+        selected_ids = self._professional_selected_purpose_ids(purposes)
+        bulk_ids = self._professional_bulk_purpose_ids()
+        all_bulk_selected = bool(bulk_ids) and all(pid in selected_ids for pid in bulk_ids)
+
         head = Card()
         head.box.addWidget(label("你打算把本地模型用来做什么？", "h2"))
         head.box.addWidget(
@@ -1912,10 +2013,46 @@ class OnboardingPage(ScrollPage):
                 wrap=True,
             )
         )
+        if bulk_ids:
+            bulk_card = Card(object_name="cardFlat", margins=(16, 12, 16, 12), spacing=6)
+            bulk_card.setProperty("allPurposes", "true")
+            bulk_row = QHBoxLayout()
+            bulk_row.setSpacing(8)
+            bulk_row.addWidget(label("想全部试一遍？", "h3"))
+            bulk_row.addWidget(
+                badge("已全选" if all_bulk_selected else "快捷多选", "green" if all_bulk_selected else "cyan")
+            )
+            selected_bulk_count = sum(1 for pid in bulk_ids if pid in selected_ids)
+            bulk_row.addWidget(label(f"当前已选 {selected_bulk_count}/{len(bulk_ids)} 项", "small"))
+            bulk_row.addStretch(1)
+            bulk_btn = make_button(
+                "已全选所有用途" if all_bulk_selected else "全选所有用途",
+                "secondary" if all_bulk_selected else "primary",
+                size="sm",
+            )
+            bulk_btn.setObjectName("selectAllProfessionalButton")
+            bulk_btn.setEnabled(not all_bulk_selected and not self._loading)
+            bulk_btn.clicked.connect(self._select_all_professional_purposes)
+            bulk_row.addWidget(bulk_btn)
+            bulk_card.box.addLayout(bulk_row)
+            excluded_names = [
+                str(p.get("name") or p.get("id"))
+                for p in purposes
+                if isinstance(p, dict)
+                and str(p.get("id") or "") in PROFESSIONAL_BULK_EXCLUDED_PURPOSES
+                and str(p.get("id") or "") not in bulk_ids
+            ]
+            if excluded_names:
+                note = (
+                    f"一次选中当前清单里的全部用途；「{'、'.join(excluded_names)}」只是已有用途的低配组合，"
+                    "不重复勾选，省得重复下载。"
+                )
+            else:
+                note = "一次选中当前清单里的全部用途，仍可单独调整。"
+            bulk_card.box.addWidget(label(note, "small", wrap=True))
+            head.box.addWidget(bulk_card)
         self.body.addWidget(head)
         self.body.addWidget(self._purpose_legend_card())
-
-        purposes = self._plan_purposes()
         if purposes:
             grid = QGridLayout()
             grid.setHorizontalSpacing(12)
