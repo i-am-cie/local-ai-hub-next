@@ -6,25 +6,23 @@ All notable changes to this project are documented here. The project follows
 
 ## [Unreleased]
 
+## [0.29.6] - 2026-12-29
+
 ### Added
 
 - **真实实测驱动 H3 NVFP4 推荐**：新增 `h3_reference.py`，按 RTX 5060 Laptop 8GB + 32GB 实测统一 MiniMax H3 Ref2VA 33B NVFP4（11.95GB）+ turbo LoRA（1.82GB）+ tela 0.6.1（`--vram-budget 8gb --spark on`）口径：960×544 / 107 帧 / 4 步 / CFG 1.0 / 单镜 67.4–83.8 秒、写盘 0.00GB、spill 0MB；8GB+32GB 首推 NVFP4，8GB+16GB 退回 LTX-Video 2B 并提示 H3 每镜约 6GB spill，4/6GB 显存不推荐 H3；旧 INT8 19.53GB（108.8–144.6 秒、每镜写盘 10–17GB）仅作兼容备选并排在 NVFP4 之后。个性化推荐、生命周期引导/目录、核心目录（v12）与桌面推荐卡同步更新。
 - **榨干档保留大胆候选**：`extreme` 档不再仅因显存/内存紧就判不可用或隐藏，按真实瓶颈标注「显存不足，可能无法运行」或「内存不足，可能写入磁盘」，保留 `disk_stream` / 页面文件 / 真实磁盘余量检查与「仅实际走磁盘流式才显示可能写入磁盘」口径；向导旧 Recommender 接入 `allow_bold`（仅 max/extreme 档）并补齐 extreme 排序与 `FIT_RANK`。
 - **测试向导顺序重排**：完成页先展示「本次已选 / 已就绪模型」，再按「标题说明 → 模型/档位勾选 → 选择摘要与测试按钮 → 进度/结果/上传」排列；去掉「先测再决定」，补充已取消/失败/部分完成的运行级提示。
+- **新手引导「我都要做」与专业模式全选用途**：简单模式用途页新增醒目「我都要做」大卡，点「全部选上」一次勾选「和 AI 聊天 + 画一张图 + 做 AI 漫剧」（提交真实用途 id `text_code / image / drama`，不新增虚拟用途，简单模式仍跳过 3D / Blender 可选组件）；三项已选时显示「已全部加入」，仍可取消单项或重新选择，重跑引导会重置阶段与选择避免停在完成态。专业模式用途页新增「全选所有用途」，自动排除与文本/图像/视频重复的「轻量体验」组合，避免重复下载。
+- **AI 漫剧分环节本地 / 云端模型路由**：每个项目可在 `settings.stage_routing` 中为 `script / assets / keyframe / voice` 分别选择本机或云端模型（`whitebox / video / upscale / compose` 固定本机）；云端适配器覆盖 OpenAI 兼容文本（`/chat/completions`）、图像（`/images/generations`，支持 `b64_json` 与公网 `url` 下载）与配音（`/audio/speech`）。
+- 新增 `GET /api/drama/projects/{project_id}/routing` 与 `PUT /api/drama/projects/{project_id}/routing/{stage}`，返回脱敏端点视图与可选模型，不返回任何 API Key。
+- 专业模式新增「分环节模型路由」卡片：逐环节切换本机/云端、选择外部服务与模型；启用云端前二次确认并持续显示素材外发警示。简单模式保持轻量，仅在存在云端路由时显示一行提示。
 
 ### Fixed
 
 - **引导与专业用途交互**：专业模式用途卡选中后仍可点击取消，全选后提供「清空全部用途」，0 项时显示原因并拦截下一步；简单模式启动失败会保留错误并重试，测试向导启动增加大下载确认与过期回调防护。
 - **其他界面操作逻辑**：漫剧镜头重跑/角色拍板增加忙态防重复、重试不再重复新增集数、空项目提示；设置删除外部服务/清空新闻缓存/清除访问令牌增加二次确认；模型广场专业卡展示已安装/部署中状态并禁用硬件不满足的一键部署；反馈预览与 OAuth 绑定防重复；部署完成不再强制拉走已切换页面的用户；运行时设置按分区加锁，不再静默丢弃其他分区保存。
-
 - **关闭到托盘后二次启动白屏**：主实例改为监听按 `data_dir` 唯一命名的 `QLocalServer`，次实例通过 `QLocalSocket` 发送 `show` 命令，由 GUI 线程调用 `MainWindow.show_main_window()` 恢复窗口并强制重绘；裸 Win32 `ShowWindowAsync` fallback 现在只允许用于可见/最小化窗口，不再对隐藏到托盘的 Qt 窗口直接显示。启动阶段竞态通过提前监听 + IPC 重试覆盖，退出时清理 socket。
-
-### Added
-
-- **新手引导「我都要做」与专业模式全选用途**：简单模式用途页新增醒目「我都要做」大卡，点「全部选上」一次勾选「和 AI 聊天 + 画一张图 + 做 AI 漫剧」（提交真实用途 id `text_code / image / drama`，不新增虚拟用途，简单模式仍跳过 3D / Blender 可选组件）；三项已选时显示「已全部加入」，仍可取消单项或重新选择，重跑引导会重置阶段与选择避免停在完成态。专业模式用途页新增「全选所有用途」，自动排除与文本/图像/视频重复的「轻量体验」组合，避免重复下载。
-- **AI 漫剧分环节本地 / 云端模型路由**：每个项目可在 `settings.stage_routing` 中为 `script / assets / keyframe / voice` 分别选择本机或云端模型（`whitebox / video / upscale / compose` 固定本机）；云端适配器覆盖 OpenAI 兼容文本（`/chat/completions`）、图像（`/images/generations`，支持 `b64_json` 与公网 `url` 下载）与配音（`/audio/speech`）。
-- 新增 `GET /api/drama/projects/{project_id}/routing` 与 `PUT /api/drama/projects/{project_id}/routing/{stage}`，返回脱敏端点视图与可选模型，不返回任何 API Key。
-- 专业模式新增「分环节模型路由」卡片：逐环节切换本机/云端、选择外部服务与模型；启用云端前二次确认并持续显示素材外发警示。简单模式保持轻量，仅在存在云端路由时显示一行提示。
 
 ### Security
 

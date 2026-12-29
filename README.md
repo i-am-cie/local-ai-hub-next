@@ -11,18 +11,18 @@ Local AI Hub 是一个面向 Windows 的**本地 AI 工作台与模型管家**�
 
 ## 下载与安装
 
-- **最新版本**：[v0.29.5](https://github.com/i-am-cie/local-ai-hub-next/releases/tag/v0.29.5) · [Releases 发布页](https://github.com/i-am-cie/local-ai-hub-next/releases/latest)
-- **Windows 安装包（主渠道 GitHub Releases）**：[LocalAIHub-Setup-0.29.5.exe](https://github.com/i-am-cie/local-ai-hub-next/releases/download/v0.29.5/LocalAIHub-Setup-0.29.5.exe)
-- **图床镜像下载**：[LocalAIHub-Setup-0.29.5.exe](https://aka.doubaocdn.com/s/qWhjPMA1V0)
-- **文件大小**：43,098,978 字节（约 41.1 MB）
-- **SHA-256**：`71254dd3cc9c6183cd1d95f5859d879560788db1efff2ddc7ce3b9fe2a935032`
-  - GitHub 校验文件：[LocalAIHub-Setup-0.29.5.exe.sha256](https://github.com/i-am-cie/local-ai-hub-next/releases/download/v0.29.5/LocalAIHub-Setup-0.29.5.exe.sha256)
-  - 图床校验文件：[SHA-256](https://aka.doubaocdn.com/s/jmV4UcHWLO)
+- **最新版本**：[v0.29.6](https://github.com/i-am-cie/local-ai-hub-next/releases/tag/v0.29.6) · [Releases 发布页](https://github.com/i-am-cie/local-ai-hub-next/releases/latest)
+- **Windows 安装包（主渠道 GitHub Releases）**：[LocalAIHub-Setup-0.29.6.exe](https://github.com/i-am-cie/local-ai-hub-next/releases/download/v0.29.6/LocalAIHub-Setup-0.29.6.exe)
+- **图床镜像下载**：[LocalAIHub-Setup-0.29.6.exe](https://aka.doubaocdn.com/s/mYSp2zFwVI)
+- **文件大小**：43,163,393 字节（约 41.2 MB）
+- **SHA-256**：`d9e0a925829fdaf93bde1386d5f3625b212e12ef4d04a058da007336bc5e6e9a`
+  - GitHub 校验文件：[LocalAIHub-Setup-0.29.6.exe.sha256](https://github.com/i-am-cie/local-ai-hub-next/releases/download/v0.29.6/LocalAIHub-Setup-0.29.6.exe.sha256)
+  - 图床校验文件：[SHA-256](https://aka.doubaocdn.com/s/oZJXFS9dYA)
 
 下载后建议先核对校验值：
 
 ```powershell
-Get-FileHash .\LocalAIHub-Setup-0.29.5.exe -Algorithm SHA256
+Get-FileHash .\LocalAIHub-Setup-0.29.6.exe -Algorithm SHA256
 ```
 
 安装包暂未购买商业代码签名证书，Windows 可能弹出 **SmartScreen** 提示；请先核对上面的 SHA-256，再选择「更多信息 → 仍要运行」。

@@ -1,8 +1,8 @@
 {
   "schema": "lah.trust_snapshot",
-  "version": 1,
-  "generated_at": "2026-12-28T13:34:58Z",
-  "expires_at": "2027-01-11T13:34:58Z",
+  "version": 2,
+  "generated_at": "2026-12-29T14:03:24Z",
+  "expires_at": "2027-01-12T14:03:24Z",
   "payload": {
     "benchmarks": [],
     "recipes": [
@@ -530,7 +530,7 @@
         "permissions": [
           "只读：不访问网络、不写文件"
         ],
-        "updated_at": "2026-12-28T13:34:58Z"
+        "updated_at": "2026-12-29T14:03:24Z"
       },
       {
         "id": "file-organizer",
@@ -550,7 +550,7 @@
         "permissions": [
           "只读：仅生成整理建议，不自动移动文件"
         ],
-        "updated_at": "2026-12-28T13:34:58Z"
+        "updated_at": "2026-12-29T14:03:24Z"
       },
       {
         "id": "anthropics-skills",
@@ -570,7 +570,7 @@
         "permissions": [
           "安装前自动审计：可能包含 Python 脚本与文档处理工具"
         ],
-        "updated_at": "2026-12-28T13:34:58Z"
+        "updated_at": "2026-12-29T14:03:24Z"
       },
       {
         "id": "obra-superpowers",
@@ -590,7 +590,7 @@
         "permissions": [
           "第三方代码：安装前自动审计并需要二次确认"
         ],
-        "updated_at": "2026-12-28T13:34:58Z"
+        "updated_at": "2026-12-29T14:03:24Z"
       },
       {
         "id": "awesome-claude-skills",
@@ -610,7 +610,7 @@
         "permissions": [
           "第三方内容：仅作参考，安装前自动审计"
         ],
-        "updated_at": "2026-12-28T13:34:58Z"
+        "updated_at": "2026-12-29T14:03:24Z"
       }
     ],
     "mcp_index": [
@@ -632,7 +632,7 @@
         "permissions": [
           "读取并修改授权目录中的文件"
         ],
-        "updated_at": "2026-12-28T13:34:58Z"
+        "updated_at": "2026-12-29T14:03:24Z"
       },
       {
         "id": "fetch",
@@ -652,12 +652,12 @@
         "permissions": [
           "访问网络读取网页"
         ],
-        "updated_at": "2026-12-28T13:34:58Z"
+        "updated_at": "2026-12-29T14:03:24Z"
       }
     ],
     "blacklist": [],
     "sources": {
-      "catalog_updated_at": "2026-12-28T13:34:58Z",
+      "catalog_updated_at": "2026-12-29T14:03:24Z",
       "publisher": "trust-publisher-v1",
       "benchmark_min_samples": 3,
       "benchmarks_source": "empty"
