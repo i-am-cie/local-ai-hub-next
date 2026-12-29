@@ -595,6 +595,7 @@ class DramaPage(ScrollPage):
         self._wizard_last_action = "create"
         self._wizard_idea = ""
         self._wizard_genre = ""
+        self._wizard_episode_added = False
         self._wz_timer: QTimer | None = None
         # 向导控件引用（每次渲染重建）。
         self._wz_idea: QPlainTextEdit | None = None
@@ -1836,6 +1837,7 @@ class DramaPage(ScrollPage):
         self._wz_continue_btn = make_button("继续生成下一集 / 下一段", "primary", size="sm", icon_name="play")
         self._wz_continue_btn.clicked.connect(self._wizard_continue)
         self._wz_rerun_btn = make_button("重新生成", "secondary", size="sm", icon_name="refresh")
+        self._wz_rerun_btn.setToolTip("新建一个项目并重新生成；旧项目会保留在项目库中")
         self._wz_rerun_btn.clicked.connect(self._wizard_regenerate)
         row.addWidget(self._wz_continue_btn)
         row.addWidget(self._wz_rerun_btn)
@@ -1896,6 +1898,7 @@ class DramaPage(ScrollPage):
             return
         self._wizard_idea = idea
         self._wizard_genre = genre_id
+        self._wizard_episode_added = False
         self._wizard_busy = True
         self._wizard_state = "working"
         self._wizard_error = ""
@@ -1926,6 +1929,7 @@ class DramaPage(ScrollPage):
             self._project_id = pid
             self._current_episode = None
         self._wizard_busy = False
+        self._wizard_episode_added = False
         self._wz_stop_polling()
         with suppress(drama_models.DramaError):
             self._projects = self._drama.list_projects()
@@ -1951,11 +1955,16 @@ class DramaPage(ScrollPage):
         self._render_wizard()
 
     def _wizard_continue(self) -> None:
-        if self._wizard_busy or not self._project_id:
+        if self._wizard_busy:
             return
-        episode = self.add_episode(title="", summary="", scenes_source="genre")
-        if episode is None:
+        if not self._project_id:
+            self.notify("项目还没准备好，请先点「重新生成」创建项目。", "warn", 2800)
             return
+        if not self._wizard_episode_added:
+            episode = self.add_episode(title="", summary="", scenes_source="genre")
+            if episode is None:
+                return
+            self._wizard_episode_added = True
         self._wizard_busy = True
         self._wizard_state = "working"
         self._wizard_error = ""
@@ -1976,6 +1985,7 @@ class DramaPage(ScrollPage):
         self._wizard_last_action = "create"
         self._wizard_idea = ""
         self._wizard_genre = ""
+        self._wizard_episode_added = False
         self._project_id = None
         self._project = None
         self._current_episode = None
@@ -2967,6 +2977,7 @@ class DramaPage(ScrollPage):
         action_row.addStretch(1)
         card.box.addLayout(action_row)
         self._shot_buttons[sid] = rerun_btn
+        self._action_buttons[f"shot:{sid}"] = rerun_btn
         return card
 
     # ------------------------------------------------------------- detail: characters/assets
@@ -3011,6 +3022,7 @@ class DramaPage(ScrollPage):
             approve_btn = make_button("拍板定稿", "secondary", size="xs")
             cid = str(char.get("id") or "")
             approve_btn.clicked.connect(lambda _=False, c=cid: self.approve_character(c))
+            self._action_buttons[f"character:{cid}"] = approve_btn
             row.addWidget(approve_btn)
             row.addStretch(1)
             card.box.addLayout(row)
@@ -3209,15 +3221,18 @@ class DramaPage(ScrollPage):
         pid = self._project_id
         if not pid or not shot_id:
             return
-        self._run_action("shot", lambda: self._drama.run_shot(pid, shot_id), self._after_task, self._after_task_error)
+        action = f"shot:{shot_id}"
+        if self._action_buttons.get(action) is not None and not self._action_buttons[action].isEnabled():
+            return
+        self._run_action(action, lambda: self._drama.run_shot(pid, shot_id), self._after_task, self._after_task_error)
 
     def approve_character(self, character_id: str) -> None:
         pid = self._project_id
         if not pid or not character_id:
             return
-
-        def _work() -> dict[str, Any]:
-            return self._drama.approve_character(pid, character_id, True)
+        action = f"character:{character_id}"
+        if self._action_buttons.get(action) is not None and not self._action_buttons[action].isEnabled():
+            return
 
         def _ok(char: dict[str, Any]) -> None:
             self.reload(quiet=True)
@@ -3226,7 +3241,12 @@ class DramaPage(ScrollPage):
         def _err(message: str) -> None:
             self.notify(f"拍板失败：{message}", "error", 3200)
 
-        run_task(_work, on_ok=_ok, on_err=_err)
+        self._run_action(
+            action,
+            lambda: self._drama.approve_character(pid, character_id, True),
+            lambda char: _ok(char if isinstance(char, dict) else {}),
+            _err,
+        )
 
     def regenerate_prompts(self) -> None:
         pid = self._project_id

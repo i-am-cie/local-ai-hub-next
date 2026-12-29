@@ -29,6 +29,15 @@ from typing import Any
 from local_ai_hub import benchmark as bench
 from local_ai_hub import model_trials as trials
 from local_ai_hub.config import APP_VERSION
+from local_ai_hub.h3_reference import (
+    H3_INT8_LEGACY_NOTE,
+    H3_NVFP4_MEASURED_NOTE,
+    H3_NVFP4_QUANT,
+    H3_RAM16_WARNING,
+    h3_display_name,
+    h3_local_note,
+    h3_variant,
+)
 from local_ai_hub.lifecycle.core.toolchain import find_ffmpeg
 from local_ai_hub.lifecycle.services.onboarding_advisor import OnboardingAdvisor
 from local_ai_hub.lifecycle.services.settings_service import configured_comfyui_endpoint
@@ -551,10 +560,13 @@ class OnboardingService:
         local = self._local_models_for(detected, category)
         if local:
             best = local[0]
-            name = str(best.get("name") or "")
+            name = str(best.get("display_name") or best.get("name") or "")
             bits = [f"复用本机 · {name}"]
             if best.get("size_gb"):
                 bits.append(f"{float(best.get('size_gb') or 0):g} GB")
+            note = str(best.get("recommendation_note") or "")
+            if note:
+                bits.append(note)
             if best.get("install_path"):
                 bits.append(str(best.get("install_path")))
             if len(local) > 1:
@@ -567,11 +579,13 @@ class OnboardingService:
                 "reuse_name": name,
                 "reuse_count": len(local),
                 "size_gb": best.get("size_gb"),
+                "note": note,
+                "warnings": list(best.get("warnings") or []),
                 "state_label": "本机已就绪（复用本机）",
                 "detail": " · ".join(bits),
             }
 
-        options = self._catalog_options(category, hw)
+        options = self._catalog_options(category, hw, tier_id=tier_id)
         ranked = self._advisor.rank_catalog_options(options, tier_id) if options else []
         pick = self._advisor.pick_default([], ranked, tier_id) if ranked else None
         if pick and pick.get("usable"):
@@ -1327,8 +1341,67 @@ class OnboardingService:
             "installed": True,
         }
 
+    def _local_hardware_ctx(self, detected: dict[str, Any]) -> dict[str, Any]:
+        hw = detected.get("hardware") if isinstance(detected.get("hardware"), dict) else {}
+        personalized = detected.get("personalized") if isinstance(detected.get("personalized"), dict) else {}
+        pdet = personalized.get("detected") if isinstance(personalized.get("detected"), dict) else {}
+        vram = hw.get("vram_total_gb", pdet.get("vram_effective_gb"))
+        ram = hw.get("ram_total_gb", pdet.get("ram_gb"))
+        backend = str(hw.get("backend_label") or pdet.get("backend_label") or "").lower()
+        return {
+            "vram_total_gb": float(vram or 0.0),
+            "ram_total_gb": float(ram or 0.0),
+            "has_cuda": bool(hw.get("has_cuda")) or "cuda" in backend,
+        }
+
+    def _decorate_local_model(self, model: dict[str, Any], detected: dict[str, Any]) -> dict[str, Any]:
+        out = dict(model)
+        variant = h3_variant(out)
+        if variant is None:
+            return out
+        hw = self._local_hardware_ctx(detected)
+        note = h3_local_note(out, hw)
+        out["h3_variant"] = variant
+        out["display_name"] = h3_display_name(out)
+        out["recommendation_note"] = note
+        out["description"] = note
+        warnings: list[str] = []
+        ram = float(hw.get("ram_total_gb") or 0.0)
+        vram = float(hw.get("vram_total_gb") or 0.0)
+        if vram and vram < 8.0:
+            warnings.append("显存低于 8GB，H3 可能无法运行或严重降速；建议改用 LTX-Video 2B 等更轻模型")
+        elif variant == "int8":
+            warnings.append(H3_INT8_LEGACY_NOTE)
+        elif variant == "nvfp4" and 0.0 < ram < 30.0:
+            warnings.append(H3_RAM16_WARNING)
+        out["warnings"] = warnings
+        return out
+
     def _local_models_for(self, detected: dict[str, Any], category: str) -> list[dict[str, Any]]:
-        items = [m for m in detected.get("models") or [] if m.get("category") == category and m.get("standalone")]
+        items = [
+            self._decorate_local_model(m, detected)
+            for m in detected.get("models") or []
+            if isinstance(m, dict) and m.get("category") == category and m.get("standalone")
+        ]
+        if category == "video":
+            hw = self._local_hardware_ctx(detected)
+            h3_capable = hw["vram_total_gb"] >= 8.0
+
+            def _video_key(m: dict[str, Any]) -> tuple[int, float, str]:
+                variant = str(m.get("h3_variant") or "")
+                if h3_capable and variant == "nvfp4":
+                    rank = 0
+                elif h3_capable and variant == "int8":
+                    rank = 1
+                elif variant:
+                    # 4/6GB 等不足 8GB 显存的机器不把 H3 推到默认位。
+                    rank = 3
+                else:
+                    rank = 2 if h3_capable else 0
+                return (rank, -float(m.get("size_gb") or 0.0), str(m.get("display_name") or m.get("name") or ""))
+
+            items.sort(key=_video_key)
+            return items
         items.sort(key=lambda m: (-float(m.get("size_gb") or 0.0), str(m.get("name") or "")))
         return items
 
@@ -1424,9 +1497,10 @@ class OnboardingService:
         return summaries
 
     # -------------------------------------------------------------------- plan
-    def _catalog_options(self, category: str, hw: Any) -> list[dict[str, Any]]:
+    def _catalog_options(self, category: str, hw: Any, *, tier_id: str | None = None) -> list[dict[str, Any]]:
         from local_ai_hub.lifecycle.core.recommender import FIT_ORDER
 
+        allow_bold = str(tier_id or "") in {"max", "extreme"}
         evaluations: list[dict[str, Any]] = []
         try:
             models = self.c.catalog.models(category=category)
@@ -1434,21 +1508,32 @@ class OnboardingService:
             models = []
         for model in models:
             try:
-                evaluation = self.c.recommender.evaluate_model(model, hw)
+                evaluation = self.c.recommender.evaluate_model(model, hw, allow_bold=allow_bold)
             except Exception:  # noqa: BLE001
                 continue
             evaluations.append({"model": model, **evaluation})
 
         usable = [e for e in evaluations if e.get("usable")]
-        usable.sort(
-            key=lambda e: (
+        hw_ctx = self._hw_dict(hw)
+        h3_promote = (
+            category == "video"
+            and hw_ctx["vram_total_gb"] >= 8.0
+            and hw_ctx["ram_total_gb"] >= 30.0
+            and hw_ctx["has_cuda"]
+        )
+
+        def _option_rank(e: dict[str, Any]) -> tuple[Any, ...]:
+            h3_nvfp4 = h3_variant(e["model"]) == "nvfp4"
+            return (
+                0 if (h3_promote and h3_nvfp4) else 1,
                 str(e["model"].get("source_type") or "official") == "community",
                 not bool(e["model"].get("community_pick")),
                 -FIT_ORDER.get(str(e.get("fit")), 0),
                 -float(e.get("score") or 0.0),
                 -float(e["model"].get("quality_score") or 0.0),
             )
-        )
+
+        usable.sort(key=_option_rank)
         pool = usable[:5]
         if not pool:
             infeasible = sorted(
@@ -1467,6 +1552,21 @@ class OnboardingService:
             except Exception:  # noqa: BLE001
                 installed = False
             size_gb = float(model.get("size_gb") or 0.0)
+            variant = h3_variant(model)
+            h3_note = ""
+            h3_warnings: list[str] = []
+            if variant == "nvfp4":
+                h3_note = (
+                    H3_NVFP4_MEASURED_NOTE
+                    if hw_ctx["ram_total_gb"] >= 30.0
+                    else H3_RAM16_WARNING
+                )
+                if hw_ctx["ram_total_gb"] < 30.0:
+                    h3_warnings.append(H3_RAM16_WARNING)
+            option_warnings = list(item.get("warnings") or [])
+            for warning in h3_warnings:
+                if warning not in option_warnings:
+                    option_warnings.append(warning)
             options.append(
                 {
                     "key": f"catalog:{mid}",
@@ -1479,17 +1579,20 @@ class OnboardingService:
                     "fit": item.get("fit"),
                     "fit_label": item.get("fit_label"),
                     "usable": bool(item.get("usable")),
+                    "bold_attempt": bool(item.get("bold_attempt")),
                     "installed": installed,
                     "reasons": list(item.get("reasons") or []),
-                    "warnings": list(item.get("warnings") or []),
-                    "description": model.get("description") or "",
+                    "warnings": option_warnings,
+                    "description": h3_note or model.get("description") or "",
+                    "note": h3_note,
+                    "quant": H3_NVFP4_QUANT if variant == "nvfp4" else model.get("quant") or "",
                     "source_type": model.get("source_type") or "official",
                     "community_pick": bool(model.get("community_pick")),
                     "quality_score": float(model.get("quality_score") or 0.0),
                     "speed_score": float(model.get("speed_score") or 0.0),
                     "compatibility": item.get("compatibility"),
                     "compatibility_label": item.get("compatibility_label"),
-                    "degrade_note": item.get("degrade_note") or "",
+                    "degrade_note": item.get("degrade_note") or (h3_note if h3_warnings else ""),
                     "eta_minutes": round(
                         size_gb * 1024.0 / ASSUMED_DOWNLOAD_MBPS / 60.0 + PER_MODEL_OVERHEAD_MINUTES, 1
                     ),
@@ -1498,16 +1601,24 @@ class OnboardingService:
         return options
 
     def _local_option(self, model: dict[str, Any]) -> dict[str, Any]:
+        display_name = str(model.get("display_name") or model.get("name") or "")
+        note = str(model.get("recommendation_note") or "")
         return {
             "key": f"local:{model.get('uid')}",
             "kind": "local",
             "uid": model.get("uid"),
-            "name": model.get("name"),
-            "label": f"复用本机 · {model.get('name')}",
+            "name": display_name,
+            "raw_name": model.get("name"),
+            "label": f"复用本机 · {display_name}",
             "size_gb": float(model.get("size_gb") or 0.0),
             "runtime": model.get("runtime"),
             "role": model.get("role"),
-            "description": model.get("description") or "",
+            "description": note or model.get("description") or "",
+            "note": note,
+            "recommendation_note": note,
+            "h3_variant": model.get("h3_variant") or "",
+            "warnings": list(model.get("warnings") or []),
+            "degrade_note": note if model.get("warnings") else "",
             "path": model.get("install_path"),
             "status": "ready",
         }
@@ -1653,7 +1764,7 @@ class OnboardingService:
                 catalog_options: list[dict[str, Any]] = []
             else:
                 local_options = [self._local_option(m) for m in self._local_models_for(data, category)]
-                catalog_options = self._catalog_options(category, hw)
+                catalog_options = self._catalog_options(category, hw, tier_id=tier_id)
                 if tier_policy.get("prefer") == "reuse":
                     catalog_options = []
                 catalog_options = self._advisor.rank_catalog_options(catalog_options, tier_id)
@@ -1710,6 +1821,8 @@ class OnboardingService:
                     note = "当前硬件与目录里没有可用的该品类模型。"
             elif status == "deploy" and selected is not None and selected.get("warnings"):
                 note = "；".join(selected["warnings"])
+            elif status == "ready" and selected is not None and selected.get("kind") == "local":
+                note = str(selected.get("note") or "")
             if tool_id and tool and tool.get("status") == "missing":
                 note = tool.get("install_hint") or note or "该依赖未安装，请按向导指引完成后再部署。"
 

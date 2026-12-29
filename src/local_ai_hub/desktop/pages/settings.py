@@ -58,6 +58,12 @@ _EP_STATUS_META = {
 
 
 class SettingsPage(BasePage):
+    def _confirm_action(self, title: str, text: str, ok_text: str = "确认", *, danger: bool = False) -> bool:
+        fn = getattr(self.main, "confirm", None)
+        if callable(fn):
+            return bool(fn(title, text, ok_text, danger=danger))
+        return True
+
     def __init__(self, service: Any, main_window: Any):
         super().__init__(service, main_window)
         self.env: dict[str, Any] | None = None
@@ -447,6 +453,8 @@ class SettingsPage(BasePage):
         service = self._community_service()
         if service is None:
             return
+        if not self._confirm_action("清空已存新闻", "会删除本机缓存的新闻列表，下次刷新需重新拉取。", "确认清空"):
+            return
         try:
             service.clear_cache()
         except Exception as exc:  # noqa: BLE001
@@ -698,6 +706,10 @@ class SettingsPage(BasePage):
         self.run_async(_work, on_ok=_ok, on_err=_err, button=button, busy_text="保存中…")
 
     def remove_endpoint(self, endpoint_id: str, button: QPushButton | None = None) -> None:
+        if not self._confirm_action(
+            "删除外部模型服务", "删除后该服务的地址、密钥与模型配置会从本机移除，且无法撤销。", "确认删除", danger=True
+        ):
+            return
         token = self._ep_next_token()
 
         def _work() -> dict[str, Any]:
@@ -860,19 +872,25 @@ class SettingsPage(BasePage):
         if not configured:
             self.notify("当前没有已配置的令牌", "info", 2000)
             return
-        if source.startswith("环境变量"):
-            self.notify(
-                "令牌来自环境变量 LAH_API_TOKEN，需在启动环境中移除该变量；应用设置内的令牌已清空。",
-                "warn",
-                3600,
-            )
+        if not self._confirm_action(
+            "清除访问令牌", "清除后本地服务与客户端连接将不再要求该访问令牌，直到你重新生成。", "确认清除", danger=True
+        ):
+            return
+        from_env = source.startswith("环境变量")
 
         def _work() -> dict[str, Any]:
             return svc.update({"security": {"api_token": ""}})
 
         def _ok(_: Any) -> None:
             self._refresh_security_status()
-            self.notify("已清除应用设置中的访问令牌", "success", 2400)
+            if from_env:
+                self.notify(
+                    "令牌来自环境变量 LAH_API_TOKEN，需在启动环境中移除该变量；应用设置内的令牌已清空。",
+                    "warn",
+                    3600,
+                )
+            else:
+                self.notify("已清除应用设置中的访问令牌", "success", 2400)
 
         def _err(message: str) -> None:
             self.notify(f"清除令牌失败：{message}", "error", 3200)

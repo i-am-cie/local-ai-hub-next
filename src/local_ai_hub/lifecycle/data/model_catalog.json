@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-19",
+  "updated_at": "2026-12-29",
   "disclaimer": "模型清单为社区维护的部署参考，分为官方模型与社区无审查（abliterated）模型两类：官方模型指向各模型官方或官方认可的仓库；社区无审查模型通过社区维护的 Ollama 仓库拉取，内容限制低于官方模型，请遵守适用法律法规并自行评估输出风险。本版（2026-12-19）依据 Apidog、Locul、InsiderLLM、Pinggy、PromptQuorum、TechieHub、TechVerdict、WebCraft 等社区实测与 Ollama 标签页核对后校准选型顺序与评分。若上游地址变更，只需更新本文件即可，无需改动代码。",
   "categories": [
     {
@@ -1988,6 +1988,97 @@
           "note": "OpenCSG · HF 兼容镜像"
         }
       ]
+    },
+    {
+      "id": "minimax-h3-ref2va-nvfp4",
+      "name": "MiniMax H3 Ref2VA 33B NVFP4（tela）",
+      "category": "video",
+      "vendor": "MiniMax / sfumato-ai",
+      "params_b": 33.0,
+      "quant": "NVFP4 + turbo LoRA + tela 0.6.1",
+      "size_gb": 31.6,
+      "min_vram_gb": 8,
+      "recommended_vram_gb": 8,
+      "min_ram_gb": 16,
+      "recommended_ram_gb": 32,
+      "min_disk_gb": 48,
+      "license": "MiniMax H3 Community License（部分地区受限，部署前自查）",
+      "runtime": "comfyui",
+      "runtimes": [
+        "comfyui"
+      ],
+      "capabilities": [
+        "text-to-video",
+        "image-to-video",
+        "reference-to-video",
+        "native-audio",
+        "omni-reference"
+      ],
+      "tags": [
+        "8GB 显存可跑",
+        "32GB 内存零写盘",
+        "NVFP4",
+        "tela 配方",
+        "原生音频"
+      ],
+      "description": "真实测试修正：8GB 显存 + 32GB 内存可跑 MiniMax H3 Ref2VA 33B NVFP4（11.95GB）+ turbo LoRA（1.82GB，:1:branch）+ tela 0.6.1（--vram-budget 8gb --spark on），系统内存流式、实测零写盘；960×544 / 107 帧 / 4 步 / CFG1.0 / er_sde 单镜约 67.4–83.8 秒，页面文件保持开启。16GB 内存每镜约 6GB 写盘，建议 32GB；4/6GB 显存不推荐。",
+      "highlights": [
+        "8GB 显存 + 32GB 内存实测零写盘（E/F 写盘 0.00GB、spill 0MB），单镜 67.4–83.8 秒",
+        "主模型 NVFP4 11.95GB + turbo LoRA 1.82GB（:1:branch）比旧 INT8 19.53GB 更小更快",
+        "16GB 内存每镜约 6GB 写盘，升级 32GB 内存后归零；页面文件保持开启"
+      ],
+      "quality_score": 9.6,
+      "speed_score": 7.8,
+      "release": "2026-08",
+      "support_level": "experimental",
+      "source_url": "https://huggingface.co/sfumato-ai/MiniMax-H3-NVFP4",
+      "source_type": "official",
+      "deploy": {
+        "comfyui": {
+          "workflow": "minimax_h3_ref2va",
+          "default_port": 8188,
+          "note": "tela 0.6.1 优先：NVFP4 + turbo LoRA :1:branch + --vram-budget 8gb --spark on；960×544/107 帧/4 步/CFG1.0/er_sde；页面文件保持开启",
+          "files": [
+            {
+              "url": "https://huggingface.co/sfumato-ai/MiniMax-H3-NVFP4/resolve/main/minimax_h3_ref2va_nvfp4.safetensors",
+              "target": "diffusion_models/minimax_h3_ref2va_nvfp4.safetensors",
+              "size_gb": 11.95
+            },
+            {
+              "url": "https://huggingface.co/sfumato-ai/MiniMax-H3-NVFP4/resolve/main/minimax_h3_ref2va_turbo_4step_v1.safetensors",
+              "target": "loras/minimax_h3_ref2va_turbo_4step_v1.safetensors",
+              "size_gb": 1.82
+            },
+            {
+              "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+              "target": "text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+              "size_gb": 14.61
+            },
+            {
+              "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_video_vae_int8_convrot.safetensors",
+              "target": "vae/minimax_h3_video_vae_int8_convrot.safetensors",
+              "size_gb": 2.62
+            },
+            {
+              "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_audio_vae_fp32.safetensors",
+              "target": "vae/minimax_h3_audio_vae_fp32.safetensors",
+              "size_gb": 0.56
+            }
+          ]
+        }
+      },
+      "workbench": {
+        "type": "video",
+        "defaults": {
+          "width": 960,
+          "height": 544,
+          "frames": 107,
+          "fps": 24,
+          "steps": 4,
+          "cfg": 1.0,
+          "seed": -1
+        }
+      }
     },
     {
       "id": "wan2.1-t2v-1.3b",

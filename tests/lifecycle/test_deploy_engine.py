@@ -305,7 +305,7 @@ def test_fit_map_and_catalog_payload(engine_factory):
     overview = container.overview(refresh=True)
     assert overview["hardware"]["tier"] == "mainstream"
     assert len(overview["plan_summary"]["primaries"]) == 4
-    assert overview["catalog_stats"]["total"] == 47
+    assert overview["catalog_stats"]["total"] == 48
     payload = container.catalog_payload(category="text")
     assert payload["total"] == 32
     assert payload["selection_summary"]
@@ -318,7 +318,7 @@ def test_fit_map_and_catalog_payload(engine_factory):
     assert community["total"] == 12
     assert all(m["source_type"] == "community" and m["uncensored"] is True for m in community["models"])
     official = container.catalog_payload(source_type="official")
-    assert official["total"] == 35
+    assert official["total"] == 36
     assert container.catalog_payload(category="text", source_type="community")["total"] == 12
     container.settings.update({"features": {"show_infeasible_models": False}})
     payload = container.catalog_payload()

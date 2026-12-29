@@ -12,10 +12,10 @@ from .conftest import make_hardware
 
 def test_real_catalog_is_valid_and_covers_all_categories(catalog):
     stats = catalog.stats()
-    assert stats["total"] == 47
+    assert stats["total"] == 48
     assert stats["categories"] == 4
-    assert stats["by_category"] == {"text": 32, "image": 6, "video": 5, "3d": 4}
-    assert stats["by_source"] == {"official": 35, "community": 12}
+    assert stats["by_category"] == {"text": 32, "image": 6, "video": 6, "3d": 4}
+    assert stats["by_source"] == {"official": 36, "community": 12}
     assert set(stats["by_runtime"]) == {"ollama", "comfyui", "python"}
     for category in ("text", "image", "video", "3d"):
         assert len(catalog.models(category=category)) >= 4
@@ -28,7 +28,10 @@ def test_catalog_query_and_get(catalog):
         catalog.require("nope")
     assert [m["id"] for m in catalog.models(category="text", query="中文") if m["id"] == "qwen3-8b"]
     assert all("3d" == m["category"] for m in catalog.models(category="3d"))
-    assert len(catalog.models(source_type="official")) == 35
+    assert len(catalog.models(source_type="official")) == 36
+    h3 = catalog.require("minimax-h3-ref2va-nvfp4")
+    assert h3["quant"].startswith("NVFP4") and "tela" in h3["quant"]
+    assert h3["min_vram_gb"] == 8 and h3["min_ram_gb"] == 16 and h3["recommended_ram_gb"] == 32
     community = catalog.models(source_type="community")
     assert len(community) == 12
     assert all(m["source_type"] == "community" and m["uncensored"] is True for m in community)
@@ -225,7 +228,7 @@ def test_build_plan_scales_with_high_end_hardware(catalog, app_paths):
     primaries = {c["category"]: c["primary"]["model"]["id"] for c in plan["categories"] if c["primary"]}
     assert primaries["text"] == "qwen4-35b-a3b"
     assert primaries["image"] in {"flux1-schnell", "flux1-dev", "qwen-image"}
-    assert primaries["video"] in {"wan2.2-ti2v-5b", "hunyuanvideo"}
+    assert primaries["video"] in {"minimax-h3-ref2va-nvfp4", "wan2.2-ti2v-5b", "hunyuanvideo"}
     assert primaries["3d"] in {"triposg", "hunyuan3d-2"}
 
 
@@ -267,7 +270,7 @@ def test_build_plan_on_cpu_only_machine(catalog, app_paths):
 def test_fit_map_covers_every_model(catalog, app_paths):
     hw = make_hardware()
     fit_map = Recommender(catalog, app_paths).fit_map(hw, disk_free_gb=200.0)
-    assert len(fit_map) == 47
+    assert len(fit_map) == 48
     assert fit_map["qwen3.5-9b"]["fit"] == "ideal"
     assert fit_map["qwen3-8b"]["fit"] == "ideal"
     assert fit_map["gpt-oss-20b"]["fit"] == "insufficient"

@@ -152,6 +152,7 @@ class FeedbackPage(QWidget):
         self._loaded = False
         self._dialogs: list[QDialog] = []
         self._oauth_state: str | None = None
+        self._oauth_busy = False
         self._oauth_timer = QTimer(self)
         self._oauth_timer.setInterval(500)
         self._oauth_timer.timeout.connect(self._poll_oauth)
@@ -845,16 +846,26 @@ class FeedbackPage(QWidget):
     def _open_preview(self) -> None:
         if self._service is None:
             return
+        if bool(self._preview_btn.property("_preview_busy")):
+            return
         payload = self._build_payload()
+        self._preview_btn.setProperty("_preview_busy", True)
+        self._preview_btn.setEnabled(False)
+
+        def _finish() -> None:
+            self._preview_btn.setProperty("_preview_busy", None)
+            self._preview_btn.setEnabled(True)
 
         def _work() -> dict[str, Any]:
             return self._service.preview(payload)
 
         def _ok(preview: dict[str, Any]) -> None:
+            _finish()
             dialog = FeedbackPreviewDialog(self.window(), preview, on_confirm=lambda: self._submit(preview))
             self._show_dialog(dialog)
 
         def _err(message: str) -> None:
+            _finish()
             self._notify(f"提交前校验未通过：{message}", "warn", 3600)
 
         run_task(_work, on_ok=_ok, on_err=_err)
@@ -887,20 +898,43 @@ class FeedbackPage(QWidget):
     def _start_oauth(self, provider: str) -> None:
         if self._service is None:
             return
+        if self._oauth_busy or self._oauth_timer.isActive() or self._oauth_state:
+            self._notify("授权正在进行，请先在浏览器中完成或稍候", "info", 2400)
+            return
+        self._oauth_busy = True
+        self._bind_qq_btn.setEnabled(False)
+        self._bind_wechat_btn.setEnabled(False)
+
+        def _finish() -> None:
+            self._oauth_busy = False
+            self._bind_qq_btn.setEnabled(True)
+            self._bind_wechat_btn.setEnabled(True)
 
         def _work() -> dict[str, Any]:
             return self._service.oauth_start(provider)
 
         def _ok(result: dict[str, Any]) -> None:
+            self._oauth_busy = False
             auth_url = str(result.get("auth_url") or "")
-            self._oauth_state = str(result.get("state") or "")
-            if auth_url and not open_external_url(auth_url):
+            state = str(result.get("state") or "")
+            if not auth_url or not state:
+                _finish()
+                self._notify("授权服务未返回有效链接，请稍后重试", "warn", 3200)
+                return
+            self._oauth_state = state
+            if not open_external_url(auth_url):
+                self._oauth_state = None
+                _finish()
                 self._notify("授权链接无效，未能在浏览器中打开", "warn", 3600)
+                return
+            self._bind_qq_btn.setEnabled(False)
+            self._bind_wechat_btn.setEnabled(False)
             self._status_label.setText("已在浏览器中打开授权页，完成后会自动返回…")
             self._status_label.setProperty("role", "small")
             self._oauth_timer.start()
 
         def _err(message: str) -> None:
+            _finish()
             self._status_label.setText("")
             self._notify(message, "warn", 4200)
 
@@ -938,6 +972,9 @@ class FeedbackPage(QWidget):
         if self._oauth_timer.isActive():
             self._oauth_timer.stop()
         self._oauth_state = None
+        self._oauth_busy = False
+        self._bind_qq_btn.setEnabled(True)
+        self._bind_wechat_btn.setEnabled(True)
 
     def _unbind(self) -> None:
         if self._service is None:

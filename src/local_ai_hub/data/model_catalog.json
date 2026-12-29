@@ -1,10 +1,11 @@
 {
   "schema_version": 1,
   "name": "Local AI Hub 2026-12 精选目录",
-  "version": 11,
-  "updated_at": "2026-12-18",
+  "version": 12,
+  "updated_at": "2026-12-29",
   "disclaimer": "模型时效性极强：release 与量化体积以 2026-12-18 可核实资料为准，下载/部署前请以模型卡与上游仓库最新说明为准。标有「本机专属」的条目仅在实际扫描命中对应权重时启用，未命中时不会作为可下载候选推荐；Ollama 条目带 downloadable=true 与 local_match，既是可下载候选，也可由本机 Ollama 清单直接命中。 quality_score / speed_score 为编辑主观打分（非厂商实测），仅供参考；ComfyUI 工作流需自备，本项目不再随包附带空节点模板。 客户端会将 updated_at 超过 180 天的目录标记为「已过期」；目录未过期时 badge=new 也不能让超过 6 个月新鲜度窗口的旧 release 变 NEW（仅 release 缺失/非法时兜底）。",
   "changelog": [
+    "2026-12-29 v12：MiniMax H3 Ref2VA 条目改为 8GB 显存 + 32GB 内存实测口径——NVFP4（11.95GB）+ turbo LoRA（1.82GB）+ tela 0.6.1 系统内存流式、零写盘，960×544/107帧/4步单镜约 67–84 秒；移除旧 INT8 39.5GB / SSD streaming / 64GB 页面文件口径，保留页面文件开启提示。",
     "2026-12-18 v11：5 个 Ollama 条目补 downloadable=true 与 local_match（按 tag 精确匹配 qwen3.5:4b / gemma4:e2b / gemma4:e4b / qwen3.5:9b / gemma4:12b），本机扫描 Ollama 清单后可直接命中并显示已安装；目录数据与 0.3.5 的磁盘预算/远程命令校验同步。",
     "2026-12-18 v10：修正 4 个超过新鲜度窗口仍标 badge=new 的旧条目（gemma4-e2b/e4b、qwen-image-edit-2511-local、indextts-2.5-local）；SDXL 1.0 改为结构化 download（sd_xl_base_1.0.safetensors → models/checkpoints）并移除已删除的占位 json 说明；faster-whisper-medium 下载清单补齐 config.json/tokenizer.json/vocabulary.txt/preprocessor_config.json；qwen4-35b-a3b 的 source_url 与 GGUF 下载仓库 AtomicChat/Qwen4-35B-A3B-GGUF 对齐。",
     "2026-12-17 v9：为 qwen4-35b-a3b / faster-whisper-medium / realesrgan-x4plus / trellis-2 的本地版与可下载版补充 family 字段用于推荐/统计/清单去重；quality_score/speed_score 校验限制在 0–10；启动命令模板改为平台占位符（{PYTHON}、PowerShell 5.1 兼容的 ; 分隔）；部分本地条目补充平台相关/ComfyUI 部署说明。",
@@ -866,17 +867,17 @@
     },
     {
       "id": "minimax-h3-ref2va-local",
-      "name": "MiniMax H3 Ref2VA 33B（本机 INT8）",
+      "name": "MiniMax H3 Ref2VA 33B（NVFP4 + turbo LoRA + tela）",
       "category": "video",
       "vendor": "MiniMax",
       "release": "2026-08",
-      "quant": "INT8 ConvRot（Ref2VA 19.53GB + Qwen3VL-32B NVFP4 14.61GB + 视频/音频 VAE，合计 39.5GB）",
-      "size_gb": 39.5,
+      "quant": "NVFP4 主模型 11.95GB + turbo LoRA 1.82GB（:1:branch）+ Qwen3-VL 32B NVFP4 文本编码器 14.61GB + 视频/音频 VAE，tela 0.6.1 系统内存流式，合计约 31.6GB",
+      "size_gb": 31.6,
       "min_vram_gb": 8,
-      "recommended_vram_gb": 24,
-      "min_ram_gb": 15.5,
+      "recommended_vram_gb": 8,
+      "min_ram_gb": 16,
       "recommended_ram_gb": 32,
-      "min_disk_gb": 52,
+      "min_disk_gb": 48,
       "license": "MiniMax H3 Community License（部分地区受限，部署前自查）",
       "runtime": "comfyui",
       "capabilities": [
@@ -889,36 +890,37 @@
       "tags": [
         "本机已有",
         "33B 视频旗舰",
-        "原生音频",
-        "极限风险"
+        "NVFP4 零写盘",
+        "tela 配方",
+        "32GB 内存"
       ],
-      "description": "本机专属条目（仅当扫描命中对应权重时启用）：MiniMax H3 Ref2VA 剪枝 INT8（19.53GB）与 Qwen3-VL 32B 文本编码器（14.61GB）、视频/音频 VAE 及 turbo/pika LoRA。33B 级 Omni 视频模型在 8GB 显存上属于「榨干中的榨干」：必须 SSD 流式 + 大页面文件 + 640×360/0.4MP 低分辨率模板，单条 10 秒视频可能十几分钟。",
+      "description": "8GB 显存 + 32GB 内存实测可跑且零写盘：MiniMax H3 Ref2VA 33B NVFP4（11.95GB）+ turbo LoRA（1.82GB，:1:branch）+ tela 0.6.1（--vram-budget 8gb --spark on），960×544 / 107 帧 / 4 步 / CFG1.0 / er_sde，单镜约 67.4–83.8 秒，页面文件保持开启。16GB 内存实测每镜约 6GB 写盘（spill）；4/6GB 显存不足以推荐 H3，改用 LTX-Video 等轻量模型。旧 INT8 + LoRA 方案 108.8–144.6 秒/镜且每镜写盘 10–17GB，已不再作为默认。",
       "highlights": [
-        "扫描命中时识别：minimax_h3_ref2va_pruned_int8_convrot.safetensors（19.53GB）+ qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors（14.61GB）+ 视频 VAE + audio_vae_fp32",
-        "参考机 ComfyUI/models/loras 中的配套 LoRA：FL2V turbo 8step、Ref2V turbo 4step、Pika Flex Ref2VA、H3 turbo v4 step600 EMA",
-        "配套自定义节点：ComfyUI-H3-Motion-Context（v0.8 fl2va/ref2va 工作流）、ComfyUI-Drama3Panel、ComfyUI-GGUF、TE_MAN、ComfyUI-Manager",
-        "8GB 显存属于社区最低要求（12GB）以下：必须 640×360 / 低帧数 + 关闭全部后台 + 64GB 页面文件，单条 10 秒可能十几分钟",
+        "扫描命中时识别：minimax_h3_ref2va_nvfp4.safetensors（11.95GB）+ minimax_h3_ref2va_turbo_4step_v1.safetensors（1.82GB，:1:branch）+ qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors（14.61GB）+ minimax_h3_video_vae_int8_convrot.safetensors（2.62GB）+ minimax_h3_audio_vae_fp32.safetensors（0.56GB）",
+        "tela 0.6.1 配方：--vram-budget 8gb --spark on；960×544 / 107 帧 / 4 步 / CFG1.0 / er_sde；页面文件保持开启",
+        "8GB 显存 + 32GB 内存实测：E/F 盘写盘 0.00GB、spill 0MB，单镜 67.4 / 83.8 秒；16GB 内存每镜约 6GB 写盘",
+        "旧 INT8 + LoRA 实测 108.8 / 144.6 秒/镜、每镜写盘 10–17GB；有 NVFP4 时优先 NVFP4",
         "许可证排除美国/欧盟/英国/韩国本地部署，需自行确认适用性"
       ],
       "quality_score": 9.6,
-      "speed_score": 4.0,
-      "source_url": "https://huggingface.co/unsloth/MiniMax-H3-GGUF",
+      "speed_score": 7.8,
+      "source_url": "https://huggingface.co/sfumato-ai/MiniMax-H3-NVFP4",
       "tier_tags": [
         "extreme"
       ],
       "badge": "new",
-      "requires_pagefile_gb": 64,
+      "requires_pagefile_gb": 0,
       "local_match": {
         "patterns": [
-          "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+          "minimax?h3?ref2va?nvfp4.safetensors",
           "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
-          "minimax_h3_video_vae_int8_convrot.safetensors"
+          "minimax_h3_video_vae*.safetensors"
         ]
       },
       "deploy": {
         "comfyui": {
           "workflow": "minimax_h3_ref2va",
-          "note": "低分辨率 / turbo LoRA / 动态卸载",
+          "note": "tela 0.6.1 优先：NVFP4 + turbo LoRA :1:branch + --vram-budget 8gb --spark on；960×544/107 帧/4 步/CFG1.0/er_sde；页面文件保持开启",
           "port": 8188
         }
       }

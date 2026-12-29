@@ -473,6 +473,114 @@ def test_import_plan_cancels_stale_deployment(container: AppContainer, monkeypat
 
 
 # ------------------------------------------- purposes(): real detection state (v0.11.1)
+def _h3_local_detected(*, ram: float, vram: float = 8.0, include_int8: bool = True) -> dict:
+    models = [
+        {
+            "uid": "h3-nvfp4",
+            "category": "video",
+            "name": "minimax_h3_ref2va_nvfp4",
+            "standalone": True,
+            "size_gb": 11.95,
+            "install_path": "D:\\models\\minimax_h3_ref2va_nvfp4.safetensors",
+        },
+    ]
+    if include_int8:
+        models.append(
+            {
+                "uid": "h3-int8",
+                "category": "video",
+                "name": "minimax_h3_ref2va_pruned_int8_convrot",
+                "standalone": True,
+                "size_gb": 19.53,
+                "install_path": "D:\\models\\minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+            }
+        )
+    return {
+        "detected_at": "2026-12-29T00:00:00+00:00",
+        "hardware": {
+            "has_cuda": True,
+            "vram_total_gb": vram,
+            "ram_total_gb": ram,
+            "backend_label": "CUDA 13.4",
+        },
+        "tools": [],
+        "models": models,
+        "categories": [{"id": "video", "name": "视频生成", "count": len(models), "size_gb": 31.48}],
+    }
+
+
+def test_h3_local_models_prefer_nvfp4_and_carry_measured_notes(
+    container: AppContainer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ob = container.onboarding
+    detected = _h3_local_detected(ram=31.4)
+    monkeypatch.setattr(ob, "detect", lambda refresh=False: detected)
+    ob.set_purposes(["drama"])
+
+    ordered = ob._local_models_for(detected, "video")
+    assert [m["name"] for m in ordered] == ["minimax_h3_ref2va_nvfp4", "minimax_h3_ref2va_pruned_int8_convrot"]
+    nv = ob._local_option(ordered[0])
+    assert nv["name"] == "MiniMax H3 Ref2VA 33B NVFP4"
+    assert "NVFP4" in nv["label"] and "零写盘" in nv["note"] and "页面文件保持开启" in nv["note"]
+    assert nv.get("warnings", []) == []
+    legacy = ob._local_option(ordered[1])
+    assert "INT8" in legacy["name"] and "10–17GB" in legacy["note"]
+
+    purposes = {p["id"]: p for p in ob.purposes()}
+    video_comp = next(c for c in purposes["drama"]["components"] if c["id"] == "video")
+    assert video_comp["status"] == "ready" and video_comp["reuse_name"] == "MiniMax H3 Ref2VA 33B NVFP4"
+    assert "零写盘" in video_comp["note"] and "960×544" in video_comp["detail"]
+
+    plan = ob.plan()
+    plan_video = next(c for c in plan["components"] if c["id"] == "video")
+    assert plan_video["selected"]["kind"] == "local"
+    assert "NVFP4" in plan_video["selected"]["name"]
+    assert "零写盘" in plan_video["note"]
+    assert any("NVFP4" in str(item.get("name")) for item in plan["recommendations"]["reuse"])
+
+    # 16GB 内存：仍可复用本机 H3，但必须明确每镜约 6GB 写盘警告。
+    detected16 = _h3_local_detected(ram=16.0)
+    monkeypatch.setattr(ob, "detect", lambda refresh=False: detected16)
+    ordered16 = ob._local_models_for(detected16, "video")
+    nv16 = ob._local_option(ordered16[0])
+    assert "6GB 写盘" in nv16["note"] and nv16["warnings"] and "6GB" in nv16["warnings"][0]
+    purposes16 = {p["id"]: p for p in ob.purposes()}
+    video16 = next(c for c in purposes16["drama"]["components"] if c["id"] == "video")
+    assert "6GB" in video16["note"] and video16["warnings"]
+
+    # 6GB 显存不把 H3 推到默认位。
+    detected6 = _h3_local_detected(ram=32.0, vram=6.0)
+    detected6["models"].append(
+        {"uid": "ltx", "category": "video", "name": "ltx-video-2b", "standalone": True, "size_gb": 4.2}
+    )
+    ordered6 = ob._local_models_for(detected6, "video")
+    assert ordered6[0]["name"] == "ltx-video-2b"
+
+
+def test_max_tier_keeps_bold_candidates_with_real_risk_labels(container: AppContainer) -> None:
+    """榨干档不应把紧显存/内存模型判成不可用或隐藏，而应保留大胆尝试候选并标真实瓶颈。"""
+    from .conftest import make_hardware
+
+    ob = container.onboarding
+    low_vram = make_hardware(vram_gb=2.0, ram_gb=32.0, disk_free_gb=500.0)
+    bold_options = ob._catalog_options("video", low_vram, tier_id="max")
+    assert bold_options, "榨干档应保留可尝试候选"
+    bold = [o for o in bold_options if o.get("bold_attempt")]
+    assert bold, "2GB 显存下应出现大胆尝试候选"
+    assert any("显存不足" in str(o.get("fit_label")) for o in bold)
+    assert any("可能无法运行" in str(o.get("fit_label")) for o in bold)
+    assert all(o.get("usable") for o in bold_options if o.get("bold_attempt"))
+
+    # 非榨干档不启用大胆尝试：硬件不足时仍如实判不可用，不放进可用池。
+    high_options = ob._catalog_options("video", low_vram, tier_id="high")
+    assert not any(o.get("bold_attempt") for o in high_options)
+
+    # 磁盘不足时仍不可用（不被大胆尝试放行）。
+    low_disk = make_hardware(vram_gb=8.0, ram_gb=32.0, disk_free_gb=1.0)
+    disk_options = ob._catalog_options("video", low_disk, tier_id="max")
+    assert not any(o.get("bold_attempt") for o in disk_options)
+
+
 _CANNED_DETECTED = {
     "detected_at": "2026-12-21T00:00:00+00:00",
     "hardware": {},

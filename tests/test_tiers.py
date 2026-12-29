@@ -542,6 +542,74 @@ def test_fit_judgement_levels(tiers_data: dict, catalog: ModelCatalog, reference
     assert fit["usable"] is False
 
 
+def test_extreme_keeps_bold_candidate_with_real_bottleneck_label(
+    tiers_data: dict, catalog: ModelCatalog, reference_hardware: dict
+) -> None:
+    """榨干档不因显存/内存紧隐藏模型：保留大胆尝试，但明确写风险而非“能用”。"""
+
+    tiers = {t["id"]: t for t in tiers_data["tiers"]}
+    low = copy.deepcopy(reference_hardware)
+    low["accelerator"].update({"vram_total_gb": 2.0, "vram_free_gb": 1.5, "has_cuda": True})
+    low["memory"].update({"total_gb": 32.0, "available_gb": 22.0})
+    low["gpus"][0].update({"vram_total_gb": 2.0, "vram_free_gb": 1.5})
+    low["disks"][0]["free_gb"] = 200.0
+    low["data_disk"]["free_gb"] = 200.0
+    model = copy.deepcopy(catalog.require("qwen4-35b-a3b-local"))
+    model.update({"size_gb": 70.0, "min_disk_gb": 70.0, "recommended_ram_gb": 64.0})
+
+    fit = evaluate_model(model, low, tiers["extreme"])
+    assert fit["usable"] is True and fit["fit"] == "extreme"
+    assert fit["bold_attempt"] is True
+    assert fit["uses_disk_streaming"] is False
+    assert fit["fit_reason_code"] == "bold_vram_short"
+    assert "显存不足" in fit["fit_label"] and "可能无法运行" in fit["fit_label"]
+    assert any("大胆尝试" in w and "可能无法运行" in w for w in fit["warnings"])
+    assert "可能写入磁盘" not in fit["fit_label"]
+
+    # 内存是真瓶颈时标“内存不足，可能写入磁盘”，但不写成绝对能跑。
+    low_mem = copy.deepcopy(reference_hardware)
+    low_mem["memory"].update({"total_gb": 8.0, "available_gb": 4.0})
+    low_mem["disks"][0]["free_gb"] = 200.0
+    low_mem["data_disk"]["free_gb"] = 200.0
+    mem_fit = evaluate_model(model, low_mem, tiers["extreme"])
+    assert mem_fit["fit"] == "extreme" and mem_fit["bold_attempt"] is True and mem_fit["usable"] is True
+    assert mem_fit["fit_reason_code"] == "bold_ram_short"
+    assert "内存不足" in mem_fit["fit_label"] and "可能写入磁盘" in mem_fit["fit_label"]
+    assert any("大胆尝试" in w and "可能写入磁盘" in w for w in mem_fit["warnings"])
+
+    # 非榨干档同一资源仍如实判不可用，不一刀切放开。
+    hard_fit = evaluate_model(model, low, tiers["hard"])
+    assert hard_fit["fit"] == "insufficient" and hard_fit["usable"] is False
+
+    class FakeCatalog:
+        def __init__(self, m: dict):
+            self._m = m
+
+        def categories(self):
+            return [{"id": "text", "name": "文本"}]
+
+        def models(self, category=None):
+            return [self._m] if category in (None, "text") else []
+
+    installed_local = {"qwen4-35b-a3b-local": {"installed": True, "local_size_gb": 70.0}}
+    plan = build_tier_plan(tiers["extreme"], low, FakeCatalog(model), installed=installed_local)
+    assert plan["summary"]["bold_attempt_count"] >= 1
+    assert plan["summary"]["has_disk_streaming"] is False
+    assert plan["tier"]["may_write_disk"] is False
+    primary = plan["categories"][0]["primary"]
+    assert primary is not None and primary["fit"]["bold_attempt"] is True
+    assert "大胆尝试" in plan["summary"]["resource_note"]
+    assert "不保证能跑通" in plan["summary"]["resource_note"]
+
+    # 磁盘不够时仍如实不可用，不因榨干档而放行。
+    no_disk = copy.deepcopy(low)
+    no_disk["disks"][0]["free_gb"] = 10.0
+    no_disk["data_disk"]["free_gb"] = 10.0
+    disk_fit = evaluate_model(model, no_disk, tiers["extreme"])
+    assert disk_fit["fit"] == "insufficient" and disk_fit["usable"] is False
+    assert disk_fit["fit_reason_code"] == "insufficient_disk"
+
+
 def test_insufficient_on_cpu_only_machine_for_media_categories(tiers_data: dict, catalog: ModelCatalog) -> None:
     cpu_hw = {
         "accelerator": {"has_cuda": False, "vram_total_gb": 0.0},

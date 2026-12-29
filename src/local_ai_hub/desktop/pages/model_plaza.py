@@ -62,6 +62,8 @@ class CatalogPage(QWidget):
         self._deployments: list[dict[str, Any]] = []
         # Simple-mode per-card widget refs, keyed by model id.
         self._cards: dict[str, dict[str, Any]] = {}
+        # Complex-mode deploy buttons keyed by model id.
+        self._complex_deploy_buttons: dict[str, dict[str, Any]] = {}
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -254,19 +256,51 @@ class CatalogPage(QWidget):
         return str((stage or {}).get("detail") or "")
 
     def _poll_deployments(self) -> None:
-        if self._poll_busy or self._mode != "simple":
+        if self._poll_busy:
             return
         self._poll_busy = True
 
         def _ok(deps: Any) -> None:
             self._poll_busy = False
             self._deployments = [d for d in (deps or []) if isinstance(d, dict)]
-            self._refresh_card_states()
+            if self._mode == "simple":
+                self._refresh_card_states()
+            else:
+                self._refresh_complex_card_states()
 
         def _err(_message: str) -> None:
             self._poll_busy = False
 
         run_task(lambda: self.container.engine.list_deployments(limit=50), on_ok=_ok, on_err=_err)
+
+    def _sync_complex_deploy_button(self, model_id: str) -> None:
+        entry = self._complex_deploy_buttons.get(model_id)
+        if not entry:
+            return
+        btn = entry.get("button")
+        usable = bool(entry.get("usable", True))
+        if btn is None:
+            return
+        dep = self._active_deployment(model_id)
+        if dep is not None:
+            status = str(dep.get("status") or "")
+            btn.setText("排队中…" if status == "queued" else "部署中…")
+            btn.setEnabled(False)
+            stage = self._stage_detail(dep)
+            btn.setToolTip(stage or "部署任务正在进行，可在「部署」页查看进度")
+            return
+        if self._is_installed(model_id):
+            btn.setText("重新部署")
+            btn.setEnabled(True)
+            btn.setToolTip("该模型已安装；点击可重新部署并覆盖现有安装")
+            return
+        btn.setText("一键部署")
+        btn.setEnabled(usable)
+        btn.setToolTip("" if usable else "当前硬件不满足这个模型的最低需求，可先看详情或降低量化需求")
+
+    def _refresh_complex_card_states(self) -> None:
+        for model_id in list(self._complex_deploy_buttons):
+            self._sync_complex_deploy_button(model_id)
 
     # ------------------------------------------------------------------ render
     def _render(self, payload: dict[str, Any]) -> None:
@@ -316,10 +350,12 @@ class CatalogPage(QWidget):
             self.scroll.add_stretch()
             return
         # 2 columns on desktop windows; drops to 1 column when two cards would not fit.
+        self._complex_deploy_buttons = {}
         cards = [self._model_card(model) for model in models]
         self._cards_grid = ResponsiveGrid(cards, max_cols=2, min_col_width=420, spacing=12, col_options=(2, 1))
         self.scroll.body.addWidget(self._cards_grid)
         self.scroll.add_stretch()
+        self._poll_deployments()
 
     # ------------------------------------------------------------- simple mode
     def _render_simple(self, models: list[dict[str, Any]], tier: str, advice: dict[str, Any] | None = None) -> None:
@@ -500,13 +536,23 @@ class CatalogPage(QWidget):
             bottom.addWidget(badge("实验性", "amber"))
         if not fit.get("usable", True):
             bottom.addWidget(badge("硬件不满足", "red"))
+        model_id = str(model.get("id") or "")
+        if self._is_installed(model_id):
+            bottom.addWidget(badge("已安装", "green"))
+        active_dep = self._active_deployment(model_id)
+        if active_dep is not None:
+            bottom.addWidget(badge("部署中" if active_dep.get("status") != "queued" else "排队中", "amber"))
         bottom.addStretch(1)
         detail_btn = make_button("详情", "ghost", size="sm")
         detail_btn.clicked.connect(lambda _=False, m=model: self._open_detail(m))
         bottom.addWidget(detail_btn)
         deploy_btn = make_button("一键部署", "primary", size="sm")
-        model_id = str(model.get("id") or "")
         deploy_btn.clicked.connect(lambda _=False, mid=model_id: self.ctx.confirm_deploy(mid))
+        self._complex_deploy_buttons[model_id] = {
+            "button": deploy_btn,
+            "usable": bool(fit.get("usable", True)),
+        }
+        self._sync_complex_deploy_button(model_id)
         bottom.addWidget(deploy_btn)
         card.layout.addLayout(bottom)
         return card

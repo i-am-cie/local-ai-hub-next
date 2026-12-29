@@ -471,6 +471,7 @@ class PerformancePage(BasePage):
                 "runnable_offload": "blue",
                 "runnable_oom": "purple",
                 "runnable_tight": "amber",
+                "bold_attempt": "amber",
                 "tier_limit": "amber",
                 "hardware_insufficient": "red",
                 "insufficient_disk": "red",

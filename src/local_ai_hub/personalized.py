@@ -12,6 +12,12 @@ from __future__ import annotations
 from typing import Any
 
 from .gpu_catalog import format_vram, identify_gpu, load_gpu_catalog, vendor_label
+from .h3_reference import (
+    H3_NVFP4_DISPLAY_NAME,
+    H3_NVFP4_QUANT,
+    is_8gb_class_cuda,
+    supports_8gb_h3_nvfp4,
+)
 
 STATUS_LABELS = {
     "run": "可直接跑",
@@ -270,8 +276,8 @@ def _band_profiles() -> dict[str, dict[str, dict[str, Any]]]:
                 "约 3–5GB CPU offload / 分块 VAE",
                 False,
                 SINGLE,
-                "480p 短片段；LTX-Video 2B 可直接跑；MiniMax H3 不建议",
-                "LTX-Video 2B（可直接跑）",
+                "480p 短片段；LTX-Video 2B 可直接跑；MiniMax H3 建议用 NVFP4 + turbo LoRA + tela 配方，内存 ≥32GB 更稳",
+                "LTX-Video 2B（可直接跑）；MiniMax H3 Ref2VA 33B NVFP4 + tela",
             ),
             "audio": _r(
                 "degrade",
@@ -338,8 +344,9 @@ def _band_profiles() -> dict[str, dict[str, dict[str, Any]]]:
                 NO_OFFLOAD,
                 False,
                 SINGLE,
-                "14GB 权重全显存，720p 5 秒单段；一次只跑一个任务；MiniMax H3 33B（39.5GB）不建议",
-                "LTX-Video 2B（更快，适合草稿）",
+                "14GB 权重全显存，720p 5 秒单段；一次只跑一个任务；MiniMax H3 改用 NVFP4 + turbo LoRA + tela 配方"
+                "（主模型约 11.95GB），32GB 内存起实测零写盘",
+                "MiniMax H3 Ref2VA 33B NVFP4 + tela（32GB 内存零写盘）；LTX-Video 2B（草稿）",
             ),
             "audio": _r(
                 "run",
@@ -400,14 +407,15 @@ def _band_profiles() -> dict[str, dict[str, dict[str, Any]]]:
             ),
             "video": _r(
                 "run",
-                "Wan 2.2 TI2V 5B",
-                "fp8（可换 Q4 GGUF）",
+                "MiniMax H3 Ref2VA 33B",
+                H3_NVFP4_QUANT,
                 None,
-                NO_OFFLOAD,
+                "系统内存流式（tela --vram-budget 8gb --spark on）；页面文件保持开启",
                 False,
                 "单任务（轻量草稿可并行 2 个 LTX）",
-                "14GB 全显存，720p 10 秒或批量 2 短段；MiniMax H3 33B INT8（39.5GB）需 SSD 流式+offload，不作首选",
-                "MiniMax H3 33B Ref2VA（需降级 + SSD 流式）；LTX-Video 2B 草稿",
+                "NVFP4 主模型约 11.95GB + turbo LoRA 1.82GB（:1:branch）；32GB 内存下实测零写盘，"
+                "960×544 / 107 帧 / 4 步单镜约 67–84 秒；无需 SSD 流式",
+                "Wan 2.2 TI2V 5B（更轻）；LTX-Video 2B 草稿",
             ),
             "audio": _r(
                 "run",
@@ -469,12 +477,13 @@ def _band_profiles() -> dict[str, dict[str, dict[str, Any]]]:
             "video": _r(
                 "degrade",
                 "MiniMax H3 Ref2VA 33B",
-                "INT8 ConvRot",
+                H3_NVFP4_QUANT,
                 None,
-                "约 8GB CPU offload（系统内存 ≥24GB 时更稳）；磁盘 ≥60GB 可启用 SSD 流式",
-                True,
+                "系统内存流式（tela --vram-budget 8gb --spark on）；页面文件保持开启",
+                False,
                 SINGLE,
-                "39.5GB 模型超出 32GB 显存，留作降级尝鲜；Wan 2.2 5B 720p 可直接跑",
+                "NVFP4 主模型约 11.95GB + turbo LoRA 1.82GB；32GB 内存下实测零写盘，"
+                "960×544 / 107 帧 / 4 步单镜约 67–84 秒；32GB 显存仍标为降级尝鲜，Wan 2.2 5B 720p 可直接跑",
                 "Wan 2.2 TI2V 5B（可直接跑）",
             ),
             "audio": _r(
@@ -537,12 +546,13 @@ def _band_profiles() -> dict[str, dict[str, dict[str, Any]]]:
             "video": _r(
                 "run",
                 "MiniMax H3 Ref2VA 33B",
-                "INT8 ConvRot",
+                H3_NVFP4_QUANT,
                 None,
                 NO_OFFLOAD,
                 False,
                 "单任务（重任务）；轻量 Wan 2.2 可并行 2 路",
-                "39.5GB 权重全显存，720p 短片段 10 秒；无需 SSD 流式；同时开图像生成会挤占显存",
+                "NVFP4 主模型约 11.95GB + turbo LoRA 1.82GB；32GB 内存实测零写盘，"
+                "960×544 / 107 帧 / 4 步单镜约 67–84 秒；无需 SSD 流式；同时开图像生成会挤占显存",
                 "Wan 2.2 TI2V 5B（批量、更轻）；LTX 2B 草稿",
             ),
             "audio": _r(
@@ -605,12 +615,13 @@ def _band_profiles() -> dict[str, dict[str, dict[str, Any]]]:
             "video": _r(
                 "run",
                 "MiniMax H3 Ref2VA 33B",
-                "INT8 ConvRot",
+                H3_NVFP4_QUANT,
                 None,
                 NO_OFFLOAD,
                 False,
                 "并发 2 路短视频（或单路长片段）",
-                "39.5GB 权重全显存，可做 720p/1080p 长片段与多路排队；无需 SSD 流式",
+                "NVFP4 主模型约 11.95GB + turbo LoRA 1.82GB；32GB 内存实测零写盘，"
+                "960×544 / 107 帧 / 4 步单镜约 67–84 秒；可做长片段与多路排队；无需 SSD 流式",
                 "Wan 2.2 TI2V 5B 批量；LTX 2B 草稿",
             ),
             "audio": _r(
@@ -1086,6 +1097,36 @@ def build_personal_recommendation(
         template = {key: dict(value) for key, value in template.items()}
 
     # Context-specific adjustments.
+    has_cuda_backend = active_backend == "cuda"
+    h3_8gb_32 = supports_8gb_h3_nvfp4(has_cuda=has_cuda_backend, vram_total_gb=vram_total, ram_total_gb=ram_total)
+    h3_8gb_low_ram = is_8gb_class_cuda(has_cuda=has_cuda_backend, vram_total_gb=vram_total) and not h3_8gb_32
+    if profile_id == "8gb" and h3_8gb_32:
+        template["video"] = _r(
+            "degrade",
+            H3_NVFP4_DISPLAY_NAME,
+            H3_NVFP4_QUANT,
+            None,
+            "系统内存流式（tela --vram-budget 8gb --spark on）；页面文件保持开启",
+            False,
+            SINGLE,
+            "系统内存流式、实测零写盘：960×544 / 107 帧 / 4 步 / CFG1.0 / er_sde，"
+            "单镜约 67.4–83.8 秒；页面文件保持开启",
+            "LTX-Video 2B（更省内存的草稿方案）；Wan 2.2 TI2V 5B（需更多显存）",
+        )
+    elif profile_id == "8gb" and h3_8gb_low_ram:
+        ram_txt = f"{ram_total:.1f}GB" if ram_total else "不足 32GB"
+        template["video"] = _r(
+            "degrade",
+            "LTX-Video 2B",
+            "fp8",
+            None,
+            "VAE 解码阶段 CPU offload（约 1GB）",
+            False,
+            SINGLE,
+            f"768×512、≤121 帧短片；本机内存 {ram_txt}：MiniMax H3 NVFP4 + tela 在 16GB 内存下每镜约 6GB 写盘"
+            "（8GB 显存 + 32GB 内存实测零写盘、单镜约 67–84 秒），故默认退回 LTX；升级到 32GB 内存后可改选 H3",
+            "MiniMax H3 Ref2VA 33B NVFP4（需 32GB 内存才实测零写盘；内存不足时每镜约 6GB 写盘）",
+        )
     if profile_id == "apple-unified":
         for key, row in template.items():
             if key == "text" and row["status"] == "run":
@@ -1267,13 +1308,34 @@ def build_personal_recommendation(
     elif vram_total <= 6:
         limits.append(f"显存仅 {vram_total:g}GB：仅建议 4B 级文本模型；图像/视频/3D 多数需要降级或跳过")
     elif vram_total <= 8:
-        limits.append("8GB 显存：文本 9B / SDXL 可跑，但视频、3D、SeedVR2 超分需降级；不要同时开多个生成任务")
+        if profile_id == "8gb" and h3_8gb_32:
+            limits.append(
+                "8GB 显存 + 32GB 内存：视频首选 MiniMax H3 Ref2VA 33B NVFP4 + turbo LoRA + tela，"
+                "系统内存流式实测零写盘；960×544 / 107 帧 / 4 步单镜约 67–84 秒；页面文件保持开启；"
+                "仍按降级档使用，生成前关闭占显存程序"
+            )
+        elif profile_id == "8gb" and h3_8gb_low_ram:
+            limits.append(
+                f"8GB 显存但系统内存仅 {ram_total:.1f}GB：视频默认退回 LTX-Video 2B；"
+                "MiniMax H3 在 16GB 内存下每镜约 6GB 写盘，升级到 32GB 内存后可零写盘（实测 67–84 秒/镜）"
+            )
+        else:
+            limits.append("8GB 显存：文本 9B / SDXL 可跑，但视频、3D、SeedVR2 超分需降级；不要同时开多个生成任务")
     elif vram_total <= 16:
-        limits.append("12–16GB 显存：能覆盖主流图像和轻量视频，但 35B 级大模型或 33B 视频模型需 offload，需留显存余量")
+        limits.append(
+            "12–16GB 显存：能覆盖主流图像和轻量视频；MiniMax H3 33B 建议 NVFP4 + turbo LoRA + tela 配方"
+            "（最低 8GB 显存 + 32GB 内存实测零写盘），16GB 显存放宽批处理并留余量"
+        )
     elif vram_total <= 24:
-        limits.append("24GB 显存：主流图像/视频全显存；MiniMax H3 33B（39.5GB）仍需 SSD 流式/offload，不是全显存")
+        limits.append(
+            "24GB 显存：主流图像/视频全显存；MiniMax H3 33B 建议 NVFP4 + turbo LoRA + tela 配方"
+            "（主模型约 11.95GB，32GB 内存实测零写盘），无需沿用旧 INT8 的 SSD 流式方案"
+        )
     elif vram_total <= 32:
-        limits.append("32GB 显存：大部分工作负载全显存；MiniMax H3 33B 仍略超容量，需 offload/SSD 流式")
+        limits.append(
+            "32GB 显存：大部分工作负载全显存；MiniMax H3 33B 用 NVFP4 + turbo LoRA + tela 更轻"
+            "（32GB 内存实测零写盘），仍标为降级尝鲜但不再要求 SSD 流式"
+        )
     elif vram_total <= 64:
         limits.append("48–64GB 工作站显存：目录内全部场景可全显存驻留、无需 offload；同时跑多任务仍要留显存给系统/显示")
     else:

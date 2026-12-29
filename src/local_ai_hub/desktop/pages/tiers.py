@@ -225,6 +225,8 @@ class TiersPage(BasePage):
             title_row.addWidget(badge("可能写入磁盘", "rose" if str(tier.get("id")) == "extreme" else "amber"))
         elif tier.get("memory_offload"):
             title_row.addWidget(badge("内存卸载 · 不写盘", "cyan"))
+        if int(summary.get("bold_attempt_count") or 0) > 0:
+            title_row.addWidget(badge("大胆尝试 · 显存不足可能无法运行", "amber"))
         tag = label(str(tier.get("tagline") or ""), "h2", wrap=True)
         title_row.addWidget(tag, 1)
         left.addLayout(title_row)

@@ -29,7 +29,7 @@ RUNTIME_TOOL_MAP: dict[str, str] = {
     "venv": "venv",
 }
 
-FIT_RANK = {"ideal": 0, "good": 1, "tight": 2, "insufficient": 3}
+FIT_RANK = {"ideal": 0, "good": 1, "extreme": 2, "tight": 3, "insufficient": 4}
 
 
 class OnboardingAdvisor:

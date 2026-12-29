@@ -89,9 +89,9 @@
       "role": "视频生成模型",
       "category": "video",
       "subtype": "gen",
-      "keywords": ["minimax", "ref2va", "h3_", "h3-", "wan2", "wan_2", "ltx", "hunyuanvideo", "hunyuan_video", "animatediff", "animate", "cogvideo", "mochi", "svd", "i2v", "t2v", "fl2v", "framepack", "seedance"],
+      "keywords": ["minimax", "ref2va", "h3_", "h3-", "nvfp4", "wan2", "wan_2", "ltx", "hunyuanvideo", "hunyuan_video", "animatediff", "animate", "cogvideo", "mochi", "svd", "i2v", "t2v", "fl2v", "framepack", "seedance"],
       "description": "把文字或参考图变成视频片段（如 MiniMax H3 Ref2VA、Wan 2.x、LTX-Video）。",
-      "usage": "在 ComfyUI 中加载对应的视频工作流；8GB 显存建议低分辨率 + 低帧数 + 大页面文件。"
+      "usage": "MiniMax H3 优先用 NVFP4 + turbo LoRA + tela 0.6.1 配方：8GB 显存 + 32GB 内存实测系统内存流式、零写盘，960×544 / 107 帧 / 4 步单镜约 67–84 秒，页面文件保持开启；16GB 内存每镜约 6GB 写盘，建议升级 32GB；4/6GB 显存不建议 H3，改用 LTX-Video 等轻量模型。ComfyUI 仅作兼容工作流时仍建议低分辨率 + 低帧数。"
     },
     {
       "id": "3d-gen",
@@ -397,7 +397,7 @@
     {"id": "light", "name": "轻量省资源", "tagline": "体积小、速度快，低配友好", "description": "优先选择体积小、对显存要求低的可用模型，单模型不超过 8GB。", "policy": {"allow_download": true, "max_size_gb": 8, "prefer": "compact"}},
     {"id": "balanced", "name": "均衡推荐", "tagline": "画质与速度平衡（默认）", "description": "在可用模型中按契合度、质量与速度综合排序，兼顾画质与运行速度。", "policy": {"allow_download": true, "max_size_gb": null, "prefer": "balanced"}},
     {"id": "high", "name": "高性能", "tagline": "画质优先，适合显存充裕", "description": "优先高质量模型，排除与硬件勉强契合（tight）的选项，按质量加权排序。", "policy": {"allow_download": true, "max_size_gb": null, "prefer": "quality"}},
-    {"id": "max", "name": "极致榨干", "tagline": "只看质量，尽量给到最好", "description": "包含与硬件勉强契合（tight）的选项，按质量优先排序，尽量把本机性能用满。", "policy": {"allow_download": true, "max_size_gb": null, "prefer": "max"}}
+    {"id": "max", "name": "极致榨干", "tagline": "大胆上：保留紧资源候选并标明真实风险", "description": "不因显存或内存紧就隐藏模型：保留“大胆尝试”候选并标明风险——显存不足时标「显存不足，可能无法运行」，内存不足需要流式/页面文件时标「可能写入磁盘」；不保证能跑通，缺磁盘空间或真正无法承载时仍如实提示。", "policy": {"allow_download": true, "max_size_gb": null, "prefer": "max"}}
   ],
   "routes": [
     {

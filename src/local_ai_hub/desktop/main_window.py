@@ -1459,12 +1459,15 @@ class MainWindow(QMainWindow):
         if not self.confirm("一键确认部署", text, "确认部署"):
             return
         options = {"force": True} if existing else None
+        origin = self.current_key
 
         def _ok(dep: Any) -> None:
             dep_id = dep.get("id") if isinstance(dep, dict) else ""
             self.toast(f"部署任务已创建{('：' + str(dep_id)) if dep_id else ''}", "success", 2600)
             self.refresh_chrome()
-            self.navigate("deploy")
+            # 只有用户仍停留在发起部署的页面时才跳到部署进度，避免把已切到别处的用户强行拉回。
+            if self.current_key == origin:
+                self.navigate("deploy")
 
         def _err(message: str) -> None:
             self.toast(f"无法创建部署：{message}", "error", 4200)

@@ -207,6 +207,47 @@ def test_low_vram_never_recommends_models_that_would_oom() -> None:
     assert _scenario(eight, "upscale")["status"] == "degrade"
 
 
+def test_8gb_32gb_recommends_h3_nvfp4_zero_write() -> None:
+    # 32GB machines often report ~31.x GB usable; threshold must still match.
+    hw = _hw([_gpu("NVIDIA GeForce RTX 5060 Laptop GPU", "nvidia", 8.0)], ram=31.4, disk=300.0)
+    advice = build_personal_recommendation(hw)
+    video = _scenario(advice, "video")
+    assert video["model"] == "MiniMax H3 Ref2VA 33B NVFP4"
+    assert video["status"] == "degrade"
+    assert "NVFP4" in video["quant"] and "turbo LoRA" in video["quant"] and "tela" in video["quant"]
+    assert video["ssd_stream"] is False
+    assert "系统内存流式" in video["offload"] and "页面文件保持开启" in video["offload"]
+    note = video["note"]
+    assert "系统内存流式" in note and "零写盘" in note
+    assert "960×544" in note and "107" in note and "4 步" in note
+    assert "67.4" in note and "83.8" in note and "页面文件保持开启" in note
+    assert "不建议" not in note
+    assert any(
+        "8GB 显存 + 32GB 内存" in line and "MiniMax H3" in line and "零写盘" in line for line in advice["limits"]
+    )
+
+
+def test_8gb_16gb_falls_back_to_ltx_with_h3_spill_warning() -> None:
+    advice = build_personal_recommendation(_nvidia(8, ram=16.0))
+    video = _scenario(advice, "video")
+    assert video["model"] == "LTX-Video 2B"
+    assert video["status"] == "degrade"
+    note = video["note"]
+    assert "MiniMax H3" in note and "6GB" in note and "写盘" in note
+    assert "LTX" in note and "退回" in note
+    assert "NVFP4" in video["alternative"]
+    assert any("系统内存仅 16.0GB" in line and "每镜约 6GB 写盘" in line for line in advice["limits"])
+
+
+def test_8gb_non_cuda_or_smaller_cards_do_not_recommend_h3() -> None:
+    amd = build_personal_recommendation(_hw([_gpu("AMD Radeon RX 7600", "amd", 8.0)], ram=32.0))
+    assert "H3" not in _scenario(amd, "video")["model"]
+    for vram in (4, 6):
+        advice = build_personal_recommendation(_nvidia(vram, ram=64.0))
+        assert "H3" not in _scenario(advice, "video")["model"]
+        assert not any("MiniMax H3" in phrase.split("；")[0] for phrase in advice["limits"])
+
+
 def test_integrated_gpu_conservative_advice() -> None:
     gpu = _gpu("Intel(R) Iris(R) Xe Graphics", "intel", None, integrated=True)
     advice = build_personal_recommendation(_hw([gpu], ram=16.0))
@@ -372,7 +413,9 @@ def test_low_ram_free_vram_and_disk_safeguards() -> None:
     video = _scenario(low_disk, "video")
     assert video["model"] == "MiniMax H3 Ref2VA 33B"
     assert video["ssd_stream"] is False
-    assert "SSD 流式不可用" in video["note"]
+    assert "NVFP4" in video["quant"] and "tela" in video["quant"]
+    # H3 NVFP4 不再依赖 SSD 流式；磁盘余量不足仍通过 limits 如实提示。
+    assert "SSD 流式" not in video["note"]
     assert any("40.0GB" in line or "40.0 GB" in line for line in low_disk["limits"])
 
 

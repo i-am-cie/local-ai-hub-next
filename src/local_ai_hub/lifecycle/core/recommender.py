@@ -12,14 +12,15 @@ from local_ai_hub.lifecycle.config import AppPaths
 from local_ai_hub.lifecycle.core.catalog import ModelCatalog
 from local_ai_hub.lifecycle.core.hardware import HardwareSnapshot, pick_data_disk
 
-FIT_ORDER = {"ideal": 3, "good": 2, "tight": 1, "insufficient": 0}
+FIT_ORDER = {"ideal": 3, "good": 2, "tight": 1, "extreme": 1, "insufficient": 0}
 FIT_LABELS = {
     "ideal": "极佳适配",
     "good": "可用",
     "tight": "吃紧",
+    "extreme": "大胆尝试 · 可能无法运行",
     "insufficient": "不满足",
 }
-FIT_WEIGHTS = {"ideal": 1.0, "good": 0.88, "tight": 0.62, "insufficient": 0.0}
+FIT_WEIGHTS = {"ideal": 1.0, "good": 0.88, "tight": 0.62, "extreme": 0.4, "insufficient": 0.0}
 
 # Compatibility levels layered on top of fit (additive, old fields unchanged):
 # supported = 真支持，可直接走加速路线；degraded = 可降级运行（CPU/部分卸载）；
@@ -90,6 +91,8 @@ class Recommender:
         model: dict[str, Any],
         hardware: HardwareSnapshot,
         disk_free_gb: float | None = None,
+        *,
+        allow_bold: bool = False,
     ) -> dict[str, Any]:
         vram = float(hardware.accelerator.get("vram_total_gb") or 0.0)
         vram_free = float(hardware.accelerator.get("vram_free_gb") or 0.0)
@@ -121,6 +124,8 @@ class Recommender:
         reasons: list[str] = []
         warnings: list[str] = []
         fit = "insufficient"
+        bold_attempt = False
+        bold_label = ""
 
         disk_ok = disk_free_gb >= min_disk
         if not disk_ok:
@@ -153,6 +158,23 @@ class Recommender:
                 f"显存 {vram:.1f} GB / 内存 {ram:.1f} GB 低于最低需求（显存 {min_vram:g} GB / 内存 {min_ram:g} GB）"
             )
 
+        # 榨干档不因显存/内存紧就直接判不可用：保留“大胆上”的候选，按真实瓶颈标注。
+        # 磁盘不足、无 CUDA 的媒体品类仍然如实判不满足，不放行。
+        if fit == "insufficient" and allow_bold and has_cuda and vram > 0 and disk_ok:
+            bold_attempt = True
+            fit = "extreme"
+            if ram_eff < min_ram:
+                bold_label = "内存不足，可能写入磁盘（大胆尝试，可能无法运行）"
+                warnings.append(
+                    "榨干档保留大胆尝试候选：内存不足，可能写入磁盘并可能无法运行；请确保页面文件位于高速 SSD 并留足空间"
+                )
+            else:
+                bold_label = "显存不足，可能无法运行（大胆尝试）"
+                warnings.append(
+                    "榨干档保留大胆尝试候选：显存不足，可能无法运行；请先关闭占用显存/内存的后台程序，失败属预期"
+                )
+            reasons.append(bold_label)
+
         if fit not in {"insufficient"} and has_cuda and vram_free and vram_free < min_vram:
             warnings.append(f"当前空闲显存仅 {vram_free:.1f} GB（低于最低需求 {min_vram:g} GB），请先释放显存占用")
         if fit != "insufficient" and disk_free_gb < float(model.get("size_gb") or 0) * 1.5:
@@ -171,6 +193,9 @@ class Recommender:
         if fit == "insufficient":
             compatibility = "unsupported"
             degrade_note = reasons[0] if reasons else "当前硬件不满足最低需求"
+        elif fit == "extreme":
+            compatibility = "degraded"
+            degrade_note = bold_label or "榨干档大胆尝试：显存/内存吃紧，可能无法运行"
         elif fit == "tight" or not has_cuda:
             compatibility = "degraded"
             if not has_cuda:
@@ -183,7 +208,12 @@ class Recommender:
 
         return {
             "fit": fit,
-            "fit_label": FIT_LABELS[fit] if hardware_known else "适配未确认（未检测到硬件）",
+            "fit_label": (
+                "适配未确认（未检测到硬件）"
+                if not hardware_known
+                else (bold_label or FIT_LABELS[fit])
+            ),
+            "bold_attempt": bold_attempt,
             "score": score,
             "hardware_known": hardware_known,
             "reasons": reasons,

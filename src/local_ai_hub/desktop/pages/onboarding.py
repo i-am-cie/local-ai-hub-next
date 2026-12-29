@@ -162,6 +162,7 @@ class OnboardingPage(ScrollPage):
         self._trial_state: dict[str, Any] | None = None
         self._trial_checks: dict[str, bool] = {}
         self._trial_polling = False
+        self._trial_epoch = 0
         self._trial_upload_busy = False
         self._trial_summary_label: Any = None
         self._trial_start_btn: Any = None
@@ -262,6 +263,7 @@ class OnboardingPage(ScrollPage):
             self._loading = False
             if token != self._token:
                 return
+            self._recheck_toast_pending = False
             if not self._loaded:
                 self.error(message, retry=lambda: self._load())
             else:
@@ -603,9 +605,15 @@ class OnboardingPage(ScrollPage):
         ]
         if models:
             best = models[0]
+            display = str(best.get("display_name") or best.get("name") or "")
+            detail_bits = [f"复用本机 · {display}"]
+            if best.get("recommendation_note"):
+                detail_bits.append(str(best.get("recommendation_note")))
             return "ready", {
-                "reuse_name": best.get("name") or "",
-                "detail": f"复用本机 · {best.get('name')}",
+                "reuse_name": display,
+                "display_name": display,
+                "detail": " · ".join(detail_bits),
+                "note": str(best.get("recommendation_note") or ""),
                 "size_gb": best.get("size_gb"),
             }
         tool = next(
@@ -627,7 +635,13 @@ class OnboardingPage(ScrollPage):
         required = bool(comp.get("required"))
         optional = "" if required else "（可选）"
         if status == "ready":
-            text, tone = f"✓ {title} · 本机已就绪（复用本机）{optional}", "green"
+            reuse = str(info.get("reuse_name") or "")
+            h3_tag = ""
+            if "H3" in reuse and "NVFP4" in reuse:
+                h3_tag = " · H3 NVFP4"
+            elif "H3" in reuse:
+                h3_tag = " · H3"
+            text, tone = f"✓ {title} · 本机已就绪（复用本机{h3_tag}）{optional}", "green"
         elif status == "ready_tool":
             text, tone = f"✓ {title} · 本机已安装（复用本机）{optional}", "green"
         elif status == "deploy":
@@ -910,7 +924,24 @@ class OnboardingPage(ScrollPage):
         self._restore_scroll = self.scroll_area.verticalScrollBar().value()
         self._reload_plan()
 
+    def _clear_professional_purposes(self) -> None:
+        """专业模式清空当前全部用途，给全选后留出可逆路径。"""
+
+        if self._loading:
+            return
+        try:
+            self.onboarding.set_purposes([])
+        except Exception as exc:  # noqa: BLE001
+            self.ctx.toast(f"无法更新用途：{exc}", "error", 3200)
+            return
+        self.ctx.toast("已清空全部用途，请重新选择至少一项后再进入下一步", "info", 2400)
+        self._restore_scroll = self.scroll_area.verticalScrollBar().value()
+        self._reload_plan()
+
     def _toggle_purpose(self, purpose_id: str) -> None:
+        if self._loading:
+            self.ctx.toast("正在刷新推荐清单，请稍候", "info", 1800)
+            return
         current = self._state_purposes()
         if purpose_id in current:
             current.remove(purpose_id)
@@ -921,10 +952,17 @@ class OnboardingPage(ScrollPage):
         except Exception as exc:  # noqa: BLE001
             self.ctx.toast(f"无法更新用途：{exc}", "error", 3200)
             return
-        self.ctx.toast("已更新推荐清单", "success", 1800)
+        if current:
+            self.ctx.toast("已更新推荐清单", "success", 1800)
+        else:
+            self.ctx.toast("已取消全部用途；至少保留一项才能进入下一步", "warn", 2600)
+        self._restore_scroll = self.scroll_area.verticalScrollBar().value()
         self._reload_plan()
 
     def _select_tier(self, tier_id: str) -> None:
+        if self._loading:
+            self.ctx.toast("正在刷新推荐清单，请稍候", "info", 1800)
+            return
         try:
             self.onboarding.set_tier(tier_id)
         except Exception as exc:  # noqa: BLE001
@@ -936,6 +974,9 @@ class OnboardingPage(ScrollPage):
     def _select_auto_tier(self) -> None:
         """跟随推荐（自动）：把档位交回硬件推荐。"""
 
+        if self._loading:
+            self.ctx.toast("正在刷新推荐清单，请稍候", "info", 1800)
+            return
         try:
             self.onboarding.set_tier(None)
         except Exception as exc:  # noqa: BLE001
@@ -1232,13 +1273,13 @@ class OnboardingPage(ScrollPage):
         if step == 1:
             return "下一步：用途与档位 →", True
         if step == 2:
-            return "下一步：推荐清单 →", bool(self._state_purposes())
+            return "下一步：推荐清单 →", bool(self._professional_selected_purpose_ids())
         if step == 3:
             totals = (self._plan or {}).get("totals") or {}
             pending = int(totals.get("deploy") or 0)
             if pending:
                 return f"一键安装（{pending} 项）→", not self._loading
-            return "下一步：一键安装 →", bool(self._plan)
+            return "下一步：一键安装 →", bool(self._plan) and not self._loading
         if step == 4:
             return "下一步：开始使用 →", True
         return "完成引导", True
@@ -1247,7 +1288,12 @@ class OnboardingPage(ScrollPage):
         step = self._step
         if step == 0:
             self._begin()
-        elif step in (1, 2):
+        elif step == 1:
+            self._go_step(step + 1)
+        elif step == 2:
+            if not self._professional_selected_purpose_ids():
+                self.ctx.toast("至少选择一项用途，再进入下一步。", "warn", 2400)
+                return
             self._go_step(step + 1)
         elif step == 3:
             totals = (self._plan or {}).get("totals") or {}
@@ -1267,15 +1313,23 @@ class OnboardingPage(ScrollPage):
         if self._step > 0:
             back = make_button("← 上一步", "secondary", size="sm")
             back.clicked.connect(lambda: self._go_step(self._step - 1))
+            back.setEnabled(not self._loading)
+            if self._loading:
+                back.setToolTip("正在加载本机检测与推荐清单，请稍候…")
             row.addWidget(back)
         row.addStretch(1)
         if self._step < 5:
             skip = make_button("跳过引导", "ghost", size="sm")
             skip.clicked.connect(self._skip)
+            skip.setEnabled(not self._loading)
             row.addWidget(skip)
         text, enabled = self._next_spec()
         nxt = make_button(text, "primary", size="sm")
-        nxt.setEnabled(enabled)
+        nxt.setEnabled(enabled and not self._loading)
+        if self._loading:
+            nxt.setToolTip("正在加载本机检测与推荐清单，请稍候…")
+        elif self._step == 2 and not enabled:
+            nxt.setToolTip("至少选择一项用途，才能进入下一步")
         nxt.clicked.connect(self._on_next)
         row.addWidget(nxt)
         card.box.addLayout(row)
@@ -1489,8 +1543,14 @@ class OnboardingPage(ScrollPage):
             self._simple_busy = False
             if token != self._token:
                 return
+            result = data.get("result") or {}
+            errors = result.get("errors") if isinstance(result, dict) else None
             self._plan = data.get("plan")
             self._deploy_status = data.get("status") or []
+            if errors:
+                self.ctx.toast(f"准备没有成功：{friendly_error('；'.join(str(e) for e in errors))}", "error", 3800)
+                self._render()
+                return
             if data.get("trial_options") is not None:
                 self._trial_options = data["trial_options"]
             if data.get("trial_state") is not None:
@@ -1639,6 +1699,9 @@ class OnboardingPage(ScrollPage):
         hero.box.addWidget(label("需要的内容已经准备完成，可以开始使用了。", "muted", wrap=True))
         self.body.addWidget(hero)
 
+        ready_card = self._ready_models_summary_card()
+        if ready_card is not None:
+            self.body.addWidget(ready_card)
         self._add_trial_wizard()
         self.body.addWidget(self._star_card(simple=True))
 
@@ -1659,12 +1722,16 @@ class OnboardingPage(ScrollPage):
         if self._simple_busy:
             return
         self._simple_busy = True
+        self._token += 1
+        token = self._token
 
         def _work() -> dict[str, Any]:
             return self.onboarding.deploy(component_id=component_id)
 
         def _ok(_result: dict[str, Any]) -> None:
             self._simple_busy = False
+            if token != self._token:
+                return
             with contextlib.suppress(Exception):
                 self._deploy_status = self.onboarding.deployment_status() or []
             self._render()
@@ -1673,7 +1740,10 @@ class OnboardingPage(ScrollPage):
 
         def _err(message: str) -> None:
             self._simple_busy = False
+            if token != self._token:
+                return
             self.ctx.toast(f"重试没有成功。{friendly_error(message)}", "error", 3200)
+            self._render()
 
         run_task(_work, on_ok=_ok, on_err=_err)
 
@@ -2032,8 +2102,16 @@ class OnboardingPage(ScrollPage):
             )
             bulk_btn.setObjectName("selectAllProfessionalButton")
             bulk_btn.setEnabled(not all_bulk_selected and not self._loading)
+            bulk_btn.setToolTip("已全选全部用途；可点任一用途卡取消，或用旁边「清空全部用途」重新选择")
             bulk_btn.clicked.connect(self._select_all_professional_purposes)
             bulk_row.addWidget(bulk_btn)
+            if all_bulk_selected:
+                clear_btn = make_button("清空全部用途", "ghost", size="sm")
+                clear_btn.setObjectName("clearAllProfessionalButton")
+                clear_btn.setEnabled(not self._loading)
+                clear_btn.setToolTip("取消全部已选用途，回到未选择状态")
+                clear_btn.clicked.connect(self._clear_professional_purposes)
+                bulk_row.addWidget(clear_btn)
             bulk_card.box.addLayout(bulk_row)
             excluded_names = [
                 str(p.get("name") or p.get("id"))
@@ -2064,7 +2142,15 @@ class OnboardingPage(ScrollPage):
             empty = Card()
             empty.box.addWidget(label("暂无可选用途", "h2"))
             empty.box.addWidget(label("请稍后再试，或从旧路线继续。", "muted", wrap=True))
+            retry = make_button("重新检测", "secondary", size="sm")
+            retry.setObjectName("recheckPurposesButton")
+            retry.clicked.connect(lambda _=False: self._recheck_machine())
+            empty.box.addWidget(retry, 0, Qt.AlignmentFlag.AlignLeft)
             self.body.addWidget(empty)
+        if not selected_ids:
+            self.body.addWidget(
+                label("尚未选择任何用途：请至少选择一项，才能点下方「下一步」进入推荐清单。", "warn", wrap=True)
+            )
 
         # 档位选择
         tier_head = Card()
@@ -2092,7 +2178,8 @@ class OnboardingPage(ScrollPage):
             auto_row.addStretch(1)
             auto_selected = self._tier_auto()
             auto_btn = make_button("当前自动" if auto_selected else "切到自动", "secondary", size="sm")
-            auto_btn.setEnabled(not auto_selected)
+            auto_btn.setEnabled(not auto_selected and not self._loading)
+            auto_btn.setToolTip("当前已跟随硬件推荐档位" if auto_selected else "交回硬件推荐的档位")
             auto_btn.clicked.connect(self._select_auto_tier)
             auto_row.addWidget(auto_btn)
             auto_card.box.addLayout(auto_row)
@@ -2162,13 +2249,26 @@ class OnboardingPage(ScrollPage):
                 if isinstance(comp, dict):
                     flow.addWidget(self._component_badge(comp))
             card.box.addWidget(flow_wrap)
+        measured_notes: list[str] = []
+        for comp in components:
+            if (
+                isinstance(comp, dict)
+                and comp.get("status") == "ready"
+                and str(comp.get("note") or "").strip()
+                and str(comp.get("note")) not in measured_notes
+            ):
+                measured_notes.append(str(comp.get("note")))
+        if measured_notes:
+            card.box.addWidget(label("实测说明：" + "；".join(measured_notes), "small", wrap=True))
 
         foot = QHBoxLayout()
         foot.addStretch(1)
         btn = make_button(
-            "已选择 ✓" if selected else "选择这个用途", "primary" if not selected else "secondary", size="sm"
+            "已选择 · 点击取消" if selected else "选择这个用途", "secondary" if selected else "primary", size="sm"
         )
-        btn.setEnabled(not selected)
+        btn.setObjectName(f"purposeToggleButton_{pid}")
+        btn.setEnabled(not self._loading)
+        btn.setToolTip("点击取消这个用途" if selected else "点击选择这个用途")
         btn.clicked.connect(lambda _=False, p=pid: self._toggle_purpose(p))
         foot.addWidget(btn)
         card.box.addLayout(foot)
@@ -2206,15 +2306,24 @@ class OnboardingPage(ScrollPage):
             policy_bits.append("仅复用本机已有")
         elif policy.get("max_size_gb"):
             policy_bits.append(f"单模型 ≤ {policy.get('max_size_gb')} GB")
+        if tid == "extreme":
+            card.box.addWidget(
+                label(
+                    "榨干档不会因为显存或内存紧就隐藏模型：会保留“大胆上”的候选并标注真实风险——"
+                    "显存不足时标「显存不足，可能无法运行」，内存不足需要流式/页面文件时标「可能写入磁盘」；"
+                    "这些候选不保证能跑通，缺磁盘空间或真正无法承载时会如实提示。",
+                    "small",
+                    wrap=True,
+                )
+            )
         if policy_bits:
             card.box.addWidget(label(" · ".join(policy_bits), "small", wrap=True))
 
         foot = QHBoxLayout()
         foot.addStretch(1)
-        btn = make_button(
-            "已选择 ✓" if selected else "选这个档位", "primary" if not selected else "secondary", size="sm"
-        )
-        btn.setEnabled(not selected)
+        btn = make_button("当前档位 ✓" if selected else "选这个档位", "secondary" if selected else "primary", size="sm")
+        btn.setEnabled(not self._loading)
+        btn.setToolTip("当前已选这个档位" if selected else "切换到这个档位并刷新推荐清单")
         btn.clicked.connect(lambda _=False, t=tid: self._select_tier(t))
         foot.addWidget(btn)
         card.box.addLayout(foot)
@@ -2738,34 +2847,48 @@ class OnboardingPage(ScrollPage):
                     configs[cid] = {**cfg, "tier": tier}
         return configs
 
+    def _default_trial_config_id(self, configs: dict[str, dict[str, Any]]) -> str:
+        """默认勾选：优先当前手动档位 → 已安装 → 推荐档位首项。"""
+
+        target_tier = "" if self._tier_auto() else self._tier_choice()
+        if target_tier:
+            in_tier = [cfg for cfg in configs.values() if str((cfg.get("tier") or {}).get("id") or "") == target_tier]
+            if in_tier:
+                installed = [cfg for cfg in in_tier if cfg.get("installed")]
+                return str((installed or in_tier)[0].get("id"))
+        installed_any = [cfg for cfg in configs.values() if cfg.get("installed")]
+        recommended = [cfg for cfg in configs.values() if (cfg.get("tier") or {}).get("recommended")]
+        if recommended:
+            installed_rec = [cfg for cfg in recommended if cfg.get("installed")]
+            return str((installed_rec or recommended)[0].get("id"))
+        if installed_any:
+            return str(installed_any[0].get("id"))
+        return str(next(iter(configs.values())).get("id"))
+
     def _sync_trial_checks(self) -> None:
         configs = self._all_trial_configs()
         if not configs:
+            self._trial_checks = {}
             return
-        has_any = any(cid in self._trial_checks for cid in configs)
+        # 目录/档位变化后剔除失效的旧勾选 id，避免提交不存在的配置。
+        self._trial_checks = {cid: bool(self._trial_checks.get(cid)) for cid in configs}
+        has_any = any(self._trial_checks.values())
         if not has_any:
-            default_id = ""
-            for cfg in configs.values():
-                if (cfg.get("tier") or {}).get("recommended"):
-                    default_id = str(cfg.get("id"))
-                    break
-            if not default_id:
-                default_id = next(iter(configs))
+            default_id = self._default_trial_config_id(configs)
             self._trial_checks = {cid: cid == default_id for cid in configs}
-        else:
-            for cid in configs:
-                self._trial_checks.setdefault(cid, False)
-            self._trial_checks = {cid: bool(self._trial_checks.get(cid)) for cid in configs}
 
     def _trial_selection_summary(self) -> str:
         configs = self._all_trial_configs()
         chosen = [configs[cid] for cid, on in self._trial_checks.items() if on and cid in configs]
         if not chosen:
-            return "尚未选择要测试的配置（不测试也可以直接开始使用）"
+            return "尚未选择要测试的文本配置（不测试也可以直接开始使用）"
+        names = "、".join(str(c.get("name") or c.get("model_id") or "") for c in chosen[:3])
+        if len(chosen) > 3:
+            names += f" 等 {len(chosen)} 项"
         download_gb = sum(float(c.get("size_gb") or 0.0) for c in chosen if not c.get("installed"))
         if download_gb > 0:
-            return f"已选 {len(chosen)} 项 · 预计需下载约 {download_gb:.1f} GB（不测试也可直接开始使用）"
-        return f"已选 {len(chosen)} 项 · 所选模型都已在本机"
+            return f"已选：{names} · 预计需下载约 {download_gb:.1f} GB（不测试也可直接开始使用）"
+        return f"已选：{names} · 所选模型都已在本机"
 
     def _trial_toggle(self, cid: str, checked: bool) -> None:
         self._trial_checks[cid] = bool(checked)
@@ -2795,12 +2918,15 @@ class OnboardingPage(ScrollPage):
         if self._trial_polling:
             return
         self._trial_polling = True
+        epoch = self._trial_epoch
 
         def _work() -> dict[str, Any]:
             return self.onboarding.trial_status()
 
         def _ok(state: dict[str, Any]) -> None:
             self._trial_polling = False
+            if epoch != self._trial_epoch:
+                return
             changed = state != self._trial_state
             if changed:
                 self._trial_state = state
@@ -2819,10 +2945,23 @@ class OnboardingPage(ScrollPage):
         run_task(_work, on_ok=_ok, on_err=_err)
 
     def _trial_start(self) -> None:
-        selected = [cid for cid, checked in self._trial_checks.items() if checked]
+        configs = self._all_trial_configs()
+        selected = [cid for cid, checked in self._trial_checks.items() if checked and cid in configs]
         if not selected:
             self.ctx.toast("先勾选至少一个想测试的配置。", "warn", 2600)
             return
+        missing = [configs[cid] for cid in selected if not configs[cid].get("installed")]
+        download_gb = sum(float(c.get("size_gb") or 0.0) for c in missing)
+        if download_gb >= 3.0:
+            names = "、".join(str(c.get("name") or c.get("model_id") or "") for c in missing[:3])
+            if not self.ctx.confirm(
+                "开始下载并测试？",
+                f"所选配置中有未安装的文本模型（{names}），预计需下载约 {download_gb:.1f} GB。确定开始测试吗？",
+                "开始测试",
+            ):
+                return
+        epoch = self._trial_epoch + 1
+        self._trial_epoch = epoch
         with contextlib.suppress(Exception):
             if self._trial_start_btn is not None:
                 self._trial_start_btn.setEnabled(False)
@@ -2831,6 +2970,8 @@ class OnboardingPage(ScrollPage):
             return self.onboarding.start_model_trials(selected)
 
         def _ok(state: dict[str, Any]) -> None:
+            if epoch != self._trial_epoch:
+                return
             self._trial_state = state
             if self._trial_options is not None:
                 self._trial_options["trial_state"] = state
@@ -2841,16 +2982,23 @@ class OnboardingPage(ScrollPage):
             self.ctx.toast("已开始下载并实测所选配置，下方实时显示进度", "info", 2600)
 
         def _err(message: str) -> None:
+            if epoch != self._trial_epoch:
+                return
             self._refresh_trial_controls()
             self.ctx.toast(f"无法开始测试：{friendly_error(message)}", "error", 3600)
 
         run_task(_work, on_ok=_ok, on_err=_err)
 
     def _trial_cancel(self) -> None:
+        epoch = self._trial_epoch + 1
+        self._trial_epoch = epoch
+
         def _work() -> dict[str, Any]:
             return self.onboarding.cancel_model_trials()
 
         def _ok(state: dict[str, Any]) -> None:
+            if epoch != self._trial_epoch:
+                return
             self._trial_state = state
             if self._trial_options is not None:
                 self._trial_options["trial_state"] = state
@@ -2897,6 +3045,46 @@ class OnboardingPage(ScrollPage):
 
         run_task(_work, on_ok=_ok, on_err=_err)
 
+    def _ready_models_summary_card(self) -> Card | None:
+        """完成页先展示本次已选/已就绪模型，再进入可选的实测向导。"""
+
+        plan = self._plan or {}
+        models = [m for m in (plan.get("models") or []) if isinstance(m, dict) and m.get("name")]
+        if not models:
+            return None
+        card = Card(margins=(16, 12, 16, 12), spacing=5)
+        ready_n = sum(1 for m in models if str(m.get("status") or "") in {"ready", "deployed", "succeeded"})
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        top.addWidget(label("本次已选 / 已就绪模型", "h2"), 1)
+        top.addWidget(badge(f"{ready_n}/{len(models)} 已就绪", "green" if ready_n == len(models) else "amber"))
+        card.box.addLayout(top)
+        status_text = {
+            "ready": "已就绪（复用本机）",
+            "deployed": "已就绪",
+            "succeeded": "已就绪",
+            "deploy": "待部署",
+            "skipped": "已跳过",
+            "missing": "未就绪",
+            "missing_tool": "工具未就绪",
+        }
+        for model in models[:10]:
+            status = str(model.get("status") or "")
+            size = model.get("size_gb")
+            size_text = f" · {float(size):g} GB" if isinstance(size, (int, float)) and size else ""
+            card.box.addWidget(
+                label(
+                    f"• {model.get('title') or model.get('component_id') or '模型'}：{model.get('name')}"
+                    f"{size_text} · {status_text.get(status, status or '未知')}",
+                    "small" if status in {"ready", "deployed", "succeeded"} else "warn",
+                    wrap=True,
+                )
+            )
+        card.box.addWidget(
+            label("以上是本次引导为你选定并准备的模型；下方实测只验证文本/聊天模型，属于可选项。", "muted", wrap=True)
+        )
+        return card
+
     def _add_trial_wizard(self) -> None:
         self._trial_summary_label = None
         self._trial_start_btn = None
@@ -2912,26 +3100,47 @@ class OnboardingPage(ScrollPage):
         running = str(run.get("status") or "") == "running"
         run_status = str(run.get("status") or "idle")
 
+        # 操作顺序：标题说明 → 模型/档位勾选列表 → 选择摘要与开始/重新测试按钮 → 进度/结果/上传。
         self.body.addWidget(self._trial_header_card(opts, run, running))
-        rankings_card = self._community_rankings_card(opts)
-        if rankings_card is not None:
-            self.body.addWidget(rankings_card)
-        if running or run_status in {"running"}:
-            self.body.addWidget(self._trial_progress_card(run, items, running=True))
         for tier in tiers:
             self.body.addWidget(self._trial_tier_card(tier, items_by_id, running=running))
+        self.body.addWidget(self._trial_action_card(opts, run, running))
         if running:
+            self.body.addWidget(self._trial_progress_card(run, items, running=True))
             return
         done_items = [
             i for i in items if isinstance(i, dict) and i.get("status") == "done" and isinstance(i.get("result"), dict)
         ]
         failed_items = [i for i in items if isinstance(i, dict) and i.get("status") == "failed"]
-        if done_items or failed_items:
-            self.body.addWidget(self._trial_results_card(done_items, failed_items, items))
+        cancelled_items = [i for i in items if isinstance(i, dict) and i.get("status") == "cancelled"]
+        if run and run_status in {"partial", "failed", "cancelled"}:
+            self.body.addWidget(self._trial_run_notice(run, run_status))
+        problem_items = failed_items + cancelled_items
+        if done_items or problem_items:
+            self.body.addWidget(self._trial_results_card(done_items, problem_items, items))
         if done_items:
             upload_card = self._trial_upload_card(opts, state.get("upload") or {})
             if upload_card is not None:
                 self.body.addWidget(upload_card)
+        rankings_card = self._community_rankings_card(opts)
+        if rankings_card is not None:
+            self.body.addWidget(rankings_card)
+
+    def _trial_run_notice(self, run: dict[str, Any], status: str) -> Card:
+        messages = {
+            "cancelled": "本轮测试已取消；已下载的模型会保留，可重新勾选后再测试，不测试也可以直接开始使用。",
+            "failed": "本轮测试未成功，请查看下方失败原因后可重新测试，不测试也可以直接开始使用。",
+            "partial": "本轮测试部分完成，失败或取消的配置见下方；可重新勾选后再次测试。",
+        }
+        tones = {"cancelled": "gray", "failed": "red", "partial": "amber"}
+        labels = {"cancelled": "已取消", "failed": "测试失败", "partial": "部分完成"}
+        card = Card(flat=True, margins=(16, 10, 16, 10), spacing=4)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addWidget(label(messages.get(status, "本轮测试未完成。"), "small", wrap=True), 1)
+        row.addWidget(badge(labels.get(status, status), tones.get(status, "gray")))
+        card.box.addLayout(row)
+        return card
 
     def _community_rankings_card(self, opts: dict[str, Any]) -> Card | None:
         raw_gpu = opts.get("community_gpu")
@@ -2985,19 +3194,34 @@ class OnboardingPage(ScrollPage):
         card = Card(margins=(20, 16, 20, 16), spacing=7)
         top = QHBoxLayout()
         top.setSpacing(8)
-        top.addWidget(label("选一套模型，先测再决定", "h2"), 1)
+        top.addWidget(label("可选：实测一套文本模型", "h2"), 1)
         hw = opts.get("hardware") or {}
         if hw.get("summary"):
             top.addWidget(badge(str(hw["summary"]), "gray"))
         card.box.addLayout(top)
         card.box.addWidget(
             label(
-                "以下按轻松 / 中等 / 吃力 / 榨干四个档位给出建议配置和预测结果。"
-                "勾选想验证的配置后，软件会自动下载缺少的模型并跑一次真实测试；不想测试也可以直接开始使用。",
+                "引导已按你的用途和硬件选好并准备好了模型。下面按轻松 / 中等 / 吃力 / 榨干四个档位"
+                "列出可作为聊天/文本用途的验证配置；如需验证，在下方勾选后点「开始测试所选配置」，"
+                "软件会自动下载缺少的文本模型并跑一次真实测试；不测试也可以直接开始使用。",
                 "muted",
                 wrap=True,
             )
         )
+        card.box.addWidget(
+            label(
+                "预测 = 基于当前硬件的理论估算；实测 = 本机 Ollama 流式生成"
+                "（temperature=0，固定提示词，最多 96 tokens）。配套的图像/视频/3D 模型只是推荐搭配，不参与本次跑分。",
+                "small",
+                wrap=True,
+            )
+        )
+        return card
+
+    def _trial_action_card(self, opts: dict[str, Any], run: dict[str, Any], running: bool) -> Card:
+        """模型/档位列表之后的已选摘要与开始/重新测试操作条。"""
+
+        card = Card(margins=(16, 12, 16, 12), spacing=6)
         row = QHBoxLayout()
         row.setSpacing(8)
         summary = label(self._trial_selection_summary(), "small", wrap=True)
@@ -3006,21 +3230,18 @@ class OnboardingPage(ScrollPage):
         if running:
             row.addWidget(badge("实测进行中", "cyan"))
         else:
-            has_results = any(isinstance(i, dict) and i.get("status") == "done" for i in (run.get("items") or []))
+            has_results = any(
+                isinstance(i, dict) and i.get("status") in {"done", "failed", "cancelled"}
+                for i in (run.get("items") or [])
+            )
             btn = make_button("重新测试所选配置" if has_results else "开始测试所选配置", "primary", size="sm")
+            btn.setObjectName("trialStartButton")
             btn.setEnabled(any(self._trial_checks.values()))
+            btn.setToolTip("先在上方勾选要测试的文本模型；未勾选时不可开始")
             btn.clicked.connect(lambda _=False: self._trial_start())
             self._trial_start_btn = btn
             row.addWidget(btn)
         card.box.addLayout(row)
-        card.box.addWidget(
-            label(
-                "预测 = 基于当前硬件的理论估算；实测 = 本机 Ollama 流式生成"
-                "（temperature=0，固定提示词，最多 96 tokens）。",
-                "small",
-                wrap=True,
-            )
-        )
         return card
 
     def _trial_tier_card(
@@ -3243,6 +3464,15 @@ class OnboardingPage(ScrollPage):
             )
         if failed_items:
             for item in failed_items:
+                if str(item.get("status") or "") == "cancelled":
+                    card.box.addWidget(
+                        label(
+                            f"已取消：{item.get('name') or item.get('model_id')} — 已下载的模型会保留",
+                            "small",
+                            wrap=True,
+                        )
+                    )
+                    continue
                 reason = item.get("error") or item.get("message") or "未知原因"
                 card.box.addWidget(
                     label(
@@ -3400,6 +3630,9 @@ class OnboardingPage(ScrollPage):
                 )
             self.body.addWidget(warn_card)
 
+        ready_card = self._ready_models_summary_card()
+        if ready_card is not None:
+            self.body.addWidget(ready_card)
         self._add_trial_wizard()
 
         next_steps = self._next_steps()

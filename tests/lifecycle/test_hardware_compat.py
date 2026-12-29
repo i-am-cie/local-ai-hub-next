@@ -228,7 +228,7 @@ def test_recommender_marks_supported_degraded_unsupported(catalog) -> None:
 def test_fit_map_and_plan_carry_compatibility(catalog, app_paths) -> None:
     rec = Recommender(catalog, app_paths)
     fit_map = rec.fit_map(make_hardware(), disk_free_gb=200.0)
-    assert len(fit_map) == 47
+    assert len(fit_map) == 48
     for entry in fit_map.values():
         assert entry["compatibility"] in {"supported", "degraded", "unsupported"}
         assert "degrade_note" in entry

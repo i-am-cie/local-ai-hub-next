@@ -652,6 +652,7 @@ def evaluate_model(
     # model into the lightweight tier.
     max_size = float(budgets.get("max_model_size_gb") or 999.0)
     too_large_for_tier = size > max_size
+    bold_attempt = False
 
     if too_large_for_tier:
         fit = "insufficient"
@@ -692,32 +693,57 @@ def evaluate_model(
             f"（余量 {max(0.0, usable - required):.1f} GB；判定基于 {disk_label}）"
         )
     else:
-        fit = "insufficient"
-        fit_reason_code, fit_reason_label = "hardware_insufficient", "显存与内存不足"
-        if disk_cap <= 0:
+        bold_attempt = bool(tier.get("id") == "extreme")
+        if bold_attempt:
+            # 榨干档不因为显存/内存紧就把模型判成不可用或隐藏：保留“大胆上”的候选，
+            # 但按真实瓶颈明确标注风险，绝不写成绝对能跑。
+            fit = "extreme"
+            if disk_cap > 0 and ram_planning < float(model.get("min_ram_gb") or 0.0):
+                fit_reason_code, fit_reason_label = "bold_ram_short", "内存不足，可能写入磁盘"
+                bold_warning = (
+                    "榨干档保留大胆尝试候选：内存不足，可能写入磁盘并可能无法运行；"
+                    "请确保页面文件位于高速 SSD 并留足空间，失败属预期"
+                )
+            else:
+                fit_reason_code, fit_reason_label = "bold_vram_short", "显存不足，可能无法运行"
+                bold_warning = (
+                    "榨干档保留大胆尝试候选：显存不足，可能无法运行；"
+                    "请先关闭占用显存/内存的后台程序，失败属预期，可降低档位或换更小模型"
+                )
             reasons.append(
-                f"工作集约 {required:g} GB，超过本档位显存+内存可承载范围 {usable:g} GB"
-                "（本档位不启用 SSD 流式；可考虑更高档位或关闭后台程序）"
+                f"工作集约 {required:g} GB，超过本档位显存+内存+流式可承载上限 {usable:g} GB；"
+                f"{fit_reason_label}（榨干档保留大胆尝试候选，不保证能跑通）"
             )
         else:
-            reasons.append(
-                f"工作集约 {required:g} GB，超过本档位可用内存上限 {usable:g} GB（磁盘判定基于 {disk_label}）"
-            )
+            fit = "insufficient"
+            fit_reason_code, fit_reason_label = "hardware_insufficient", "显存与内存不足"
+            if disk_cap <= 0:
+                reasons.append(
+                    f"工作集约 {required:g} GB，超过本档位显存+内存可承载范围 {usable:g} GB"
+                    "（本档位不启用 SSD 流式；可考虑更高档位或关闭后台程序）"
+                )
+            else:
+                reasons.append(
+                    f"工作集约 {required:g} GB，超过本档位显存+内存+流式可承载上限 {usable:g} GB"
+                    f"（磁盘判定基于 {disk_label}）"
+                )
 
     if not any("判定基于" in reason or "跳过磁盘" in reason for reason in reasons):
         if disk_known:
             reasons.append(f"磁盘判定基于 {disk_label}")
         else:
             reasons.append("磁盘容量未知，跳过磁盘余量限制")
-    needs_offload = fit == "extreme" or (fit == "good" and required > vram_cap)
+    needs_offload = (fit == "extreme" and not bold_attempt) or (fit == "good" and required > vram_cap)
     if fit != "insufficient":
-        if fit == "extreme":
+        if fit == "extreme" and not bold_attempt:
             warnings.append(
                 "该模型超出显存+内存可承载范围，将使用 SSD 流式/大页面文件，运行时可能写入磁盘"
                 "（仅此模型启用）；请放在高速 SSD，单次生成可能数分钟且有 OOM 风险"
             )
             if model.get("requires_pagefile_gb"):
                 warnings.append(f"建议将 Windows 页面文件设置在高速 SSD 且不小于 {model['requires_pagefile_gb']} GB")
+        if bold_attempt:
+            warnings.insert(0, bold_warning)
         if needs_offload and vram_free_low(hardware):
             warnings.append("当前空闲显存偏低，运行前请关闭浏览器硬件加速、游戏和 ComfyUI 等占用显存的程序")
         if needs_offload and ram_free_low(hardware):
@@ -744,7 +770,7 @@ def evaluate_model(
         cpu_only=False,
         base_blocked=fit == "insufficient",
         theoretical_fit=fit,
-        theoretical_fit_label=_fit_label(fit, needs_offload, cpu_only=False),
+        theoretical_fit_label=fit_reason_label if bold_attempt else _fit_label(fit, needs_offload, cpu_only=False),
         theoretical_usable=usable_for_tier,
         disk_stream=disk_stream,
     )
@@ -762,9 +788,10 @@ def evaluate_model(
         warnings.append(f"当前实时资源未知：{current.get('current_unknown_reason') or '无法确认'}")
     return {
         "fit": fit,
-        "fit_label": _fit_label(fit, needs_offload, cpu_only=False),
+        "fit_label": fit_reason_label if bold_attempt else _fit_label(fit, needs_offload, cpu_only=False),
         "fit_reason_code": fit_reason_code,
         "fit_reason_label": fit_reason_label,
+        "bold_attempt": bold_attempt,
         "usable": bool(usable_for_tier),
         "required_gb": required,
         "usable_memory_gb": round(usable, 2),
@@ -774,7 +801,7 @@ def evaluate_model(
         "ram_offload_gb": round(ram_offload, 2),
         "disk_stream_gb": round(disk_stream, 2),
         "needs_offload": needs_offload,
-        "uses_disk_streaming": fit == "extreme",
+        "uses_disk_streaming": fit == "extreme" and not bold_attempt,
         "cpu_only": False,
         "installed": is_installed,
         "disk_mount": disk_mount,
@@ -815,13 +842,20 @@ def classify_tier_outcome(fit: dict[str, Any]) -> dict[str, Any]:
                 "detail": str(fit.get("fit_reason_label") or "磁盘空间不足"),
             }
         label = "硬件不足" if code != "requires_cuda" else "需要 NVIDIA GPU"
+        detail = str(fit.get("fit_reason_label") or label)
+        if fit.get("reasons"):
+            detail = f"{detail}：{fit['reasons'][0]}"
         return {
             "status": "hardware_insufficient",
             "status_label": label,
-            "detail": str(fit.get("fit_reason_label") or label),
+            "detail": detail,
         }
     if code == "needs_ssd_stream":
         status, label = "runnable_oom", "可以运行（有 OOM 风险）"
+    elif code == "bold_vram_short":
+        status, label = "bold_attempt", "显存不足，可能无法运行"
+    elif code == "bold_ram_short":
+        status, label = "bold_attempt", "内存不足，可能写入磁盘"
     elif code == "needs_offload":
         status, label = "runnable_offload", "可以运行（需内存卸载）"
     elif code in {"tight", "tight_ram"}:
@@ -829,6 +863,8 @@ def classify_tier_outcome(fit: dict[str, Any]) -> dict[str, Any]:
     else:
         status, label = "runnable", "可以运行"
     detail = str(fit.get("fit_reason_label") or label)
+    if fit.get("bold_attempt"):
+        detail = f"{detail} · 榨干档保留的大胆尝试候选，不保证能跑通"
     if current_status in {"needs_release", "blocked", "unknown"}:
         detail = f"{detail} · 当前实时：{current_label}"
     elif current_status == "runnable" and fit.get("current_mode") == "offload":
@@ -1453,6 +1489,9 @@ def build_tier_plan(
     offload_roster = [
         x for x in all_local_roster if x["usable"] and x["fit"].get("fit") == "good" and x["fit"].get("needs_offload")
     ]
+    bold_primaries = [p for p in category_plans if p["primary"] and p["primary"]["fit"].get("bold_attempt")]
+    bold_roster = [x for x in all_local_roster if x["fit"].get("bold_attempt")]
+    bold_attempt_count = len(bold_primaries) + len({x["model"]["id"] for x in bold_roster})
     primary_streaming_ids = {p["primary"]["model"]["id"] for p in streaming_primaries}
     primary_offload_ids = {p["primary"]["model"]["id"] for p in offload_primaries}
     has_disk_streaming = bool(streaming_primaries or streaming_roster)
@@ -1491,8 +1530,15 @@ def build_tier_plan(
         )
         resource_mode = "memory_offload"
     elif any(p["primary"] for p in category_plans) or any(x["usable"] for x in all_local_roster):
-        resource_note = "当前方案首选模型均可全量驻留显存，无需内存卸载或 SSD 流式写入"
-        resource_mode = "resident"
+        if bold_attempt_count:
+            resource_note = (
+                "榨干档保留了显存/内存不足的大胆尝试候选：显存不足时可能无法运行，内存不足可能需要写入磁盘；"
+                "不保证能跑通，请关闭后台程序并确保页面文件位于高速 SSD、磁盘余量充足"
+            )
+            resource_mode = "bold_attempt"
+        else:
+            resource_note = "当前方案首选模型均可全量驻留显存，无需内存卸载或 SSD 流式写入"
+            resource_mode = "resident"
     else:
         resource_note = ""
         resource_mode = "empty"
@@ -1541,6 +1587,8 @@ def build_tier_plan(
             "memory_offload_categories": offload_categories,
             "resource_mode": resource_mode,
             "resource_note": resource_note,
+            "bold_attempt_count": bold_attempt_count,
+            "bold_attempt_categories": [str(p["category"]) for p in bold_primaries],
             "pressure_percent": pressure_percent,
             "pressure_label": "档位固有压力",
             "pressure_basis": "tier_budget",

@@ -116,7 +116,7 @@ class SettingsPage(ScrollPage):
         self._feature_switches: dict[str, ToggleSwitch] = {}
         self._mode_buttons: dict[str, Any] = {}
         self._busy = False
-        self._section_saving = False
+        self._saving_sections: set[str] = set()
 
     def on_show(self, params: dict[str, Any] | None = None) -> None:
         self.reload(quiet=self._loaded)
@@ -612,16 +612,21 @@ class SettingsPage(ScrollPage):
         return card
 
     def _save_network(self, proxy: str, autostart: bool) -> None:
-        if self._section_saving:
+        saving_keys = {"network", "system"}
+        if self._saving_sections & saving_keys:
+            self.ctx.toast("该分区正在保存，请稍候再试", "info", 2200)
             return
-        self._section_saving = True
+        self._saving_sections |= saving_keys
         patch = {
             "network": {"proxy": str(proxy or "").strip()},
             "system": {"autostart": bool(autostart)},
         }
 
+        def _done() -> None:
+            self._saving_sections -= saving_keys
+
         def _ok(_res: Any) -> None:
-            self._section_saving = False
+            _done()
             from ..autostart import set_enabled
 
             ok, message = set_enabled(bool(autostart))
@@ -632,7 +637,7 @@ class SettingsPage(ScrollPage):
             self.ctx.settings_changed()
 
         def _err(message: str) -> None:
-            self._section_saving = False
+            _done()
             self.ctx.toast(f"保存失败：{message}", "error", 3600)
 
         run_task(lambda: self.container.settings.update(patch), on_ok=_ok, on_err=_err)
@@ -919,18 +924,23 @@ class SettingsPage(ScrollPage):
 
     # ------------------------------------------------------------------ generic save
     def _save_section(self, patch: dict[str, Any], ok_message: str) -> None:
-        # 防止重复点击触发并发的多次设置写入。
-        if self._section_saving:
+        # 防止同一分区重复点击触发并发写入；不同分区可以并行保存，不静默丢弃。
+        saving_keys = set(patch.keys())
+        if self._saving_sections & saving_keys:
+            self.ctx.toast("该分区正在保存，请稍候再试", "info", 2200)
             return
-        self._section_saving = True
+        self._saving_sections |= saving_keys
+
+        def _done() -> None:
+            self._saving_sections -= saving_keys
 
         def _ok(_res: Any) -> None:
-            self._section_saving = False
+            _done()
             self.ctx.toast(ok_message, "success", 1800)
             self.ctx.settings_changed()
 
         def _err(message: str) -> None:
-            self._section_saving = False
+            _done()
             self.ctx.toast(f"保存失败：{message}", "error", 3600)
 
         run_task(lambda: self.container.settings.update(patch), on_ok=_ok, on_err=_err)

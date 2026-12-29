@@ -1051,9 +1051,20 @@ def test_switching_purpose_and_tier_refreshes_plan(qapp, life_paths, offline):
         container.close()
 
 
+class _ZeroPurposesStub(StubOnboarding):
+    """Test stub whose plan reflects an explicitly empty purpose selection."""
+
+    def set_purposes(self, purpose_ids: list[str], tier: str | None = None) -> dict[str, Any]:
+        self.calls["set_purposes"].append(list(purpose_ids))
+        self._state["purposes"] = list(purpose_ids)
+        plan_purposes = list(purpose_ids) if purpose_ids else ["__none__"]
+        self._plan = make_plan(purposes=plan_purposes, tier_id=self._state.get("tier") or "balanced")
+        return self.state()
+
+
 def test_select_all_professional_purposes_excludes_light(qapp, life_paths, offline):
     container = _offline_container(life_paths)
-    stub = StubOnboarding()
+    stub = _ZeroPurposesStub()
     page, _ctx = _make_page(container, stub)
     try:
         page._load()
@@ -1079,10 +1090,160 @@ def test_select_all_professional_purposes_excludes_light(qapp, life_paths, offli
         assert "当前已选 6/6 项" in labels
         # 说明文案点明轻量体验是重复组合，不重复勾选。
         assert any("轻量体验" in text and "不重复" in text for text in labels)
+        # 全选后仍有清空入口，不是死路。
+        clear_btn = page.findChild(QPushButton, "clearAllProfessionalButton")
+        assert clear_btn is not None and clear_btn.isEnabled()
+        clear_btn.click()
+        wait_until(
+            qapp,
+            lambda: (
+                not page._loading
+                and stub.calls["set_purposes"][-1] == []
+                and "当前已选 0/6 项" in [label.text() for label in page.findChildren(QLabel)]
+            ),
+        )
+        assert stub.calls["set_purposes"][-1] == []
+        assert "当前已选 0/6 项" in [label.text() for label in page.findChildren(QLabel)]
     finally:
         page.deleteLater()
         qapp.processEvents()
         container.close()
+
+
+def test_selected_professional_purpose_can_be_cancelled_and_zero_blocks_next(qapp, life_paths, offline):
+    container = _offline_container(life_paths)
+    stub = _ZeroPurposesStub()
+    page, ctx = _make_page(container, stub)
+    try:
+        page._load()
+        wait_until(qapp, lambda: page._loaded and not page._loading)
+        page._go_step(2)
+        wait_until(qapp, lambda: page._step == 2 and not page._loading)
+
+        page._toggle_purpose("image")
+        wait_until(qapp, lambda: not page._loading and stub.calls["set_purposes"][-1] == ["image"])
+        # 选中后用途卡按钮仍可点，文案提示可取消，不再把用户锁死。
+        btn = page.findChild(QPushButton, "purposeToggleButton_image")
+        assert btn is not None and btn.isEnabled() and "已选择" in btn.text()
+        assert btn.toolTip()
+        btn.click()
+
+        # 取消到 0 项时显示说明并拦截下一步，不跳步。
+        from PySide6.QtWidgets import QLabel
+
+        wait_until(
+            qapp,
+            lambda: (
+                not page._loading
+                and stub.calls["set_purposes"][-1] == []
+                and any("至少" in label.text() for label in page.findChildren(QLabel))
+            ),
+        )
+        labels = [label.text() for label in page.findChildren(QLabel)]
+        assert any("至少" in text and "选" in text for text in labels)
+        page._on_next()
+        qapp.processEvents()
+        assert page._step == 2
+    finally:
+        page.deleteLater()
+        qapp.processEvents()
+        container.close()
+
+
+def test_trial_wizard_orders_choices_before_start_and_ready_models_first(qapp, life_paths, offline):
+    container = _offline_container(life_paths)
+    stub = StubOnboarding()
+    page, _ctx = _make_page(container, stub)
+    try:
+        from PySide6.QtWidgets import QLabel, QWidget
+
+        page._load()
+        wait_until(qapp, lambda: page._loaded and not page._loading)
+        container.settings.update({"mode": "simple"})
+        page._plan = make_plan()
+        page._plan["models"] = list((page._plan.get("recommendations") or {}).get("models") or [])
+        page._simple_phase = "done"
+        page._trial_options = {
+            "hardware": {"summary": "8GB 显存 · 32GB 内存"},
+            "tiers": [
+                {
+                    "name": "轻松",
+                    "recommended": True,
+                    "configs": [
+                        {
+                            "id": "cfg-ready",
+                            "name": "Qwen3-8B-GGUF",
+                            "installed": True,
+                            "size_gb": 5.0,
+                            "predicted": {"tokens_per_sec": 30, "ttft_s": 1.2, "time_512_s": 17},
+                        }
+                    ],
+                }
+            ],
+        }
+        page._trial_state = {"run": {}, "upload": {}}
+        page._render()
+        qapp.processEvents()
+
+        texts = [label.text() for label in page.findChildren(QLabel)]
+        joined = "\n".join(texts)
+        assert "先测再决定" not in joined
+        assert "可选：实测一套文本模型" in joined
+        assert "本次已选 / 已就绪模型" in joined
+
+        # 按钮位于模型/档位勾选列表之后，且在结果/上传之前。
+        def index_of_text(needle: str) -> int:
+            for i in range(page.body.count()):
+                w = page.body.itemAt(i).widget()
+                if isinstance(w, QWidget) and any(lab.text() == needle for lab in w.findChildren(QLabel)):
+                    return i
+            return -1
+
+        def index_of_start_button() -> int:
+            btn = page.findChild(QPushButton, "trialStartButton")
+            assert btn is not None
+            for i in range(page.body.count()):
+                w = page.body.itemAt(i).widget()
+                if isinstance(w, QWidget) and btn in w.findChildren(QPushButton):
+                    return i
+            return -1
+
+        ready_idx = index_of_text("本次已选 / 已就绪模型")
+        tier_idx = index_of_text("轻松档")
+        action_idx = index_of_start_button()
+        header_idx = index_of_text("可选：实测一套文本模型")
+        assert -1 not in (ready_idx, tier_idx, action_idx, header_idx)
+        assert ready_idx < header_idx < tier_idx < action_idx
+        assert page._trial_start_btn is not None and page._trial_start_btn.isEnabled()
+    finally:
+        page.deleteLater()
+        qapp.processEvents()
+        container.close()
+
+
+def test_personalized_advice_card_shows_h3_nvfp4_on_8_32_and_ltx_on_8_16(qapp):
+    from PySide6.QtWidgets import QLabel
+
+    from local_ai_hub.desktop.hardware_advice import PersonalizedAdviceCard
+    from local_ai_hub.personalized import build_personal_recommendation
+    from tests.test_personalized import _gpu, _hw
+
+    def card_text(ram: float) -> str:
+        hw = _hw([_gpu("NVIDIA GeForce RTX 5060 Laptop GPU", "nvidia", 8.0)], ram=ram, disk=300.0)
+        card = PersonalizedAdviceCard(build_personal_recommendation(hw), simple=False)
+        try:
+            return "\n".join(lab.text() for lab in card.findChildren(QLabel))
+        finally:
+            card.deleteLater()
+
+    text32 = card_text(31.4)
+    assert "MiniMax H3 Ref2VA 33B NVFP4" in text32
+    assert "NVFP4 + turbo LoRA + tela" in text32
+    assert "零写盘" in text32 and "tela" in text32
+    text16 = card_text(16.0)
+    assert "LTX-Video 2B" in text16
+    assert "每镜约 6GB 写盘" in text16
+    assert "MiniMax H3" in text16
 
 
 def test_select_all_professional_falls_back_to_light_when_only_option(qapp, life_paths, offline):
