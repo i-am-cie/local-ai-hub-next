@@ -1,8 +1,8 @@
 {
   "algorithm": "ed25519",
-  "created_at": "2026-12-30T04:32:10+00:00",
+  "created_at": "2026-12-30T06:08:40+00:00",
   "files": {
-    "LocalAIHub.exe": "0f6a5ee9f6bae450f87fe291d6587af307d6f5256f5bb278be28a89500cf53a9",
+    "LocalAIHub.exe": "161274df22cda8ac3e6c3ba5c53912edcdee37b35be88d6c115e8ae2a9cd4d7a",
     "_internal/PySide6/Qt6Core.dll": "2ddd0de52a60683fb8ae000e81755334a2892eb75e3b7a720a5cf721e6539835",
     "_internal/PySide6/Qt6Gui.dll": "a03a55835fc415136c6853b3606dbf2bfb54869deffefb7b9529a2c56a8ca62e",
     "_internal/PySide6/Qt6Widgets.dll": "2cc6d2221d25d95c2571baabf6afbf7f014f2831e38939f1a206883db264ac76",
@@ -29,7 +29,7 @@
     "_internal/_wmi.pyd": "6fb2c6316628664319b2abcf961f0cbbac809966a65b653c86e7864ad8701496",
     "_internal/_zoneinfo.pyd": "d3c5adfed715d0a0510a85f5a333fd02e0e77f7d7463e17c1a419aa2042ffe5a",
     "_internal/_zstd.pyd": "54e6acfbc1cb27c9afea0e133cadac68b89869ff1a14eb0c678d40eb9c655347",
-    "_internal/base_library.zip": "b260f1e07d38c9afc3a556996757c71416c39fe82445ad3bfc175ace31fef9b6",
+    "_internal/base_library.zip": "522933c06c9e6589ad3965d773e17dcbe83ba91e328917dfcf002805cb49c071",
     "_internal/httptools/parser/parser.cp314-win_amd64.pyd": "bdcb73e9154d6deb2bbc3bea2adb4855348f2e9099cf064bcbad95bbf9de0134",
     "_internal/httptools/parser/url_parser.cp314-win_amd64.pyd": "7f301c16f7bfea652ca1b31bb659dfea0e6f0796fa102fc4c91706f4fc961f22",
     "_internal/local_ai_hub/_native_core.cp314-win_amd64.pyd": "fd25cd20826a52011d0e37ed2837e7ca2f682ae763aafe785fb41bda5a08d349",
@@ -38,8 +38,8 @@
     "_internal/local_ai_hub/data/gpu_catalog.json": "dc1ce8600f017bfd4e77b949f5d1fb272a09c79a0162c456ae6826e7a4db2132",
     "_internal/local_ai_hub/data/model_catalog.json": "30874bc234a6bcab14a04babe018b028edca0e70fe26e61ed61cfddddca7f709",
     "_internal/local_ai_hub/data/tiers.json": "7838a031af81cf8200f95d53fd2164e1f0edd19c18fc46d3085ab392c9ff29ee",
-    "_internal/local_ai_hub/data/trust_snapshot.json": "d0378da3dea429fbc3a9cf74f2c6bdfd83752100c3597f5c85fe66d489f639f7",
-    "_internal/local_ai_hub/data/trust_snapshot.json.sig": "eeecf493fd115018d0e178b0dd8194cc8401dd7cd5135dac954a7402b4960355",
+    "_internal/local_ai_hub/data/trust_snapshot.json": "ef925eff8e58ef98c6cd036ada6fc20e30179eb4f8e91a465786c5d3fd954bee",
+    "_internal/local_ai_hub/data/trust_snapshot.json.sig": "ba170478623bf84a42e795cdad8879159880c0abd8ce39921ed0161f15fb8ffe",
     "_internal/local_ai_hub/drama/data/action_templates.json": "59bd9ee49ca2c01f93eccbaf130910146bb63d46b7b0104f7ece1c67267ad32e",
     "_internal/local_ai_hub/drama/data/genres.json": "176f4a93a4a62c77954b624ba9c06bf649d4d1bb10c8ef693eee33817b215c4a",
     "_internal/local_ai_hub/drama/data/project_templates.json": "3ec0e82c6d2fcd3af8f7a1f2f65b8d26e13cb90d429cb603aea535c69cfff6ee",
@@ -76,5 +76,5 @@
     "_internal/yaml/_yaml.cp314-win_amd64.pyd": "5ed26c5b45a2010b7cf4e51ddeec87d4bf1362b2c6190693dbc4af69ede2ada2"
   },
   "schema": 1,
-  "version": "0.30.0"
+  "version": "0.30.1"
 }

@@ -643,7 +643,14 @@ def evaluate_model(
             **current,
         }
 
-    ram_offload = min(float(budgets.get("ram_offload_gb") or 0.0), max(0.0, ram_planning - reserve))
+    ram_available_after_reserve = max(0.0, ram_planning - reserve)
+    if disk_cap > 0 and ram_planning >= 30.0:
+        # Real-machine 32GB verification (2026-12-28): H3 NVFP4 and Qwen4 both
+        # fit through system-RAM offload with zero disk writes.  Let large-RAM
+        # machines use their actual RAM instead of the 16GB reference cap.
+        ram_offload = ram_available_after_reserve
+    else:
+        ram_offload = min(float(budgets.get("ram_offload_gb") or 0.0), ram_available_after_reserve)
     usable = vram_cap + ram_offload + disk_stream
     vram_ideal = vram_cap * VRAM_IDEAL_RATIO
 

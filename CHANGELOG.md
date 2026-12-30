@@ -6,7 +6,19 @@ All notable changes to this project are documented here. The project follows
 
 ## [Unreleased]
 
-## [0.30.0] - 2026-12-30
+## [0.30.1] - 2026-12-30
+
+### Fixed
+
+- **模型测试向导视频配套模型误显**：`model_trials._bundle_names()` 新增 `prefer_h3_video` 支持。当硬件为 CUDA、显存 ≥8GB、内存 ≥30GB 时，模型测试向导所有档位的视频配套模型统一显示为 `MiniMax H3 Ref2VA 33B NVFP4`，不再沿用 LTX-Video 2B / Wan 2.2；与 8GB+32GB 实测口径一致。根因：上一轮 H3 适配只更新了个性化建议与生命周期引导，遗漏了 `model_trials.py` 的配套模型显示。
+- **8GB+32GB 榨干档误标「可能写入磁盘」**：`tiers.evaluate_model()` 对允许磁盘流式的 hard / extreme 档位在内存 ≥30GB 时按实际可用系统内存计算 `ram_offload`，不再套用 16GB 参考机的 12.5GB 上限；8GB+32GB 下榨干档的 Qwen4 / Qwen3.6 / Qwen3.8 及 H3 配套均为「内存卸载 · 不写盘」，不再误标 SSD 流式写入。根因：上一轮只调整了推荐口径，漏掉 32GB 机器的内存卸载预算。
+- **社区实测内存分桶误显 24GB**：`onboarding.py` 的 `community_gpu.ram_bucket` 由向下取整改为就近 8GB 分桶，本机 31.7GB 实测环境显示为 `32GB`，不再显示 `24GB`。
+- 测试同步新增/调整：`tests/test_model_trials.py` 覆盖 8GB+31.4GB 时四档视频配套均为 H3、榨干档不写盘、社区实测内存桶为 `32GB`；`tests/test_tiers.py` 将 bold 候选边界模型调整为 80GB，验证在新内存规则下仍仅在「内存 + 流式上限均不足」时标记 bold。
+
+### Changed
+
+- 版本统一升至 `0.30.1`；以本机 RTX 5060 Laptop 8GB + 32GB 实测口径为准：MiniMax H3 Ref2VA 33B NVFP4 单镜 67.4–83.8 秒、写盘 0.00GB、spill 0MB；文档与协作记录同步更新。
+- 本版本仅包含模型测试向导 / 资源判定 / 社区内存分桶修复与回归验证，不重复改动 v0.30.0 已发布功能。## [0.30.0] - 2026-12-30
 
 ### Added
 

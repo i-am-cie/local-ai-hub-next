@@ -1556,11 +1556,7 @@ class OnboardingService:
             h3_note = ""
             h3_warnings: list[str] = []
             if variant == "nvfp4":
-                h3_note = (
-                    H3_NVFP4_MEASURED_NOTE
-                    if hw_ctx["ram_total_gb"] >= 30.0
-                    else H3_RAM16_WARNING
-                )
+                h3_note = H3_NVFP4_MEASURED_NOTE if hw_ctx["ram_total_gb"] >= 30.0 else H3_RAM16_WARNING
                 if hw_ctx["ram_total_gb"] < 30.0:
                     h3_warnings.append(H3_RAM16_WARNING)
             option_warnings = list(item.get("warnings") or [])
@@ -2639,10 +2635,12 @@ class OnboardingService:
             rankings.sort(key=lambda x: (-float(x.get("avg_tokens_per_sec") or 0.0), str(x.get("model_id") or "")))
         merged_recipes, recipe_source = merge_recipes(build_recipes(), trust)
         options["community_rankings"] = rankings[:8]
+        ram_total = float((hw.get("memory") or {}).get("total_gb") or 0.0)
+        ram_bucket = max(8, int((ram_total + 4.0) // 8.0 * 8.0)) if ram_total > 0 else 0
         options["community_gpu"] = {
             "gpu_key": gpu_key,
             "gpu_label": gpu_label,
-            "ram_bucket": f"{int(float((hw.get('memory') or {}).get('total_gb') or 0.0) // 8 * 8)}GB",
+            "ram_bucket": f"{ram_bucket}GB" if ram_bucket else "",
         }
         options["trust_recipes"] = merged_recipes
         options["recipe_source"] = recipe_source

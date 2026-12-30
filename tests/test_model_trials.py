@@ -10,6 +10,7 @@ import pytest
 from local_ai_hub import model_trials as trials
 from local_ai_hub.catalog import ModelCatalog as CoreCatalog
 from local_ai_hub.config import get_paths as core_get_paths
+from local_ai_hub.h3_reference import H3_NVFP4_DISPLAY_NAME
 from local_ai_hub.lifecycle.config import AppPaths as LifecyclePaths
 from local_ai_hub.lifecycle.container import AppContainer
 from local_ai_hub.lifecycle.core.catalog import ModelCatalog as LifecycleCatalog
@@ -56,6 +57,41 @@ def test_build_trial_options_four_tiers_with_predictions(reference_hardware: dic
     assert qwen38["fit"]["uses_disk_streaming"] is False
     assert "不写盘" in qwen38["fit"]["resource_label"]
     assert "不写盘" in next(t for t in opts["tiers"] if t["id"] == "hard")["resource_label"]
+
+
+def test_trial_bundles_use_h3_nvfp4_on_8gb_32gb(reference_hardware: dict[str, Any]) -> None:
+    core, life, tiers = _catalogs()
+    hw = dict(reference_hardware)
+    hw["memory"] = {**hw["memory"], "total_gb": 31.4, "available_gb": 22.0}
+    hw["profile"] = {**hw["profile"], "ram_gb": 31.4}
+    opts = trials.build_trial_options(
+        core_catalog=core,
+        lifecycle_catalog=life,
+        hardware=hw,
+        installed_map={},
+        tiers_data=tiers,
+        benchmark_records=[],
+    )
+    for tier in opts["tiers"]:
+        video = next((b for b in tier["bundles"] if b["category"] == "video"), None)
+        assert video is not None, tier["id"]
+        assert video["name"] == H3_NVFP4_DISPLAY_NAME, tier["id"]
+        assert "Wan 2.2" not in video["name"] and "LTX" not in video["name"]
+    extreme = next(t for t in opts["tiers"] if t["id"] == "extreme")
+    assert "写入磁盘" not in extreme["resource_label"]
+    assert all(c["fit"]["uses_disk_streaming"] is False for c in extreme["configs"])
+
+    hw16 = dict(reference_hardware)
+    opts16 = trials.build_trial_options(
+        core_catalog=core,
+        lifecycle_catalog=life,
+        hardware=hw16,
+        installed_map={},
+        tiers_data=tiers,
+        benchmark_records=[],
+    )
+    video16 = next(b for t in opts16["tiers"] for b in t["bundles"] if b["category"] == "video")
+    assert video16["name"] != H3_NVFP4_DISPLAY_NAME
 
 
 def test_high_end_hardware_has_no_disk_streaming_in_extreme(high_end_hardware: dict[str, Any]) -> None:

@@ -555,7 +555,7 @@ def test_extreme_keeps_bold_candidate_with_real_bottleneck_label(
     low["disks"][0]["free_gb"] = 200.0
     low["data_disk"]["free_gb"] = 200.0
     model = copy.deepcopy(catalog.require("qwen4-35b-a3b-local"))
-    model.update({"size_gb": 70.0, "min_disk_gb": 70.0, "recommended_ram_gb": 64.0})
+    model.update({"size_gb": 80.0, "min_disk_gb": 80.0, "recommended_ram_gb": 64.0})
 
     fit = evaluate_model(model, low, tiers["extreme"])
     assert fit["usable"] is True and fit["fit"] == "extreme"
@@ -591,7 +591,7 @@ def test_extreme_keeps_bold_candidate_with_real_bottleneck_label(
         def models(self, category=None):
             return [self._m] if category in (None, "text") else []
 
-    installed_local = {"qwen4-35b-a3b-local": {"installed": True, "local_size_gb": 70.0}}
+    installed_local = {"qwen4-35b-a3b-local": {"installed": True, "local_size_gb": 80.0}}
     plan = build_tier_plan(tiers["extreme"], low, FakeCatalog(model), installed=installed_local)
     assert plan["summary"]["bold_attempt_count"] >= 1
     assert plan["summary"]["has_disk_streaming"] is False

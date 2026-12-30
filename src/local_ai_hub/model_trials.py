@@ -24,6 +24,7 @@ from .benchmark import (
     hardware_fingerprint,
     latest_benchmark,
 )
+from .h3_reference import H3_NVFP4_DISPLAY_NAME
 from .tiers import build_tier_plan, evaluate_model, hardware_metrics
 
 TRIAL_STATE_FILENAME = "model_trials.json"
@@ -202,15 +203,30 @@ def resource_label_for_fit(fit: dict[str, Any]) -> tuple[str, str]:
     return str(fit.get("fit_label") or "可运行"), "gray"
 
 
-def _bundle_names(plan: dict[str, Any]) -> list[dict[str, str]]:
+def _h3_nvfp4_preferred(hardware: dict[str, Any]) -> bool:
+    """Match the onboarding recommendation: 8GB+ CUDA with >=30GB RAM uses H3 NVFP4."""
+
+    metrics = hardware_metrics(hardware)
+    return bool(
+        float(metrics.get("has_cuda") or 0.0) >= 1.0
+        and float(metrics.get("vram_gb") or 0.0) >= 8.0
+        and float(metrics.get("ram_gb") or 0.0) >= 30.0
+    )
+
+
+def _bundle_names(plan: dict[str, Any], *, prefer_h3_video: bool = False) -> list[dict[str, str]]:
     names: list[dict[str, str]] = []
     for cat in plan.get("categories") or []:
-        if str(cat.get("category") or "") not in {"image", "video", "3d"}:
+        category = str(cat.get("category") or "")
+        if category not in {"image", "video", "3d"}:
             continue
         primary = cat.get("primary") or {}
         model = primary.get("model") if isinstance(primary, dict) else None
         if isinstance(model, dict) and model.get("name"):
-            names.append({"category": str(cat.get("category") or ""), "name": str(model.get("name"))})
+            name = str(model.get("name"))
+            if category == "video" and prefer_h3_video:
+                name = H3_NVFP4_DISPLAY_NAME
+            names.append({"category": category, "name": name})
     return names
 
 
@@ -247,6 +263,7 @@ def build_trial_options(
     fingerprint = hardware_fingerprint(hardware)
     categories = core_catalog.categories()
     community = community_stats or {}
+    prefer_h3_video = _h3_nvfp4_preferred(hardware)
     tier_cards: list[dict[str, Any]] = []
     seen_pairs: set[tuple[str, str]] = set()
 
@@ -358,7 +375,7 @@ def build_trial_options(
                 "resource_mode": mode,
                 "resource_label": tier_resource_label,
                 "resource_tone": tier_resource_tone,
-                "bundles": _bundle_names(plan),
+                "bundles": _bundle_names(plan, prefer_h3_video=prefer_h3_video),
                 "configs": configs,
             }
         )
