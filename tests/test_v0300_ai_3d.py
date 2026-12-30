@@ -134,8 +134,13 @@ def test_plan_blender_missing(monkeypatch: pytest.MonkeyPatch, service: Ai3dServ
         service.plan("做一个立方体")
 
 
-def test_plan_no_models(tmp_paths: Any) -> None:
+def test_plan_no_models(tmp_paths: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     service = _make_service(tmp_paths, models=[])
+    monkeypatch.setattr(
+        service,
+        "detect_blender",
+        lambda: {"available": True, "path": "C:/fake/blender.exe", "version": "5.3", "source": "test", "error": None},
+    )
     with pytest.raises(Ai3dError, match="对话模型"):
         service.plan("做一个立方体")
 

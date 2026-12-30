@@ -249,6 +249,17 @@ def _buttons(page: DramaPage) -> list[QPushButton]:
     return list(page.findChildren(QPushButton))
 
 
+def _wait_until(qapp: QApplication, predicate, timeout: float = 10.0) -> None:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        qapp.processEvents()
+        if predicate():
+            return
+        time.sleep(0.02)
+    qapp.processEvents()
+    assert predicate()
+
+
 def _has_button(page: DramaPage, text: str) -> bool:
     return any(btn.text() == text for btn in _buttons(page))
 
@@ -302,9 +313,10 @@ def test_task_row_has_cancel_button_for_running_task(qapp: QApplication, contain
 
     # 取消走 service.cancel_task 路径。
     cancel.click()
-    qapp.processEvents()
-    time.sleep(0.2)
-    qapp.processEvents()
+    _wait_until(
+        qapp,
+        lambda: next(t for t in page._drama.list_tasks(pid) if t["id"] == task["id"])["status"] == "cancelled",
+    )
     cancelled = next(t for t in page._drama.list_tasks(pid) if t["id"] == task["id"])
     assert cancelled["status"] == "cancelled"
 
@@ -316,11 +328,8 @@ def test_delete_project_flow_confirms_and_removes_files(qapp: QApplication, cont
     page._project_id = pid
 
     page._delete_project(pid)
-    qapp.processEvents()
-    time.sleep(0.2)
-    qapp.processEvents()
-
     directory = page._project_dir(pid)
+    _wait_until(qapp, lambda: (directory is None or not directory.exists()) and page._drama.list_projects() == [])
     assert directory is not None and not directory.exists()
     assert page._drama.list_projects() == []
 
@@ -346,10 +355,7 @@ def test_interrupted_banner_rendered(qapp: QApplication, container: AppContainer
     page._drama.store.save_task(task)
 
     page.reload()
-    qapp.processEvents()
-    time.sleep(0.2)
-    qapp.processEvents()
-
+    _wait_until(qapp, lambda: "上次制作被中断" in "\n".join(_labels(page)))
     joined = "\n".join(_labels(page))
     assert "上次制作被中断" in joined
     assert _has_button(page, "继续上次")
