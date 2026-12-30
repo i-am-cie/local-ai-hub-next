@@ -156,6 +156,89 @@ def test_trial_bundles_use_h3_nvfp4_on_8gb_32gb(reference_hardware: dict[str, An
     assert QWEN_IMAGE_DISPLAY_NAME not in images16
 
 
+def test_trial_tier_resource_badges_follow_text_configs_not_bundles(
+    reference_hardware: dict[str, Any],
+) -> None:
+    core, life, tiers = _catalogs()
+    hw = dict(reference_hardware)
+    hw["memory"] = {**hw["memory"], "total_gb": 31.4, "available_gb": 22.0}
+    hw["profile"] = {**hw["profile"], "ram_gb": 31.4}
+    opts = trials.build_trial_options(
+        core_catalog=core,
+        lifecycle_catalog=life,
+        hardware=hw,
+        installed_map={},
+        tiers_data=tiers,
+        benchmark_records=[],
+    )
+    by_id = {t["id"]: t for t in opts["tiers"]}
+    # 8GB+32GB 轻松档只有 Qwen3.5 4B 全量驻留；配套 SDXL 需内存卸载，不得污染档位徽标。
+    easy = by_id["easy"]
+    assert len(easy["configs"]) == 1
+    assert easy["configs"][0]["fit"]["fit"] == "ideal"
+    assert easy["configs"][0]["fit"]["needs_offload"] is False
+    assert easy["resource_label"] == "全量驻留显存"
+    assert any(b.get("needs_offload") for b in easy["bundles"] if b.get("category") == "image")
+    # 单配置档位不再使用“部分配置”措辞。
+    for tier in opts["tiers"]:
+        assert "部分配置" not in tier["resource_label"], (tier["id"], tier["resource_label"])
+    assert by_id["balanced"]["resource_label"] == "可运行 · 无需卸载"
+    assert by_id["hard"]["resource_label"] == "内存卸载 · 不写盘"
+    assert by_id["extreme"]["resource_label"] == "内存卸载 · 不写盘"
+
+    # 16GB 内存下 extreme 的单配置本身走磁盘流式，应直接标注写入磁盘而非“部分配置”。
+    opts16 = trials.build_trial_options(
+        core_catalog=core,
+        lifecycle_catalog=life,
+        hardware=reference_hardware,
+        installed_map={},
+        tiers_data=tiers,
+        benchmark_records=[],
+    )
+    by_id16 = {t["id"]: t for t in opts16["tiers"]}
+    assert by_id16["hard"]["resource_label"] == "内存卸载 · 不写盘"
+    assert by_id16["extreme"]["resource_label"] == "可能写入磁盘（SSD 流式）"
+
+
+def test_tier_resource_summary_multi_config_states() -> None:
+    def cfg(fit: str, *, offload: bool = False, disk: bool = False) -> dict[str, Any]:
+        return {"fit": {"fit": fit, "needs_offload": offload, "uses_disk_streaming": disk}}
+
+    assert trials._tier_resource_summary([]) == ("暂无测试配置", "gray")
+    assert trials._tier_resource_summary([cfg("ideal"), cfg("ideal")]) == (
+        "全部配置全量驻留显存",
+        "green",
+    )
+    assert trials._tier_resource_summary([cfg("good"), cfg("good")]) == (
+        "全部配置可运行 · 无需卸载",
+        "cyan",
+    )
+    assert trials._tier_resource_summary([cfg("ideal"), cfg("good", offload=True)]) == (
+        "部分配置走内存卸载（不写盘）",
+        "cyan",
+    )
+    assert trials._tier_resource_summary([cfg("good", offload=True), cfg("good", offload=True)]) == (
+        "全部配置走内存卸载（不写盘）",
+        "cyan",
+    )
+    assert trials._tier_resource_summary([cfg("extreme", offload=True, disk=True)]) == (
+        "可能写入磁盘（SSD 流式）",
+        "amber",
+    )
+    assert trials._tier_resource_summary([cfg("good"), cfg("extreme", offload=True, disk=True)]) == (
+        "部分配置可能写入磁盘",
+        "amber",
+    )
+    assert trials._tier_resource_summary([cfg("ideal"), cfg("good")]) == (
+        "可运行，部分配置需就近释放资源（不写盘）",
+        "cyan",
+    )
+    assert trials._tier_resource_summary([cfg("tight")]) == (
+        "可运行，需就近释放资源（不写盘）",
+        "cyan",
+    )
+
+
 def test_high_end_hardware_has_no_disk_streaming_in_extreme(high_end_hardware: dict[str, Any]) -> None:
     core, life, tiers = _catalogs()
     opts = trials.build_trial_options(

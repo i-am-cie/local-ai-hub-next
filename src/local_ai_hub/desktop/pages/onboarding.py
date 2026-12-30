@@ -3101,9 +3101,10 @@ class OnboardingPage(ScrollPage):
         run_status = str(run.get("status") or "idle")
 
         # 操作顺序：标题说明 → 模型/档位勾选列表 → 选择摘要与开始/重新测试按钮 → 进度/结果/上传。
-        self.body.addWidget(self._trial_header_card(opts, run, running))
+        simple = self._is_simple()
+        self.body.addWidget(self._trial_header_card(opts, run, running, simple=simple))
         for tier in tiers:
-            self.body.addWidget(self._trial_tier_card(tier, items_by_id, running=running))
+            self.body.addWidget(self._trial_tier_card(tier, items_by_id, running=running, simple=simple))
         self.body.addWidget(self._trial_action_card(opts, run, running))
         if running:
             self.body.addWidget(self._trial_progress_card(run, items, running=True))
@@ -3122,9 +3123,10 @@ class OnboardingPage(ScrollPage):
             upload_card = self._trial_upload_card(opts, state.get("upload") or {})
             if upload_card is not None:
                 self.body.addWidget(upload_card)
-        rankings_card = self._community_rankings_card(opts)
-        if rankings_card is not None:
-            self.body.addWidget(rankings_card)
+        if not simple:
+            rankings_card = self._community_rankings_card(opts)
+            if rankings_card is not None:
+                self.body.addWidget(rankings_card)
 
     def _trial_run_notice(self, run: dict[str, Any], status: str) -> Card:
         messages = {
@@ -3190,33 +3192,44 @@ class OnboardingPage(ScrollPage):
         )
         return card
 
-    def _trial_header_card(self, opts: dict[str, Any], run: dict[str, Any], running: bool) -> Card:
+    def _trial_header_card(
+        self, opts: dict[str, Any], run: dict[str, Any], running: bool, *, simple: bool = False
+    ) -> Card:
         card = Card(margins=(20, 16, 20, 16), spacing=7)
         top = QHBoxLayout()
         top.setSpacing(8)
         top.addWidget(label("可选：实测多种文本模型", "h2"), 1)
         hw = opts.get("hardware") or {}
-        if hw.get("summary"):
+        if not simple and hw.get("summary"):
             top.addWidget(badge(str(hw["summary"]), "gray"))
         card.box.addLayout(top)
-        card.box.addWidget(
-            label(
-                "引导已按你的用途和硬件选好并准备好了模型。下面按轻松 / 中等 / 吃力 / 榨干四个档位"
-                "列出不同的文本模型（同一模型只出现一次），可同时勾选多个对比；软件会自动下载缺少的"
-                "文本模型并依次跑真实测试，不测试也可以直接开始使用。",
-                "muted",
-                wrap=True,
+        if simple:
+            card.box.addWidget(
+                label(
+                    "按你的硬件选了下面几个模型，勾选一个或多个试试速度；不测试也能直接开始使用。",
+                    "muted",
+                    wrap=True,
+                )
             )
-        )
-        card.box.addWidget(
-            label(
-                "预测 = 基于当前硬件的理论估算；实测 = 本机 Ollama 流式生成"
-                "（temperature=0，固定提示词，最多 96 tokens），并记录实际加载占用与总耗时。"
-                "配套的图像/视频/3D 模型只是推荐搭配，不参与本次跑分。",
-                "small",
-                wrap=True,
+        else:
+            card.box.addWidget(
+                label(
+                    "引导已按你的用途和硬件选好并准备好了模型。下面按轻松 / 中等 / 吃力 / 榨干四个档位"
+                    "列出不同的文本模型（同一模型只出现一次），可同时勾选多个对比；软件会自动下载缺少的"
+                    "文本模型并依次跑真实测试，不测试也可以直接开始使用。",
+                    "muted",
+                    wrap=True,
+                )
             )
-        )
+            card.box.addWidget(
+                label(
+                    "预测 = 基于当前硬件的理论估算；实测 = 本机 Ollama 流式生成"
+                    "（temperature=0，固定提示词，最多 96 tokens），并记录实际加载占用与总耗时。"
+                    "配套的图像/视频/3D 模型只是推荐搭配，不参与本次跑分。",
+                    "small",
+                    wrap=True,
+                )
+            )
         shortage = opts.get("tier_shortage")
         if isinstance(shortage, dict) and shortage.get("reason"):
             card.box.addWidget(label(f"档位说明：{shortage['reason']}", "warn", wrap=True))
@@ -3254,6 +3267,7 @@ class OnboardingPage(ScrollPage):
         items_by_id: dict[str, dict[str, Any]],
         *,
         running: bool,
+        simple: bool = False,
     ) -> Card:
         card = Card(flat=True, margins=(16, 12, 16, 12), spacing=5)
         top = QHBoxLayout()
@@ -3261,20 +3275,25 @@ class OnboardingPage(ScrollPage):
         top.addWidget(label(f"{tier.get('name')}档", "h2"))
         if tier.get("recommended"):
             top.addWidget(badge("本机推荐", "green"))
-        if tier.get("resource_label"):
-            top.addWidget(badge(str(tier["resource_label"]), str(tier.get("resource_tone") or "gray")))
+        resource_label = str(tier.get("resource_label") or "")
+        resource_tone = str(tier.get("resource_tone") or "gray")
+        # 简单模式只说需要注意的事：全量驻留/无需卸载/不写盘的内存卸载等正向状态不展示。
+        if resource_label and (not simple or resource_tone == "amber"):
+            top.addWidget(badge(resource_label, resource_tone))
         top.addStretch(1)
         card.box.addLayout(top)
-        if tier.get("tagline"):
+        if tier.get("tagline") and not simple:
             card.box.addWidget(label(str(tier["tagline"]), "small", wrap=True))
         bundles = tier.get("bundles") or []
-        if bundles:
+        if bundles and not simple:
             bundle_parts = []
             for b in bundles[:3]:
                 if not isinstance(b, dict) or not b.get("name"):
                     continue
                 cat_label = TRIAL_CATEGORY_LABELS.get(str(b.get("category")), str(b.get("category")))
                 part = f"{cat_label}：{b.get('name')}"
+                if b.get("resource_label"):
+                    part += f"（{b.get('resource_label')}）"
                 if b.get("available") is False:
                     part += "（暂无/跨档去重，见下方说明）"
                 bundle_parts.append(part)
@@ -3319,11 +3338,13 @@ class OnboardingPage(ScrollPage):
             head = QHBoxLayout()
             head.setSpacing(6)
             head.addWidget(label(str(cfg.get("name") or cfg.get("model_id")), "h3", wrap=True))
-            if cfg.get("quant"):
+            if cfg.get("quant") and not simple:
                 head.addWidget(badge(str(cfg["quant"]), "gray"))
             fit = cfg.get("fit") or {}
-            if fit.get("resource_label"):
-                head.addWidget(badge(str(fit["resource_label"]), str(fit.get("resource_tone") or "gray")))
+            fit_label = str(fit.get("resource_label") or "")
+            fit_tone = str(fit.get("resource_tone") or "gray")
+            if fit_label and (not simple or fit_tone == "amber"):
+                head.addWidget(badge(fit_label, fit_tone))
             if cfg.get("installed"):
                 head.addWidget(badge("已安装", "green"))
             else:
@@ -3331,7 +3352,7 @@ class OnboardingPage(ScrollPage):
             head.addStretch(1)
             col.addLayout(head)
             generation_summary = str(cfg.get("generation_summary") or "").strip()
-            if generation_summary:
+            if generation_summary and not simple:
                 col.addWidget(label(f"生成特点：{generation_summary}", "small", wrap=True))
 
             pred = cfg.get("predicted") or {}
@@ -3344,15 +3365,25 @@ class OnboardingPage(ScrollPage):
                 tps = ttft = time512 = 0.0
             measured = str(prediction.get("confidence") or "") == "local_verified"
             prefix = "本机已有实测" if measured else "预测"
-            col.addWidget(
-                label(
-                    f"{prefix}约 {tps:g} tokens/s · 首 token {ttft:g}s · 512 tokens 约 {time512:g}s",
-                    "muted",
-                    wrap=True,
+            if simple:
+                if tps > 0:
+                    col.addWidget(
+                        label(
+                            f"{'本机实测' if measured else '预计'}约 {tps:g} tokens/s",
+                            "muted",
+                            wrap=True,
+                        )
+                    )
+            else:
+                col.addWidget(
+                    label(
+                        f"{prefix}约 {tps:g} tokens/s · 首 token {ttft:g}s · 512 tokens 约 {time512:g}s",
+                        "muted",
+                        wrap=True,
+                    )
                 )
-            )
             community = cfg.get("community")
-            if isinstance(community, dict) and community.get("samples"):
+            if not simple and isinstance(community, dict) and community.get("samples"):
                 col.addWidget(
                     label(
                         f"社区实测均值：{float(community.get('avg_tokens_per_sec') or 0):g} tokens/s · "

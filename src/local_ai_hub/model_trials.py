@@ -448,19 +448,35 @@ def _non_cuda_bundles(
     return result
 
 
-def _tier_resource_summary(
-    configs: list[dict[str, Any]], bundles: list[dict[str, Any]] | None = None
-) -> tuple[str, str]:
-    bundle_list = bundles or []
-    if any(c["fit"]["uses_disk_streaming"] for c in configs) or any(b.get("ssd_stream") for b in bundle_list):
+def _tier_resource_summary(configs: list[dict[str, Any]]) -> tuple[str, str]:
+    """Summarize only the text trial configs actually shown in this tier.
+
+    Companion bundles have their own resource labels and must not leak into
+    the tier badge: a full-resident text config with an offloading image
+    bundle would otherwise be mislabeled as "部分配置走内存卸载".
+    """
+
+    if not configs:
+        return "暂无测试配置", "gray"
+    total = len(configs)
+    fits = [c.get("fit") or {} for c in configs]
+    disk_count = sum(1 for fit in fits if fit.get("uses_disk_streaming"))
+    if disk_count:
+        if disk_count == total:
+            return ("全部配置可能写入磁盘" if total > 1 else "可能写入磁盘（SSD 流式）"), "amber"
         return "部分配置可能写入磁盘", "amber"
-    if any(c["fit"]["needs_offload"] for c in configs) or any(b.get("needs_offload") for b in bundle_list):
+    offload_count = sum(1 for fit in fits if fit.get("needs_offload"))
+    if offload_count:
+        if offload_count == total:
+            return ("全部配置走内存卸载（不写盘）" if total > 1 else "内存卸载 · 不写盘"), "cyan"
         return "部分配置走内存卸载（不写盘）", "cyan"
-    if any(c["fit"]["fit"] != "ideal" for c in configs) or any(
-        b.get("fit") not in {"", "ideal"} for b in bundle_list
-    ):
+    if all(str(fit.get("fit") or "") == "ideal" for fit in fits):
+        return ("全部配置全量驻留显存" if total > 1 else "全量驻留显存"), "green"
+    if all(str(fit.get("fit") or "") == "good" for fit in fits):
+        return ("全部配置可运行 · 无需卸载" if total > 1 else "可运行 · 无需卸载"), "cyan"
+    if total > 1:
         return "可运行，部分配置需就近释放资源（不写盘）", "cyan"
-    return "全部全量驻留显存", "green"
+    return "可运行，需就近释放资源（不写盘）", "cyan"
 
 
 def _dedupe_trial_cards(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -497,7 +513,7 @@ def _dedupe_trial_cards(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
         configs = picks[str(card.get("id") or "")]
         if not configs:
             continue
-        label, tone = _tier_resource_summary(configs, card.get("bundles") or [])
+        label, tone = _tier_resource_summary(configs)
         warnings = list(card.get("bundle_warnings") or [])
         deduped.append(
             {
@@ -710,7 +726,7 @@ def build_trial_options(
                 hardware=hardware,
             )
             bundle_gaps = []
-        tier_resource_label, tier_resource_tone = _tier_resource_summary([config], bundles)
+        tier_resource_label, tier_resource_tone = _tier_resource_summary([config])
         bundle_warnings: list[str] = []
         for bundle in bundles:
             note = str(bundle.get("note") or "")

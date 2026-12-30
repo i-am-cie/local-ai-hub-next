@@ -1221,6 +1221,104 @@ def test_trial_wizard_orders_choices_before_start_and_ready_models_first(qapp, l
         container.close()
 
 
+def test_simple_mode_trial_wizard_only_shows_problems_not_positive_status(
+    qapp, life_paths, offline
+):
+    container = _offline_container(life_paths)
+    stub = StubOnboarding()
+    page, _ctx = _make_page(container, stub)
+    try:
+        from PySide6.QtWidgets import QLabel
+
+        page._load()
+        wait_until(qapp, lambda: page._loaded and not page._loading)
+        container.settings.update({"mode": "simple"})
+        page._plan = make_plan()
+        page._plan["models"] = list((page._plan.get("recommendations") or {}).get("models") or [])
+        page._simple_phase = "done"
+        easy_tier = {
+            "id": "easy",
+            "name": "轻松",
+            "recommended": True,
+            "resource_label": "全量驻留显存",
+            "resource_tone": "green",
+            "tagline": "轻量日常，即开即用",
+            "configs": [
+                {
+                    "id": "cfg-easy",
+                    "name": "Qwen3.5 4B",
+                    "quant": "Q4_K_M",
+                    "installed": True,
+                    "size_gb": 2.9,
+                    "fit": {"resource_label": "全量驻留显存", "resource_tone": "green"},
+                    "predicted": {"tokens_per_sec": 30, "ttft_s": 1.2, "time_512_s": 17},
+                    "prediction": {"confidence": "estimated"},
+                    "generation_summary": "轻量日常",
+                    "community": {"samples": 5, "avg_tokens_per_sec": 28, "avg_ttft_s": 1.0},
+                }
+            ],
+            "bundles": [
+                {
+                    "category": "image",
+                    "name": "Stable Diffusion XL Base 1.0",
+                    "resource_label": "内存卸载 · 不写盘",
+                    "generation_summary": "图像生成特点",
+                }
+            ],
+        }
+        warning_tier = {
+            "id": "extreme",
+            "name": "榨干",
+            "resource_label": "可能写入磁盘（SSD 流式）",
+            "resource_tone": "amber",
+            "configs": [
+                {
+                    "id": "cfg-extreme",
+                    "name": "Qwen4 35B",
+                    "installed": False,
+                    "size_gb": 20.0,
+                    "fit": {"resource_label": "可能写入磁盘（SSD 流式）", "resource_tone": "amber"},
+                    "predicted": {"tokens_per_sec": 5, "ttft_s": 1.5, "time_512_s": 80},
+                }
+            ],
+        }
+        page._trial_options = {"hardware": {"summary": "8GB 显存 · 32GB 内存"}, "tiers": [easy_tier, warning_tier]}
+        page._trial_state = {"run": {}, "upload": {}}
+        page._render()
+        qapp.processEvents()
+
+        joined = "\n".join(label.text() for label in page.findChildren(QLabel))
+        # 简单模式：没问题的正向状态/配套明细/生成特点全部不显示。
+        assert "全量驻留显存" not in joined
+        assert "内存卸载 · 不写盘" not in joined
+        assert "Stable Diffusion XL" not in joined
+        assert "生成特点" not in joined
+        assert "轻量日常，即开即用" not in joined
+        assert "预测 = 基于当前硬件" not in joined
+        assert "社区实测均值" not in joined
+        assert "首 token" not in joined
+        # 仍保留选择所需的最短信息与真正的风险提示。
+        assert "可选：实测多种文本模型" in joined
+        assert "Qwen3.5 4B" in joined
+        assert "预计约 30 tokens/s" in joined
+        assert "Qwen4 35B" in joined
+        assert "需下载 20 GB" in joined
+        assert "可能写入磁盘（SSD 流式）" in joined
+
+        # 专业模式保留完整档位徽标、配套模型与生成特点。
+        card = page._trial_tier_card(easy_tier, {}, running=False, simple=False)
+        pro_texts = "\n".join(label.text() for label in card.findChildren(QLabel))
+        assert "全量驻留显存" in pro_texts
+        assert "内存卸载 · 不写盘" in pro_texts
+        assert "配套模型" in pro_texts
+        assert "生成特点" in pro_texts
+        card.deleteLater()
+    finally:
+        page.deleteLater()
+        qapp.processEvents()
+        container.close()
+
+
 def test_personalized_advice_card_shows_h3_nvfp4_zero_write_on_8_32_and_spill_on_8_16(qapp):
     from PySide6.QtWidgets import QLabel
 
