@@ -8,9 +8,14 @@ desktop application is running. It is off by default and toggled from the
 
 from __future__ import annotations
 
+import os
+import secrets
 import threading
 import time
+from pathlib import Path
 from typing import Any
+
+from local_ai_hub.fsutil import atomic_write_text, mask_secret
 
 
 class McpHttpServer:
@@ -21,6 +26,7 @@ class McpHttpServer:
         self._server: Any = None
         self._thread: threading.Thread | None = None
         self._lock = threading.RLock()
+        self._bridge_token: str = ""
 
     @property
     def running(self) -> bool:
@@ -29,6 +35,52 @@ class McpHttpServer:
     @property
     def endpoint(self) -> str:
         return f"http://{self.host}:{self.port}/api/mcp"
+
+    def _token_path(self) -> Path | None:
+        paths = getattr(self.container, "paths", None)
+        data_dir = getattr(paths, "data_dir", None)
+        if data_dir is None and hasattr(paths, "settings_file"):
+            data_dir = Path(paths.settings_file).parent
+        if data_dir is None:
+            return None
+        return Path(data_dir) / "mcp_http_token"
+
+    def _get_token(self) -> str:
+        """Independent bridge token: env override or privately persisted random token."""
+
+        if self._bridge_token:
+            return self._bridge_token
+        env_token = os.environ.get("LAH_MCP_HTTP_TOKEN", "").strip()
+        if env_token:
+            self._bridge_token = env_token
+            return env_token
+        path = self._token_path()
+        if path is not None and path.is_file():
+            try:
+                stored = path.read_text(encoding="utf-8").strip()
+                if stored:
+                    self._bridge_token = stored
+                    return stored
+            except OSError:
+                pass
+        token = secrets.token_urlsafe(32)
+        self._bridge_token = token
+        if path is not None:
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                atomic_write_text(path, token, private=True)
+            except OSError:
+                pass
+        return token
+
+    @property
+    def token_hint(self) -> str:
+        return mask_secret(self._get_token())
+
+    def token(self) -> str:
+        """Return the bridge token for the local desktop UI's copy action only."""
+
+        return self._get_token()
 
     def start(self, port: int | None = None) -> str:
         with self._lock:
@@ -51,8 +103,9 @@ class McpHttpServer:
                 title=f"{APP_NAME} MCP HTTP", version=APP_VERSION, docs_url=None, redoc_url=None, openapi_url=None
             )
             # Shared Host allowlist / same-origin write guard / security headers.
-            # The bridge defaults to loopback and has no separate token gate;
-            # expose it on the LAN only through the main app's token-protected API.
+            # The bridge ALWAYS enforces its own token (separate from the main
+            # API token and persisted privately) so local processes/websites
+            # cannot drive MCP tools without explicit credentials.
             #
             # ``require_origin=False`` lets standard MCP clients (curl, JSON-RPC
             # agents) POST without an Origin/Referer header: non-browser tooling
@@ -60,7 +113,7 @@ class McpHttpServer:
             # blocked — any supplied Origin/Referer must match the Host and the
             # loopback allowlist, and ``Sec-Fetch-Site: cross-site`` is rejected
             # by the shared guard.
-            install_security(app, require_origin=False)
+            install_security(app, expected_token=self._get_token(), require_origin=False)
             app.state.container = self.container
             app.include_router(mcp_router, prefix="/api")
 

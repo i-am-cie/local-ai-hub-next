@@ -68,6 +68,22 @@ def ai3d_plan(
     )
 
 
+# -------------------------------------------------------------------- approve
+@router.post("/ai3d/approve", tags=["ai3d"])
+def ai3d_approve(
+    request: Request,
+    body: dict[str, Any] | None = Body(default=None),
+) -> dict[str, Any]:
+    """Issue a one-time server-side approval token bound to the pending plan."""
+
+    data = body or {}
+    return _call(
+        _service(request).approve,
+        project_id=str(data.get("project_id") or ""),
+        plan_id=str(data.get("plan_id") or ""),
+    )
+
+
 # -------------------------------------------------------------------- execute
 @router.post("/ai3d/execute", tags=["ai3d"])
 def ai3d_execute(
@@ -80,6 +96,7 @@ def ai3d_execute(
         project_id=str(data.get("project_id") or ""),
         plan_id=str(data.get("plan_id") or ""),
         approved=bool(data.get("approved", False)),
+        approval_token=str(data.get("approval_token") or "") or None,
     )
 
 

@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from local_ai_hub.config import APP_VERSION
+from local_ai_hub.fsutil import atomic_write_json, mask_env
 from local_ai_hub.lifecycle.deploy.context import DeployError
 from local_ai_hub.winproc import hidden_subprocess_kwargs
 
@@ -907,9 +908,7 @@ class ExternalMcpService:
 
     def _save(self) -> None:
         self.state_file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.state_file.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(self._state, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp, self.state_file)
+        atomic_write_json(self.state_file, self._state, private=True)
 
     def _find(self, server_id: str) -> dict[str, Any] | None:
         for server in self._state["servers"]:
@@ -1473,7 +1472,7 @@ class ExternalMcpService:
             "alt_urls": server.get("alt_urls") or [],
             "command": server.get("command") or "",
             "args": server.get("args") or [],
-            "env": server.get("env") or {},
+            "env": mask_env(server.get("env") or {}),
             "cwd": server.get("cwd") or "",
             "enabled": bool(server.get("enabled", True)),
             "auto_discovered": bool(server.get("auto_discovered")),

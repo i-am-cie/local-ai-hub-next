@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The project follows
 
 ## [Unreleased]
 
+## [0.30.3] - 2026-12-30
+
+### Security
+
+- **AI 3D 脚本沙箱（P0-1）**：移除 runner 中的 `exec()` 与完整 `builtins` 暴露，改为受限 AST 解释器（仅白名单语句/表达式/安全内建/`math`/`mathutils` 构造器），动态与静态双重禁止全部下划线/反射属性（`__class__`、`__bases__`、`__subclasses__`、`__globals__`、`__builtins__`、`__getattribute__` 等）及 `bpy.ops` 别名引用；`bpy.ops` 算子只允许 AST 字面链 `bpy.ops.<category>.<op>` 白名单调用。
+- **AI 3D 服务端审批令牌（P0-1）**：新增 `Ai3dService.approve()` 与 `POST /api/ai3d/approve`，签发绑定 `plan_id` 的一次性审批令牌（仅保存 SHA-256 哈希，执行开始时持久化消费）；`execute()` / `POST /api/ai3d/execute` 不再信任请求体 `approved=True`，必须携带有效且未使用的 `approval_token`；桌面执行按钮先调用服务端审批。
+- **启动对账跨进程所有权（P0-3）**：`drama/store.py` 对账改用 `OwnershipManager.acquire_deployment("drama-task-<id>")`，`drama/pipeline.py` 运行任务前获取并在 finally 释放锁；`agent_mode.py` 运行/恢复同样使用 `agent-<id>` 锁，抢不到锁的 queued/running 任务一律跳过，不再误杀另一进程仍在执行的任务；`progress` 写入前 `setdefault` + 类型校验，损坏记录不再让启动崩溃。
+- **主 API 默认本机令牌（P1-1）**：生产入口（CLI `serve` / lifecycle app 默认工厂）在未设置 `LAH_API_TOKEN` 且无持久化令牌时自动生成并私有保存本机令牌（`security.api_token` + `api_token_auto_generated` 标记，显式环境变量/用户设置优先并可轮换）；仅回环自动启用，非回环仍要求显式令牌；终端不打印明文令牌，浏览器启动 URL 片段自动带入令牌。
+- **密钥回显收敛（P1-1/P1-2）**：`coding_tools.overview()` 不再返回明文 `api_key`（改为空字段 + 已设置标记 + 末四位提示，桌面留空保持原密钥）；`external_mcp` 概览对 `env` 中 KEY/TOKEN/SECRET/PASSWORD 等敏感值统一脱敏；内置 MCP HTTP 桥强制使用独立随机令牌（`LAH_MCP_HTTP_TOKEN` 可覆盖，持久化到私有的 `mcp_http_token`）；`features.mcp_write_access` 与工具注册表 `allow_write` 默认改为关闭/False，写操作需显式开启。
+- **凭据落盘与导出脱敏（P1-3）**：`fsutil` 新增私有原子写与 Windows `icacls /inheritance:r` 私有 ACL（仅当前用户、SYSTEM、Administrators；非 Windows 降级 0600），settings / endpoints / open_webui / external_mcp 及 `.bak` / 临时文件统一使用；备份/诊断/日志把 `network.proxy`、`community.proxy` 等 URL userinfo 脱敏为 `***@`；导出文件默认脱敏，显式包含密钥的导出文件使用私有 ACL。
+
+### Fixed
+
+- **漫剧视频主线接入 H3 NVFP4 / tela 0.6.1（P0-2）**：新增 `drama/h3_tela.py` 与 `TelaH3Provider`，按本机 RTX 5060 8GB+32GB 实测配方构造并执行：`tela render --checkpoint minimax-h3-ref2va-nvfp4.safetensors --quant dit=nvfp4 --lora minimax_h3_ref2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors:1:branch --size 960x544 --frames 107 --steps 4 --cfg 1.0 --sampler euler --vram-budget 8gb --spark on`；实测 67.4/83.8s、写盘 0.00GB、spill 0MB。旧 INT8 权重不再被选择，禁止 Wan/LTX 作为主线替代；缺少 tela/NVFP4 或缺少真实首帧时明确失败关闭（不会把占位 SVG 或缩放 PNG 当视频）。
+- **假兜底移除（P0-2）**：`workflow_graph.resolve_pack_graph()` 不再返回 `fallback_workflow` 图，改为空图 + `fallback_used/simulated` + 错误（失败关闭）；`workflow_packs.json` 移除视频/超分 PNG 兜底并更新视频包为 H3 NVFP4 主线；内置白模占位包显式 `simulated=true`；ComfyUI 适配器拒绝把非视频产物当作 video/upscale 成功；`pipeline` 视频请求携带 960×544/107 帧/4 步/CFG 1.0/quant/lora/seed，占位关键帧跳过 tela，无真实视频源时跳过超分。
+- 测试同步新增/调整：`tests/test_v0303_batch1_security.py` 覆盖恶意脚本与审批令牌一次性、跨进程双实例对账（drama/agent_mode）、密钥脱敏与 Windows `icacls` 私有 ACL、代理 userinfo 脱敏、tela argv 与失败关闭、legacy fallback 禁止提交；并更新受默认安全策略影响的既有测试。
+
+### Changed
+
+- 版本统一升至 `0.30.3`；更新 README 下载区与协作记录。
 ## [0.30.2] - 2026-12-30
 
 ### Fixed

@@ -21,7 +21,7 @@ import json
 import threading
 from typing import Any
 
-from . import models, prompts, routing
+from . import h3_tela, models, prompts, routing
 from .models import (
     CHARACTER_ROLE_LABELS,
     PROJECT_STAGES,
@@ -194,12 +194,25 @@ class DramaPipeline:
         self._run_lock = threading.RLock()
         #: 本进程内正在执行的任务 → 取消事件；对账/孤儿任务不在此表内。
         self._cancel_events: dict[str, threading.Event] = {}
+        #: 本进程正在持有的跨进程任务所有权锁（task_id -> TaskLock）。
+        self._task_locks: dict[str, Any] = {}
+        try:
+            from local_ai_hub.lifecycle.deploy.task_ownership import OwnershipManager
+
+            self._ownership: Any = OwnershipManager(self.service.store.data_dir)
+        except Exception:  # noqa: BLE001 - ownership is best-effort in isolated callers
+            self._ownership = None
 
     # ------------------------------------------------------------ lifecycle
     def reconcile_stale_tasks(self) -> list[dict[str, Any]]:
-        """Startup sweep: orphaned queued/running tasks are marked failed."""
+        """Startup sweep: orphaned queued/running tasks are marked failed.
 
-        return self.service.store.reconcile_stale_tasks(RECONCILE_INTERRUPTED_MESSAGE)
+        Tasks locked by a live process in this or another process are skipped.
+        """
+
+        return self.service.store.reconcile_stale_tasks(
+            RECONCILE_INTERRUPTED_MESSAGE, ownership=self._ownership
+        )
 
     # ----------------------------------------------------------- entrypoints
     def continue_project(
@@ -329,6 +342,13 @@ class DramaPipeline:
         )
         cancel_event = threading.Event()
         self._cancel_events[task["id"]] = cancel_event
+        task_lock = None
+        if self._ownership is not None:
+            task_lock = self._ownership.acquire_deployment(f"drama-task-{task['id']}")
+            if task_lock is None:
+                self._cancel_events.pop(task["id"], None)
+                raise DramaStateError("该任务正在另一个 Local AI Hub 进程中执行，请稍后再试")
+            self._task_locks[task["id"]] = task_lock
         try:
             if kind == "shot":
                 find_shot(project, str(shot_id or ""))
@@ -387,6 +407,8 @@ class DramaPipeline:
                         return task_brief(task)
                     task["status"] = "running"
                     task["started_at"] = now_iso()
+                    if not isinstance(task.get("progress"), dict):
+                        task["progress"] = {}
                     task["progress"]["total"] = self._work_total(project, ordered, kind, shot_id)
                     task["progress"]["message"] = "开始制作"
                     store.save_task(task)
@@ -416,6 +438,9 @@ class DramaPipeline:
                 return task_brief(task)
         finally:
             self._cancel_events.pop(task["id"], None)
+            held = self._task_locks.pop(task["id"], None)
+            if held is not None:
+                held.release()
 
     def _collect_failed(self, project: dict[str, Any]) -> tuple[list[str], set[str]]:
         stage_names: list[str] = []
@@ -476,6 +501,8 @@ class DramaPipeline:
                 task["progress"].update({"message": "已取消", "current_stage": None})
                 store.save_task(task)
                 break
+            if not isinstance(task.get("progress"), dict):
+                task["progress"] = {}
             task["progress"]["current_stage"] = stage
             if stage in skip_stages:
                 task["progress"]["message"] = f"正在跳过：{STAGE_LABELS[stage]}"
@@ -1216,6 +1243,9 @@ class DramaPipeline:
             shot["video_prompt"] = prompt
         keyframe = ((shot.get("stages") or {}).get("keyframe") or {}).get("artifact") or {}
         rel = f"assets/shots/{shot['id']}/video_plan.json"
+        # Pinned MiniMax H3 NVFP4 / tela 0.6.1 recipe (8GB+32GB verified).
+        recipe = h3_tela.H3_RECIPE
+        seed = abs(hash(str(shot.get("id")))) % 1000000 or 20261216
         request = {
             "task": "video",
             "kind": "video",
@@ -1226,24 +1256,53 @@ class DramaPipeline:
             "prompt": prompt,
             "image": keyframe.get("path") if isinstance(keyframe, dict) else None,
             "duration_sec": shot.get("duration_sec"),
-            "fps": 24,
+            "fps": recipe["fps"],
+            "frames": recipe["frames"],
+            "width": recipe["width"],
+            "height": recipe["height"],
+            "size": recipe["size"],
+            "steps": recipe["steps"],
+            "cfg": recipe["cfg"],
+            "quant": recipe["quant"],
+            "lora": recipe["lora"],
+            "vram_budget": recipe["vram_budget"],
+            "spark": recipe["spark"],
+            "seed": seed,
             "artifact_rel": rel,
             **self._provider_extras(project),
         }
+        has_real_keyframe = (
+            isinstance(keyframe, dict)
+            and not keyframe.get("simulated")
+            and str(keyframe.get("kind") or "") != "svg"
+            and bool(keyframe.get("path"))
+            and str(keyframe.get("path") or "").lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
+        )
+        if not has_real_keyframe:
+            # Fail closed: H3 NVFP4 needs a real keyframe; never feed placeholder SVG
+            # into tela or fake a video from a scaled PNG.
+            provider = None
         real = self._try_provider(provider, request)
         if real is not None:
             return real["status"], real["artifact"], real["simulated"], real["provider"], real["note"]
-        fps = 24
         plan = {
             "shot_id": shot["id"],
             "duration_sec": shot.get("duration_sec"),
-            "fps": fps,
-            "frames": int(round(float(shot.get("duration_sec") or 4.0) * fps)),
+            "fps": recipe["fps"],
+            "frames": recipe["frames"],
+            "width": recipe["width"],
+            "height": recipe["height"],
+            "steps": recipe["steps"],
+            "cfg": recipe["cfg"],
+            "quant": recipe["quant"],
+            "lora": recipe["lora"],
+            "seed": seed,
             "prompt": prompt,
             "camera_move": shot.get("camera_move"),
             "source_keyframe": keyframe.get("path") if isinstance(keyframe, dict) else None,
+            "tela_recipe": dict(recipe),
             "simulated": True,
-            "note": PLACEHOLDER_NOTE,
+            "note": PLACEHOLDER_NOTE + " 主线需要 tela 0.6.1 + MiniMax H3 NVFP4；不会用 Wan/LTX 或缩放 PNG 冒充视频。",
         }
         path = self.service.store.write_asset(project["id"], rel, json.dumps(plan, ensure_ascii=False, indent=2))
         artifact = {
@@ -1303,8 +1362,18 @@ class DramaPipeline:
         cfg = models.normalize_upscale(shot.get("upscale"), base=project_up)
         if not cfg.get("enabled", True):
             return "skipped", None, False, "", "该镜头已关闭超分"
-        video = ((shot.get("stages") or {}).get("video") or {}).get("artifact") or {}
+        video_state = (shot.get("stages") or {}).get("video") or {}
+        video = video_state.get("artifact") or {}
+        has_real_video = (
+            isinstance(video, dict)
+            and not video.get("simulated")
+            and str(video.get("kind") or "") == "video"
+            and bool(video.get("path"))
+        )
         rel = f"assets/shots/{shot['id']}/upscale_plan.json"
+        if not has_real_video:
+            # Fail closed: never call upscale on a missing/placeholder video source.
+            provider = None
         request = {
             "task": "upscale",
             "kind": "upscale",

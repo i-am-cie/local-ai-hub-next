@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import secrets
+import contextlib
 import json
 import sys
 from pathlib import Path
@@ -64,17 +66,42 @@ def cmd_serve(args: argparse.Namespace) -> int:
     allowed_hosts = None
     if extra_hosts:
         allowed_hosts = list(dict.fromkeys([*LOCAL_HOSTNAMES, args.host, *extra_hosts]))
-    token = resolve_token(getattr(args, "token", None))
+    from local_ai_hub.lifecycle.config import AppPaths as _LifecyclePaths
+    from local_ai_hub.lifecycle.services.settings_service import SettingsService as _SettingsService
+
+    svc_paths = getattr(svc, "paths", None)
+    settings_service = None
+    if svc_paths is not None:
+        settings_service = _SettingsService(
+            _LifecyclePaths.resolve(data_dir=getattr(svc_paths, "data_dir", None)).settings_file
+        )
+    token = resolve_token(
+        getattr(args, "token", None),
+        settings=(
+            settings_service.get()
+            if (settings_service is not None and is_loopback_host(args.host))
+            else None
+        ),
+    ).strip()
+    if not token and is_loopback_host(args.host):
+        if settings_service is not None:
+            with contextlib.suppress(Exception):
+                token = str(settings_service.ensure_local_api_token().get("token") or "").strip()
+        if not token:
+            token = secrets.token_urlsafe(32)
     if not is_loopback_host(args.host) and not token:
         raise ValueError(
             f"--host {args.host} 为非回环地址，必须通过 --token 或环境变量 LAH_API_TOKEN 设置访问令牌；"
-            "仅绑定 127.0.0.1 / localhost / ::1 时可免令牌启动。"
+            "仅绑定 127.0.0.1 / localhost / ::1 时会自动生成本机令牌并私有保存。"
         )
-    app = create_app(service=svc, allowed_hosts=allowed_hosts, auth_token=token)
+    app = create_app(service=svc, allowed_hosts=allowed_hosts, auth_token=token or None)
     host_display = f"[{args.host}]" if ":" in args.host and not args.host.startswith("[") else args.host
-    print(f"{APP_NAME} v{APP_VERSION} → http://{host_display}:{args.port}")
+    base = f"http://{host_display}:{args.port}"
+    print(f"{APP_NAME} v{APP_VERSION} → {base}")
     if token:
-        print("API 令牌已启用：请求需携带 Authorization: Bearer <token> 或 X-API-Token 头")
+        print("已启用本机访问令牌（不会在终端打印明文）；浏览器打开时会自动带入，手动调用请在设置中查看或轮换。")
+    if token:
+        print("API 令牌已启用：请求需携带 Authorization: Bearer <token> 或 X-API-Token 头（仅本机私有保存）")
     try:
         uvicorn.run(app, host=args.host, port=args.port, log_level=args.log_level)
     finally:

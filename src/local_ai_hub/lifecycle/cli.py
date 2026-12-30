@@ -50,23 +50,39 @@ def main(argv: list[str] | None = None) -> int:
     if args.data_dir:
         os.environ["LAH_DATA_DIR"] = os.path.abspath(args.data_dir)
 
-    # Binding to a non-loopback interface without an API token exposes the
-    # whole API to the LAN; refuse to start instead of relying on the Host
-    # allowlist alone. Loopback stays token-free.
-    if not is_loopback_host(args.host):
-        settings_snapshot = None
-        with contextlib.suppress(Exception):
-            from local_ai_hub.lifecycle.config import AppPaths as _CliPaths
-            from local_ai_hub.lifecycle.services.settings_service import SettingsService as _CliSettings
+    # Default security: the local API always requires a token. Loopback:
+    # auto-generate and privately persist one when neither LAH_API_TOKEN nor a
+    # stored token is set. Non-loopback: still require an explicit token.
+    from local_ai_hub.lifecycle.config import AppPaths as _CliPaths
+    from local_ai_hub.lifecycle.services.settings_service import SettingsService as _CliSettings
 
-            settings_snapshot = _CliSettings(_CliPaths.resolve(data_dir=args.data_dir).settings_file).get()
-        if not resolve_token(None, settings=settings_snapshot):
+    _paths = _CliPaths.resolve(data_dir=args.data_dir)
+    _settings = _CliSettings(_paths.settings_file)
+    _snapshot = _settings.get()
+    token = resolve_token(None, settings=_snapshot).strip()
+    if not is_loopback_host(args.host):
+        # Auto-generated loopback tokens must not silently open the LAN: require
+        # LAH_API_TOKEN or an explicitly configured token instead.
+        explicit = resolve_token(None).strip()
+        sec = _snapshot.get("security") if isinstance(_snapshot, dict) else {}
+        stored = str((sec or {}).get("api_token") or "").strip()
+        if not explicit and stored and not bool((sec or {}).get("api_token_auto_generated")):
+            explicit = stored
+        token = explicit
+    if not token:
+        if is_loopback_host(args.host):
+            with contextlib.suppress(Exception):
+                token = str(_settings.ensure_local_api_token().get("token") or "").strip()
+        else:
             print(
                 f"错误：--host {args.host} 为非回环地址，必须先设置环境变量 LAH_API_TOKEN "
-                "或应用设置中的访问令牌；仅绑定 127.0.0.1 / localhost / ::1 时可免令牌启动。",
+                "或显式配置访问令牌；本机回环访问会自动生成并私有保存访问令牌。",
                 file=sys.stderr,
             )
             return 2
+    if token and not all(33 <= ord(ch) <= 126 for ch in token):
+        print("错误：访问令牌只能包含可见 ASCII 字符（不含空格与控制字符）。", file=sys.stderr)
+        return 2
 
     configure_logging()
     if not args.no_file_log and os.environ.get("LAH_NO_FILE_LOG") != "1":
@@ -87,16 +103,18 @@ def main(argv: list[str] | None = None) -> int:
     from local_ai_hub.lifecycle.config import APP_NAME, APP_VERSION
 
     url = f"http://{args.host}:{args.port}"
+    browser_url = f"{url}/#token={token}" if token else url
     print(f"\n  {APP_NAME} v{APP_VERSION}")
     print(f"  控制台：{url}")
     print(f"  API 文档：{url}/api/docs")
+    print("  访问令牌已启用（请求头 Authorization: Bearer <token> 或 X-API-Token；令牌仅本机私有保存）")
     print("  首次启动会扫描本机硬件，可能需要 1–2 秒。\n", flush=True)
 
     if not args.no_browser:
         def _open() -> None:
             time.sleep(1.2)
             with contextlib.suppress(Exception):  # noqa: BLE001
-                webbrowser.open(url)
+                webbrowser.open(browser_url)
 
         threading.Thread(target=_open, daemon=True).start()
 

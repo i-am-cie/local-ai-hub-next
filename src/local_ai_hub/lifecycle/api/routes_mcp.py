@@ -33,7 +33,7 @@ def mcp_info(request: Request) -> dict[str, Any]:
             "http": {"url": f"{base}/api/mcp", "transport": "streamable-http (single JSON-RPC request per POST)"},
             "stdio": c.mcp.stdio_config(),
         },
-        "write_access_enabled": bool(c.settings.effective_features().get("mcp_write_access", True)),
+        "write_access_enabled": bool(c.settings.effective_features().get("mcp_write_access", False)),
     }
 
 
@@ -50,5 +50,5 @@ def mcp_config(request: Request) -> dict[str, Any]:
             }
         },
         "http": {"url": f"{base}/api/mcp"},
-        "write_access_enabled": bool(c.settings.effective_features().get("mcp_write_access", True)),
+        "write_access_enabled": bool(c.settings.effective_features().get("mcp_write_access", False)),
     }

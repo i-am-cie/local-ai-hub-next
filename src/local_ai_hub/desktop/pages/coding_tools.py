@@ -129,15 +129,15 @@ class CodingToolsPage(ScrollPage):
         self._saving = True
 
         def _work() -> dict[str, Any]:
-            return self.container.settings.update(
-                {
-                    "coding_tools": {
-                        "server_url": server_url.text().strip(),
-                        "api_key": api_key.text().strip(),
-                        "model_alias": alias.text().strip(),
-                    }
-                }
-            )
+            patch: dict[str, Any] = {
+                "server_url": server_url.text().strip(),
+                "model_alias": alias.text().strip(),
+            }
+            # Empty means "keep the stored key"; overview no longer echoes it.
+            entered_key = api_key.text().strip()
+            if entered_key:
+                patch["api_key"] = entered_key
+            return self.container.settings.update({"coding_tools": patch})
 
         def _ok(_data: Any) -> None:
             self._saving = False
@@ -273,8 +273,11 @@ class CodingToolsPage(ScrollPage):
         alias_edit.setMinimumWidth(150)
         row.addWidget(alias_edit)
         row.addWidget(label("API Key", "small"))
-        key_edit = QLineEdit(str(server.get("api_key") or "sk-local"))
-        key_edit.setMinimumWidth(120)
+        key_edit = QLineEdit("")
+        key_edit.setPlaceholderText(
+            str(server.get("api_key_hint") or "").replace("••••", "已设置 末四位 ") or "sk-local"
+        )
+        key_edit.setMinimumWidth(150)
         row.addWidget(key_edit)
         row.addStretch(1)
         save_btn = make_button("保存接口设置", "secondary", size="sm")

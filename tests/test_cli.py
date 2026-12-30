@@ -501,7 +501,8 @@ def test_cli_serve_host_guard_and_uvicorn(tmp_path: Path, capsys, monkeypatch) -
     assert main(["--data-dir", str(tmp_path), "serve", "--no-scan"]) == 0
     assert svc_scan_flags[-1] is False
     assert created[-1] is None
-    assert tokens[-1] == ""
+    # Default security: loopback serve now auto-generates a local token.
+    assert isinstance(tokens[-1], str) and len(tokens[-1]) >= 32
     capsys.readouterr()
 
     # Non-loopback without a token is now refused at startup (exit 2) instead
@@ -509,7 +510,8 @@ def test_cli_serve_host_guard_and_uvicorn(tmp_path: Path, capsys, monkeypatch) -
     assert main(["--data-dir", str(tmp_path), "serve", "--host", "0.0.0.0", "--allow-host", "my-pc.local"]) == 2
     rejected = capsys.readouterr()
     assert "令牌" in rejected.err
-    assert tokens[-1] == ""
+    # create_app was not called for the rejected non-loopback startup.
+    assert len(tokens) >= 2 and all(tokens)
     capsys.readouterr()
 
     assert (

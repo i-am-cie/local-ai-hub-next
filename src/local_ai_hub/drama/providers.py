@@ -400,6 +400,9 @@ class ProviderRegistry:
             return adapters.OpenAICompatibleTextProvider(self, record)
         if kind == "compose":
             return adapters.FFmpegComposeProvider(self)
+        if kind == "video":
+            # Mainline video is MiniMax H3 NVFP4 via tela 0.6.1 (never Wan/LTX or PNG fallback).
+            return adapters.TelaH3Provider(self)
         pack = self._pack_for(kind, project) or {}
         return adapters.ComfyUIWorkflowProvider(self, pack, kind=kind)
 
@@ -1200,7 +1203,11 @@ class ProviderRegistry:
                 continue
             if kind == "llm":
                 report[kind] = self._llm_capability()
-            elif kind in {"image", "whitebox", "video", "upscale"}:
+            elif kind == "video":
+                if comfy_cache is None:
+                    comfy_cache = self._comfy_status()
+                report[kind] = self._tela_video_capability(comfy_cache)
+            elif kind in {"image", "whitebox", "upscale"}:
                 if comfy_cache is None:
                     comfy_cache = self._comfy_status()
                 report[kind] = self._comfy_capability(kind, comfy_cache)
@@ -1284,6 +1291,25 @@ class ProviderRegistry:
         )
         return capability
 
+    def _tela_video_capability(self, comfy: dict[str, Any] | None = None) -> dict[str, Any]:
+        # Keep the shared ComfyUI discovery surface (installed/running/workflows_found)
+        # for the preparation card, but the video provider is always tela H3 NVFP4.
+        capability = self._comfy_capability("video", comfy)
+        info = adapters.TelaH3Provider(self).info()
+        capability.update(
+            {
+                "available": bool(info.get("available")),
+                "provider": str(info.get("provider") or "tela:h3-nvfp4"),
+                "provider_label": str(info.get("provider_label") or "tela 0.6.1 · MiniMax H3 NVFP4"),
+                "simulated": bool(info.get("simulated", not info.get("available"))),
+                "detail": str(info.get("detail") or ""),
+                "hint": str(info.get("hint") or ""),
+                "environment": "tela",
+                "recipe": info.get("recipe") or {},
+            }
+        )
+        return capability
+
     def _comfy_capability(self, kind: str, comfy: dict[str, Any] | None = None) -> dict[str, Any]:
         capability = self._default_capability(kind)
         stage = KIND_STAGE.get(kind) or kind
@@ -1357,7 +1383,8 @@ class ProviderRegistry:
         validation = workflow_graph.validate_api_graph(graph, models_dir=models_dir)
         blockers = list(validation["errors"]) + list(validation["missing_models"]) + list(validation["placeholders"])
         boundary = report.get("boundary") or ""
-        if not graph or blockers or boundary:
+        declared_simulated = bool(pack.get("simulated") or report.get("simulated") or report.get("fallback_used"))
+        if not graph or blockers or boundary or declared_simulated:
             report_lines = [
                 f"已指定工作流：{pack.get('name') or pack.get('id')}",
                 "、".join(report.get("errors", []) + validation["warnings"] + ([boundary] if boundary else [])),
@@ -1369,7 +1396,7 @@ class ProviderRegistry:
                     "available": False,
                     "provider": f"comfyui:{pack.get('id')}",
                     "provider_label": str(pack.get("name") or PROVIDER_LABELS[kind]),
-                    "simulated": False,
+                    "simulated": bool(declared_simulated),
                     "detail": "；".join(x for x in report_lines if x),
                     "hint": "请确认工作流所需模型 / 自定义节点已安装，或在准备卡换绑其他已发现工作流。",
                     "workflow_report": report,

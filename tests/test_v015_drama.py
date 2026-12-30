@@ -44,7 +44,8 @@ def _blank_project(svc: DramaService) -> str:
     return str(project["id"])
 
 
-def test_missing_capabilities_offline_reports_all_gaps(tmp_path: Path) -> None:
+def test_missing_capabilities_offline_reports_all_gaps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LAH_DISABLE_NETWORK", "1")
     svc = _service(tmp_path)
     missing = svc.missing_capabilities()
     kinds = {item["kind"] for item in missing}

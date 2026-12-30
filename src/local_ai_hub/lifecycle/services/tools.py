@@ -165,7 +165,7 @@ class ToolRegistry:
         except Exception as exc:  # noqa: BLE001
             raise ToolError(f"外部 MCP 工具执行失败：{exc.__class__.__name__}: {exc}") from exc
 
-    def execute(self, name: str, arguments: dict[str, Any] | None = None, allow_write: bool = True) -> Any:
+    def execute(self, name: str, arguments: dict[str, Any] | None = None, allow_write: bool = False) -> Any:
         tool = self._tools.get(name)
         if not tool:
             if str(name).startswith(TOOL_PREFIX):

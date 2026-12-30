@@ -13,12 +13,15 @@ import contextlib
 import copy
 import json
 import os
+import secrets
 import shutil
 import threading
 import time
 import urllib.parse
 from pathlib import Path
 from typing import Any
+
+from local_ai_hub.fsutil import apply_private_permissions, atomic_write_json, mask_secret
 
 MODES = ("simple", "complex")
 UI_THEMES = ("light", "dark")
@@ -143,9 +146,7 @@ def persist_workbench_comfyui_port(settings_file: Path | str, port: int) -> None
         stored = {}
     stored.setdefault("workbench", {})["comfyui_port"] = coerce_comfyui_port(port)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(stored, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(path)
+    atomic_write_json(path, stored, private=True)
 
 
 def resolve_comfyui_endpoint(
@@ -226,7 +227,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "deployment_logs": False,
         "custom_scan_roots": False,
         "show_infeasible_models": True,
-        "mcp_write_access": True,
+        "mcp_write_access": False,
         "nl_control": True,
         "auto_refresh": True,
     },
@@ -265,6 +266,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     },
     "security": {
         "api_token": "",
+        "api_token_auto_generated": False,
     },
     "network": {
         "proxy": "",
@@ -315,6 +317,7 @@ class SettingsService:
         backup = self._path.with_name(f"{self._path.name}.corrupt-{time.strftime('%Y%m%d-%H%M%S')}")
         try:
             shutil.copy2(self._path, backup)
+            apply_private_permissions(backup)
         except OSError:
             pass
 
@@ -345,9 +348,35 @@ class SettingsService:
 
     def _save(self) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self._path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(self._data, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(self._path)
+        # settings.json holds API keys / tokens / proxy credentials: atomic + private ACL.
+        atomic_write_json(self._path, self._data, private=True)
+
+    def ensure_local_api_token(self) -> dict[str, Any]:
+        """Ensure a locally generated API token exists; returns redacted status.
+
+        Precedence stays CLI > LAH_API_TOKEN env > persisted token. When no env
+        override is present and the persisted token is empty, generate one and
+        save it privately. Existing settings tokens are preserved (rotation is
+        done by the user / settings UI).
+        """
+
+        with self._lock:
+            current = self._ensure()
+            existing = str((current.get("security") or {}).get("api_token") or "").strip()
+            if existing:
+                return {
+                    "token": existing,
+                    "created": False,
+                    "text": str(current.get("security", {}).get("api_token", "")),
+                }
+            token = secrets.token_urlsafe(32)
+            merged = deep_merge(
+                current,
+                {"security": {"api_token": token, "api_token_auto_generated": True}},
+            )
+            self._data = merged
+            self._save()
+            return {"token": token, "created": True, "text": merged["security"]["api_token"]}
 
     def _apply_proxy_env(self) -> None:
         """Mirror ``network.proxy`` into process env for httpx / subprocess downloads.
@@ -411,7 +440,10 @@ class SettingsService:
             "deploy": data["deploy"],
             "workbench": data["workbench"],
             "runtime": data["runtime"],
-            "security": {"api_token_set": bool((data.get("security") or {}).get("api_token"))},
+            "security": {
+                "api_token_set": bool((data.get("security") or {}).get("api_token")),
+                "api_token_hint": mask_secret((data.get("security") or {}).get("api_token")),
+            },
             "network": data["network"],
             "community": data["community"],
             "system": data["system"],
@@ -421,6 +453,10 @@ class SettingsService:
     def update(self, patch: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(patch, dict):
             raise SettingsError("settings patch must be an object")
+        patch = copy.deepcopy(patch)
+        sec = patch.get("security")
+        if isinstance(sec, dict) and "api_token" in sec and "api_token_auto_generated" not in sec:
+            sec["api_token_auto_generated"] = False
         with self._lock:
             current = self._ensure()
             old_python = str((current.get("runtime") or {}).get("python_exe") or "")

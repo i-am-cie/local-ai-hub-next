@@ -82,6 +82,7 @@ _UNC_PATH_RE = re.compile(r"\\\\[A-Za-z0-9_.-]+\\[^\s\"'<>|,;]*")
 #: explicit headers / provider prefixes / JWTs are masked before the generic
 #: ``key=value`` fallback.
 _REDACT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(?i)([a-z][a-z0-9+.\-]*://)([^/\s@\"']+)@"), r"\1***@"),
     (re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._\-+/=]{8,}"), "Bearer <TOKEN>"),
     (re.compile(r"(?i)\bAuthorization\s*:\s*[^\s,;]+"), "Authorization: <TOKEN>"),
     (re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{10,}"), "<REDACTED>"),

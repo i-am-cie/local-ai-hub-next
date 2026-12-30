@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from local_ai_hub.fsutil import atomic_write_json, redact_url_userinfo
 from local_ai_hub.lifecycle.config import APP_VERSION
 from local_ai_hub.lifecycle.services.settings_service import DEFAULT_SETTINGS, SettingsError, SettingsService
 
@@ -80,6 +81,8 @@ def _redact_value(value: Any, key: str, *, redact: bool) -> Any:
         return {k: _redact_value(v, k, redact=redact) for k, v in value.items()}
     if isinstance(value, list):
         return [_redact_value(item, key, redact=redact) for item in value]
+    if isinstance(value, str) and "proxy" in str(key).lower():
+        return redact_url_userinfo(value)
     if isinstance(value, str) and key in _PATH_KEYS:
         return _basename(value)
     if _is_sensitive(key):
@@ -89,11 +92,7 @@ def _redact_value(value: Any, key: str, *, redact: bool) -> Any:
 
 def _atomic_write_json(path: Path, data: Any) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(data, ensure_ascii=False, indent=2)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    tmp.replace(path)
-    return path
+    return atomic_write_json(path, data, private=True)
 
 
 class BackupService:

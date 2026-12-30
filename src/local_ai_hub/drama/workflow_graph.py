@@ -472,14 +472,31 @@ def resolve_pack_graph(
         return inline, report
 
     def _fallback_report(warning: str) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        """Legacy PNG fallback workflows are NEVER executable real products.
+
+        The old LoadImage→ImageScale→SaveImage fallback used to be submitted and
+        its PNG passed off as a video/upscale result. We now return an empty
+        graph with ``fallback_used``/``simulated`` and an explicit error so
+        callers fail closed or mark the stage as a placeholder.
+        """
+
         fallback = pack.get("fallback_workflow")
         if not isinstance(fallback, dict) or not fallback:
             return None
-        report = validate_api_graph(fallback, models_dir=models_dir)
-        report = dict(report)
-        report["warnings"] = [warning, *list(report.get("warnings") or [])]
-        report["fallback_used"] = True
-        return fallback, report
+        return {}, {
+            "valid": False,
+            "errors": [
+                warning,
+                "兜底缩放 PNG 工作流不能作为真实视频/超分/白模产物提交（已失败关闭）",
+            ],
+            "warnings": [],
+            "unknown_nodes": [],
+            "missing_models": [],
+            "placeholders": [],
+            "boundary": "",
+            "fallback_used": True,
+            "simulated": True,
+        }
 
     ref = pack.get("workflow_ref") or {}
     rel = str(ref.get("path") or "") if isinstance(ref, dict) else ""

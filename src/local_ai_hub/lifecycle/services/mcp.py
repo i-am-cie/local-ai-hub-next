@@ -110,7 +110,7 @@ class McpServer:
                     return err(-32602, "Invalid params: missing tool name")
                 if not isinstance(arguments, dict):
                     return err(-32602, "Invalid params: arguments must be an object")
-                allow_write = bool(self.c.settings.effective_features().get("mcp_write_access", True))
+                allow_write = bool(self.c.settings.effective_features().get("mcp_write_access", False))
                 try:
                     out = self.registry.execute(name, arguments, allow_write=allow_write)
                     text = json.dumps(out, ensure_ascii=False, default=str)

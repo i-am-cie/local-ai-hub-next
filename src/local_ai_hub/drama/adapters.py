@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, TypeAlias
 
 from ..winproc import hidden_subprocess_kwargs
-from . import routing, workflow_graph
+from . import h3_tela, routing, workflow_graph
 from .providers import ProviderError
 
 DEFAULT_COMFY_TIMEOUT = 240.0
@@ -636,6 +636,135 @@ def _image_mime_from_url(url: str) -> str:
     return "image/png"
 
 
+class TelaH3Provider:
+    """MiniMax H3 NVFP4 real video provider via tela 0.6.1 (fail-closed)."""
+
+    kind = "video"
+    name = "tela-h3-nvfp4"
+    label = "tela 0.6.1 · MiniMax H3 NVFP4"
+
+    def __init__(self, registry: Any) -> None:
+        self._registry = registry
+        self._service = getattr(registry, "service", registry)
+
+    @property
+    def provider_id(self) -> str:
+        return "tela:h3-nvfp4"
+
+    def _comfy_root(self) -> str:
+        try:
+            registry = self._registry
+            getter = getattr(registry, "_comfy_status", None)
+            if callable(getter):
+                status = getter()
+                return str(status.get("root") or "") if isinstance(status, dict) else ""
+        except Exception:  # noqa: BLE001
+            pass
+        return ""
+
+    def info(self) -> dict[str, Any]:
+        probe = h3_tela.probe_tela_recipe(self._comfy_root() or None)
+        recipe = probe.get("recipe") or h3_tela.H3_RECIPE
+        if not probe.get("available"):
+            return {
+                "available": False,
+                "provider": self.provider_id,
+                "provider_label": self.label,
+                "simulated": True,
+                "detail": (
+                    "未找到 tela 0.6.1 或 MiniMax H3 NVFP4 必要组件："
+                    + "；".join(probe.get("missing") or [])
+                    + "。已按失败关闭处理，不会回退 Wan/LTX 或把缩放 PNG 当作视频。"
+                ),
+                "hint": (
+                    "安装 tela 0.6.1 并把 minimax-h3-ref2va-nvfp4.safetensors 放入 "
+                    "ComfyUI/models/diffusion_models，设置 COMFYUI_MODELS 或安装到默认目录。"
+                ),
+                "recipe": recipe,
+            }
+        return {
+            "available": True,
+            "provider": self.provider_id,
+            "provider_label": self.label,
+            "simulated": False,
+            "detail": (
+                "tela 0.6.1 + MiniMax H3 NVFP4 就绪：960x544 / 107 帧 / 4 步 / CFG 1.0，"
+                "turbo LoRA :1:branch，--vram-budget 8gb --spark on"
+                "（本机 8GB+32GB 实测 67.4s/83.8s，写盘 0.00GB，spill 0MB）。"
+            ),
+            "hint": "",
+            "recipe": recipe,
+        }
+
+    def execute(self, request: dict[str, Any]) -> dict[str, Any]:
+        probe = h3_tela.probe_tela_recipe(self._comfy_root() or None)
+        if not probe.get("available"):
+            raise ProviderError(
+                "tela H3 NVFP4 不可用："
+                + "；".join(probe.get("missing") or [])
+                + "。不会回退到 Wan/LTX 或缩放 PNG。"
+            )
+        store = self._service.store
+        project_id = str(request.get("project_id") or "")
+        shot = request.get("shot") or {}
+        shot_id = str(shot.get("id") or "shot")
+        image_ref = str(request.get("image") or "")
+        if not image_ref:
+            raise ProviderError("缺少镜头关键帧，无法用 tela H3 生成视频（失败关闭，不回退占位 PNG）")
+        keyframe_state = ((shot.get("stages") or {}).get("keyframe") or {}).get("artifact") or {}
+        if isinstance(keyframe_state, dict) and (
+            keyframe_state.get("simulated") or str(keyframe_state.get("kind") or "") == "svg"
+        ):
+            raise ProviderError("镜头关键帧仍是占位 SVG，不是真实首帧；tela H3 拒绝用占位图充当视频输入")
+        ref_local = store.resolve_asset(project_id, image_ref)
+        if not ref_local.is_file() or ref_local.suffix.lower() == ".svg":
+            raise ProviderError("镜头关键帧文件不存在或不是真实图片；tela H3 已失败关闭")
+        prompt = str(request.get("prompt") or "").strip()
+        if not prompt:
+            raise ProviderError("视频提示词为空，tela H3 无法渲染")
+        prompt_path = store.resolve_asset(project_id, f"assets/shots/{shot_id}/tela_prompt.txt")
+        prompt_path.parent.mkdir(parents=True, exist_ok=True)
+        prompt_path.write_text(prompt, encoding="utf-8")
+        rel = f"assets/shots/{shot_id}/video_h3_nvfp4.mp4"
+        output_path = store.resolve_asset(project_id, rel)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            seed = int(request.get("seed") or 20261216)
+        except (TypeError, ValueError):
+            seed = 20261216
+        try:
+            result = h3_tela.run_tela_render(
+                tela_exe=probe["exe"],
+                checkpoint=probe["checkpoint"],
+                models_dir=probe["models_dir"],
+                ref_image=ref_local,
+                prompt_text=prompt,
+                prompt_path=prompt_path,
+                output_path=output_path,
+                seed=seed,
+            )
+        except h3_tela.TelaUnavailableError as exc:
+            raise ProviderError(str(exc)) from exc
+        # Persist through the store (atomic) and report a real video artifact.
+        store.write_asset(project_id, rel, output_path.read_bytes())
+        artifact = {
+            "kind": "video",
+            "path": rel,
+            "mime": "video/mp4",
+            "simulated": False,
+            "provider": self.provider_id,
+            "meta": {"recipe": result.get("recipe"), "seconds": result.get("seconds"), "size": result.get("size")},
+        }
+        return {
+            "status": "done",
+            "artifact": artifact,
+            "simulated": False,
+            "provider": self.provider_id,
+            "data": {"seconds": result.get("seconds"), "size": result.get("size"), "recipe": result.get("recipe")},
+            "note": f"tela 0.6.1 H3 NVFP4 真实出片 {result.get('seconds')}s",
+        }
+
+
 class ComfyUIWorkflowProvider:
     """Submit a ComfyUI API workflow, poll history and download produced files."""
 
@@ -701,18 +830,26 @@ class ComfyUIWorkflowProvider:
         if not files:
             raise ProviderError("ComfyUI 未产出可用文件")
         first = files[0]
+        manifest_simulated = bool(self._pack.get("simulated"))
+        if self._kind in {"video", "upscale"} and str(first.get("kind")) != "video":
+            # A scaled PNG / SaveImage output is NOT a real video/upscale product.
+            raise ProviderError(
+                f"ComfyUI 工作流仅产出 {first.get('kind')} 文件，未产出真实视频/超分结果；"
+                "已按失败关闭处理，不会把 PNG 当作视频。"
+            )
         artifact = {
             "kind": first["kind"],
             "path": first["path"],
             "mime": first["mime"],
-            "simulated": False,
+            "simulated": manifest_simulated,
             "provider": self.provider_id,
         }
         return {
-            "status": "done",
+            "status": "preview" if manifest_simulated else "done",
             "artifact": artifact,
-            "simulated": False,
+            "simulated": manifest_simulated,
             "provider": self.provider_id,
+            "note": "白模/示意占位流程（simulated=true），非真实成片" if manifest_simulated else "",
             "data": {
                 "files": files,
                 "prompt_id": prompt_id,

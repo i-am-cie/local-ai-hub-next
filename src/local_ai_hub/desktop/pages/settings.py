@@ -732,8 +732,12 @@ class SettingsPage(BasePage):
     def export_endpoints_to(self, path: Path | str, include_secrets: bool = False) -> Path:
         target = Path(path)
         preset = self._endpoint_service().export_preset(include_secrets=include_secrets)
+        from local_ai_hub.fsutil import atomic_write_text
+
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(preset, ensure_ascii=False, indent=2), encoding="utf-8")
+        atomic_write_text(
+            target, json.dumps(preset, ensure_ascii=False, indent=2), private=include_secrets
+        )
         return target
 
     def preview_import_endpoints(self, path: Path | str) -> dict[str, Any]:

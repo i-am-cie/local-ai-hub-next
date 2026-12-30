@@ -155,9 +155,15 @@ def _cmd_probe(service: EndpointService, args: argparse.Namespace) -> int:
 def _cmd_export(service: EndpointService, args: argparse.Namespace) -> int:
     preset = service.export_preset(include_secrets=args.include_secrets)
     if args.output:
+        from local_ai_hub.fsutil import atomic_write_text
+
         target = Path(args.output)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(preset, ensure_ascii=False, indent=2), encoding="utf-8")
+        atomic_write_text(
+            target,
+            json.dumps(preset, ensure_ascii=False, indent=2),
+            private=bool(args.include_secrets),
+        )
         print(f"已导出端点预设：{target}（{'含明文密钥' if args.include_secrets else '已脱敏'}）")
         return 0
     _print_json(preset)

@@ -271,14 +271,26 @@ class DramaStore:
         tasks.sort(key=lambda item: (str(item.get("created_at") or ""), str(item.get("id") or "")), reverse=True)
         return tasks[: max(1, limit)]
 
-    def reconcile_stale_tasks(self, reason: str) -> list[dict[str, Any]]:
-        """Mark tasks left queued/running by a previous process as failed.
+    @staticmethod
+    def _safe_progress(task: dict[str, Any]) -> dict[str, Any]:
+        """Return a dict progress payload even when a legacy record is corrupt."""
 
-        A crash or forced exit can leave task records stuck in ``queued`` /
-        ``running`` forever. On startup this sweeps those orphans: they are
-        recorded as ``failed`` with a clear Chinese reason and an appended log
-        line, so the UI never shows a permanently "in progress" task. Returns
-        the reconciled task briefs.
+        progress = task.get("progress")
+        if not isinstance(progress, dict):
+            progress = {}
+            task["progress"] = progress
+        return progress
+
+    def reconcile_stale_tasks(
+        self, reason: str, *, ownership: Any = None
+    ) -> list[dict[str, Any]]:
+        """Mark orphaned queued/running tasks as failed.
+
+        Cross-process ownership: a task still executing in another process
+        holds an OS lock (``OwnershipManager.acquire_deployment("drama-task-…")``).
+        Only records whose lock can be acquired are reconciled; tasks owned by a
+        live process are skipped untouched. ``progress`` is validated first so
+        corrupt legacy records can never crash startup reconciliation.
         """
 
         reconciled: list[dict[str, Any]] = []
@@ -287,22 +299,35 @@ class DramaStore:
                 status = str(task.get("status") or "")
                 if status not in {"queued", "running"}:
                     continue
-                finished_at = now_iso()
-                task["status"] = "failed"
-                task["finished_at"] = finished_at
-                task["error"] = reason
-                task["progress"].update({"percent": 100, "message": reason, "current_stage": None})
-                self.save_task(task)
-                self.append_log(
-                    str(task.get("project_id") or ""),
-                    {
-                        "task_id": task["id"],
-                        "stage": None,
-                        "level": "warning",
-                        "message": f"启动对账：上次进程退出时任务仍处于 {status}，已标记为失败（{reason}）",
-                    },
-                )
-                reconciled.append(task)
+                task_id = str(task.get("id") or "")
+                task_lock = None
+                if ownership is not None:
+                    task_lock = ownership.acquire_deployment(f"drama-task-{task_id}")
+                    if task_lock is None:
+                        # Another live process still owns this task: never kill it.
+                        continue
+                try:
+                    finished_at = now_iso()
+                    task["status"] = "failed"
+                    task["finished_at"] = finished_at
+                    task["error"] = reason
+                    self._safe_progress(task).update(
+                        {"percent": 100, "message": reason, "current_stage": None}
+                    )
+                    self.save_task(task)
+                    self.append_log(
+                        str(task.get("project_id") or ""),
+                        {
+                            "task_id": task_id,
+                            "stage": None,
+                            "level": "warning",
+                            "message": f"启动对账：上次进程退出时任务仍处于 {status}，已标记为失败（{reason}）",
+                        },
+                    )
+                    reconciled.append(task)
+                finally:
+                    if task_lock is not None:
+                        task_lock.release()
         return reconciled
 
     def prune_tasks(self, keep: int = 200) -> int:

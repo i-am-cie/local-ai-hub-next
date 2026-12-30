@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import socket
+import urllib.error
 import urllib.request
 
 import pytest
@@ -48,3 +49,42 @@ def test_start_disables_uvicorn_dictconfig(monkeypatch) -> None:
     finally:
         server.stop()
     assert not server.running
+
+
+def test_mcp_http_bridge_requires_independent_token() -> None:
+    pytest.importorskip("uvicorn")
+    pytest.importorskip("fastapi")
+
+    class _MCP:
+        def handle_message(self, payload):
+            return {"jsonrpc": "2.0", "id": payload.get("id"), "result": {"ok": True}}
+
+    class _Container:
+        mcp = _MCP()
+
+    server = McpHttpServer(_Container(), port=_free_port())
+    try:
+        endpoint = server.start()
+        token = server.token()
+        assert len(token) >= 32
+        base = endpoint.replace("/api/mcp", "")
+
+        def post(headers=None, body=b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}'):
+            req = urllib.request.Request(
+                endpoint,
+                data=body,
+                headers={"Content-Type": "application/json", **(headers or {})},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    return resp.status, resp.read()
+            except urllib.error.HTTPError as exc:
+                return exc.code, exc.read()
+
+        status, _ = post()
+        assert status in {401, 403}
+        status_ok, _ = post({"X-API-Token": token})
+        assert status_ok == 200
+    finally:
+        server.stop()

@@ -615,6 +615,7 @@ def test_external_mcp_management_tools(container, fake_mcp, monkeypatch, tmp_pat
 
 # ------------------------------------------------- MCP downstream + assistant chain
 def test_external_tools_exposed_via_platform_mcp_server(container, fake_mcp):
+    container.settings.update({"features": {"mcp_write_access": True}})
     container.external_mcp.add_server({"id": "fake", "name": "Fake MCP", "transport": "http", "url": fake_mcp.url("/mcp")})
     container.external_mcp.probe("fake")
     listed = container.mcp.handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
@@ -656,6 +657,7 @@ def test_assistant_calls_external_mcp_tool_end_to_end(container, fake_mcp, monke
             "metadata": {"scanner": "ollama"},
         }
     )
+    container.settings.update({"features": {"mcp_write_access": True}})
     container.external_mcp.add_server({"id": "fake", "name": "Fake MCP", "transport": "http", "url": fake_mcp.url("/mcp")})
     assert container.external_mcp.probe("fake")["ok"] is True
 
@@ -745,6 +747,7 @@ def test_external_mcp_rest_routes(app_paths, fake_mcp, monkeypatch):
     monkeypatch.setattr(ExternalMcpService, "blender_mcp_dir", staticmethod(lambda: None))
     monkeypatch.setattr("local_ai_hub.lifecycle.services.external_mcp._tcp_open", lambda host, port, timeout=0.3: port == 9876)
     c = AppContainer(app_paths, hardware=StubHardwareDetector(), adapters={"ollama": FakeOllamaAdapter()})
+    c.settings.update({"features": {"mcp_write_access": True}})
     app = create_app(c)
     try:
         with TestClient(app, base_url="http://127.0.0.1", headers={"Origin": "http://127.0.0.1"}) as client:

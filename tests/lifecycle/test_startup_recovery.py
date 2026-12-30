@@ -173,7 +173,9 @@ def test_reconciled_deployment_recovers_end_to_end_through_http_and_mcp(app_path
             assert cleaned.json()["count"] >= 1
             assert not mcp_part.exists()
 
-        # MCP sees the same reconciled state and can continue the failed task.
+        # MCP sees the same reconciled state; resuming is a write tool that now
+        # requires the explicit mcp_write_access opt-in (default is off).
+        second.settings.update({"features": {"mcp_write_access": True}})
         got = second.mcp.handle_message(
             {
                 "jsonrpc": "2.0",

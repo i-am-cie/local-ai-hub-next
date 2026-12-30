@@ -22,6 +22,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from local_ai_hub.fsutil import mask_secret
 from local_ai_hub.lifecycle.config import AppPaths
 from local_ai_hub.lifecycle.core.store import ModelStore
 from local_ai_hub.lifecycle.deploy.runner import http_request
@@ -700,12 +701,17 @@ class CodingToolsService:
         resolved_alias = self.resolve_model_alias(server)
         alias = resolved_alias or "local-model"
         models = self.local_text_models()
+        local_api_key = self.api_key()
         server_info = {
             "url": self.server_url(),
             "openai_base_url": self.openai_base_url(),
             "anthropic_base_url": self.server_url(),
-            "api_key": self.api_key(),
-            "api_key_configured": bool(self.api_key()),
+            # Never echo the plaintext key: UI shows "set + last 4" and leaves
+            # the edit box blank so saving other fields preserves the secret.
+            "api_key": "",
+            "api_key_set": bool(local_api_key),
+            "api_key_hint": mask_secret(local_api_key),
+            "api_key_configured": bool(local_api_key),
             "running": bool(server.get("running")),
             "model_alias": alias,
             "model_path": str(server.get("model_path") or ""),

@@ -109,12 +109,12 @@
     },
     {
       "id": "comfyui-minimax-i2v",
-      "name": "MiniMax H3 图生视频（镜头）",
+      "name": "MiniMax H3 NVFP4 图生视频（tela 0.6.1 主线）",
       "stage": "video",
-      "engine": "comfyui",
+      "engine": "tela",
       "description": "以关键帧为首帧，按运镜与动作提示生成 4 秒左右镜头视频。",
       "models": [
-        "MiniMax H3 Ref2VA 33B INT8"
+        "MiniMax H3 Ref2VA 33B NVFP4"
       ],
       "prompt_tokens": [
         "prompt",
@@ -126,45 +126,11 @@
       "workflow_format": "ref",
       "workflow": null,
       "workflow_ref": {
-        "path": "blueprints/Image to Video (MiniMax H3).json",
-        "origin": "blueprint"
+        "path": "blueprints/Image to Video (MiniMax H3 NVFP4).json",
+        "origin": "custom"
       },
-      "model_fallbacks": {
-        "minimax_h3_fl2va_pruned_int8_convrot.safetensors": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
-        "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors": "minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors"
-      },
-      "note": "优先绑定本机 ComfyUI blueprints 中的 MiniMax H3 蓝图；外机未安装蓝图时自动使用随包内置的核心节点兜底图（可校验、可执行基础缩放转存，真实 H3 生成需安装对应自定义节点与权重），并保留 H3 权重回退映射；缺模型/节点时 dry-run 会列出。",
-      "fallback_workflow": {
-        "1": {
-          "class_type": "LoadImage",
-          "inputs": {
-            "image": "{{image}}"
-          }
-        },
-        "2": {
-          "class_type": "ImageScale",
-          "inputs": {
-            "upscale_method": "lanczos",
-            "width": "{{width}}",
-            "height": "{{height}}",
-            "crop": "center",
-            "image": [
-              "1",
-              0
-            ]
-          }
-        },
-        "3": {
-          "class_type": "SaveImage",
-          "inputs": {
-            "filename_prefix": "lah-i2v-fallback",
-            "images": [
-              "2",
-              0
-            ]
-          }
-        }
-      }
+      "model_fallbacks": {},
+      "note": "主线视频由 tela 0.6.1 执行 MiniMax H3 NVFP4（960x544/107帧/4步/CFG1.0，turbo LoRA :1:branch，--vram-budget 8gb --spark on；8GB+32GB 实测 67.4/83.8s、写盘0.00GB、spill 0MB）。旧 INT8 蓝图不再排前，Wan/LTX 不得替代主线；内置 PNG 兜底已禁用（失败关闭）。"
     },
     {
       "id": "comfyui-seedvr2-upscale",
@@ -189,38 +155,7 @@
       "model_fallbacks": {
         "seedvr2_3b_int8_convrot.safetensors": "seedvr2_7b_int8_convrot.safetensors"
       },
-      "note": "优先绑定本机 ComfyUI blueprints 中的 SeedVR2 超分蓝图；外机未安装蓝图时自动使用随包内置的核心节点兜底图（Lanczos 缩放，真实 SeedVR2 7B 超分需安装对应节点与权重），并保留 3B→7B 权重回退；缺模型时 dry-run 会列出。",
-      "fallback_workflow": {
-        "1": {
-          "class_type": "LoadImage",
-          "inputs": {
-            "image": "{{image}}"
-          }
-        },
-        "2": {
-          "class_type": "ImageScale",
-          "inputs": {
-            "upscale_method": "lanczos",
-            "width": "{{target_width}}",
-            "height": "{{target_height}}",
-            "crop": "disabled",
-            "image": [
-              "1",
-              0
-            ]
-          }
-        },
-        "3": {
-          "class_type": "SaveImage",
-          "inputs": {
-            "filename_prefix": "lah-upscale-fallback",
-            "images": [
-              "2",
-              0
-            ]
-          }
-        }
-      }
+      "note": "优先绑定本机 ComfyUI blueprints 中的 SeedVR2 超分蓝图；旧 Lanczos 缩放 PNG 兜底不能当作真实视频超分产物（已失败关闭），缺蓝图/模型时不会假成功。"
     },
     {
       "id": "comfyui-whitebox-previs",
@@ -256,7 +191,8 @@
           }
         }
       },
-      "note": "内置最小占位 API 图；带方块人/运镜箭头的完整白模需 Drama3Panel 自定义节点，未安装时流水线回退到内置 SVG 占位分镜。"
+      "note": "内置最小占位 API 图（EmptyImage→SaveImage），仅作白模占位示意（simulated=true），非真实白模成片；完整白模需 Drama3Panel 等节点或使用内置 SVG 占位分镜。",
+      "simulated": true
     },
     {
       "id": "comfyui-indextts-voice",

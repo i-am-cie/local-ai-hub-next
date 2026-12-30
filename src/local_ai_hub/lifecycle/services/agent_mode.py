@@ -358,6 +358,7 @@ class AgentModeService:
         self.user_skills_dir = Path(self.paths.data_dir) / "skills"
         self._lock = threading.RLock()
         self._threads: dict[str, threading.Thread] = {}
+        self._task_locks: dict[str, Any] = {}
         self.engine_registry = EngineRegistry()
         #: Optional injected trust snapshot client (tests / caller override).
         self.trust_client: TrustSnapshotClient | None = None
@@ -372,6 +373,12 @@ class AgentModeService:
         self.local_agent_max_steps = LOCAL_AGENT_MAX_STEPS
         self.local_agent_timeout_seconds = 180.0
         self._tasks: dict[str, dict[str, Any]] = self._load()
+        try:
+            from local_ai_hub.lifecycle.deploy.task_ownership import OwnershipManager
+
+            self._ownership: Any = OwnershipManager(self.paths.data_dir)
+        except Exception:  # noqa: BLE001 - isolated callers may not have a writable data dir
+            self._ownership = None
         self._recover_interrupted()
 
     # ------------------------------------------------------------ persistence
@@ -396,11 +403,23 @@ class AgentModeService:
     def _recover_interrupted(self) -> None:
         changed = False
         for task in self._tasks.values():
-            if task.get("status") in {"planning", "running"}:
+            if task.get("status") not in {"planning", "running"}:
+                continue
+            task_id = str(task.get("id") or "")
+            lock = None
+            if self._ownership is not None and task_id:
+                lock = self._ownership.acquire_deployment(f"agent-{task_id}")
+                if lock is None:
+                    # Another live process is executing this task: do not pause it.
+                    continue
+            try:
                 task["status"] = "paused"
                 task["updated_at"] = _now()
                 self._append_timeline(task, "paused", "上次任务被中断，已暂停；可以点击继续或重试。")
                 changed = True
+            finally:
+                if lock is not None:
+                    lock.release()
         if changed:
             with contextlib.suppress(OSError):
                 self._save()
@@ -1328,6 +1347,12 @@ class AgentModeService:
 
     # ------------------------------------------------------------ task control
     def _begin(self, task: dict[str, Any]) -> None:
+        task_id = str(task.get("id") or "")
+        if self._ownership is not None and task_id:
+            lock = self._ownership.acquire_deployment(f"agent-{task_id}")
+            if lock is None:
+                raise AgentModeError("该任务正在另一个 Local AI Hub 进程中执行，请稍后再试")
+            self._task_locks[task_id] = lock
         task["status"] = "running"
         task["error"] = ""
         task["updated_at"] = _now()
@@ -1350,6 +1375,9 @@ class AgentModeService:
             pass
         finally:
             self._threads.pop(task_id, None)
+            held = self._task_locks.pop(task_id, None)
+            if held is not None:
+                held.release()
 
     def wait_task(self, task_id: str, timeout: float = 10.0) -> dict[str, Any]:
         """Wait for a background task (mainly tests / callers needing sync)."""

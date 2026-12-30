@@ -99,7 +99,7 @@ class OpenWebUiService:
         return config
 
     def _persist(self, config: dict[str, Any] | None = None) -> None:
-        atomic_write_json(self._config_path(), config or self._config)
+        atomic_write_json(self._config_path(), config or self._config, private=True)
 
     # --------------------------------------------------------------- helpers
     @property

@@ -224,7 +224,9 @@ def test_serve_allows_loopback_without_token(monkeypatch: pytest.MonkeyPatch) ->
     assert cli.main(["serve", "--host", "127.0.0.1"]) == 0
 
 
-def test_lifecycle_cli_rejects_non_loopback_without_token(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+def test_lifecycle_cli_rejects_non_loopback_without_token(
+    monkeypatch: pytest.MonkeyPatch, capsys, tmp_path
+) -> None:
     from local_ai_hub.lifecycle import cli as lifecycle_cli
 
     captured: dict[str, Any] = {}
@@ -233,7 +235,7 @@ def test_lifecycle_cli_rejects_non_loopback_without_token(monkeypatch: pytest.Mo
         captured.update(kwargs)
 
     monkeypatch.setattr("uvicorn.run", fake_run)
-    rc = lifecycle_cli.main(["--no-browser", "--host", "0.0.0.0"])
+    rc = lifecycle_cli.main(["--no-browser", "--host", "0.0.0.0", "--data-dir", str(tmp_path)])
     assert rc == 2
     assert "令牌" in capsys.readouterr().err
     assert captured == {}

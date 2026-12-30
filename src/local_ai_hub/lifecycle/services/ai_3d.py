@@ -23,9 +23,11 @@ from __future__ import annotations
 import ast
 import contextlib
 import glob
+import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import threading
@@ -74,7 +76,8 @@ _FORBIDDEN_NAMES = {
 _FORBIDDEN_ATTRS = {
     "remove", "unlink", "delete", "select_delete", "clear", "load", "reload", "save",
     "save_as_mainfile", "open_mainfile", "open", "read", "write", "export",
-    "import", "copy", "copy_previous", "libraries",
+    "import", "copy", "copy_previous", "libraries", "filepath", "filepath_raw",
+    "exec", "eval", "system", "popen", "spawn", "run", "call",
 }
 #: 允许的 ``bpy.ops.<category>.<op>`` 算子白名单。
 _ALLOWED_OPS: dict[str, set[str]] = {
@@ -92,6 +95,34 @@ _ALLOWED_OPS: dict[str, set[str]] = {
     "transform": {"translate", "rotate", "resize"},
     "material": {"new", "slot_assign"},
 }
+#: 解释器允许的安全内建（不暴露真实 builtins）。
+_SAFE_BUILTIN_CALLS = {
+    "range", "len", "int", "float", "abs", "min", "max", "round", "sum",
+    "enumerate", "list", "tuple", "dict", "str", "bool",
+}
+#: 允许的 math.* 函数与 mathutils 构造器。
+_SAFE_MATH_CALLS = {
+    "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sqrt", "radians",
+    "degrees", "floor", "ceil", "fabs", "pow", "exp", "log",
+}
+_SAFE_MATHUTILS_CALLS = {"Vector", "Euler", "Matrix", "Color", "Quaternion"}
+#: 受限 AST 解释器允许的节点类型（不允许函数/类/异常/上下文管理器等）。
+_ALLOWED_AST_NODES = (
+    ast.Module, ast.Import, ast.ImportFrom, ast.ImportAlias if hasattr(ast, "ImportAlias") else ast.alias,
+    ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Expr, ast.For, ast.If, ast.Pass,
+    ast.Tuple, ast.List, ast.Dict, ast.Set, ast.Constant, ast.Name, ast.Load, ast.Store,
+    ast.Attribute, ast.Subscript, ast.Slice, ast.Starred, ast.keyword,
+    ast.BinOp, ast.UnaryOp, ast.BoolOp, ast.Compare, ast.IfExp,
+    ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow,
+    ast.USub, ast.UAdd, ast.Not, ast.And, ast.Or,
+    ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.In, ast.NotIn,
+    ast.Call, ast.arguments, ast.arg,
+)
+_FORBIDDEN_REFLECTION_ATTRS = {
+    "__class__", "__bases__", "__base__", "__subclasses__", "__globals__",
+    "__builtins__", "__getattribute__", "__dict__", "__init__", "__mro__",
+    "__code__", "__closure__", "__reduce__", "__module__", "__loader__",
+}
 #: 字符串字面量中禁止出现的危险模式。
 _FORBIDDEN_STRING_PATTERNS = [
     re.compile(r"https?://", re.I),
@@ -100,6 +131,299 @@ _FORBIDDEN_STRING_PATTERNS = [
     re.compile(r"^[A-Za-z]:[\\/]"),
     re.compile(r"/home/|/Users/|/root/|/tmp/"),
 ]
+
+#: 受信任 runner 内嵌的受限 AST 解释器：不调用 exec/eval，不暴露 builtins。
+_SAFE_INTERPRETER_SOURCE = r"""
+import ast as _ast
+
+class _SafeScriptError(Exception):
+    pass
+
+_ALLOWED_OPS = {
+    "mesh": {
+        "primitive_cube_add", "primitive_cylinder_add", "primitive_sphere_add",
+        "primitive_uv_sphere_add", "primitive_torus_add", "primitive_plane_add",
+        "primitive_cone_add", "primitive_monkey_add", "primitive_circle_add",
+        "primitive_grid_add",
+    },
+    "object": {
+        "modifier_add", "shade_smooth", "shade_flat", "shade_auto_smooth",
+        "transform_apply", "origin_set", "join", "convert", "mode_set",
+        "select_all", "location_clear", "scale_clear", "rotation_clear",
+    },
+    "transform": {"translate", "rotate", "resize"},
+    "material": {"new", "slot_assign"},
+}
+_DENY_ATTRS = {
+    "remove", "unlink", "delete", "select_delete", "clear", "load", "reload", "save",
+    "save_as_mainfile", "open_mainfile", "open", "read", "write", "export",
+    "import", "copy", "copy_previous", "libraries", "filepath", "filepath_raw",
+    "exec", "eval", "system", "popen", "spawn", "run", "call", "ops",
+}
+_SAFE_NAMES = {
+    "range": range, "len": len, "int": int, "float": float, "abs": abs,
+    "min": min, "max": max, "round": round, "sum": sum, "enumerate": enumerate,
+    "list": list, "tuple": tuple, "dict": dict, "str": str, "bool": bool,
+}
+_MATH_CALLS = {
+    "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sqrt", "radians",
+    "degrees", "floor", "ceil", "fabs", "pow", "exp", "log",
+}
+_MATHUTILS_CALLS = {"Vector", "Euler", "Matrix", "Color", "Quaternion"}
+_IMPORT_ROOTS = {"bpy", "math", "mathutils"}
+
+def _check_attr(name):
+    if not isinstance(name, str) or not name or name.startswith("_") or name in _DENY_ATTRS:
+        raise _SafeScriptError("forbidden attribute: " + str(name))
+    return name
+
+def _safe_getattr(obj, name):
+    return getattr(obj, _check_attr(name))
+
+def _is_ops_func(func):
+    if not isinstance(func, _ast.Attribute):
+        return False
+    cat = func.value
+    if not isinstance(cat, _ast.Attribute):
+        return False
+    ops = cat.value
+    if not isinstance(ops, _ast.Attribute) or ops.attr != "ops":
+        return False
+    root = ops.value
+    return isinstance(root, _ast.Name) and root.id == "bpy"
+
+def _root_name(node):
+    cur = node
+    while isinstance(cur, _ast.Attribute):
+        cur = cur.value
+    return cur.id if isinstance(cur, _ast.Name) else ""
+
+def _binop(op, left, right):
+    t = type(op)
+    if t is _ast.Add: return left + right
+    if t is _ast.Sub: return left - right
+    if t is _ast.Mult: return left * right
+    if t is _ast.Div: return left / right
+    if t is _ast.FloorDiv: return left // right
+    if t is _ast.Mod: return left % right
+    if t is _ast.Pow: return left ** right
+    raise _SafeScriptError("forbidden operator")
+
+def _compare(op, left, right):
+    t = type(op)
+    if t is _ast.Eq: return left == right
+    if t is _ast.NotEq: return left != right
+    if t is _ast.Lt: return left < right
+    if t is _ast.LtE: return left <= right
+    if t is _ast.Gt: return left > right
+    if t is _ast.GtE: return left >= right
+    if t is _ast.In: return left in right
+    if t is _ast.NotIn: return left not in right
+    raise _SafeScriptError("forbidden comparison")
+
+def _eval(node, env, budget):
+    budget[0] -= 1
+    if budget[0] < 0:
+        raise _SafeScriptError("script step budget exceeded")
+    t = type(node)
+    if t is _ast.Constant:
+        return node.value
+    if t is _ast.Name:
+        if node.id.startswith("_"):
+            raise _SafeScriptError("forbidden identifier: " + node.id)
+        if node.id in env:
+            return env[node.id]
+        if node.id in _SAFE_NAMES:
+            return _SAFE_NAMES[node.id]
+        raise _SafeScriptError("unknown name: " + node.id)
+    if t is _ast.Attribute:
+        return _safe_getattr(_eval(node.value, env, budget), node.attr)
+    if t is _ast.Tuple:
+        return tuple(_eval(x, env, budget) for x in node.elts)
+    if t is _ast.List:
+        return [_eval(x, env, budget) for x in node.elts]
+    if t is _ast.Set:
+        return {_eval(x, env, budget) for x in node.elts}
+    if t is _ast.Dict:
+        return {(_eval(k, env, budget) if k is not None else None): _eval(v, env, budget)
+                for k, v in zip(node.keys, node.values)}
+    if t is _ast.BinOp:
+        return _binop(node.op, _eval(node.left, env, budget), _eval(node.right, env, budget))
+    if t is _ast.UnaryOp:
+        val = _eval(node.operand, env, budget)
+        if type(node.op) is _ast.USub: return -val
+        if type(node.op) is _ast.UAdd: return +val
+        if type(node.op) is _ast.Not: return not val
+        raise _SafeScriptError("forbidden unary operator")
+    if t is _ast.BoolOp:
+        if type(node.op) is _ast.And:
+            out = True
+            for x in node.values:
+                out = _eval(x, env, budget)
+                if not out: return out
+            return out
+        if type(node.op) is _ast.Or:
+            out = False
+            for x in node.values:
+                out = _eval(x, env, budget)
+                if out: return out
+            return out
+    if t is _ast.Compare:
+        left = _eval(node.left, env, budget)
+        for op, comp in zip(node.ops, node.comparators):
+            right = _eval(comp, env, budget)
+            if not _compare(op, left, right):
+                return False
+            left = right
+        return True
+    if t is _ast.IfExp:
+        return _eval(node.body, env, budget) if _eval(node.test, env, budget) else _eval(node.orelse, env, budget)
+    if t is _ast.Subscript:
+        obj = _eval(node.value, env, budget)
+        idx = _eval(node.slice, env, budget) if not isinstance(node.slice, _ast.Slice) else slice(
+            _eval(node.slice.lower, env, budget) if node.slice.lower else None,
+            _eval(node.slice.upper, env, budget) if node.slice.upper else None,
+            _eval(node.slice.step, env, budget) if node.slice.step else None,
+        )
+        return obj[idx]
+    if t is _ast.Call:
+        func = node.func
+        args = []
+        for a in node.args:
+            if isinstance(a, _ast.Starred):
+                args.extend(_eval(a.value, env, budget))
+            else:
+                args.append(_eval(a, env, budget))
+        kwargs = {}
+        for kw in node.keywords:
+            if kw.arg is None:
+                raise _SafeScriptError("forbidden **kwargs call")
+            kwargs[kw.arg] = _eval(kw.value, env, budget)
+        if isinstance(func, _ast.Name):
+            if func.id in _SAFE_NAMES:
+                return _SAFE_NAMES[func.id](*args, **kwargs)
+            raise _SafeScriptError("forbidden call: " + func.id)
+        if isinstance(func, _ast.Attribute):
+            _check_attr(func.attr)
+            if _is_ops_func(func):
+                cat = func.value.attr
+                op = func.attr
+                if op not in _ALLOWED_OPS.get(cat, set()):
+                    raise _SafeScriptError("forbidden operator: " + cat + "." + op)
+                target = getattr(bpy.ops, cat)
+                fn = getattr(target, op)
+                return fn(*args, **kwargs)
+            root = _root_name(func)
+            if root == "math" and func.attr in _MATH_CALLS:
+                return getattr(math, func.attr)(*args, **kwargs)
+            if root == "mathutils" and func.attr in _MATHUTILS_CALLS:
+                return getattr(mathutils, func.attr)(*args, **kwargs)
+            raise _SafeScriptError("forbidden method call: " + func.attr)
+        raise _SafeScriptError("forbidden dynamic call")
+    raise _SafeScriptError("forbidden expression: " + type(node).__name__)
+
+def _assign_target(target, value, env, budget):
+    t = type(target)
+    if t is _ast.Name:
+        if target.id.startswith("_"):
+            raise _SafeScriptError("forbidden identifier: " + target.id)
+        env[target.id] = value
+        return
+    if t in (_ast.Tuple, _ast.List):
+        values = list(value)
+        if len(values) != len(target.elts):
+            raise _SafeScriptError("unpack length mismatch")
+        for elt, val in zip(target.elts, values):
+            _assign_target(elt, val, env, budget)
+        return
+    if t is _ast.Attribute:
+        obj = _eval(target.value, env, budget)
+        setattr(obj, _check_attr(target.attr), value)
+        return
+    if t is _ast.Subscript:
+        obj = _eval(target.value, env, budget)
+        idx = _eval(target.slice, env, budget)
+        obj[idx] = value
+        return
+    raise _SafeScriptError("forbidden assignment target")
+
+def _exec_block(body, env, budget):
+    for stmt in body:
+        _exec_stmt(stmt, env, budget)
+
+def _exec_stmt(stmt, env, budget):
+    budget[0] -= 1
+    if budget[0] < 0:
+        raise _SafeScriptError("script step budget exceeded")
+    t = type(stmt)
+    if t is _ast.Import:
+        for alias in stmt.names:
+            root = alias.name.split(".")[0]
+            if root not in _IMPORT_ROOTS or root not in globals() and root != "bpy":
+                raise _SafeScriptError("forbidden import: " + alias.name)
+            if root == "bpy":
+                value = bpy
+            elif root == "math":
+                value = math
+            else:
+                value = mathutils
+            name = alias.asname or root
+            if name.startswith("_"):
+                raise _SafeScriptError("forbidden alias: " + name)
+            env[name] = value
+        return
+    if t is _ast.ImportFrom:
+        root = (stmt.module or "").split(".")[0]
+        if root not in _IMPORT_ROOTS:
+            raise _SafeScriptError("forbidden import: " + str(stmt.module))
+        base = bpy if root == "bpy" else (math if root == "math" else mathutils)
+        for alias in stmt.names:
+            if alias.name == "*" or alias.name.startswith("_"):
+                raise _SafeScriptError("forbidden import symbol: " + alias.name)
+            env[alias.asname or alias.name] = _safe_getattr(base, alias.name)
+        return
+    if t is _ast.Assign:
+        value = _eval(stmt.value, env, budget)
+        for target in stmt.targets:
+            _assign_target(target, value, env, budget)
+        return
+    if t is _ast.AnnAssign:
+        if stmt.value is not None:
+            _assign_target(stmt.target, _eval(stmt.value, env, budget), env, budget)
+        return
+    if t is _ast.AugAssign:
+        cur = _eval(stmt.target, env, budget)
+        value = _binop(stmt.op, cur, _eval(stmt.value, env, budget))
+        _assign_target(stmt.target, value, env, budget)
+        return
+    if t is _ast.Expr:
+        _eval(stmt.value, env, budget)
+        return
+    if t is _ast.Pass:
+        return
+    if t is _ast.For:
+        count = 0
+        for item in _eval(stmt.iter, env, budget):
+            count += 1
+            if count > 1000:
+                raise _SafeScriptError("loop limit exceeded")
+            _assign_target(stmt.target, item, env, budget)
+            _exec_block(stmt.body, env, budget)
+        return
+    if t is _ast.If:
+        if _eval(stmt.test, env, budget):
+            _exec_block(stmt.body, env, budget)
+        else:
+            _exec_block(stmt.orelse, env, budget)
+        return
+    raise _SafeScriptError("forbidden statement: " + type(stmt).__name__)
+
+def _run_safe_script(code):
+    tree = _ast.parse(code)
+    env = {"bpy": bpy, "math": math, "mathutils": mathutils, "__builtins__": {}}
+    budget = [200000]
+    _exec_block(tree.body, env, budget)
+"""
 
 #: 纳入备份 / 恢复的产物文件。
 _ARTIFACTS = ("generated_script.py", "model.blend", "model.glb", "model.obj", "preview.png")
@@ -412,7 +736,7 @@ class Ai3dService:
         return raw
 
     def _validate_script(self, code: str) -> tuple[bool, str | None]:
-        """AST 静态安全校验；返回 ``(ok, reason)``。"""
+        """受限 AST 静态校验；与 runner 内的 AST 解释器使用同一白名单。"""
 
         if not code.strip():
             return False, "脚本为空"
@@ -426,44 +750,107 @@ class Ai3dService:
         def _module_root(module: str) -> str:
             return (module or "").split(".")[0]
 
+        # 预先收集合法 bpy.ops.<cat>.<op> 调用中的 `.ops` 属性节点 id，
+        # 任何其他形式的 bpy.ops 引用（别名 / 反射 / 传参）都拒绝。
+        allowed_ops_nodes: set[int] = set()
         for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and self._ops_call_parts(node.func) is not None:
+                func = node.func
+                assert isinstance(func, ast.Attribute)
+                ops_attr = func.value.value  # type: ignore[attr-defined]
+                allowed_ops_nodes.add(id(ops_attr))
+
+        for node in ast.walk(tree):
+            if not isinstance(node, _ALLOWED_AST_NODES):
+                return False, f"不允许的语法结构：{node.__class__.__name__}"
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     root = _module_root(alias.name)
                     if root in _FORBIDDEN_IMPORTS or root not in _ALLOWED_IMPORT_ROOTS:
                         return False, f"禁止导入模块：{alias.name}"
+                    if alias.asname and alias.asname.startswith("_"):
+                        return False, f"禁止的别名：{alias.asname}"
             elif isinstance(node, ast.ImportFrom):
                 root = _module_root(node.module or "")
-                if root in _FORBIDDEN_IMPORTS or root not in _ALLOWED_IMPORT_ROOTS:
+                if node.level or root in _FORBIDDEN_IMPORTS or root not in _ALLOWED_IMPORT_ROOTS:
                     return False, f"禁止导入模块：{node.module or ''}"
+                for alias in node.names:
+                    if alias.name == "*" or alias.name.startswith("_") or (alias.asname or "").startswith("_"):
+                        return False, f"禁止导入符号：{alias.name}"
             elif isinstance(node, ast.Call):
                 func = node.func
-                if isinstance(func, ast.Name) and func.id in _FORBIDDEN_NAMES:
-                    return False, f"禁止调用：{func.id}"
-                if isinstance(func, ast.Attribute):
+                if isinstance(func, ast.Name):
+                    if func.id in _FORBIDDEN_NAMES:
+                        return False, f"禁止调用：{func.id}"
+                    if func.id not in _SAFE_BUILTIN_CALLS:
+                        return False, f"解释器禁止调用：{func.id}"
+                elif isinstance(func, ast.Attribute):
                     if func.attr in _FORBIDDEN_ATTRS:
                         return False, f"禁止调用属性：.{func.attr}"
-                    # bpy.ops.<category>.<op> 必须走算子白名单
-                    if (
-                        isinstance(func.value, ast.Attribute)
-                        and isinstance(func.value.value, ast.Attribute)
-                        and func.value.value.attr == "ops"
-                    ):
-                        category_name = func.value.attr
+                    if func.attr.startswith("_"):
+                        return False, f"禁止反射属性：.{func.attr}"
+                    parts = self._ops_call_parts(func)
+                    if parts is not None:
+                        category_name, op_name = parts[2], parts[3]
                         allowed = _ALLOWED_OPS.get(category_name)
-                        if allowed is None or func.attr not in allowed:
-                            return False, f"禁止的 bpy.ops 算子：{category_name}.{func.attr}"
+                        if allowed is None or op_name not in allowed:
+                            return False, f"禁止的 bpy.ops 算子：{category_name}.{op_name}"
+                        continue
+                    root = self._attr_root_name(func)
+                    if root == "math" and func.attr in _SAFE_MATH_CALLS:
+                        continue
+                    if root == "mathutils" and func.attr in _SAFE_MATHUTILS_CALLS:
+                        continue
+                    return False, f"解释器禁止调用：.{func.attr}"
+                else:
+                    return False, "解释器禁止动态调用"
             elif isinstance(node, ast.Attribute):
+                if node.attr.startswith("_") or node.attr in _FORBIDDEN_REFLECTION_ATTRS:
+                    return False, f"禁止反射属性：.{node.attr}"
                 if node.attr in _FORBIDDEN_ATTRS:
                     return False, f"禁止访问属性：.{node.attr}"
+                if node.attr == "ops" and id(node) not in allowed_ops_nodes:
+                    return False, "禁止引用 bpy.ops（只能直接调用白名单算子）"
             elif isinstance(node, ast.Name):
+                if node.id.startswith("_"):
+                    return False, f"禁止下划线标识符：{node.id}"
                 if node.id in _FORBIDDEN_NAMES:
                     return False, f"禁止标识符：{node.id}"
+            elif isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Attribute) and (
+                        target.attr.startswith("_") or target.attr in _FORBIDDEN_ATTRS
+                    ):
+                        return False, f"禁止写入属性：.{target.attr}"
             elif isinstance(node, ast.Constant) and isinstance(node.value, str):
                 for pattern in _FORBIDDEN_STRING_PATTERNS:
                     if pattern.search(node.value):
                         return False, f"脚本包含危险路径 / 链接片段：{pattern.pattern}"
         return True, None
+
+    @staticmethod
+    def _ops_call_parts(func: ast.expr) -> tuple[str, str, str, str] | None:
+        """Return ``(root, 'ops', category, op)`` only for literal bpy.ops.<cat>.<op>."""
+
+        if not isinstance(func, ast.Attribute):
+            return None
+        cat_node = func.value
+        if not isinstance(cat_node, ast.Attribute):
+            return None
+        ops_node = cat_node.value
+        if not isinstance(ops_node, ast.Attribute) or ops_node.attr != "ops":
+            return None
+        root_node = ops_node.value
+        if not isinstance(root_node, ast.Name) or root_node.id != "bpy":
+            return None
+        return (root_node.id, "ops", cat_node.attr, func.attr)
+
+    @staticmethod
+    def _attr_root_name(node: ast.expr) -> str | None:
+        cur: ast.expr = node
+        while isinstance(cur, ast.Attribute):
+            cur = cur.value
+        return cur.id if isinstance(cur, ast.Name) else None
 
     def _system_prompt(self) -> str:
         return (
@@ -529,6 +916,7 @@ class Ai3dService:
             "model_ref": resolved_ref,
             "created_at": _now_iso(),
             "status": "pending",
+            "approval": None,
         }
         project["pending_plan"] = plan_record
         project["prompt"] = prompt
@@ -667,8 +1055,8 @@ class Ai3dService:
     def _runner_script() -> str:
         """受信任收尾脚本：在隔离命名空间执行生成脚本，再补全相机 / 灯光 / 渲染 / 导出。"""
 
-        return (
-            "import bpy  # trusted runner\n"
+        return _SAFE_INTERPRETER_SOURCE + (
+            "\nimport bpy  # trusted runner\n"
             "import math\n"
             "import sys\n"
             "from pathlib import Path\n"
@@ -677,11 +1065,11 @@ class Ai3dService:
             "project_dir = Path(argv[argv.index('--') + 1])\n"
             "script_path = project_dir / 'generated_script.py'\n"
             "import mathutils\n"
-            "namespace = {'bpy': bpy, 'math': math, 'mathutils': mathutils}\n"
             "# 受信任清理：从空白场景开始，生成的脚本无需也不允许执行删除操作。\n"
             "bpy.ops.wm.read_factory_settings(use_empty=True)\n"
             "code = script_path.read_text(encoding='utf-8')\n"
-            "exec(compile(code, str(script_path), 'exec'), namespace)\n"
+            "# 受限 AST 解释执行：不调用 exec/eval，不暴露 builtins。\n"
+            "_run_safe_script(code)\n"
             "\n"
             "# ---- trusted tail ----\n"
             "scene = bpy.context.scene\n"
@@ -831,15 +1219,8 @@ class Ai3dService:
             if proc.poll() is None:
                 proc.kill()
 
-    def execute(
-        self,
-        project_id: str,
-        plan_id: str,
-        approved: bool = False,
-        cancel_event: threading.Event | None = None,
-    ) -> dict[str, Any]:
-        if not approved:
-            raise Ai3dError("执行前必须在界面上审批该建模脚本（approved=True）。")
+    def approve(self, project_id: str, plan_id: str) -> dict[str, Any]:
+        """服务端签发一次性审批令牌；执行接口只认这里保存的哈希，不信任请求体布尔。"""
 
         project = self._load_project(project_id)
         if project is None:
@@ -849,6 +1230,53 @@ class Ai3dService:
             raise Ai3dError("当前项目没有待执行的建模计划")
         if pending.get("plan_id") != plan_id:
             raise Ai3dError("计划 ID 与最新待审批计划不一致，请重新规划或刷新。")
+        ok, reason = self._validate_script(str(pending.get("script") or ""))
+        if not ok:
+            raise Ai3dError(f"待执行脚本未通过安全校验：{reason}")
+        token = secrets.token_urlsafe(24)
+        pending["approval"] = {
+            "state": "approved",
+            "token_sha256": hashlib.sha256(token.encode("utf-8")).hexdigest(),
+            "issued_at": _now_iso(),
+        }
+        project["pending_plan"] = pending
+        project["updated_at"] = _now_iso()
+        self._write_project(project)
+        return {
+            "project_id": project_id,
+            "plan_id": plan_id,
+            "approval_token": token,
+            "issued_at": pending["approval"]["issued_at"],
+            "one_time": True,
+        }
+
+    def execute(
+        self,
+        project_id: str,
+        plan_id: str,
+        approved: bool = False,
+        cancel_event: threading.Event | None = None,
+        approval_token: str | None = None,
+    ) -> dict[str, Any]:
+        project = self._load_project(project_id)
+        if project is None:
+            raise Ai3dError("项目不存在")
+        pending = project.get("pending_plan") or {}
+        if not pending:
+            raise Ai3dError("当前项目没有待执行的建模计划")
+        if pending.get("plan_id") != plan_id:
+            raise Ai3dError("计划 ID 与最新待审批计划不一致，请重新规划或刷新。")
+        if not approved and not approval_token:
+            raise Ai3dError("执行前必须在界面上审批该建模脚本（审批令牌 approval_token）。")
+        if not approval_token:
+            raise Ai3dError("缺少服务端签发的审批令牌（approval_token），请重新审批该建模脚本。")
+        approval = pending.get("approval") if isinstance(pending.get("approval"), dict) else {}
+        expected_hash = str(approval.get("token_sha256") or "")
+        provided_hash = hashlib.sha256(str(approval_token).encode("utf-8")).hexdigest()
+        if approval.get("state") != "approved" or not expected_hash or not secrets.compare_digest(
+            provided_hash, expected_hash
+        ):
+            raise Ai3dError("审批状态无效或已使用过，请重新审批该建模脚本。")
 
         blender = self.detect_blender()
         if not blender["available"]:
@@ -862,6 +1290,15 @@ class Ai3dService:
         ok, reason = self._validate_script(script)
         if not ok:
             raise Ai3dError(f"待执行脚本未通过安全校验：{reason}")
+
+        # 一次性消耗审批令牌：先持久化消费状态，任何成功/失败/取消后都不能复用。
+        pending["approval"] = {
+            "state": "consumed",
+            "consumed_at": _now_iso(),
+        }
+        project["pending_plan"] = pending
+        project["updated_at"] = _now_iso()
+        self._write_project(project)
 
         backup = self._backup(directory)
 

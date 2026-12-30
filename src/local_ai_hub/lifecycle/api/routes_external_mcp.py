@@ -19,7 +19,7 @@ _WRITE_DISABLED_MESSAGE = "写操作已被禁用：请在设置的 MCP 功能开
 def _require_mcp_write_access(c: AppContainer) -> None:
     """Gate mutating / tool-executing routes behind the ``mcp_write_access`` feature."""
 
-    if not bool(c.settings.effective_features().get("mcp_write_access", True)):
+    if not bool(c.settings.effective_features().get("mcp_write_access", False)):
         raise HTTPException(status_code=403, detail=_WRITE_DISABLED_MESSAGE)
 
 

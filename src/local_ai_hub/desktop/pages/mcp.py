@@ -215,6 +215,21 @@ class McpPage(ScrollPage):
         http_card.layout.addLayout(prow)
         self._endpoint_label = label(f"端点：{http.endpoint}" if http_running else "端点：未启动", "mono", wrap=True, selectable=True)
         http_card.layout.addWidget(self._endpoint_label)
+        token_hint = ""
+        if http is not None:
+            try:
+                token_hint = str(getattr(http, "token_hint", "") or "")
+            except Exception:  # noqa: BLE001
+                token_hint = ""
+        http_card.layout.addWidget(
+            label(
+                f"独立令牌：已启用（{token_hint}），请求需带 Authorization: Bearer <token> 或 X-API-Token；令牌私有保存在数据目录 mcp_http_token。"
+                if token_hint
+                else "独立令牌：启动时自动生成并私有保存。",
+                "small",
+                wrap=True,
+            )
+        )
         if self._http_busy:
             http_card.layout.addWidget(label("正在切换服务状态…", "small"))
         if not http_running:

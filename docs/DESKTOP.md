@@ -7,7 +7,7 @@ Local AI Hub 的主界面是 **PySide6 原生桌面应用**：界面由 Qt 控�
 ### 安装版（推荐）
 
 ```powershell
-.\LocalAIHub-Setup-0.30.2.exe /VERYSILENT /DIR="D:\Apps\Local AI Hub" /DATADIR="%LOCALAPPDATA%\LocalAIHub\data"
+.\LocalAIHub-Setup-0.30.3.exe /VERYSILENT /DIR="D:\Apps\Local AI Hub" /DATADIR="%LOCALAPPDATA%\LocalAIHub\data"
 & "$env:LOCALAPPDATA\Programs\Local AI Hub\LocalAIHub.exe"
 ```
 

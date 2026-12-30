@@ -444,16 +444,17 @@ class Ai3dPage(ScrollPage):
             self._notify(f"执行失败：{message}", "error")
             self._render()
 
-        run_task(
-            lambda: service.execute(
+        def _run() -> Any:
+            approval = service.approve(self._project_id, self._plan_id)
+            return service.execute(
                 self._project_id,
                 self._plan_id,
                 approved=True,
+                approval_token=str(approval["approval_token"]),
                 cancel_event=self._cancel_event,
-            ),
-            on_ok=_ok,
-            on_err=_err,
-        )
+            )
+
+        run_task(_run, on_ok=_ok, on_err=_err)
 
     def _cancel(self) -> None:
         service = self._service()

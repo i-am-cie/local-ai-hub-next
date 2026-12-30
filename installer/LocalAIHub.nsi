@@ -1,11 +1,11 @@
-; Local AI Hub - NSIS A/B comparison installer (v0.30.2)
+; Local AI Hub - NSIS A/B comparison installer (v0.30.3)
 ; Not the primary release path; used only to compare Inno Setup vs NSIS.
 Unicode true
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 
 !define APPNAME "Local AI Hub"
-!define VERSION "0.30.2"
+!define VERSION "0.30.3"
 !define APPID "LocalAIHub"
 !define PUBLISHER "Local AI Hub"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\LocalAIHub"

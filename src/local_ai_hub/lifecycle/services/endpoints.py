@@ -31,6 +31,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
+from local_ai_hub.fsutil import apply_private_permissions, atomic_write_json
+
 SCHEMA_VERSION = 1
 PRESET_KIND = "local-ai-hub.endpoints"
 
@@ -175,6 +177,7 @@ class EndpointService:
         backup = self._file.with_name(f"{self._file.name}.corrupt-{time.strftime('%Y%m%d-%H%M%S')}")
         with contextlib.suppress(OSError):
             shutil.copy2(self._file, backup)
+            apply_private_permissions(backup)
 
     def _empty(self) -> dict[str, Any]:
         return {"schema_version": SCHEMA_VERSION, "endpoints": []}
@@ -201,9 +204,7 @@ class EndpointService:
 
     def _save(self) -> None:
         self._data_dir.mkdir(parents=True, exist_ok=True)
-        tmp = self._file.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(self._data, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(self._file)
+        atomic_write_json(self._file, self._data, private=True)
 
     def _backup_existing(self) -> str | None:
         if not self._file.exists():
@@ -211,6 +212,7 @@ class EndpointService:
         backup = self._file.with_name(f"{self._file.name}.bak-{time.strftime('%Y%m%d-%H%M%S')}")
         try:
             shutil.copy2(self._file, backup)
+            apply_private_permissions(backup)
             return str(backup)
         except OSError:
             return None

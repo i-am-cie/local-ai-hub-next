@@ -72,6 +72,11 @@ def service(tmp_paths: Any) -> Ai3dService:
     return _make_service(tmp_paths)
 
 
+def _execute_approved(service: Ai3dService, project_id: str, plan_id: str, **kwargs: Any) -> dict[str, Any]:
+    approval = service.approve(project_id, plan_id)
+    return service.execute(project_id, plan_id, approved=True, approval_token=approval["approval_token"], **kwargs)
+
+
 def _fake_blender_ok(monkeypatch: pytest.MonkeyPatch, service: Ai3dService) -> None:
     monkeypatch.setattr(
         service,
@@ -203,6 +208,18 @@ MALICIOUS_SCRIPTS: list[tuple[str, str]] = [
     ('x = "file:///tmp/asset"', "file://"),
     ('x = "../../etc/passwd"', r"\.\."),
     ('x = "C:\\Users\\secret\\model.blend"', "盘符"),
+    ("().__class__.__base__.__subclasses__()", "__class__"),
+    ("x = bpy.__builtins__", "__builtins__"),
+    ("x = getattr(bpy, '__class__')", "getattr"),
+    ("ops = bpy.ops\nops.wm.read_factory_settings()", "ops"),
+    ("bpy.ops.wm.__getattribute__('read_factory_settings')()", "getattribute"),
+    ("x = bpy.ops", "ops"),
+    ("x = lambda: 1", "Lambda"),
+    ("def f():\n    return 1", "FunctionDef"),
+    ("class X:\n    pass", "ClassDef"),
+    ("x = bpy.ops.wm.read_factory_settings(use_empty=True)", "read_factory_settings"),
+    ("x = __import__('os')", "__import__"),
+    ("x = chr(47)", "chr"),
 ]
 
 
@@ -233,6 +250,39 @@ def test_execute_wrong_plan_id(monkeypatch: pytest.MonkeyPatch, service: Ai3dSer
     plan = service.plan("立方体")
     with pytest.raises(Ai3dError, match="计划 ID"):
         service.execute(plan["project_id"], "does-not-match", approved=True)
+
+
+def test_execute_requires_server_approval_token(monkeypatch: pytest.MonkeyPatch, service: Ai3dService) -> None:
+    _fake_blender_ok(monkeypatch, service)
+    monkeypatch.setattr(service, "_invoke_llm", _fake_llm_returning(VALID_CUBE_SCRIPT))
+    plan = service.plan("审批令牌立方体")
+    with pytest.raises(Ai3dError, match="审批令牌"):
+        service.execute(plan["project_id"], plan["plan_id"], approved=True)
+    approval = service.approve(plan["project_id"], plan["plan_id"])
+    token = approval["approval_token"]
+    # 伪造/错误令牌必须拒绝
+    with pytest.raises(Ai3dError, match="审批状态"):
+        service.execute(plan["project_id"], plan["plan_id"], approved=True, approval_token="forged-token")
+    service.cancel(plan["project_id"])
+    assert token
+
+
+def test_approval_token_is_one_time(monkeypatch: pytest.MonkeyPatch, service: Ai3dService) -> None:
+    import local_ai_hub.lifecycle.services.ai_3d as module
+
+    _fake_blender_ok(monkeypatch, service)
+    monkeypatch.setattr(service, "_invoke_llm", _fake_llm_returning(VALID_CUBE_SCRIPT))
+    plan = service.plan("一次性令牌")
+    approval = service.approve(plan["project_id"], plan["plan_id"])
+    token = approval["approval_token"]
+    class _FailProc(_FakeProc):
+        pass
+    monkeypatch.setattr(module.subprocess, "Popen", lambda *a, **k: _FailProc(returncode=0))
+    # 缺少产物 -> 失败已消耗令牌
+    with pytest.raises(Ai3dError):
+        service.execute(plan["project_id"], plan["plan_id"], approved=True, approval_token=token)
+    with pytest.raises(Ai3dError, match="审批状态|待执行"):
+        service.execute(plan["project_id"], plan["plan_id"], approved=True, approval_token=token)
 
 
 def test_project_path_traversal_rejected(service: Ai3dService) -> None:
@@ -285,7 +335,7 @@ def test_execution_failure_restores_backup(
     monkeypatch.setattr(module.subprocess, "Popen", lambda *a, **k: _FakeProc(returncode=1))
 
     with pytest.raises(Ai3dError, match="Blender 执行失败"):
-        service.execute(plan["project_id"], plan["plan_id"], approved=True)
+        _execute_approved(service, plan["project_id"], plan["plan_id"])
 
     # 旧产物被恢复，失败日志保留
     assert (project_dir / "model.blend").read_text(encoding="utf-8") == "OLD-BLEND"
@@ -308,7 +358,7 @@ def test_cancel_restores_backup(monkeypatch: pytest.MonkeyPatch, service: Ai3dSe
     event.set()  # 执行前即已取消
 
     with pytest.raises(Ai3dCancelled):
-        service.execute(plan["project_id"], plan["plan_id"], approved=True, cancel_event=event)
+        _execute_approved(service, plan["project_id"], plan["plan_id"], cancel_event=event)
 
     assert (project_dir / "model.blend").read_text(encoding="utf-8") == "OLD-BLEND"
     project = service.get_project(plan["project_id"])
@@ -329,7 +379,7 @@ def test_timeout_restores_backup(monkeypatch: pytest.MonkeyPatch, service: Ai3dS
     monkeypatch.setattr(module.subprocess, "Popen", lambda *a, **k: _FakeProc(blocking=True))
 
     with pytest.raises(Ai3dError, match="超时"):
-        service.execute(plan["project_id"], plan["plan_id"], approved=True)
+        _execute_approved(service, plan["project_id"], plan["plan_id"])
 
     assert (project_dir / "model.blend").read_text(encoding="utf-8") == "OLD-BLEND"
 
@@ -354,7 +404,7 @@ def test_real_blender_integration(monkeypatch: pytest.MonkeyPatch, service: Ai3d
     )
     monkeypatch.setattr(service, "_invoke_llm", _fake_llm_returning(VALID_CUBE_SCRIPT))
     plan = service.plan("真实 Blender 立方体")
-    result = service.execute(plan["project_id"], plan["plan_id"], approved=True)
+    result = _execute_approved(service, plan["project_id"], plan["plan_id"])
 
     project_dir = Path(service._project_dir(plan["project_id"]))
     for filename in ("model.blend", "preview.png"):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
@@ -47,13 +48,21 @@ def create_app(
     # Shared Host allowlist / token gate / same-origin write guard / security
     # headers / body cap, matching the default ``api`` app.
     try:
-        settings_snapshot = app.state.container.settings.get()
+        settings_service = app.state.container.settings
+        settings_snapshot = settings_service.get()
     except Exception:  # noqa: BLE001 - settings read failure must not block startup
+        settings_service = None
         settings_snapshot = None
+    expected_token = resolve_token(auth_token, settings=settings_snapshot)
+    if not expected_token and owned and settings_service is not None:
+        # Production default: always require a locally generated, privately
+        # persisted token (explicit CLI / LAH_API_TOKEN still take precedence).
+        with contextlib.suppress(Exception):
+            expected_token = str(settings_service.ensure_local_api_token().get("token") or "")
     install_security(
         app,
         allowed_hosts=allowed_hosts,
-        expected_token=resolve_token(auth_token, settings=settings_snapshot),
+        expected_token=expected_token,
         docs_paths=("/api/docs",),
     )
 

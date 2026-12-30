@@ -481,6 +481,12 @@ def create_app(
     except Exception:  # noqa: BLE001 - settings read failure must not block startup
         settings_snapshot = None
     expected_token = resolve_token(auth_token, settings=settings_snapshot).strip()
+    if not expected_token and service is None and lifecycle_container is not None:
+        # Production default: no injected test service -> require a private local token.
+        try:
+            expected_token = str(lifecycle_container.settings.ensure_local_api_token().get("token") or "").strip()
+        except Exception:  # noqa: BLE001
+            expected_token = ""
     if expected_token and not all(33 <= ord(ch) <= 126 for ch in expected_token):
         raise ValueError("LAH_API_TOKEN 仅支持可见 ASCII 字符（不含空格与控制字符）")
 
