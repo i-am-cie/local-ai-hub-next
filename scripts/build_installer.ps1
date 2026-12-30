@@ -1,5 +1,5 @@
 ﻿# Build the Local AI Hub Windows installer (Inno Setup, onedir payload).
-# Usage: .\scripts\build_installer.ps1 [-Version 0.29.6] [-SourceDir dist\LocalAIHub] [-OutputDir dist]
+# Usage: .\scripts\build_installer.ps1 [-Version 0.30.0] [-SourceDir dist\LocalAIHub] [-OutputDir dist]
 param(
     [string]$Version = '',
     [string]$SourceDir = '',

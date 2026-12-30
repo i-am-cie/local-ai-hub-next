@@ -23,6 +23,8 @@
 | [`BRANCHING.md`](BRANCHING.md) | 分支模型与提交规范 |
 | [`MCP.md`](MCP.md)、[`endpoints.md`](endpoints.md) | MCP 工具与自定义模型服务端点 |
 | [`DRAMA.md`](DRAMA.md)、[`drama-architecture.md`](drama-architecture.md) | AI 漫剧系统与八阶段流水线 |
+| [`AI_3D.md`](AI_3D.md) | AI 3D 建模：Blender bpy 真实执行、脚本白名单、审批与备份恢复 |
+| [`OPEN_WEBUI.md`](OPEN_WEBUI.md) | Open WebUI 可选兼容前端接入与受保护本地桥接 |
 | [`FEEDBACK.md`](FEEDBACK.md)、[`design/v0.22.0-feedback-center.md`](design/v0.22.0-feedback-center.md) | 反馈中心与数据边界 |
 | [`CLOUD.md`](CLOUD.md)、[`CLOUD_READINESS.md`](CLOUD_READINESS.md) | 可选自托管云服务与扩展边界 |
 | [`SUPABASE.md`](SUPABASE.md) | 在线模型目录与 Supabase 配置 |

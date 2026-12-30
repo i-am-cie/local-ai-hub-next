@@ -221,7 +221,7 @@ class CodingToolsPage(ScrollPage):
         head.box.addWidget(
             label(
                 "本页面向使用 Claude Code / Codex 等编程工具的高级用户；"
-                "只做 AI 漫剧或本地模型对话的话，可以跳过这一页。",
+                "只做 AI 漫剧、交给 AI 或本地文本模型任务的话，可以跳过这一页。",
                 "small",
                 wrap=True,
             )

@@ -1,4 +1,4 @@
-"""我的作品页：统一查看 / 打开 / 清理图片、对话与 AI 漫剧项目。
+"""我的作品页：统一查看 / 打开 / 清理图片与 AI 漫剧项目。
 
 删除一律走二次确认对话框：列出作品、将清理的文件数量与释放空间、
 漫剧影响范围，并要求勾选不可恢复确认后才可执行。
@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 from ..widgets import Card, label, make_button, pill_button
 from ..workers import run_task
 
-_KINDS = (("all", "全部"), ("image", "图片"), ("chat", "对话"), ("drama", "漫剧"))
+_KINDS = (("all", "全部"), ("image", "图片"), ("drama", "漫剧"))
 _THUMB_W, _THUMB_H = 96, 64
 
 
@@ -141,8 +141,8 @@ class WorksPage(QWidget):
     def _all_items(self) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
         items.extend(self._works.get("images") or [])
-        items.extend(self._works.get("chats") or [])
         items.extend(self._works.get("drama") or [])
+        items = [item for item in items if str(item.get("kind")) != "chat"]
         if self._filter == "all":
             return items
         return [item for item in items if item.get("kind") == self._filter]
@@ -159,7 +159,7 @@ class WorksPage(QWidget):
             tips.box.addWidget(label("从这里开始创作", "h3"))
             tips.box.addWidget(
                 label(
-                    "作品会按图片、对话和漫剧自动归档；删除前会先让你确认，确认后才真正删除。",
+                    "作品会按图片和漫剧自动归档；删除前会先让你确认，确认后才真正删除。",
                     "muted",
                     wrap=True,
                 )
@@ -168,7 +168,7 @@ class WorksPage(QWidget):
             row = QHBoxLayout()
             row.setSpacing(8)
             for text, key, tone in (
-                ("去工作台生成" if complex_mode else "开始聊天或画图", "workbench", "primary"),
+                ("去工作台生成" if complex_mode else "开始画图", "workbench", "primary"),
                 ("下载推荐模型", "model_plaza", "secondary"),
                 ("做 AI 漫剧", "drama", "secondary"),
             ):
@@ -189,7 +189,7 @@ class WorksPage(QWidget):
     def _empty_card(self) -> Card:
         card = Card()
         card.box.addWidget(label("暂无作品", "h3"))
-        card.box.addWidget(label("生成的图片、对话和漫剧项目都会显示在这里。", "muted", wrap=True))
+        card.box.addWidget(label("生成的图片和漫剧项目都会显示在这里。", "muted", wrap=True))
         return card
 
     def _item_card(self, item: dict[str, Any], complex_mode: bool) -> Card:
@@ -247,7 +247,7 @@ class WorksPage(QWidget):
             if not pix.isNull():
                 thumb.setPixmap(pix.scaled(_THUMB_W, _THUMB_H, Qt.AspectRatioMode.KeepAspectRatio))
                 return thumb
-        placeholder = {"image": "🖼", "chat": "💬", "drama": "🎬"}.get(str(item.get("kind")), "•")
+        placeholder = {"image": "🖼", "drama": "🎬"}.get(str(item.get("kind")), "•")
         thumb.setText(placeholder)
         thumb.setProperty("role", "muted")
         return thumb

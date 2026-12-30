@@ -255,7 +255,6 @@ class WorkbenchPage(ScrollPage):
             self._render_all()
             if self._selected_uid:
                 self._load_history()
-            self._load_chat_sessions()
 
         def _err(message: str) -> None:
             if token != self._token:
@@ -272,7 +271,9 @@ class WorkbenchPage(ScrollPage):
         def _ok(rows: Any) -> None:
             if token != self._hist_token:
                 return
-            self._history = rows if isinstance(rows, list) else []
+            rows = rows if isinstance(rows, list) else []
+            # 通用聊天会话已从工作台移除：历史只保留图像 / ComfyUI 生成记录。
+            self._history = [r for r in rows if str(r.get("kind")) != "chat"]
             self._render_history()
 
         run_task(lambda: self.container.workbench.history(limit=30), on_ok=_ok)
@@ -437,7 +438,7 @@ class WorkbenchPage(ScrollPage):
             return
 
         if wtype == "chat":
-            self.body.addWidget(self._chat_form(model))
+            self.body.addWidget(self._chat_removed_card(model))
         elif wtype == "image":
             self.body.addWidget(self._image_form(model))
             self._image_result_card = self._build_image_result_card()
@@ -446,9 +447,7 @@ class WorkbenchPage(ScrollPage):
         self.body.addWidget(self._history_card())
         self.add_stretch()
 
-        if wtype == "chat":
-            self._render_chat_messages()
-        elif wtype == "image":
+        if wtype == "image":
             self._render_images_into_slot()
         self._render_history()
 
@@ -651,11 +650,8 @@ class WorkbenchPage(ScrollPage):
         card.layout.addWidget(label(advice, "muted" if model.get("supported") else "warn", wrap=True))
         row = QHBoxLayout()
         change = make_button("更换模型", "secondary", size="sm")
-        change.clicked.connect(lambda: self._pick_simple_model_dialog("chat"))
+        change.clicked.connect(lambda: self._pick_simple_model_dialog("image"))
         row.addWidget(change)
-        back = make_button("去聊天", "ghost", size="sm")
-        back.clicked.connect(lambda: self._enter_simple_view("chat"))
-        row.addWidget(back)
         draw = make_button("去画图", "ghost", size="sm")
         draw.clicked.connect(lambda: self._enter_simple_view("image"))
         row.addWidget(draw)
@@ -664,7 +660,6 @@ class WorkbenchPage(ScrollPage):
         return card
 
     def _render_simple_home(self) -> None:
-        chat_model = self._resolve_simple_model("chat")
         image_model = self._resolve_simple_model("image")
         view = self._simple_view
         extra_model = next(
@@ -674,17 +669,15 @@ class WorkbenchPage(ScrollPage):
         if view == "detail" and extra_model is None:
             self._simple_view = "home"
             view = "home"
-        if view == "home":
-            view = "chat" if chat_model is not None else ("image" if image_model is not None else "")
+        # 简单模式工作台只保留简化画图流程；独立聊天入口已移除，默认落到画图。
+        if view in {"home", "chat"}:
+            view = "image"
 
         # v0.20.1: 顶栏已有标题和说明，不再放一张重复的介绍卡。
         tabs = QWidget()
         tab_row = QHBoxLayout(tabs)
         tab_row.setContentsMargins(0, 0, 0, 0)
         tab_row.setSpacing(8)
-        chat_pill = pill_button("聊天")
-        chat_pill.setChecked(view == "chat")
-        chat_pill.clicked.connect(lambda: self._enter_simple_view("chat"))
         image_pill = pill_button("画图")
         image_pill.setChecked(view == "image")
         image_pill.clicked.connect(lambda: self._enter_simple_view("image"))
@@ -694,7 +687,6 @@ class WorkbenchPage(ScrollPage):
             drama_pill = pill_button("AI 漫剧")
             drama_pill.clicked.connect(lambda: self.ctx.navigate("drama"))
             tab_row.addWidget(drama_pill)
-        tab_row.addWidget(chat_pill)
         tab_row.addWidget(image_pill)
         tab_row.addStretch(1)
         self.body.addWidget(tabs)
@@ -704,23 +696,6 @@ class WorkbenchPage(ScrollPage):
             self._selected_uid = str(extra_model.get("uid"))
             self.body.addWidget(self._simple_detail_card(extra_model))
             self.add_stretch()
-            return
-
-        if view == "chat":
-            if chat_model is None:
-                self._simple_empty(
-                    "还没有找到聊天模型",
-                    "一键下载一个推荐模型，下载完成后回到这里就能直接聊天；电脑里已有的模型也可以直接查看。",
-                    show_all=bool(self._models),
-                )
-                return
-            self._selected = chat_model
-            self._selected_uid = str(chat_model.get("uid"))
-            if not chat_model.get("supported"):
-                self.body.addWidget(self._simple_not_ready_card(chat_model))
-            self.body.addWidget(self._chat_form(chat_model))
-            self.add_stretch()
-            self._render_chat_messages()
             return
 
         if view == "image":
@@ -744,7 +719,7 @@ class WorkbenchPage(ScrollPage):
 
         self._simple_empty(
             "还没有找到模型",
-            "点下面的按钮，一键下载推荐模型；下载完成后回到这里，就能直接聊天或画图。电脑里已有的模型也可以直接查看。",
+            "点下面的按钮，一键下载推荐模型；下载完成后回到这里，就能直接画图。电脑里已有的模型也可以直接查看。",
             show_all=bool(self._models),
         )
         self.add_stretch()
@@ -787,7 +762,7 @@ class WorkbenchPage(ScrollPage):
             all_btn.setMinimumHeight(40)
             all_btn.clicked.connect(
                 lambda: self._pick_simple_model_dialog(
-                    self._simple_view if self._simple_view in {"chat", "image"} else "chat"
+                    self._simple_view if self._simple_view in {"chat", "image"} else "image"
                 )
             )
             row.addWidget(all_btn)
@@ -1218,6 +1193,30 @@ class WorkbenchPage(ScrollPage):
         return card
 
     # ------------------------------------------------------------------ chat
+    def _chat_removed_card(self, model: dict[str, Any]) -> Card:
+        """专业模式选中文本模型时的说明卡：独立聊天页已移除，引导到 Open WebUI 桥接。"""
+
+        card = Card()
+        card.layout.addWidget(card_title("独立聊天入口已移除"))
+        card.layout.addWidget(
+            label(
+                "这个文本模型仍会被 AI 漫剧、交给 AI、AI 3D 建模等流程使用。"
+                "如果你想直接和它对话，可在本机启动 Open WebUI 兼容前端，通过本地兼容桥接连接。",
+                "muted",
+                wrap=True,
+            )
+        )
+        name = str(model.get("name") or "当前文本模型")
+        card.layout.addWidget(label(f"当前模型：{name}", "small"))
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addStretch(1)
+        open_btn = make_button("前往 Open WebUI 兼容前端", "primary", size="sm", icon_name="external")
+        open_btn.clicked.connect(lambda: self.ctx.navigate("open_webui"))
+        row.addWidget(open_btn)
+        card.layout.addLayout(row)
+        return card
+
     def _chat_form(self, model: dict[str, Any]) -> Card:
         defaults = model.get("defaults") or {}
         simple = self._mode == "simple"
@@ -1429,10 +1428,8 @@ class WorkbenchPage(ScrollPage):
     def _set_chat_busy(self, busy: bool) -> None:
         if self._chat_send is not None:
             self._chat_send.setEnabled(not busy)
-            try:
+            with contextlib.suppress(RuntimeError):
                 self._chat_send.clicked.disconnect()
-            except RuntimeError:
-                pass
             if busy:
                 self._chat_send.setText("停止")
                 self._chat_send.clicked.connect(self._stop_current)
@@ -2070,10 +2067,8 @@ class WorkbenchPage(ScrollPage):
         else:
             src = self._image_source_path(img)
             if src is not None:
-                try:
+                with contextlib.suppress(OSError):
                     src.unlink()
-                except OSError:
-                    pass
             self._latest_images = [i for i in self._latest_images if i.get("filename") != img.get("filename")]
             self._render_images_into_slot()
 
@@ -2093,10 +2088,8 @@ class WorkbenchPage(ScrollPage):
     def _set_image_busy(self, busy: bool) -> None:
         if self._image_send is not None:
             self._image_send.setEnabled(not busy)
-            try:
+            with contextlib.suppress(RuntimeError):
                 self._image_send.clicked.disconnect()
-            except RuntimeError:
-                pass
             idle_text = "开始画图" if self._mode == "simple" else "开始生成"
             if busy:
                 self._image_send.setText("停止")

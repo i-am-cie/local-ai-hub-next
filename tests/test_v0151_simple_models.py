@@ -240,13 +240,13 @@ def test_simple_workbench_shows_unsupported_installed_models(qapp: Any) -> None:
         # v0.15.0 regression: the empty state must no longer be shown when models exist.
         assert "还没有可用的模型" not in joined
         assert "还没有找到模型" not in joined
-        assert "已安装：Qwen4-35B-A3B" in joined
-        assert page._selected is not None and page._selected["uid"] == "local:gguf:1"
-        # Default chat view stays on the real text model, not on LoRA/VAE components.
+        assert "已安装：qwen_image_2.1" in joined
+        # 简单工作台只保留画图流程：默认选中本机图像模型，而不是 LoRA/VAE 组件。
+        assert page._selected is not None and page._selected["uid"] == "local:comfyui:1"
         assert page._resolve_simple_model("image")["uid"] == "local:comfyui:1"
 
-        matching, others = page._simple_picker_models("chat")
-        assert [m["uid"] for m in matching] == ["local:gguf:1", "local:gguf:2"]
+        matching, others = page._simple_picker_models("image")
+        assert [m["uid"] for m in matching] == ["local:comfyui:1", "local:comfyui:2"]
         all_ids = {m["uid"] for m in matching} | {m["uid"] for m in others}
         assert all_ids == {m["uid"] for m in MODELS}
         assert len(others) == 4
@@ -255,7 +255,7 @@ def test_simple_workbench_shows_unsupported_installed_models(qapp: Any) -> None:
         qapp.processEvents()
 
 
-def test_simple_workbench_switches_between_all_installed_models(qapp: Any) -> None:
+def test_simple_workbench_switches_between_installed_models(qapp: Any) -> None:
     container = _StubContainer()
     ctx = _StubCtx()
     page = WorkbenchPage(container, ctx)
@@ -265,15 +265,7 @@ def test_simple_workbench_switches_between_all_installed_models(qapp: Any) -> No
         page._simple_view = "home"
         page._render_all()
 
-        # Switch to the second chat model: persisted and honoured.
-        page._choose_simple_model("local:gguf:2")
-        page._render_all()
-        assert page._simple_view == "chat"
-        assert page._selected is not None and page._selected["uid"] == "local:gguf:2"
-        assert ("chat", "local:gguf:2") in container.workbench.saved
-        assert page._resolve_simple_model("chat")["uid"] == "local:gguf:2"
-
-        # Switch to an image model: the view follows the model type.
+        # Switch to the second image model: persisted and honoured.
         page._choose_simple_model("local:comfyui:2")
         page._render_all()
         assert page._simple_view == "image"
@@ -291,10 +283,6 @@ def test_simple_workbench_switches_between_all_installed_models(qapp: Any) -> No
         detail_texts = "\n".join(_texts(page))
         assert "4x-UltraSharp" in detail_texts
         assert "组件/其他" in detail_texts
-
-        # Returning to chat keeps the persisted chat choice.
-        page._enter_simple_view("chat")
-        assert page._selected is not None and page._selected["uid"] == "local:gguf:2"
     finally:
         page.deleteLater()
         qapp.processEvents()
@@ -309,7 +297,7 @@ def test_simple_picker_dialog_lists_every_installed_model(qapp: Any, monkeypatch
         page._mode = "simple"
         # Do not block on the modal event loop; the dialog content is still built.
         monkeypatch.setattr(QDialog, "exec", lambda _dlg: int(QDialog.DialogCode.Rejected))
-        page._pick_simple_model_dialog("chat")
+        page._pick_simple_model_dialog("image")
         button_texts = [b.text() for b in page.findChildren(QPushButton)]
         for model in MODELS:
             assert any(model["name"] in text for text in button_texts), model["name"]
@@ -319,7 +307,7 @@ def test_simple_picker_dialog_lists_every_installed_model(qapp: Any, monkeypatch
         qapp.processEvents()
 
 
-def test_simple_send_on_not_ready_model_explains_next_step(qapp: Any) -> None:
+def test_simple_workbench_builds_no_chat_input_for_image_flow(qapp: Any) -> None:
     container = _StubContainer()
     ctx = _StubCtx()
     page = WorkbenchPage(container, ctx)
@@ -328,11 +316,12 @@ def test_simple_send_on_not_ready_model_explains_next_step(qapp: Any) -> None:
         page._mode = "simple"
         page._simple_view = "home"
         page._render_all()
-        assert page._chat_input is not None
-        page._chat_input.setPlainText("你好")
-        page._send_chat()
-        assert ctx.toasts and "还需要先" in ctx.toasts[-1]
-        assert not page._busy
+        # 独立聊天入口已移除：简单工作台不创建聊天输入控件。
+        assert page._chat_input is None
+        assert page._chat_send is None
+        # 未就绪的图像模型仍给出下一步引导。
+        texts = "\n".join(_texts(page))
+        assert "需先准备" in texts
     finally:
         page.deleteLater()
         qapp.processEvents()
@@ -397,15 +386,13 @@ def test_simple_home_distinguishes_installed_models_from_missing(qapp: Any) -> N
         wait_until(qapp, lambda: page._loaded and page._models_loaded)
         texts = _texts(page)
         joined = "\n".join(texts)
-        assert "已找到本机聊天模型，准备一下就能用" in joined
         assert "已找到本机画图模型，准备一下就能用" in joined
         assert "已找到画图模型，准备一下就能做" in joined
-        assert "还需要下载一个聊天模型" not in joined
         assert "还需要下载一个画图模型" not in joined
         prepare_buttons = [b for b in page.findChildren(QPushButton) if b.text() == "去准备"]
-        assert len(prepare_buttons) == 3
+        assert len(prepare_buttons) == 2
         prepare_buttons[0].click()
-        assert ctx.nav_calls[-1] == ("workbench", {"task": "chat"})
+        assert ctx.nav_calls[-1] == ("workbench", {"task": "image"})
     finally:
         page.deleteLater()
         qapp.processEvents()
@@ -421,7 +408,7 @@ def test_simple_downloads_summarizes_all_installed_models(qapp: Any) -> None:
         labels = [lbl.text() for lbl in page.findChildren(QLabel)]
         joined = "\n".join(labels)
         assert "已安装在本机的模型（6 个）" in joined
-        assert "聊天 2 个" in joined
+        assert "文本助手 2 个" in joined
         assert "画图 2 个" in joined
         assert "其他 2 个" in joined
         assert "工作台" not in joined

@@ -7,7 +7,7 @@ Local AI Hub 的主界面是 **PySide6 原生桌面应用**：界面由 Qt 控�
 ### 安装版（推荐）
 
 ```powershell
-.\LocalAIHub-Setup-0.29.6.exe /VERYSILENT /DIR="D:\Apps\Local AI Hub" /DATADIR="%LOCALAPPDATA%\LocalAIHub\data"
+.\LocalAIHub-Setup-0.30.0.exe /VERYSILENT /DIR="D:\Apps\Local AI Hub" /DATADIR="%LOCALAPPDATA%\LocalAIHub\data"
 & "$env:LOCALAPPDATA\Programs\Local AI Hub\LocalAIHub.exe"
 ```
 
@@ -66,8 +66,8 @@ Local AI Hub 的主界面是 **PySide6 原生桌面应用**：界面由 Qt 控�
 desktop_app.py                     # 入口：参数解析、QApplication、崩溃日志、--mcp-stdio
 src/local_ai_hub/desktop/
 ├─ main_window.py                  # 主窗口：侧栏导航、顶栏（模式 / 主题 / 目录胶囊）、页面懒加载
-├─ pages/                          # 总览、交给 AI、AI 漫剧、模型管理、工作台、编程接入、
-│                                  # 社区动态、反馈中心、云服务、设置、诊断等页面
+├─ pages/                          # 总览、交给 AI、AI 漫剧、模型管理、画图工作台、编程接入、
+│                                  # Open WebUI 兼容前端、AI 3D 建模、社区动态、反馈中心、云服务、设置、诊断等页面
 ├─ theme.py / motion.py            # 浅色暖色与深色主题、动效开关
 ├─ widgets.py / dialogs.py         # 通用控件与弹窗
 ├─ tray.py / autostart.py          # 系统托盘与开机自启
@@ -80,6 +80,7 @@ src/local_ai_hub/desktop/
 - **主题与动效**：默认浅色暖色主题，可切换深色；设置页可开关界面动效，并遵循系统「减少动画」偏好。
 - **启动扫描**：启动后后台只读扫描模型目录并刷新模型库、总览与推荐；首次进入页面按需加载。
 - **界面预览**：仓库当前不内置界面截图，安装后可直接体验简单 / 专业两种模式。
+- **模式分层**：简单模式隐藏 Open WebUI 兼容前端、AI 3D 建模（Blender）、ComfyUI、MCP 等专业页面；专业模式提供入口。独立通用聊天页面已移除，画图工作台不再显示聊天输入框，底层文本模型仍服务于 AI 漫剧、交给 AI、AI 3D 建模与 Open WebUI 兼容桥接。详见 [`OPEN_WEBUI.md`](OPEN_WEBUI.md)、[`AI_3D.md`](AI_3D.md)。
 
 ## 4. 打包与发布构建
 

@@ -1,9 +1,10 @@
 """Simple-mode regression tests: model plaza + workbench task entries.
 
 Simple mode collapses the professional filters and exposes a single primary
-action per plaza card; the workbench becomes two task entries (chat / image)
-with auto-selected models and no advanced parameter controls. AI 漫剧 has its own
-sidebar/home entry, so simple workbench hides the duplicate drama pill/card.
+action per plaza card; the workbench keeps only the simplified image flow with
+an auto-selected model and no advanced parameter controls. The independent
+general chat entry has been removed. AI 漫剧 has its own sidebar/home entry, so
+simple workbench hides the duplicate drama pill/card.
 Complex mode keeps the existing controls, covered by ``test_desktop.py``.
 """
 
@@ -81,6 +82,23 @@ def _seed_chat_model(lifecycle) -> None:
             "status": "running",
             "endpoint": "http://127.0.0.1:11434",
             "metadata": {"workbench_type": "chat"},
+        }
+    )
+
+
+def _seed_image_model(lifecycle, *, status: str = "running") -> None:
+    lifecycle.store.upsert_model(
+        {
+            "uid": "managed:demo-image",
+            "model_id": "demo-image",
+            "name": "Demo Image",
+            "category": "image",
+            "source": "managed",
+            "runtime": "comfyui",
+            "runtime_model": "demo-image:latest",
+            "status": status,
+            "endpoint": "http://127.0.0.1:8188",
+            "metadata": {"workbench_type": "image"},
         }
     )
 
@@ -180,7 +198,7 @@ def test_plaza_complex_mode_keeps_professional_filters(qapp, service) -> None:
 
 
 # ------------------------------------------------------------------ workbench
-def test_workbench_simple_shows_two_entries_and_hides_duplicate_drama_and_advanced(qapp, service) -> None:
+def test_workbench_simple_shows_only_image_entry_and_hides_duplicate_drama_and_advanced(qapp, service) -> None:
     window = make_window(qapp, service, mode="simple")
     try:
         window.navigate("workbench")
@@ -189,13 +207,14 @@ def test_workbench_simple_shows_two_entries_and_hides_duplicate_drama_and_advanc
 
         assert page._mode == "simple"
         button_texts = [btn.text() for btn in page.findChildren(QPushButton)]
-        assert any("聊天" in t for t in button_texts)
         assert any("画图" in t for t in button_texts)
+        # v0.30: 独立聊天入口已移除，简单工作台不再出现聊天按钮。
+        assert not any("聊天" in t for t in button_texts)
         # AI 漫剧 already lives in simple sidebar/home; workbench must not duplicate it.
         assert not any("AI 漫剧" in t for t in button_texts)
         texts = [lbl.text() for lbl in page.findChildren(QLabel)]
-        assert any("聊天" in t for t in texts)
         assert any("画图" in t for t in texts)
+        assert not any("聊天" in t for t in texts)
         assert not any("AI 漫剧" in t for t in texts)
 
         # No model selector combo or advanced parameter controls in simple workbench.
@@ -210,43 +229,22 @@ def test_workbench_simple_shows_two_entries_and_hides_duplicate_drama_and_advanc
         qapp.processEvents()
 
 
-def test_workbench_simple_chat_auto_selects_model_and_uses_defaults(qapp, service, monkeypatch) -> None:
+def test_workbench_simple_image_auto_selects_model_and_never_builds_chat_input(qapp, service) -> None:
     window = make_window(qapp, service, mode="simple")
     try:
-        _seed_chat_model(window.lifecycle)
+        _seed_image_model(window.lifecycle)
         window.navigate("workbench")
         page = window.pages["workbench"]
-        wait_until(qapp, lambda: page._loaded and page._models and page._chat_input is not None)
+        wait_until(qapp, lambda: page._loaded and page._models and page._image_prompt is not None)
 
-        # The simple workbench lands directly on the chat input with one big send button.
+        # The simple workbench lands directly on the image prompt; no chat control is built.
         qapp.processEvents()
-        assert page._chat_input.isVisibleTo(page)
+        assert page._image_prompt.isVisibleTo(page)
         assert page._selected is not None
-        assert page._selected.get("uid") == "managed:demo-chat"
-        assert page._chat_temperature is None
-        assert page._chat_max_tokens is None
-        assert page._chat_system is None
-        assert page._chat_send is not None and page._chat_send.text() == "发送"
-
-        captured: list[dict] = []
-
-        def fake_run(uid: str, payload: dict):
-            captured.append({"uid": uid, "payload": payload})
-            return {"text": "你好，这是本地回复。", "metrics": {}}
-
-        monkeypatch.setattr(window.lifecycle.workbench, "run", fake_run)
-        page._chat_input.setPlainText("你好，介绍一下自己")
-        send_btn = next(b for b in page.findChildren(QPushButton) if b.text() == "发送")
-        send_btn.click()
-        wait_until(qapp, lambda: captured)
-
-        payload = captured[0]["payload"]
-        assert captured[0]["uid"] == "managed:demo-chat"
-        assert payload["type"] == "chat"
-        assert any(m.get("role") == "user" for m in payload["messages"])
-        # No image-generation advanced params leak into a chat request.
-        for key in ("width", "height", "steps", "cfg", "seed", "sampler", "scheduler"):
-            assert key not in payload
+        assert page._selected.get("uid") == "managed:demo-image"
+        assert page._chat_input is None
+        assert page._chat_send is None
+        assert page._image_send is not None
     finally:
         window.close()
         qapp.processEvents()
@@ -402,21 +400,20 @@ def test_workbench_simple_not_ready_card_keeps_title_visible_and_compact(qapp, s
     try:
         window.lifecycle.store.upsert_model(
             {
-                "uid": "local:gguf:demo-stopped",
+                "uid": "local:comfyui:demo-stopped",
                 "model_id": "demo-stopped",
                 "name": "Qwen4-35B-A3B-Uncensored-AD-IQ3_S",
-                "category": "text",
+                "category": "image",
                 "source": "discovered",
-                "runtime": "gguf",
-                "runtime_model": "demo-stopped.gguf",
+                "runtime": "comfyui",
+                "runtime_model": "demo-stopped.safetensors",
                 "status": "available",
-                "metadata": {"workbench_type": "chat"},
+                "metadata": {"workbench_type": "image"},
             }
         )
         window.navigate("workbench")
         page = window.pages["workbench"]
         wait_until(qapp, lambda: page._loaded and bool(page._models))
-        wait_until(qapp, lambda: page._chat_form_card is not None if hasattr(page, "_chat_form_card") else True)
         qapp.processEvents()
         mode_cards = [c for c in page.findChildren(QWidget) if c.objectName() == "modeCard"]
         titles = [

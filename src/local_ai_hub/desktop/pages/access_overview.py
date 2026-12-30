@@ -145,7 +145,7 @@ class AccessOverviewPage(QWidget):
         privacy.box.addWidget(label("隐私与安全提示", "h3"))
         privacy.box.addWidget(
             label(
-                "所有接入口默认只在本机回环地址（127.0.0.1）上提供服务，不主动上传文件或对话。"
+                "所有接入口默认只在本机回环地址（127.0.0.1）上提供服务，不主动上传文件或数据。"
                 "启用编程工具、AI 管家或外部 MCP 前，请确认只对可信工具开放；写操作受权限开关控制，"
                 "外部服务以你主动配置为准。",
                 "muted",

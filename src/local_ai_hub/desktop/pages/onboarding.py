@@ -45,7 +45,7 @@ from .simple import friendly_error
 
 # v0.15.0 简单模式极简向导：三张人话用途卡片，id 对应后端引导用途（guide purposes）。
 SIMPLE_PURPOSE_CARDS: list[tuple[str, str, str]] = [
-    ("text_code", "和 AI 聊天", "写文案、问问题、翻译、出主意，像跟朋友聊天一样。"),
+    ("text_code", "文本与写作", "写文案、问问题、翻译、出主意，也为 AI 漫剧和交给 AI 准备文本模型。"),
     ("image", "画一张图", "用一句话描述想要的画面，AI 帮你画出来。"),
     ("drama", "做 AI 漫剧", "写一句想法、选个题材，一步步带你做出漫剧。"),
 ]
@@ -1430,7 +1430,7 @@ class OnboardingPage(ScrollPage):
         self.body.addWidget(actions)
 
     def _simple_all_purpose_card(self, all_selected: bool) -> Card:
-        """新手引导醒目大卡：一键准备「聊天 + 画图 + AI 漫剧」。"""
+        """新手引导醒目大卡：一键准备「文本 + 画图 + AI 漫剧」。"""
 
         card = Card(object_name="modeCard", margins=(24, 20, 24, 20), spacing=10)
         card.setProperty("allPurposes", "true")
@@ -1438,12 +1438,12 @@ class OnboardingPage(ScrollPage):
         top.setSpacing(8)
         top.addWidget(badge("已全部加入" if all_selected else "省心快捷", "green" if all_selected else "cyan"))
         top.addStretch(1)
-        top.addWidget(label("聊天 + 画图 + AI 漫剧", "small"))
+        top.addWidget(label("文本 + 画图 + AI 漫剧", "small"))
         card.box.addLayout(top)
         card.box.addWidget(label("我都要做", "h2", wrap=True))
         card.box.addWidget(
             label(
-                "一次选好「和 AI 聊天 + 画一张图 + 做 AI 漫剧」，再点下方「一键准备」；"
+                "一次选好「文本与写作 + 画一张图 + 做 AI 漫剧」，再点下方「一键准备」；"
                 "3D、Blender 等进阶功能仍会自动跳过。也可以取消其中一项，按自己的需要重新选择。",
                 "muted",
                 wrap=True,
@@ -3081,7 +3081,7 @@ class OnboardingPage(ScrollPage):
                 )
             )
         card.box.addWidget(
-            label("以上是本次引导为你选定并准备的模型；下方实测只验证文本/聊天模型，属于可选项。", "muted", wrap=True)
+            label("以上是本次引导为你选定并准备的模型；下方实测只验证文本模型，属于可选项。", "muted", wrap=True)
         )
         return card
 
@@ -3202,7 +3202,7 @@ class OnboardingPage(ScrollPage):
         card.box.addWidget(
             label(
                 "引导已按你的用途和硬件选好并准备好了模型。下面按轻松 / 中等 / 吃力 / 榨干四个档位"
-                "列出可作为聊天/文本用途的验证配置；如需验证，在下方勾选后点「开始测试所选配置」，"
+                "列出可作为文本用途的验证配置；如需验证，在下方勾选后点「开始测试所选配置」，"
                 "软件会自动下载缺少的文本模型并跑一次真实测试；不测试也可以直接开始使用。",
                 "muted",
                 wrap=True,

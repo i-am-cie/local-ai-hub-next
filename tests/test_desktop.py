@@ -161,7 +161,7 @@ def test_sidebar_groups_consolidate_related_pages(qapp: QApplication, service) -
         assert len(NAV_GROUPS) == 12
         assert list(window.nav_buttons) == [group[0] for group in NAV_GROUPS]
         assert "onboarding" not in window.nav_buttons
-        assert len(NAV_ITEMS) == 24
+        assert len(NAV_ITEMS) == 26
         group_order = [group[0] for group in NAV_GROUPS]
         assert group_order.index("feedback") == group_order.index("cloud") - 1
         assert group_order.index("cloud") == group_order.index("preferences") - 1
@@ -189,7 +189,7 @@ def test_sidebar_groups_consolidate_related_pages(qapp: QApplication, service) -
 
         window.navigate("workbench")
         assert window.nav_buttons["workspace"].isChecked()
-        assert set(window.subnav_buttons) == {"workbench", "coding_tools"}
+        assert set(window.subnav_buttons) == {"workbench", "coding_tools", "ai_3d", "open_webui"}
 
         window.navigate("mcp")
         assert window.nav_buttons["control"].isChecked()

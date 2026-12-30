@@ -46,7 +46,7 @@ from .community import SimpleCommunityCard
 PRIVACY_NOTICE = "默认在本机运行，模型和作品都保存在你的电脑里；只有你主动接入远程模型地址时，内容才会发送出去。"
 
 PURPOSE_GROUPS: list[tuple[str, str, str]] = [
-    ("text", "聊天", "和 AI 聊天、写文案、问问题。"),
+    ("text", "文本助手", "文本模型用于交给 AI、AI 3D 建模等流程。"),
     ("image", "画图", "用一句话描述，让 AI 生成图片。"),
     ("video", "视频", "生成短视频片段（可先下载备用）。"),
     ("3d", "3D", "生成 3D 模型与素材（可先下载备用）。"),
@@ -54,7 +54,7 @@ PURPOSE_GROUPS: list[tuple[str, str, str]] = [
 ]
 
 SIMPLE_MODEL_TYPES: dict[str, str] = {
-    "chat": "聊天",
+    "chat": "文本助手",
     "image": "画图",
     "video": "视频",
     "3d": "3D",
@@ -106,8 +106,7 @@ def simple_model_advice(model: dict[str, Any]) -> str:
     runtime = str(model.get("runtime") or "").strip().lower()
     if kind == "chat":
         return (
-            "这个聊天模型已经装在你的电脑里，但还需要先启动或准备一下才能使用。"
-            "可以到「模型下载」完成准备，再回来就能聊天。"
+            "这个文本模型已经装在你的电脑里，但还需要先启动或准备一下才能使用。可以到「模型下载」完成准备，再回来使用。"
         )
     if kind == "image":
         if category == "image" and runtime == "comfyui":
@@ -120,7 +119,7 @@ def simple_model_advice(model: dict[str, Any]) -> str:
         )
     return (
         f"这个模型已经装在你的电脑里（类型：{simple_model_type_label(model)}），"
-        "简单模式暂时只能直接使用聊天和画图模型，可切换到专业模式查看详情。"
+        "简单模式暂时只能直接使用画图模型，可切换到专业模式查看详情。"
     )
 
 
@@ -138,7 +137,7 @@ def friendly_error(message: Any = "") -> str:
 
     # 服务未启动 / 连接被拒绝：引导去下载模型或重试。
     if has("connection refused", "refused", "拒绝连接", "not running", "未启动", "服务未启动", "connect to"):
-        return "画图 / 聊天服务好像还没启动，重试一次，或去模型下载里准备好模型。"
+        return "画图服务好像还没启动，重试一次，或去模型下载里准备好模型。"
     # 网络断开 / 超时。
     if has("network", "timeout", "timed out", "connection", "网络", "超时", "连接"):
         return "网络好像不太稳定，请检查网络后再试一次。"
@@ -161,7 +160,7 @@ def friendly_error(message: Any = "") -> str:
 
 
 class SimpleHomePage(ScrollPage):
-    """Non-technical welcome page: three big cards (chat / draw / AI drama)."""
+    """Non-technical welcome page: big cards (交给 AI / 画图 / AI 漫剧)."""
 
     def __init__(self, container: Any, ctx: Any):
         super().__init__()
@@ -246,16 +245,8 @@ class SimpleHomePage(ScrollPage):
         if self._advice:
             self.body.addWidget(PersonalizedAdviceCard(self._advice, simple=True))
 
-        chat_ready = self._available.get("chat", False)
         image_ready = self._available.get("image", False)
-        chat_installed = self._has_installed.get("chat", False)
         image_installed = self._has_installed.get("image", False)
-
-        def _chat_action() -> None:
-            if chat_ready or chat_installed:
-                self.ctx.navigate("workbench", {"task": "chat"})
-            else:
-                self.ctx.navigate("model_plaza", {"purpose": "text"})
 
         def _image_action() -> None:
             if image_ready or image_installed:
@@ -270,13 +261,6 @@ class SimpleHomePage(ScrollPage):
                 self.ctx.navigate("workbench", {"task": "image"})
             else:
                 self.ctx.navigate("model_plaza", {"purpose": "image"})
-
-        if chat_ready:
-            chat_status, chat_action_text = "聊天模型已准备好", "开始聊天"
-        elif chat_installed:
-            chat_status, chat_action_text = "已找到本机聊天模型，准备一下就能用", "去准备"
-        else:
-            chat_status, chat_action_text = "还需要下载一个聊天模型", "去下载模型"
 
         if image_ready:
             image_status, image_action_text = "画图模型已准备好", "开始画图"
@@ -304,16 +288,6 @@ class SimpleHomePage(ScrollPage):
                 action=lambda: self.ctx.navigate("agent"),
             ),
             self._task_card(
-                title="和 AI 聊天",
-                badge_text="聊天",
-                tone="blue",
-                desc="写文案、问问题、翻译、出主意，像跟朋友聊天一样简单。",
-                status=chat_status,
-                ready=chat_ready,
-                action_text=chat_action_text,
-                action=_chat_action,
-            ),
-            self._task_card(
                 title="画一张图",
                 badge_text="画图",
                 tone="green",
@@ -339,7 +313,7 @@ class SimpleHomePage(ScrollPage):
 
         works_card = Card(margins=(24, 20, 24, 20), spacing=12)
         works_card.box.addWidget(label("我的作品", "h2", wrap=True))
-        works_card.box.addWidget(label("看看你生成过的图片、对话和漫剧，也可以清理删掉不要的。", "muted", wrap=True))
+        works_card.box.addWidget(label("看看你生成过的图片和漫剧，也可以清理删掉不要的。", "muted", wrap=True))
         works_btn = make_button("查看我的作品", "secondary")
         works_btn.clicked.connect(lambda: self.ctx.navigate("works"))
         works_card.box.addWidget(works_btn)
@@ -541,9 +515,7 @@ class SimpleDownloadsPage(ScrollPage):
             installed_card = Card(flat=True, margins=(16, 12, 16, 12), spacing=6)
             installed_card.box.addWidget(label(f"已安装在本机的模型（{len(self._installed)} 个）", "h3", wrap=True))
             summary = "、".join(parts) if parts else "暂无分类"
-            installed_card.box.addWidget(
-                label(f"{summary}。这些模型可以直接选用，聊天和画图模型可以随时切换。", "muted", wrap=True)
-            )
+            installed_card.box.addWidget(label(f"{summary}。这些模型可以直接选用。", "muted", wrap=True))
             installed_btn = make_button("去使用已安装模型", "secondary")
             installed_btn.clicked.connect(lambda: self.ctx.navigate("workbench"))
             installed_card.box.addWidget(installed_btn)
@@ -832,9 +804,7 @@ class SimpleDownloadsPage(ScrollPage):
 
     def _open_in_workbench(self, model: dict[str, Any]) -> None:
         model_id = str(model.get("id") or "")
-        category = str(model.get("category") or "text")
-        task = "image" if category == "image" else "chat"
-        self.ctx.navigate("workbench", {"model_uid": f"managed:{model_id}", "task": task})
+        self.ctx.navigate("workbench", {"model_uid": f"managed:{model_id}", "task": "image"})
 
     def _start_download(self, model_id: str) -> None:
         if self.container is None:
@@ -1125,7 +1095,7 @@ class SimpleSettingsPage(ScrollPage):
         about_card = Card()
         about_card.box.addWidget(card_title(f"关于 {APP_NAME}", badge(f"v{APP_VERSION}", "green")))
         about_card.box.addWidget(
-            label("本地 AI 一键部署与创作工具：聊天、画图、AI 漫剧，都能在这里完成。", "muted", wrap=True)
+            label("本地 AI 一键部署与创作工具：画图、AI 漫剧，都能在这里完成。", "muted", wrap=True)
         )
         about_card.box.addWidget(
             label(

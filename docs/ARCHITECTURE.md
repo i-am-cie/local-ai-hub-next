@@ -32,7 +32,7 @@ cli.py / api.py / mcp_server.py      可选 CLI、HTTP API 与 MCP 入口
 ### 2.1 桌面端
 
 - 入口：`src/local_ai_hub/desktop_app.py`（安装后为 `LocalAIHub.exe`）。
-- 窗口与导航：`desktop/main_window.py`、`desktop/pages/`（总览、交给 AI、AI 漫剧、模型管理、工作台、编程接入、社区动态、反馈中心、云服务、设置等）。
+- 窗口与导航：`desktop/main_window.py`、`desktop/pages/`（总览、交给 AI、AI 漫剧、模型管理、画图工作台、Open WebUI 兼容前端、AI 3D 建模、编程接入、社区动态、反馈中心、云服务、设置等）。简单模式不暴露 Open WebUI / AI 3D / ComfyUI / Blender / MCP 等专业页面。
 - 主题与动效：`desktop/theme.py`、`desktop/motion.py`；默认浅色暖色主题，支持深色主题与动效开关。
 - 所有页面持有同一个 `AppContainer`（`lifecycle/container.py`），通过服务层完成读写，不经过 HTTP 层。
 
@@ -40,7 +40,7 @@ cli.py / api.py / mcp_server.py      可选 CLI、HTTP API 与 MCP 入口
 
 - `lifecycle/core/`：硬件探测（`hardware.py`）、GPU 资料库匹配（`gpu_catalog.py`）、模型目录加载与校验（`catalog.py`）、推荐（`recommender.py` / `personalized.py`）和持久化存储。
 - `lifecycle/deploy/`：部署引擎、运行时适配器、任务所有权与后台进程管理；模型下载、部署、启停与卸载由任务队列驱动，支持状态查询、取消与失败回滚。
-- `lifecycle/services/`：`settings_service`、`discovery`、`workbench`、`assistant`、`agent_mode`、`agent_engines`、`coding_tools`、`skill_registry`、`community`、`backup`、`diagnostics`、`endpoints`、`onboarding`、`works` 等业务服务。
+- `lifecycle/services/`：`settings_service`、`discovery`、`workbench`、`assistant`、`agent_mode`、`agent_engines`、`coding_tools`、`skill_registry`、`community`、`backup`、`diagnostics`、`endpoints`、`onboarding`、`works`、`open_webui`、`ai_3d` 等业务服务。
 - 生命周期数据以本机文件与单个 SQLite 文件保存；模型目录、配置与缓存为 JSON 文件，默认位于用户数据目录。
 
 ### 2.3 数据目录
@@ -74,6 +74,14 @@ cli.py / api.py / mcp_server.py      可选 CLI、HTTP API 与 MCP 入口
 - `drama/` 提供项目、剧集、场次、镜头、角色与资产、模板、八阶段流水线（剧本 → 资产 → 白模预演 → 关键帧 → 视频 → 配音 → 超分 → 合成）和 ComfyUI / 文本 / TTS / 超分适配器。
 - 未接入真实服务时，阶段结果会明确标记为占位预览（`simulated: true`），不会伪装成真实生成结果。
 - 工作台、AI 漫剧、MCP 工具与 CLI 共享同一服务层；外部工具调用受 `mcp_write_access` 等写访问开关约束。详见 [`DRAMA.md`](DRAMA.md)。
+- 独立通用聊天页面已移除；`WorkbenchService` 的底层文本会话/流式推理与 HTTP 路由继续保留，供 AI 漫剧、交给 AI、模型测试、AI 3D 建模与 Open WebUI 兼容桥接复用。工作台桌面端只保留画图流程与历史图像记录。
+
+## 4.1 模式分层与新增专业能力
+
+- **简单模式**：仅保留首次引导、模型部署、简化画图、AI 漫剧、交给 AI 等核心流程；不注册/不展示 Open WebUI、AI 3D 建模、ComfyUI、Blender、MCP 等复杂界面。
+- **专业模式**：承接完整参数、ComfyUI、MCP/端点、Open WebUI 兼容前端与 AI 3D 建模。
+- **Open WebUI 兼容桥接**：`lifecycle/services/open_webui.py` 提供可选的本地 OpenAI 兼容 HTTP 服务（默认关闭，仅绑定 `127.0.0.1`，Bearer token 鉴权，仅 `/v1/models` 与 `/v1/chat/completions`），通过 `WorkbenchService` 转发到真实本机模型；不捆绑/不复制 Open WebUI。详见 [`OPEN_WEBUI.md`](OPEN_WEBUI.md)。
+- **AI 3D 建模**：`lifecycle/services/ai_3d.py` 调用真实本地或端点文本模型生成 bpy 脚本，经 AST 导入/算子/字符串白名单校验与人工确认后，用独立 headless Blender 进程执行；项目目录隔离、备份恢复、超时/取消与 `.blend/.glb/.obj/preview.png` 输出。详见 [`AI_3D.md`](AI_3D.md)。
 
 ## 5. 扩展能力
 
@@ -104,5 +112,5 @@ cli.py / api.py / mcp_server.py      可选 CLI、HTTP API 与 MCP 入口
 
 - [`DESKTOP.md`](DESKTOP.md)：桌面端运行、构建与命令行参数
 - [`DEVELOPMENT.md`](DEVELOPMENT.md)：开发、测试与发布流程
-- [`DRAMA.md`](DRAMA.md)、[`CLOUD.md`](CLOUD.md)、[`SUPABASE.md`](SUPABASE.md)
+- [`DRAMA.md`](DRAMA.md)、[`AI_3D.md`](AI_3D.md)、[`OPEN_WEBUI.md`](OPEN_WEBUI.md)、[`CLOUD.md`](CLOUD.md)、[`SUPABASE.md`](SUPABASE.md)
 - [`TRUST_SNAPSHOT.md`](TRUST_SNAPSHOT.md)、[`SECURITY.md`](../SECURITY.md)

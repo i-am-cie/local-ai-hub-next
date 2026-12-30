@@ -151,7 +151,8 @@ def test_simple_wizard_renders_purpose_cards_without_jargon(qapp: QApplication) 
         page._render()
         texts = _texts(page)
         assert "你想用电脑做什么？" in texts
-        assert "和 AI 聊天" in texts
+        assert "文本与写作" in texts
+        assert "和 AI 聊天" not in texts
         assert "画一张图" in texts
         assert "做 AI 漫剧" in texts
         assert "一键准备" in texts

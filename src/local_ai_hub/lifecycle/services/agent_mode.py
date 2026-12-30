@@ -2723,7 +2723,7 @@ class AgentModeService:
             raise AgentModeError(
                 "未检测到可用的本地文本模型，无法运行内置 AI 助手；也没有找到可自动运行的外部引擎。",
                 repair_steps=[
-                    "在简单模式「聊天」页或「模型广场」部署并启动一个本地文本模型（如 Qwen3 8B），完成后回到这里点「重试」",  # noqa: E501
+                    "在「模型下载」准备并启动一个本地文本模型（如 Qwen3 8B），或到「AI 漫剧 / AI 3D 建模」使用已有文本模型，完成后回到这里点「重试」",  # noqa: E501
                     "或者安装并登录 Claude Code / Codex / OpenCode / DSH 之一，刷新本页后会自动优先使用它执行",
                     "当前任务没有被标成成功；如果只是画图，请确认已安装画图模型",
                 ],
@@ -2789,7 +2789,7 @@ class AgentModeService:
                         f"本地文本模型调用失败：{truncate_for_error(str(exc))}",
                         repair_steps=[
                             f"确认本地模型 {model.get('name') or model.get('runtime_model') or ''} 已启动且接口 {model.get('endpoint') or ''} 可访问",  # noqa: E501
-                            "在「聊天」页测试模型能否正常回复；如不可用，请重新启动模型或部署一个文本模型",
+                            "在「AI 漫剧」、模型测试或本机 OpenAI 兼容终端中验证模型能否正常回复；如不可用，请重新启动模型或部署一个文本模型",
                             "修复后点击「重试」",
                         ],
                         rollback=rollback,

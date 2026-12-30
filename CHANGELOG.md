@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The project follows
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-30
+
+### Added
+
+- **专业模式「Open WebUI 兼容前端」**：新增可选外部前端地址配置/连通性测试与一键打开入口；新增默认关闭、仅监听 `127.0.0.1` 的受保护本地 OpenAI 兼容桥接（Bearer token / `X-API-Key` 鉴权，`GET /v1/models` 与 `POST /v1/chat/completions`，支持流式 SSE 与非流式），真实转发到 `WorkbenchService` 的本地文本模型。不内置、不捆绑、不复制 Open WebUI；完整 token 只保存在本机并仅支持本机界面复制到剪贴板，状态/API 只返回末 4 位提示。新增服务 `lifecycle/services/open_webui.py`、路由 `lifecycle/api/routes_open_webui.py` 与桌面页面 `desktop/pages/open_webui.py`。
+- **专业模式「AI 3D 建模（Blender bpy）」**：自然语言需求 → 真实文本模型（本地模型或已启用 OpenAI/Ollama 端点）规划生成 bpy 脚本 → 只读脚本预览 → 显式确认 → 独立 headless Blender（`--background --factory-startup`）真实执行 → 渲染预览图并导出 `.blend / .glb / .obj`；支持连续自然语言修改、自动探测/manual 配置 Blender 路径、超时/取消、执行前备份与失败/取消/超时自动恢复、清晰错误日志；新增服务 `lifecycle/services/ai_3d.py`、路由 `lifecycle/api/routes_ai_3d.py` 与桌面页面 `desktop/pages/ai_3d.py`。
+- 新增自动化测试 `tests/test_v0300_open_webui.py`、`tests/test_v0300_ai_3d.py`、`tests/test_v0300_desktop_new_pages.py`，覆盖受保护桥接鉴权与流式协议、AI 3D 脚本白名单、审批/路径隔离/备份恢复，以及简单/专业模式入口分层与新页面离屏交互。
+- 新增文档 [`docs/OPEN_WEBUI.md`](docs/OPEN_WEBUI.md) 与 [`docs/AI_3D.md`](docs/AI_3D.md)，如实说明已实测范围与未验证边界。
+
+### Changed
+
+- **彻底移除独立通用聊天入口与页面**：简单模式首页删除「和 AI 聊天」卡片，引导用途卡改为「文本与写作」；简单模式画图工作台移除聊天 tab/输入框/聊天空态，只保留简化画图流程；专业模式工作台选中文本模型时不再显示聊天表单，改为说明卡并提供前往「Open WebUI 兼容前端」按钮；历史与「我的作品」不再展示聊天会话/对话分类。`WorkbenchService` 的底层文本推理、会话 CRUD、流式接口与 HTTP 路由完整保留，供 AI 漫剧、交给 AI、模型测试、AI 3D 建模与 Open WebUI 桥接复用。
+- **简单/专业模式分层**：简单模式不暴露 Open WebUI、AI 3D 建模（Blender）、ComfyUI、MCP/端点等复杂界面，保留引导、模型部署、简化画图、AI 漫剧、交给 AI 等核心流程；专业模式工作台分组新增「AI 3D 建模」与「Open WebUI 兼容前端」入口并注册页面元信息；沿用「专业模式」名称。
+- 更新 README、USER_GUIDE、ARCHITECTURE、DESKTOP 与文档索引，补充新能力入口、模式边界、应用内文案与相关 UI 断言；版本统一升至 `0.30.0`。
+
+### Security
+
+- Open WebUI 桥接严格绑定 `127.0.0.1`（禁止 0.0.0.0/局域网）、默认关闭、所有 `/v1/*` 请求强制 Bearer token 鉴权、请求体上限 1 MB，不在状态/日志/错误中返回完整密钥或堆栈。
+- AI 3D 生成脚本经 AST 强制白名单（仅 `bpy/mathutils/math` 导入，禁止文件读写、联网、子进程、删除/卸载、外部资产、导入导出算子与路径穿越/盘符绝对路径）；项目 ID 与产物路径限制在 `outputs/ai_3d/<项目>`；执行必须 `approved=true` 且匹配最新 `plan_id`；超时/取消终止 Blender 进程树并恢复备份。
+
 ## [0.29.6] - 2026-12-29
 
 ### Added

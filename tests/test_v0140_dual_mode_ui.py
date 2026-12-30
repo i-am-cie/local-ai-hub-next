@@ -175,7 +175,7 @@ def test_nav_group_and_child_order_matches_v0140() -> None:
         "preferences",
     ]
     assert [c[0] for c in NAV_GROUPS[0][3]] == ["dashboard"]
-    assert [c[0] for c in NAV_GROUPS[1][3]] == ["workbench", "coding_tools"]
+    assert [c[0] for c in NAV_GROUPS[1][3]] == ["workbench", "coding_tools", "ai_3d", "open_webui"]
     assert [c[0] for c in NAV_GROUPS[3][3]] == ["works"]
     assert [c[0] for c in NAV_GROUPS[4][3]] == ["community"]
     assert [c[0] for c in NAV_GROUPS[5][3]] == ["catalog", "model_plaza", "sync"]
@@ -215,7 +215,15 @@ def test_nav_group_and_child_order_matches_v0140() -> None:
     ]
     assert "workspace" not in [g[0] for g in SIMPLE_NAV_GROUPS]
     assert "workbench" not in [c[0] for g in SIMPLE_NAV_GROUPS for c in g[3]]
-    assert NAV_GROUPS[1][0] == "workspace" and [c[0] for c in NAV_GROUPS[1][3]] == ["workbench", "coding_tools"]
+    # v0.30: 复杂工作台 / 3D / Open WebUI 桥接不进入简单模式侧栏。
+    for hidden_key in ("ai_3d", "open_webui"):
+        assert hidden_key not in [c[0] for g in SIMPLE_NAV_GROUPS for c in g[3]]
+    assert NAV_GROUPS[1][0] == "workspace" and [c[0] for c in NAV_GROUPS[1][3]] == [
+        "workbench",
+        "coding_tools",
+        "ai_3d",
+        "open_webui",
+    ]
 
 
 def test_feedback_top_level_entry_opens_directly_in_both_modes(qapp, service) -> None:
@@ -298,7 +306,9 @@ def test_simple_mode_uses_eight_item_sidebar_without_workbench_and_lands_on_home
         wait_until(qapp, lambda: page._loaded)
         labels = [w.text() for w in page.findChildren(QLabel)]
         joined = "\n".join(labels)
-        assert "和 AI 聊天" in joined and "画一张图" in joined and "做 AI 漫剧" in joined
+        assert "画一张图" in joined and "做 AI 漫剧" in joined
+        # v0.30: 独立通用聊天入口已移除，首页不再出现聊天卡片。
+        assert "和 AI 聊天" not in joined and "开始聊天" not in joined
         # Simple mode may surface the detected GPU/VRAM in plain language, but
         # must keep ports/logs and other operator jargon out of the home page.
         assert "端口" not in joined and "日志" not in joined
@@ -382,7 +392,7 @@ def test_simple_downloads_page_groups_by_purpose_without_technical_filters(qapp,
         assert page.findChildren(QComboBox) == []
         texts = [w.text() for w in page.findChildren(QLabel)]
         joined = "\n".join(texts)
-        assert "聊天" in joined and "画图" in joined
+        assert "文本助手" in joined and "画图" in joined
         for forbidden in ("运行时", "口碑", "技术徽标", "ComfyUI", "Ollama"):
             assert forbidden not in joined
         buttons = [b.text() for b in page.findChildren(QPushButton)]
@@ -392,36 +402,37 @@ def test_simple_downloads_page_groups_by_purpose_without_technical_filters(qapp,
         qapp.processEvents()
 
 
-def test_simple_home_card_navigates_to_task_when_model_ready(qapp, service) -> None:
+def test_simple_home_card_navigates_to_image_task_when_model_ready(qapp, service) -> None:
     window = make_window(qapp, service, "simple")
     try:
         window.lifecycle.store.upsert_model(
             {
-                "uid": "managed:demo-chat",
-                "model_id": "demo-chat",
-                "name": "Demo Chat",
-                "category": "text",
+                "uid": "managed:demo-image",
+                "model_id": "demo-image",
+                "name": "Demo Image",
+                "category": "image",
                 "source": "managed",
-                "runtime": "ollama",
-                "runtime_model": "demo-chat:latest",
+                "runtime": "comfyui",
+                "runtime_model": "demo-image:latest",
                 "status": "running",
-                "endpoint": "http://127.0.0.1:11434",
-                "metadata": {"workbench_type": "chat"},
+                "endpoint": "http://127.0.0.1:8188",
+                "supported": True,
+                "metadata": {"workbench_type": "image", "checkpoint_name": "demo.safetensors"},
             }
         )
         window.navigate("dashboard")
         page = window.pages["dashboard"]
         wait_until(qapp, lambda: isinstance(page, SimpleHomePage) and page._loaded and page._models_loaded)
-        chat_btn = next(b for b in page.findChildren(QPushButton) if b.text() == "开始聊天")
+        image_btn = next(b for b in page.findChildren(QPushButton) if b.text() == "开始画图")
         nav_calls: list[tuple[str, dict]] = []
         original = window.navigate
         window.navigate = lambda key, params=None: (  # type: ignore[method-assign]
             nav_calls.append((str(key), dict(params or {}))) or original(key, params)
         )
-        chat_btn.click()
+        image_btn.click()
         wait_until(qapp, lambda: nav_calls)
         assert nav_calls[0][0] == "workbench"
-        assert nav_calls[0][1].get("task") == "chat"
+        assert nav_calls[0][1].get("task") == "image"
     finally:
         window.close()
         qapp.processEvents()

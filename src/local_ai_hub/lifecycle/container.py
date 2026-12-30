@@ -8,6 +8,7 @@ from typing import Any
 
 from local_ai_hub.benchmark import model_specs
 from local_ai_hub.drama import DramaService
+from local_ai_hub.lifecycle.services.ai_3d import Ai3dService
 from local_ai_hub.lifecycle.config import AppPaths, get_paths
 from local_ai_hub.lifecycle.core.catalog import ModelCatalog
 from local_ai_hub.lifecycle.core.hardware import HardwareDetector, HardwareSnapshot, pick_data_disk
@@ -27,6 +28,7 @@ from local_ai_hub.lifecycle.services.discovery import DiscoveryService
 from local_ai_hub.lifecycle.services.external_mcp import ExternalMcpService
 from local_ai_hub.lifecycle.services.mcp import McpServer
 from local_ai_hub.lifecycle.services.onboarding import OnboardingService
+from local_ai_hub.lifecycle.services.open_webui import OpenWebUiService
 from local_ai_hub.lifecycle.services.settings_service import SettingsService
 from local_ai_hub.lifecycle.services.skill_registry import SkillRegistryService
 from local_ai_hub.lifecycle.services.storage import StorageService
@@ -79,6 +81,8 @@ class AppContainer:
         self.storage = StorageService(self.paths, self)
         self.coding_tools = CodingToolsService(self.paths, self.store, self.settings)
         self.external_mcp = ExternalMcpService(self.paths, self.settings)
+        self.open_webui = OpenWebUiService(self)
+        self.ai_3d = Ai3dService(self)
         self.drama = DramaService(self)
         self.tools = ToolRegistry(self)
         self.mcp = McpServer(self, registry=self.tools)
@@ -267,6 +271,8 @@ class AppContainer:
         # 关闭顺序：先停部署引擎（等待 worker 落终态、回收托管子进程），
         # 确认没有后台写入后再关闭持久化存储；存储关闭失败不阻断退出。
         try:
+            with contextlib.suppress(Exception):
+                self.open_webui.close()
             self.engine.shutdown()
         finally:
             with contextlib.suppress(Exception):
