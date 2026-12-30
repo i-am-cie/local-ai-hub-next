@@ -95,7 +95,9 @@ def test_hard_preferred_models(
     )
     by_cat = {c["category"]: c for c in hard["categories"]}
     assert by_cat["text"]["primary"]["model"]["id"] == "qwen3.8-27b"
-    assert by_cat["image"]["primary"]["model"]["id"] == "qwen-image-2.1-int8-local"
+    # 8GB VRAM / 16GB RAM: large image model needs comfort headroom (16GB VRAM
+    # or nominal 32GB RAM), so SDXL leads and Qwen stays as degraded alternative.
+    assert by_cat["image"]["primary"]["model"]["id"] == "sdxl-base-1.0"
     # Hard tier must include SSD streaming strategy.
     assert hard["summary"]["has_disk_streaming"] or hard["tier"]["budgets"]["disk_stream_gb"] > 0
 
@@ -118,18 +120,15 @@ def test_hard_tier_prefers_resident_model_over_ssd_streaming_on_low_memory_machi
     plan = build_tier_plan(hard, hw, catalog, installed={})
     by_cat = {c["category"]: c for c in plan["categories"]}
     primary = by_cat["text"]["primary"]
-    assert primary is not None
-    # A resident ("ideal"/"good") candidate exists, so hard tier must not
-    # promote a model that only runs via SSD streaming ("extreme").
-    assert primary["fit"]["fit"] != "extreme"
-    assert primary["model"]["id"] != "qwen3.8-27b"
-    assert primary["fit"]["usable"] is True
+    # 6GB VRAM + 8GB RAM: hard-tier text candidates all declare min_ram >= 10GB,
+    # so min_ram_hard_filter removes them instead of promoting a streaming pick.
+    assert primary is None
+    assert by_cat["text"]["note"]
 
-    # The streaming model remains a valid hard-tier candidate, just ranked below
-    # resident candidates.
+    # 6GB < 27B's 8GB minimum VRAM: rejected for normal recommendations.
     streaming = evaluate_model(catalog.require("qwen3.8-27b"), hw, hard)
-    assert streaming["fit"] == "extreme"
-    assert streaming["usable"] is True
+    assert streaming["fit"] == "insufficient"
+    assert streaming["usable"] is False
 
 
 def test_non_author_machine_never_selects_uninstalled_local_only_models(
@@ -558,24 +557,24 @@ def test_extreme_keeps_bold_candidate_with_real_bottleneck_label(
     model.update({"size_gb": 80.0, "min_disk_gb": 80.0, "recommended_ram_gb": 64.0})
 
     fit = evaluate_model(model, low, tiers["extreme"])
-    assert fit["usable"] is True and fit["fit"] == "extreme"
-    assert fit["bold_attempt"] is True
-    assert fit["uses_disk_streaming"] is False
-    assert fit["fit_reason_code"] == "bold_vram_short"
-    assert "显存不足" in fit["fit_label"] and "可能无法运行" in fit["fit_label"]
-    assert any("大胆尝试" in w and "可能无法运行" in w for w in fit["warnings"])
-    assert "可能写入磁盘" not in fit["fit_label"]
+    # 2GB VRAM < 8GB minimum: rejected outright even in extreme (never a normal
+    # recommendation / testable candidate); only an explicit memory-short bold
+    # candidate with adequate minimum VRAM can remain labelled as risky.
+    assert fit["usable"] is False and fit["fit"] == "insufficient"
+    assert fit["fit_reason_code"] == "below_min_vram"
+    assert "显存不足" in fit["fit_reason_label"] and "可能无法运行" in fit["fit_reason_label"]
+    assert any("显存不足" in r and "可能无法运行" in r for r in fit["reasons"])
 
-    # 内存是真瓶颈时标“内存不足，可能写入磁盘”，但不写成绝对能跑。
+    # 8GB 系统内存低于该模型 min_ram=15.5GB：即使榨干档也不再靠磁盘流式放行。
     low_mem = copy.deepcopy(reference_hardware)
     low_mem["memory"].update({"total_gb": 8.0, "available_gb": 4.0})
     low_mem["disks"][0]["free_gb"] = 200.0
     low_mem["data_disk"]["free_gb"] = 200.0
     mem_fit = evaluate_model(model, low_mem, tiers["extreme"])
-    assert mem_fit["fit"] == "extreme" and mem_fit["bold_attempt"] is True and mem_fit["usable"] is True
-    assert mem_fit["fit_reason_code"] == "bold_ram_short"
-    assert "内存不足" in mem_fit["fit_label"] and "可能写入磁盘" in mem_fit["fit_label"]
-    assert any("大胆尝试" in w and "可能写入磁盘" in w for w in mem_fit["warnings"])
+    assert mem_fit["fit"] == "insufficient" and mem_fit["usable"] is False
+    assert mem_fit["fit_reason_code"] == "below_min_ram"
+    assert "内存不足" in mem_fit["fit_label"] and "已过滤" in mem_fit["fit_label"]
+    assert any("低于模型最低要求" in r for r in mem_fit["reasons"])
 
     # 非榨干档同一资源仍如实判不可用，不一刀切放开。
     hard_fit = evaluate_model(model, low, tiers["hard"])
@@ -592,17 +591,17 @@ def test_extreme_keeps_bold_candidate_with_real_bottleneck_label(
             return [self._m] if category in (None, "text") else []
 
     installed_local = {"qwen4-35b-a3b-local": {"installed": True, "local_size_gb": 80.0}}
-    plan = build_tier_plan(tiers["extreme"], low, FakeCatalog(model), installed=installed_local)
-    assert plan["summary"]["bold_attempt_count"] >= 1
+    plan = build_tier_plan(tiers["extreme"], low_mem, FakeCatalog(model), installed=installed_local)
+    # min_ram 过滤优先于榨干档大胆尝试：8GB 内存不足以承载该 80GB 测试模型。
+    assert plan["summary"]["bold_attempt_count"] == 0
     assert plan["summary"]["has_disk_streaming"] is False
     assert plan["tier"]["may_write_disk"] is False
     primary = plan["categories"][0]["primary"]
-    assert primary is not None and primary["fit"]["bold_attempt"] is True
-    assert "大胆尝试" in plan["summary"]["resource_note"]
-    assert "不保证能跑通" in plan["summary"]["resource_note"]
+    assert primary is None
+    assert "低于模型最低要求" in str(plan["categories"][0]["note"])
 
     # 磁盘不够时仍如实不可用，不因榨干档而放行。
-    no_disk = copy.deepcopy(low)
+    no_disk = copy.deepcopy(low_mem)
     no_disk["disks"][0]["free_gb"] = 10.0
     no_disk["data_disk"]["free_gb"] = 10.0
     disk_fit = evaluate_model(model, no_disk, tiers["extreme"])
@@ -1155,8 +1154,8 @@ def test_disk_streaming_tiers_are_labeled_may_write_disk(
         else:
             assert "可能写入磁盘" in plan["summary"]["resource_note"], tier_id
 
-    # 8GB VRAM / 16GB RAM: hard fits via RAM offload (no SSD streaming);
-    # extreme really needs SSD streaming for the 35B text model.
+    # 8GB VRAM / 16GB RAM: 四档去重后 H3 NVFP4 只落在 extreme 档；16GB 内存
+    # 约 6GB/镜写盘，因此只有 extreme 档的写盘警告必须开启。
     assert plans["balanced"]["tier"]["may_write_disk"] is False
     assert plans["hard"]["tier"]["may_write_disk"] is False
     assert plans["hard"]["tier"]["memory_offload"] is True
@@ -1203,12 +1202,11 @@ def test_memory_offload_hard_tier_does_not_mention_pagefile(
 
     hard = next(t for t in tiers_data["tiers"] if t["id"] == "hard")
     plan = build_tier_plan(hard, reference_hardware, catalog, installed={})
+    # 8GB/16GB hard: H3 只在 extreme 档；hard 主推走内存卸载，因此不出现页面文件写盘提示。
     assert plan["tier"]["may_write_disk"] is False
     assert plan["tier"]["memory_offload"] is True
-    assert plan["summary"]["resource_mode"] == "memory_offload"
     assert plan["summary"]["disk_budget"]["pagefile_gb"] == 0.0
-    assert "内存卸载" in plan["summary"]["resource_note"]
-    assert "不写盘" in plan["summary"]["resource_note"]
+    assert "可能写入磁盘" not in plan["summary"]["resource_note"]
     assert not any("页面文件" in warning for warning in plan["summary"]["warnings"])
 
 

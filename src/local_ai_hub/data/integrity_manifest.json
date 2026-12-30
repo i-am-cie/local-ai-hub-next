@@ -1,8 +1,8 @@
 {
   "algorithm": "ed25519",
-  "created_at": "2026-12-30T10:18:40+00:00",
+  "created_at": "2026-12-30T12:35:32+00:00",
   "files": {
-    "LocalAIHub.exe": "c50c8eba0b53474c49e86e4d66cf641bc5b8a9acd041103c9b2ac26b3bbdc5c4",
+    "LocalAIHub.exe": "5a88a2e7a14263c5095d3691bb1ea4aa875bc19d601a209c583503cc9fb0cf5d",
     "_internal/PySide6/Qt6Core.dll": "2ddd0de52a60683fb8ae000e81755334a2892eb75e3b7a720a5cf721e6539835",
     "_internal/PySide6/Qt6Gui.dll": "a03a55835fc415136c6853b3606dbf2bfb54869deffefb7b9529a2c56a8ca62e",
     "_internal/PySide6/Qt6Widgets.dll": "2cc6d2221d25d95c2571baabf6afbf7f014f2831e38939f1a206883db264ac76",
@@ -29,17 +29,19 @@
     "_internal/_wmi.pyd": "6fb2c6316628664319b2abcf961f0cbbac809966a65b653c86e7864ad8701496",
     "_internal/_zoneinfo.pyd": "d3c5adfed715d0a0510a85f5a333fd02e0e77f7d7463e17c1a419aa2042ffe5a",
     "_internal/_zstd.pyd": "54e6acfbc1cb27c9afea0e133cadac68b89869ff1a14eb0c678d40eb9c655347",
-    "_internal/base_library.zip": "dfa06e4d4eefb2bd230d49fae447f772d6581b965d02c33dac7b7f5a2cdf3bae",
+    "_internal/base_library.zip": "554b7504bbf0b7fe336c0e0a300741776fcc05a416c4a201d2c1305d857ea0c2",
     "_internal/httptools/parser/parser.cp314-win_amd64.pyd": "bdcb73e9154d6deb2bbc3bea2adb4855348f2e9099cf064bcbad95bbf9de0134",
     "_internal/httptools/parser/url_parser.cp314-win_amd64.pyd": "7f301c16f7bfea652ca1b31bb659dfea0e6f0796fa102fc4c91706f4fc961f22",
     "_internal/local_ai_hub/_native_core.cp314-win_amd64.pyd": "fd25cd20826a52011d0e37ed2837e7ca2f682ae763aafe785fb41bda5a08d349",
     "_internal/local_ai_hub/assets/app.ico": "f157e6d9363a34ca77a80c818b5dc2aa603c8016c12be6cfdc6a3df4cebaf4f7",
     "_internal/local_ai_hub/assets/app.png": "e85f7b249b47f4c404883dd90dc1ecd9e3b95d40ac5a85709d00334e7c0b31df",
     "_internal/local_ai_hub/data/gpu_catalog.json": "dc1ce8600f017bfd4e77b949f5d1fb272a09c79a0162c456ae6826e7a4db2132",
-    "_internal/local_ai_hub/data/model_catalog.json": "30874bc234a6bcab14a04babe018b028edca0e70fe26e61ed61cfddddca7f709",
+    "_internal/local_ai_hub/data/hardware_profiles.json": "47c972ee054f649e8c6355452c67284739544326f29ce198b34ec68d60e2cc35",
+    "_internal/local_ai_hub/data/model_catalog.json": "5358bdd5e7e4ddf2629523bd084a87c74814fdd1cdd6c5e7c540a1ed8b82f736",
+    "_internal/local_ai_hub/data/model_profiles.json": "0bba7c7a263e252d408a7b40de3e87bbb6d826c1572e83b6c5f991d5edd4731a",
     "_internal/local_ai_hub/data/tiers.json": "7838a031af81cf8200f95d53fd2164e1f0edd19c18fc46d3085ab392c9ff29ee",
-    "_internal/local_ai_hub/data/trust_snapshot.json": "0f956c4e255e9ed74e0e761eda5349f1a18fad2f4718d9d692e481c53a4837c9",
-    "_internal/local_ai_hub/data/trust_snapshot.json.sig": "aa5fd56a51770631172ba33fcc833cf1e65900c91c0829172855c8ec99d6c255",
+    "_internal/local_ai_hub/data/trust_snapshot.json": "09b196668246737aaddf620baa322e1359bc92921da4b6cb47b6711faa47b625",
+    "_internal/local_ai_hub/data/trust_snapshot.json.sig": "6c8d99c1a14594a741506da06195740012a150670a81e81bcc8f49139375e5fb",
     "_internal/local_ai_hub/drama/data/action_templates.json": "59bd9ee49ca2c01f93eccbaf130910146bb63d46b7b0104f7ece1c67267ad32e",
     "_internal/local_ai_hub/drama/data/genres.json": "176f4a93a4a62c77954b624ba9c06bf649d4d1bb10c8ef693eee33817b215c4a",
     "_internal/local_ai_hub/drama/data/project_templates.json": "3ec0e82c6d2fcd3af8f7a1f2f65b8d26e13cb90d429cb603aea535c69cfff6ee",
@@ -76,5 +78,5 @@
     "_internal/yaml/_yaml.cp314-win_amd64.pyd": "5ed26c5b45a2010b7cf4e51ddeec87d4bf1362b2c6190693dbc4af69ede2ada2"
   },
   "schema": 1,
-  "version": "0.30.3"
+  "version": "0.30.4"
 }

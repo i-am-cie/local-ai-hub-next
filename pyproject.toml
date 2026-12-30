@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "local-ai-hub"
-version = "0.30.3"
+version = "0.30.4"
 description = "面向 Windows 的本地 AI 工作台与模型管家：硬件适配、模型部署、Agent 任务、AI 漫剧与工作台"
 readme = "README.md"
 license = "AGPL-3.0-only"

@@ -6,6 +6,32 @@ All notable changes to this project are documented here. The project follows
 
 ## [Unreleased]
 
+## [0.30.4] - 2026-12-30
+
+### Added
+
+- **模型知识档案与硬件画像接入运行时**：新增 `src/local_ai_hub/data/model_profiles.json`（133 条：text 51 / image 21 / video 18 / upscale 12 / audio 14 / 3d 17）、`hardware_profiles.json` 与 `model_knowledge.py`。档案记录生成特点、擅长场景与限制、权重组/量化/运行配方、最低/推荐显存·内存·磁盘、runtime、证据来源与置信度、实测/估算标记及生命周期；`content_sha256` 与必填字段校验防止运行时与调研数据脱节。
+- **可部署池与研究档案分离**：只有 `runtime_status=supported`（66 条）进入 `tiers.py`、`personalized.py`、`model_trials.py`、`lifecycle/services/onboarding.py`、`lifecycle/core/recommender.py` 的统一推荐/测试池；`research`（62 条）与 `unsupported`（5 条）只作知识档案，不能伪装成一键可部署或作为凑数候选，`retired` 不入池。
+- **本地 overlay 与扩展导入接口**：支持 `model_profile_overlay.json` 原子写入、`import_model_profile_update`、`import_user_measurement`、`import_hardware_profile` 与 `evidence_overlay_for`；`benchmark_records/community_stats` 可以证据加权影响排序且保留来源/置信度。overlay 不允许把 `research` 提升为 `supported`；云端后端与大规模实测本轮未上线，schema 与加载入口已预留。
+- **推荐卡与测试卡展示中文生成特点**：引导、模型测试与个性化推荐卡展示档案中的擅长场景、输出特点、速度/画质/资源特征与限制；未安装模型不显示「（本机）」。
+- **v0.30.4 深色复核截图**：离屏 Qt 使用真实推荐/测试选项数据渲染 8GB+32GB 自然选优四档与档案生成特点、8GB+8GB 过滤 H3 与减少档位说明、24GB+16GB H3 6GB/镜写盘提示、AMD 非 CUDA 保守回退；截图为数据渲染复核图，非安装版人工点击实拍。
+
+### Fixed
+
+- **统一模型推荐：移除按单一硬件配置写死的特判**：根因是推荐分别由 `personalized.py::_band_profiles()`（按显存档硬编码模板）、`model_trials.py::_h3_nvfp4_preferred()`（CUDA+8GB+30GB 覆盖所有档位视频 H3 / 图像 Qwen）、`tiers.py::build_tier_plan()` 与 `onboarding.py::_catalog_options()`（`h3_promote` 仅 8GB+30GB）四套规则产生，导致不同入口结论分裂。现所有入口统一使用 `tiers.evaluate_model()` 的硬件 fit（显存/内存/磁盘/CUDA/空闲资源）与模型目录质量/速度/档案证据排序；旧 `_band_profiles` CUDA 写死模板不再覆盖运行时结果。
+- **每配置自然选优，不硬凑四档**：同一模型不得跨档重复（全局唯一）。每档先按真实 fit、质量与可用性独立选出最合适模型；若各档自然形成不同选择就展示，最优模型与其他档位冲突或候选不足时本档留空/减少档位并说明原因，不改推次优、未验证或重复模型凑数。这不是「必须四档都不同/必须尽量不同」的硬门槛。
+- **关键硬件规则**：4/6GB 过滤 27B/35B/H3/Qwen-Image 2.1 等重模型，4GB 保留 `Qwen3.5 4B` 等轻量兜底；8GB+8GB 因内存低于 H3 最低 16GB 需求在所有入口过滤 H3；8GB+16GB 图像仅保留 SDXL；8GB+32GB 图像/视频自然选到 `Qwen-Image 2.1 INT8` 与 `MiniMax H3 Ref2VA 33B NVFP4` 且 H3 零写盘；24GB+16GB 的 H3 文案按实际 16GB 内存提示「每镜约 6GB 写盘（spill）」，不套用 32GB 零写盘模板；内存标签按就近取整显示 32GB/16GB。
+- **非 CUDA（AMD/Intel/Apple/CPU）保守回退**：个性化建议、bundle 与 trial 不出现 CUDA 专属模型名；无适配方案时明确显示「暂无已适配的一键方案」并给出保守可用回退，不显示空白故障态；`lifecycle/core/recommender.py` 的独立 fit 与排序已委托统一引擎并保留空闲显存警告。
+- **数据与目录核对**：`model_catalog.json` 升 v13，H3 NVFP4 与 Qwen-Image 2.1 INT8 标记 `downloadable: true`，H3 补 `requires_pagefile_gb: 6.0`；保留 Hunyuan3D 已删、目录与档案名称/ID/量化/磁盘文件一致，不混入不存在权重。
+
+### Tests
+
+- 新增/重写 `tests/test_v0304_recommendation_matrix.py`：21 组 CUDA 矩阵跨入口一致性、非 CUDA 保守回退与禁用词扫描、跨档模型/bundle 唯一性、不足四档必须说明「不硬凑」、8GB+8GB 无 H3、24GB+16GB 写盘提示、133 条档案 schema/hash 校验与 overlay 证据来源测试。
+- 同步更新 `test_personalized.py`、`test_tiers.py`、`test_model_trials.py`、`test_v0210_audit_fixes.py`、`tests/lifecycle/test_catalog_recommender.py` 等；受影响回归 13 个测试文件 **255 passed**（日志 `dist/verify-v0.30.4/affected-regression.log`），改动模块 `ruff check` 与 `mypy` 通过（5 个核心模块 0 错），`check_version.py v0.30.4` 一致。
+
+### Changed
+
+- 版本统一升至 `0.30.4`：`LocalAIHub.version.txt` 数字版本字段 `(0, 30, 4, 0)`、`pyproject.toml`、`config.py`、安装器、README、USER_GUIDE、DESKTOP 与协作广播板同步更新；`release_security.py` 关键文件清单加入 `data/model_profiles.json`、`hardware_profiles.json`、`tiers.json`。
 ## [0.30.3] - 2026-12-30
 
 ### Security

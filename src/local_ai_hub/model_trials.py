@@ -24,10 +24,27 @@ from .benchmark import (
     hardware_fingerprint,
     latest_benchmark,
 )
-from .h3_reference import H3_NVFP4_DISPLAY_NAME
-from .tiers import build_tier_plan, evaluate_model, hardware_metrics
+from .h3_reference import (
+    H3_NVFP4_MEASURED_NOTE,
+    H3_RAM16_WARNING,
+    h3_variant,
+)
+from .model_knowledge import (
+    enrich_model,
+    hardware_profile_rule,
+    load_profile_store,
+    profile_public_fields,
+    sanitize_non_cuda_obj,
+)
+from .tiers import (
+    build_all_tiers,
+    display_name_for_model,
+    evaluate_model,
+    hardware_metrics,
+    model_is_recommendable,
+)
 
-QWEN_IMAGE_DISPLAY_NAME = "Qwen-Image 2.1 INT8（本机）"
+QWEN_IMAGE_DISPLAY_NAME = "Qwen-Image 2.1 INT8"
 TRIAL_STATE_FILENAME = "model_trials.json"
 
 # Coarse hardware buckets are uploaded instead of raw GPU/CPU/hostname details.
@@ -204,43 +221,244 @@ def resource_label_for_fit(fit: dict[str, Any]) -> tuple[str, str]:
     return str(fit.get("fit_label") or "可运行"), "gray"
 
 
-def _h3_nvfp4_preferred(hardware: dict[str, Any]) -> bool:
-    """Match the onboarding recommendation: 8GB+ CUDA with >=30GB RAM uses H3 NVFP4."""
+def _bundle_resource(
+    category: str,
+    model: dict[str, Any],
+    fit: dict[str, Any],
+    *,
+    write_warning: str = "",
+    resource_mode: str = "",
+) -> tuple[str, str, str]:
+    """Resource label + tone + explanation for a recommended companion model."""
 
-    metrics = hardware_metrics(hardware)
-    return bool(
-        float(metrics.get("has_cuda") or 0.0) >= 1.0
-        and float(metrics.get("vram_gb") or 0.0) >= 8.0
-        and float(metrics.get("ram_gb") or 0.0) >= 30.0
-    )
+    label, tone = resource_label_for_fit(fit)
+    note = ""
+    if category == "video" and h3_variant(model) == "nvfp4":
+        if write_warning or resource_mode == "ram_spill_16gb":
+            warning = write_warning or H3_RAM16_WARNING
+            label = "可能写入磁盘（16GB 内存 H3 每镜约 6GB 写盘）"
+            tone = "amber"
+            note = "MiniMax H3 NVFP4：" + warning
+        elif fit.get("uses_disk_streaming"):
+            label = "可能写入磁盘（H3 每镜约 6GB 写盘）"
+            tone = "amber"
+            note = "MiniMax H3 NVFP4：" + H3_RAM16_WARNING
+        elif resource_mode == "zero_write_32gb" or (fit.get("fit") == "ideal" and not fit.get("needs_offload")):
+            note = H3_NVFP4_MEASURED_NOTE
+        else:
+            note = f"系统内存流式；{H3_NVFP4_MEASURED_NOTE}"
+    elif category == "image" and "qwen-image-2.1" in str(model.get("id") or ""):
+        note = str(model.get("quant") or "") + "：" + str(model.get("description") or "")
+    elif fit.get("reasons"):
+        note = str(fit["reasons"][0])
+    return label, tone, note
 
 
-def _bundle_names(
-    plan: dict[str, Any], *, prefer_h3_video: bool = False, prefer_qwen_image: bool = False
-) -> list[dict[str, str]]:
-    names: list[dict[str, str]] = []
+def _bundle_names(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return companion models straight from the unified tier plan."""
+
+    bundles: list[dict[str, Any]] = []
     for cat in plan.get("categories") or []:
         category = str(cat.get("category") or "")
         if category not in {"image", "video", "3d"}:
             continue
         primary = cat.get("primary") or {}
         model = primary.get("model") if isinstance(primary, dict) else None
-        if isinstance(model, dict) and model.get("name"):
-            name = str(model.get("name"))
-            if category == "video" and prefer_h3_video:
-                name = H3_NVFP4_DISPLAY_NAME
-            elif category == "image" and prefer_qwen_image:
-                name = QWEN_IMAGE_DISPLAY_NAME
-            names.append({"category": category, "name": name})
-    return names
+        if not (isinstance(model, dict) and (model.get("name") or model.get("id"))):
+            continue
+        installed = bool(primary.get("installed"))
+        fit = primary.get("fit") or {}
+        write_warning = str(primary.get("write_warning") or "")
+        resource_mode = str(primary.get("resource_mode") or "")
+        label, tone, note = _bundle_resource(
+            category,
+            model,
+            fit,
+            write_warning=write_warning,
+            resource_mode=resource_mode,
+        )
+        bundles.append(
+            {
+                "category": category,
+                "model_id": str(model.get("id") or ""),
+                "name": display_name_for_model(model, installed=installed),
+                "installed": installed,
+                "available": True,
+                "fit": str(fit.get("fit") or ""),
+                "fit_label": str(fit.get("fit_label") or ""),
+                "needs_offload": bool(fit.get("needs_offload")),
+                "ssd_stream": bool(fit.get("uses_disk_streaming")) or bool(write_warning),
+                "write_warning": write_warning,
+                "resource_mode": resource_mode,
+                "resource_label": label,
+                "resource_tone": tone,
+                "note": note,
+                "generation_characteristics": dict(model.get("generation_characteristics") or {}),
+                "generation_summary": str(model.get("generation_summary") or ""),
+                "generation_highlight": str(model.get("generation_highlight") or ""),
+                "profile_confidence": str(model.get("profile_confidence") or ""),
+                "profile_evidence": list(model.get("profile_evidence") or []),
+                "profile": profile_public_fields(model),
+            }
+        )
+    return bundles
 
 
-def _tier_resource_summary(configs: list[dict[str, Any]]) -> tuple[str, str]:
-    if any(c["fit"]["uses_disk_streaming"] for c in configs):
+def _bundle_gaps(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    gaps: list[dict[str, Any]] = []
+    for cat in plan.get("categories") or []:
+        category = str(cat.get("category") or "")
+        if category not in {"image", "video", "3d"}:
+            continue
+        if cat.get("primary"):
+            continue
+        reason = str(cat.get("note") or "本档暂无已适配的可用主选")
+        gaps.append(
+            {
+                "category": category,
+                "name": str(cat.get("name") or category),
+                "reason": reason,
+                "omitted_due_to_cross_tier_dedupe": list(cat.get("omitted_due_to_cross_tier_dedupe") or []),
+            }
+        )
+    return gaps
+
+
+def _non_cuda_bundles(
+    *,
+    core_catalog: Any,
+    tier_id: str,
+    first_bundle_tier: str,
+    hardware: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Conservative fallback bundles for AMD/Intel/Apple/CPU.
+
+    Never emits CUDA-only model names.  When no adapted one-click recipe exists
+    (notably video) an explicit unavailable entry is returned instead of an
+    empty, unexplained bundle section.
+    """
+
+    conservative = hardware_profile_rule("non_cuda_conservative", {}) or {}
+    allowed = {
+        "image": [str(x) for x in (conservative.get("image") or [])],
+        "upscale": [str(x) for x in (conservative.get("upscale") or [])],
+        "3d": [str(x) for x in (conservative.get("3d") or [])],
+        "video": [],
+    }
+    vendor = str((hardware.get("accelerator") or {}).get("vendor") or "non-cuda").lower()
+    backend_note = f"非 CUDA（{vendor}）后端一键链路未适配，展示保守回退；需自行配置对应 ROCm/Vulkan/Metal/CPU 运行环境"
+    result: list[dict[str, Any]] = []
+    store = load_profile_store()
+    for category in ("image", "video", "3d"):
+        cat_name = {"image": "图像", "video": "视频", "3d": "3D"}[category]
+        if category == "video":
+            result.append(
+                {
+                    "category": category,
+                    "model_id": "",
+                    "name": "暂无已适配的一键方案",
+                    "installed": False,
+                    "available": False,
+                    "fit": "unavailable",
+                    "fit_label": "暂无已适配的一键方案",
+                    "needs_offload": False,
+                    "ssd_stream": False,
+                    "resource_label": "暂无已适配的一键方案",
+                    "resource_tone": "gray",
+                    "note": (
+                        f"{cat_name}：非 CUDA 后端暂无已适配的一键方案，"
+                        "不显示 CUDA 专属视频模型，也不作为可部署候选。"
+                    ),
+                }
+            )
+            continue
+        model = None
+        for mid in allowed.get(category) or []:
+            candidate = core_catalog.get(mid)
+            if not isinstance(candidate, dict):
+                continue
+            enriched = enrich_model(candidate)
+            if model_is_recommendable(enriched):
+                model = enriched
+                break
+        if not isinstance(model, dict):
+            result.append(
+                {
+                    "category": category,
+                    "model_id": "",
+                    "name": "暂无已适配的一键方案",
+                    "installed": False,
+                    "available": False,
+                    "fit": "unavailable",
+                    "fit_label": "暂无已适配的一键方案",
+                    "needs_offload": False,
+                    "ssd_stream": False,
+                    "resource_label": "暂无已适配的一键方案",
+                    "resource_tone": "gray",
+                    "note": f"{cat_name}：非 CUDA 后端暂无已适配的一键方案。",
+                }
+            )
+            continue
+        if tier_id == first_bundle_tier:
+            profile = store.profile_for(model.get("id")) or {}
+            result.append(
+                {
+                    "category": category,
+                    "model_id": str(model.get("id") or ""),
+                    "name": display_name_for_model(model, installed=False),
+                    "installed": False,
+                    "available": True,
+                    "fit": "degrade",
+                    "fit_label": "非 CUDA 保守回退",
+                    "needs_offload": False,
+                    "ssd_stream": False,
+                    "resource_label": "保守回退 · 需自配非 CUDA 后端",
+                    "resource_tone": "cyan",
+                    "note": backend_note,
+                    "generation_characteristics": sanitize_non_cuda_obj(
+                        dict(model.get("generation_characteristics") or {})
+                    ),
+                    "generation_summary": sanitize_non_cuda_obj(str(model.get("generation_summary") or "")),
+                    "generation_highlight": sanitize_non_cuda_obj(str(model.get("generation_highlight") or "")),
+                    "profile_confidence": str(model.get("profile_confidence") or ""),
+                    "profile_evidence": sanitize_non_cuda_obj(list(model.get("profile_evidence") or [])),
+                    "profile": sanitize_non_cuda_obj(profile_public_fields(model)) if profile else {},
+                }
+            )
+        else:
+            result.append(
+                {
+                    "category": category,
+                    "model_id": "",
+                    "name": "本档不重复展示保守回退模型",
+                    "installed": False,
+                    "available": False,
+                    "fit": "omitted",
+                    "fit_label": "跨档去重",
+                    "needs_offload": False,
+                    "ssd_stream": False,
+                    "resource_label": "非 CUDA 保守回退（已在前档展示）",
+                    "resource_tone": "gray",
+                    "note": (
+                        f"{cat_name}：非 CUDA 保守回退模型已在「{first_bundle_tier}」档展示，"
+                        f"本档不重复凑数；{backend_note}"
+                    ),
+                }
+            )
+    return result
+
+
+def _tier_resource_summary(
+    configs: list[dict[str, Any]], bundles: list[dict[str, Any]] | None = None
+) -> tuple[str, str]:
+    bundle_list = bundles or []
+    if any(c["fit"]["uses_disk_streaming"] for c in configs) or any(b.get("ssd_stream") for b in bundle_list):
         return "部分配置可能写入磁盘", "amber"
-    if any(c["fit"]["needs_offload"] for c in configs):
+    if any(c["fit"]["needs_offload"] for c in configs) or any(b.get("needs_offload") for b in bundle_list):
         return "部分配置走内存卸载（不写盘）", "cyan"
-    if any(c["fit"]["fit"] != "ideal" for c in configs):
+    if any(c["fit"]["fit"] != "ideal" for c in configs) or any(
+        b.get("fit") not in {"", "ideal"} for b in bundle_list
+    ):
         return "可运行，部分配置需就近释放资源（不写盘）", "cyan"
     return "全部全量驻留显存", "green"
 
@@ -279,8 +497,17 @@ def _dedupe_trial_cards(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
         configs = picks[str(card.get("id") or "")]
         if not configs:
             continue
-        label, tone = _tier_resource_summary(configs)
-        deduped.append({**card, "configs": configs, "resource_label": label, "resource_tone": tone})
+        label, tone = _tier_resource_summary(configs, card.get("bundles") or [])
+        warnings = list(card.get("bundle_warnings") or [])
+        deduped.append(
+            {
+                **card,
+                "configs": configs,
+                "resource_label": label,
+                "resource_tone": tone,
+                "bundle_warnings": warnings,
+            }
+        )
     return deduped
 
 
@@ -315,121 +542,223 @@ def build_trial_options(
             },
         }
     fingerprint = hardware_fingerprint(hardware)
-    categories = core_catalog.categories()
     community = community_stats or {}
-    prefer_h3_video = _h3_nvfp4_preferred(hardware)
-    prefer_qwen_image = prefer_h3_video
-    tier_cards: list[dict[str, Any]] = []
-    seen_pairs: set[tuple[str, str]] = set()
+    metrics = hardware_metrics(hardware)
+    is_cuda = bool(metrics["has_cuda"] >= 1)
+
+    # One unified multi-tier plan: per-category primaries are already
+    # de-duplicated across tiers and limited to runtime_status=supported.
+    all_plans = build_all_tiers(
+        tiers_data,
+        hardware,
+        core_catalog,
+        installed=installed_map,
+        launch_context=None,
+        strategy=None,
+        benchmark_records=benchmark_records,
+        community_stats=community,
+    )
+    plans_by_id = {str(plan.get("id") or ""): plan for plan in all_plans.get("tiers") or []}
+    pending: list[dict[str, Any]] = []
+    used_text_ids: set[str] = set()
 
     for tier in tiers_data.get("tiers") or []:
         tier_id = str(tier.get("id") or "")
         if not tier_id:
             continue
-        plan = build_tier_plan(
-            tier,
-            hardware,
-            core_catalog,
-            installed=installed_map,
-            categories=categories,
-            launch_context=None,
-            strategy=None,
-        )
+        plan = plans_by_id.get(tier_id)
+        if not isinstance(plan, dict):
+            continue
         text_cat = next((c for c in plan.get("categories") or [] if c.get("category") == "text"), None)
         if not text_cat:
             continue
-        raw_items: list[dict[str, Any]] = []
-        if text_cat.get("primary"):
-            raw_items.append(text_cat["primary"])
-        raw_items.extend(text_cat.get("alternatives") or [])
-
-        configs: list[dict[str, Any]] = []
-        for item in raw_items:
-            model = item.get("model") or {}
-            model_id = str(model.get("id") or "")
-            pair = (tier_id, model_id)
-            if not model_id or pair in seen_pairs:
-                continue
-            seen_pairs.add(pair)
-            life_model = lifecycle_catalog.get(model_id)
-            if not isinstance(life_model, dict):
-                continue
-            ollama = (life_model.get("deploy") or {}).get("ollama") or {}
-            pull = str(ollama.get("pull") or "").strip()
-            if not pull:
-                continue
-            fit = dict(item.get("fit") or {})
-            installed = bool(item.get("installed")) or bool((installed_map.get(model_id) or {}).get("installed"))
-            record = latest_benchmark(benchmark_records, model_id, fingerprint)
-            prediction = estimate_performance(model, hardware, benchmark=record)
-            numeric = predict_text_metrics(model, hardware, benchmark=record)
-            resource_label, resource_tone = resource_label_for_fit(fit)
-            comm = community.get(model_id)
-            configs.append(
-                {
-                    "id": f"{tier_id}:{model_id}",
-                    "tier_id": tier_id,
-                    "tier_name": str(tier.get("name") or tier_id),
-                    "tier_color": str(tier.get("color") or ""),
-                    "model_id": model_id,
-                    "name": str(model.get("name") or model_id),
-                    "quant": str(model.get("quant") or ""),
-                    "size_gb": round(float(model.get("size_gb") or 0.0), 2),
-                    "runtime": "ollama",
-                    "ollama_model": pull,
-                    "description": str(model.get("description") or ""),
-                    "quality_score": float(model.get("quality_score") or 0.0),
-                    "speed_score": float(model.get("speed_score") or 0.0),
-                    "installed": installed,
-                    "downloadable": True,
-                    "testable": True,
-                    "fit": {
-                        "fit": str(fit.get("fit") or ""),
-                        "fit_label": str(fit.get("fit_label") or ""),
-                        "usable": bool(fit.get("usable")),
-                        "needs_offload": bool(fit.get("needs_offload")),
-                        "uses_disk_streaming": bool(fit.get("uses_disk_streaming")),
-                        "resource_label": resource_label,
-                        "resource_tone": resource_tone,
-                    },
-                    "prediction": {
-                        **numeric,
-                        "headline": str(prediction.get("headline") or ""),
-                        "source": str(prediction.get("source") or ""),
-                        "items": list(prediction.get("items") or []),
-                    },
-                    "predicted": {
-                        "tokens_per_sec": numeric["tokens_per_sec"],
-                        "ttft_s": numeric["ttft_s"],
-                        "time_512_s": numeric["time_512_s"],
-                    },
-                    "community": comm if isinstance(comm, dict) and comm.get("samples") else None,
-                }
-            )
-        if not configs:
+        primary = text_cat.get("primary")
+        if not isinstance(primary, dict):
             continue
+        model = primary.get("model") or {}
+        model_id = str(model.get("id") or "")
+        if not model_id or model_id in used_text_ids:
+            continue
+        life_model = lifecycle_catalog.get(model_id)
+        if not isinstance(life_model, dict):
+            continue
+        ollama = (life_model.get("deploy") or {}).get("ollama") or {}
+        pull = str(ollama.get("pull") or "").strip()
+        if not pull:
+            continue
+        fit = dict(primary.get("fit") or {})
+        if not fit.get("usable") or fit.get("bold_attempt"):
+            continue
+        used_text_ids.add(model_id)
+        installed = bool(primary.get("installed")) or bool((installed_map.get(model_id) or {}).get("installed"))
+        record = latest_benchmark(benchmark_records, model_id, fingerprint)
+        prediction = estimate_performance(model, hardware, benchmark=record)
+        numeric = predict_text_metrics(model, hardware, benchmark=record)
+        resource_label, resource_tone = resource_label_for_fit(fit)
+        comm = community.get(model_id)
+        overlay = primary.get("evidence_overlay") if isinstance(primary.get("evidence_overlay"), dict) else {}
+        config = {
+            "id": f"{tier_id}:{model_id}",
+            "tier_id": tier_id,
+            "tier_name": str(tier.get("name") or tier_id),
+            "tier_color": str(tier.get("color") or ""),
+            "model_id": model_id,
+            "name": str(model.get("name") or model_id),
+            "quant": str(model.get("quant") or ""),
+            "size_gb": round(float(model.get("size_gb") or 0.0), 2),
+            "runtime": "ollama",
+            "ollama_model": pull,
+            "description": str(model.get("description") or ""),
+            "quality_score": float(model.get("quality_score") or 0.0),
+            "speed_score": float(model.get("speed_score") or 0.0),
+            "installed": installed,
+            "downloadable": True,
+            "testable": True,
+            "runtime_status": "supported",
+            "fit": {
+                "fit": str(fit.get("fit") or ""),
+                "fit_label": str(fit.get("fit_label") or ""),
+                "usable": bool(fit.get("usable")),
+                "needs_offload": bool(fit.get("needs_offload")),
+                "uses_disk_streaming": bool(fit.get("uses_disk_streaming")),
+                "resource_label": resource_label,
+                "resource_tone": resource_tone,
+            },
+            "prediction": {
+                **numeric,
+                "headline": str(prediction.get("headline") or ""),
+                "source": str(prediction.get("source") or ""),
+                "items": list(prediction.get("items") or []),
+            },
+            "predicted": {
+                "tokens_per_sec": numeric["tokens_per_sec"],
+                "ttft_s": numeric["ttft_s"],
+                "time_512_s": numeric["time_512_s"],
+            },
+            "community": comm if isinstance(comm, dict) and comm.get("samples") else None,
+            "evidence_overlay": overlay,
+            "generation_characteristics": dict(model.get("generation_characteristics") or {}),
+            "generation_summary": str(model.get("generation_summary") or ""),
+            "generation_highlight": str(model.get("generation_highlight") or ""),
+            "profile_confidence": str(model.get("profile_confidence") or ""),
+            "profile_evidence": list(model.get("profile_evidence") or []),
+            "profile": profile_public_fields(model),
+        }
+        pending.append(
+            {
+                "tier": tier,
+                "tier_id": tier_id,
+                "plan": plan,
+                "config": config,
+            }
+        )
+
+    if not pending:
+        return {
+            "generated_at": _now(),
+            "hardware": {
+                "summary": str((hardware.get("profile") or {}).get("summary") or hardware.get("summary") or ""),
+                "gpu_name": str((hardware.get("accelerator") or {}).get("primary_gpu") or ""),
+                "vram_gb": round(float(metrics["vram_gb"] or 0.0), 1),
+                "ram_gb": round(float(metrics["ram_gb"] or 0.0), 1),
+                "has_cuda": is_cuda,
+                "fingerprint": fingerprint,
+            },
+            "recommended_tier": recommended_tier,
+            "tiers": [],
+            "tier_shortage": {
+                "available_tiers": 0,
+                "requested_tiers": len(tiers_data.get("tiers") or []),
+                "reason": "当前硬件没有可一键部署/测试且满足最低资源要求的文本模型；未使用未适配模型或重复模型凑数。",
+            },
+            "last_run": last_run or empty_trial_state()["run"],
+        }
+
+    first_bundle_tier = pending[0]["tier_id"]
+    pending_ids = {entry["tier_id"] for entry in pending}
+    merge_target = pending[-1]["tier_id"]
+    merge_bundles: dict[str, dict[str, Any]] = {}
+    for omitted_id, omitted_plan in plans_by_id.items():
+        if omitted_id in pending_ids:
+            continue
+        for bundle in _bundle_names(omitted_plan):
+            if not bundle.get("model_id"):
+                continue
+            merge_bundles.setdefault(str(bundle.get("category") or ""), bundle)
+    tier_cards: list[dict[str, Any]] = []
+    for entry in pending:
+        tier = entry["tier"]
+        tier_id = entry["tier_id"]
+        plan = entry["plan"]
+        config = entry["config"]
         summary = plan.get("summary") or {}
-        mode = str(summary.get("resource_mode") or ("empty" if not configs else "resident"))
-        tier_resource_label, tier_resource_tone = _tier_resource_summary(configs)
+        mode = str(summary.get("resource_mode") or "resident")
+        if is_cuda:
+            bundles = _bundle_names(plan)
+            if tier_id == merge_target and merge_bundles:
+                present = {str(b.get("category") or "") for b in bundles if b.get("model_id")}
+                for cat_id, extra in merge_bundles.items():
+                    if cat_id not in present:
+                        bundles.append(extra)
+                        present.add(cat_id)
+            bundle_gaps = _bundle_gaps(plan)
+        else:
+            bundles = _non_cuda_bundles(
+                core_catalog=core_catalog,
+                tier_id=tier_id,
+                first_bundle_tier=first_bundle_tier,
+                hardware=hardware,
+            )
+            bundle_gaps = []
+        tier_resource_label, tier_resource_tone = _tier_resource_summary([config], bundles)
+        bundle_warnings: list[str] = []
+        for bundle in bundles:
+            note = str(bundle.get("note") or "")
+            if (
+                note
+                and (bundle.get("ssd_stream") or bundle.get("needs_offload") or bundle.get("write_warning"))
+                and note not in bundle_warnings
+            ):
+                bundle_warnings.append(note)
         tier_cards.append(
             {
                 "id": tier_id,
                 "name": str(tier.get("name") or tier_id),
                 "english": str(tier.get("english") or ""),
                 "tagline": str(tier.get("tagline") or ""),
-                "description": str(tier.get("description") or ""),
+                "description": (
+                    str(tier.get("description") or "")
+                    if is_cuda
+                    else (
+                        "非 CUDA 后端按保守回退评估：视频暂无已适配的一键方案，"
+                        "其余品类仅展示保守可用选项（详见配套说明），不套用 CUDA 专属档位描述。"
+                    )
+                ),
                 "color": str(tier.get("color") or ""),
                 "recommended": tier_id == recommended_tier,
                 "resource_mode": mode,
                 "resource_label": tier_resource_label,
                 "resource_tone": tier_resource_tone,
-                "bundles": _bundle_names(plan, prefer_h3_video=prefer_h3_video, prefer_qwen_image=prefer_qwen_image),
-                "configs": configs,
+                "bundles": bundles,
+                "bundle_gaps": bundle_gaps,
+                "bundle_warnings": bundle_warnings,
+                "configs": [config],
             }
         )
 
+    tier_cards = _dedupe_trial_bundles(tier_cards)
     tier_cards = _dedupe_trial_cards(tier_cards)
-    metrics = hardware_metrics(hardware)
+    shortage = None
+    requested = len(tiers_data.get("tiers") or [])
+    if len(tier_cards) < requested:
+        shortage = {
+            "available_tiers": len(tier_cards),
+            "requested_tiers": requested,
+            "reason": (
+                f"当前硬件按真实 fit、质量与可用性自然选出 {len(tier_cards)} 个彼此不重复的可一键部署/测试文本档位；"
+                "候选不足或最优模型与其他档位冲突时宁可减少展示并说明，坚决不硬凑四档，不用次优、未适配或重复模型填充。"
+            ),
+        }
     return {
         "generated_at": _now(),
         "hardware": {
@@ -437,13 +766,47 @@ def build_trial_options(
             "gpu_name": str((hardware.get("accelerator") or {}).get("primary_gpu") or ""),
             "vram_gb": round(float(metrics["vram_gb"] or 0.0), 1),
             "ram_gb": round(float(metrics["ram_gb"] or 0.0), 1),
-            "has_cuda": bool(metrics["has_cuda"] >= 1),
+            "has_cuda": is_cuda,
             "fingerprint": fingerprint,
         },
         "recommended_tier": recommended_tier,
         "tiers": tier_cards,
+        "tier_shortage": shortage,
+        "tier_deduplication": all_plans.get("tier_deduplication") or {},
         "last_run": last_run or empty_trial_state()["run"],
     }
+
+
+def _dedupe_trial_bundles(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drop duplicate companion models across tiers and record an explicit gap."""
+
+    seen: dict[str, str] = {}
+    out: list[dict[str, Any]] = []
+    for card in cards:
+        kept: list[dict[str, Any]] = []
+        gaps = list(card.get("bundle_gaps") or [])
+        tier_name = str(card.get("name") or card.get("id") or "")
+        for bundle in card.get("bundles") or []:
+            mid = str(bundle.get("model_id") or "")
+            if not mid:
+                kept.append(bundle)
+                continue
+            category = str(bundle.get("category") or "")
+            key = f"{category}:{mid}"
+            if key in seen:
+                gaps.append(
+                    {
+                        "category": category,
+                        "name": str(bundle.get("name") or category),
+                        "reason": f"该模型已在「{seen[key]}」档推荐，本档为避免跨档重复已省略（不重复凑数）。",
+                        "omitted_due_to_cross_tier_dedupe": [mid],
+                    }
+                )
+                continue
+            seen[key] = tier_name
+            kept.append(bundle)
+        out.append({**card, "bundles": kept, "bundle_gaps": gaps})
+    return out
 
 
 def anonymized_upload_rows(

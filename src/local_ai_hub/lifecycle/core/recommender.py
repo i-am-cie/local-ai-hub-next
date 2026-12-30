@@ -45,6 +45,25 @@ def _now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+def _snapshot_hw_dict(hardware: HardwareSnapshot, disk_free_gb: float | None = None) -> dict[str, Any]:
+    """Convert a lifecycle HardwareSnapshot to the canonical tiers hardware dict."""
+
+    hw_dict: dict[str, Any] = {
+        "accelerator": dict(hardware.accelerator or {}),
+        "memory": dict(hardware.memory or {}),
+        "gpus": list(hardware.gpus or []),
+        "disks": list(hardware.disks or []),
+        "cpu": dict(hardware.cpu or {}),
+        "os": hardware.os_name,
+    }
+    if disk_free_gb is not None:
+        hw_dict["data_disk"] = {"free_gb": float(disk_free_gb), "name": "lifecycle-disk"}
+    elif hardware.disks:
+        chosen = max(hardware.disks, key=lambda d: float(d.get("free_gb") or 0.0))
+        hw_dict["data_disk"] = dict(chosen)
+    return hw_dict
+
+
 def _model_brief(model: dict[str, Any]) -> dict[str, Any]:
     keys = (
         "id",
@@ -76,6 +95,14 @@ def _model_brief(model: dict[str, Any]) -> dict[str, Any]:
         "community_note",
         "community_links",
         "workbench",
+        "runtime_status",
+        "runtime_ready",
+        "generation_summary",
+        "generation_characteristics",
+        "generation_highlight",
+        "profile_confidence",
+        "profile_evidence",
+        "profile",
     )
     return {k: model.get(k) for k in keys if k in model}
 
@@ -94,145 +121,123 @@ class Recommender:
         *,
         allow_bold: bool = False,
     ) -> dict[str, Any]:
-        vram = float(hardware.accelerator.get("vram_total_gb") or 0.0)
-        vram_free = float(hardware.accelerator.get("vram_free_gb") or 0.0)
-        has_cuda = bool(hardware.accelerator.get("has_cuda"))
-        ram = float(hardware.memory.get("total_gb") or 0.0)
-        # When neither GPU nor memory could be probed, any "ideal/good" badge
-        # would be a fabricated promise.  Keep the fit key for compatibility
-        # but downgrade the human label so the UI never overstates suitability.
-        hardware_known = bool((has_cuda and vram > 0) or ram > 0)
-        vram_eff = vram + VRAM_TOLERANCE_GB if vram > 0 else 0.0
-        ram_eff = ram + RAM_TOLERANCE_GB
-        if disk_free_gb is None:
-            disks = hardware.disks or []
-            if self.paths is not None:
-                chosen = pick_data_disk(disks, self.paths.data_dir)
-            else:
-                chosen = max(disks, key=lambda d: d.get("free_gb", 0)) if disks else None
-            disk_free_gb = float((chosen or {}).get("free_gb") or 0.0)
+        """Evaluate via the single canonical tier evaluator (no separate fit math).
 
-        min_vram = float(model.get("min_vram_gb") or 0)
-        rec_vram = float(model.get("recommended_vram_gb") or min_vram)
-        min_ram = float(model.get("min_ram_gb") or 0)
-        rec_ram = float(model.get("recommended_ram_gb") or min_ram)
-        min_disk = float(model.get("min_disk_gb") or model.get("size_gb") or 0)
+        HardwareSnapshot is converted to the same dict shape used by tiers,
+        personalized advice, onboarding and model trials; scoring, min-RAM /
+        min-VRAM filtering and profile evidence all come from that engine.
+        """
+        from local_ai_hub.model_knowledge import enrich_model
+        from local_ai_hub.tiers import canonical_evaluation_tier
+        from local_ai_hub.tiers import evaluate_model as canonical_evaluate_model
+        from local_ai_hub.tiers import hardware_metrics as canonical_hardware_metrics
+
+        hw_dict = _snapshot_hw_dict(hardware, disk_free_gb)
+        metrics = canonical_hardware_metrics(hw_dict)
+        hardware_known = bool((metrics["has_cuda"] >= 1 and metrics["vram_gb"] > 0) or metrics["ram_gb"] > 0)
+        enriched = enrich_model(model)
+        result = canonical_evaluate_model(enriched, hw_dict, canonical_evaluation_tier(), installed=None)
+        fit = str(result.get("fit") or "insufficient")
+        bold_attempt = bool(result.get("bold_attempt"))
+        if bold_attempt and not allow_bold and fit == "extreme":
+            # 非榨干档不启用大胆尝试：调用方要求保守评估时按不满足处理。
+            fit = "insufficient"
+            bold_attempt = False
+            result = dict(result)
+            result["fit"] = "insufficient"
+            result["usable"] = False
+            result["bold_attempt"] = False
+            result.setdefault("reasons", [])
+            result["reasons"] = list(result.get("reasons") or []) + [
+                "当前档位不启用大胆尝试候选；仅在榨干档允许查看带风险的尝试项"
+            ]
         runtime = model.get("runtime")
         deploy_spec = (model.get("deploy") or {}).get(runtime or "", {}) or {}
         needs_custom_nodes = bool(deploy_spec.get("custom_nodes"))
-
-        reasons: list[str] = []
-        warnings: list[str] = []
-        fit = "insufficient"
-        bold_attempt = False
-        bold_label = ""
-
-        disk_ok = disk_free_gb >= min_disk
-        if not disk_ok:
-            reasons.append(f"磁盘剩余 {disk_free_gb:.1f} GB，低于最低需求 {min_disk:.1f} GB")
-        elif not has_cuda or vram <= 0:
-            # CPU-only path: only text models are practical.
-            if runtime == "ollama":
-                if ram_eff >= rec_ram:
-                    fit = "good"
-                    reasons.append(f"无可用 GPU，可用 CPU + {ram:.1f} GB 内存推理（速度慢于 GPU）")
-                    reasons.append(f"内存 {ram:.1f} GB ≥ 推荐 {rec_ram:g} GB")
-                elif ram_eff >= min_ram:
-                    fit = "tight"
-                    reasons.append(f"内存 {ram:.1f} GB 仅达到最低需求 {min_ram:g} GB，CPU 推理速度较慢")
-            else:
-                reasons.append("该品类需要 GPU 加速，当前未检测到可用的 CUDA GPU")
-        elif vram_eff >= rec_vram and ram_eff >= rec_ram:
-            fit = "ideal"
-            reasons.append(f"显存 {vram:.1f} GB ≥ 推荐 {rec_vram:g} GB")
-            reasons.append(f"内存 {ram:.1f} GB ≥ 推荐 {rec_ram:g} GB")
-        elif vram_eff >= min_vram and ram_eff >= min_ram:
-            fit = "good"
-            reasons.append(f"显存 {vram:.1f} GB 满足最低需求 {min_vram:g} GB（推荐 {rec_vram:g} GB）")
-            reasons.append(f"内存 {ram:.1f} GB 满足最低需求 {min_ram:g} GB")
-        elif ram_eff >= rec_ram and runtime in {"ollama", "python"}:
-            fit = "tight"
-            reasons.append(f"显存 {vram:.1f} GB 不足，可依赖 {ram:.1f} GB 内存做部分卸载，速度受限")
-        else:
-            reasons.append(
-                f"显存 {vram:.1f} GB / 内存 {ram:.1f} GB 低于最低需求（显存 {min_vram:g} GB / 内存 {min_ram:g} GB）"
+        reasons = list(result.get("reasons") or [])
+        warnings = list(result.get("warnings") or [])
+        acc = hw_dict.get("accelerator") or {}
+        vram_total_live = float(acc.get("vram_total_gb") or 0.0)
+        vram_free_live = acc.get("vram_free_gb")
+        if (
+            metrics["has_cuda"] >= 1
+            and vram_total_live > 0
+            and vram_free_live is not None
+            and float(vram_free_live) < max(2.0, vram_total_live * 0.45)
+            and not any("空闲显存" in str(w) for w in warnings)
+        ):
+            warnings.append(
+                f"当前空闲显存偏低（空闲 {float(vram_free_live):g} GB / 共 {vram_total_live:g} GB），"
+                "运行前请关闭浏览器硬件加速、游戏和 ComfyUI 等占用显存的程序"
             )
-
-        # 榨干档不因显存/内存紧就直接判不可用：保留“大胆上”的候选，按真实瓶颈标注。
-        # 磁盘不足、无 CUDA 的媒体品类仍然如实判不满足，不放行。
-        if fit == "insufficient" and allow_bold and has_cuda and vram > 0 and disk_ok:
-            bold_attempt = True
-            fit = "extreme"
-            if ram_eff < min_ram:
-                bold_label = "内存不足，可能写入磁盘（大胆尝试，可能无法运行）"
-                warnings.append(
-                    "榨干档保留大胆尝试候选：内存不足，可能写入磁盘并可能无法运行；请确保页面文件位于高速 SSD 并留足空间"
-                )
-            else:
-                bold_label = "显存不足，可能无法运行（大胆尝试）"
-                warnings.append(
-                    "榨干档保留大胆尝试候选：显存不足，可能无法运行；请先关闭占用显存/内存的后台程序，失败属预期"
-                )
-            reasons.append(bold_label)
-
-        if fit not in {"insufficient"} and has_cuda and vram_free and vram_free < min_vram:
-            warnings.append(f"当前空闲显存仅 {vram_free:.1f} GB（低于最低需求 {min_vram:g} GB），请先释放显存占用")
-        if fit != "insufficient" and disk_free_gb < float(model.get("size_gb") or 0) * 1.5:
-            warnings.append(f"磁盘余量偏紧：剩余 {disk_free_gb:.1f} GB，模型约 {model.get('size_gb', 0)} GB")
-        if fit != "insufficient" and needs_custom_nodes:
+        if needs_custom_nodes and fit != "insufficient":
             warnings.append("部署时需要额外安装 ComfyUI 自定义节点（平台会自动处理）")
-
         quality = float(model.get("quality_score") or 0)
         speed = float(model.get("speed_score") or 0)
         base = quality * 0.72 + speed * 0.18 + (0.1 if model.get("support_level") == "ready" else 0.0)
         score = round(base * FIT_WEIGHTS.get(fit, 0.0), 2)
-
-        # Map fit onto the supported / degraded / unsupported compatibility level.
-        # A CUDA card with a workable fit is "supported"; CPU-only or partial
-        # offload fits are "degraded"; anything below the minimum is "unsupported".
         if fit == "insufficient":
             compatibility = "unsupported"
             degrade_note = reasons[0] if reasons else "当前硬件不满足最低需求"
         elif fit == "extreme":
             compatibility = "degraded"
-            degrade_note = bold_label or "榨干档大胆尝试：显存/内存吃紧，可能无法运行"
-        elif fit == "tight" or not has_cuda:
+            degrade_note = str(result.get("fit_label") or "榨干档大胆尝试：显存/内存吃紧，可能无法运行")
+        elif fit == "tight" or metrics["has_cuda"] < 1:
             compatibility = "degraded"
-            if not has_cuda:
-                degrade_note = "无可用 GPU 加速，按 CPU + 内存推理，速度慢于 GPU"
-            else:
-                degrade_note = "显存/内存吃紧，依赖部分卸载运行，速度受限"
+            degrade_note = (
+                "无可用 GPU 加速，按 CPU + 内存推理，速度慢于 GPU"
+                if metrics["has_cuda"] < 1
+                else "显存/内存吃紧，依赖部分卸载运行，速度受限"
+            )
         else:
             compatibility = "supported"
             degrade_note = ""
-
+        fit_label = FIT_LABELS.get(fit, "不满足")
+        if not hardware_known:
+            fit_label = "适配未确认（未检测到硬件）"
+        elif fit == "ideal":
+            fit_label = str(result.get("fit_label") or "可驻留内存") if metrics["has_cuda"] < 1 else "极佳适配"
+        elif fit == "good":
+            fit_label = "可用"
+        elif fit == "tight":
+            fit_label = "吃紧"
+        elif fit == "extreme":
+            fit_label = str(result.get("fit_reason_label") or "大胆尝试 · 可能无法运行")
         return {
             "fit": fit,
-            "fit_label": (
-                "适配未确认（未检测到硬件）"
-                if not hardware_known
-                else (bold_label or FIT_LABELS[fit])
-            ),
+            "fit_label": fit_label,
             "bold_attempt": bold_attempt,
             "score": score,
             "hardware_known": hardware_known,
             "reasons": reasons,
             "warnings": warnings,
-            "usable": fit != "insufficient",
+            "usable": bool(result.get("usable")) and (fit != "insufficient" or bool(allow_bold and bold_attempt)),
             "needs_custom_nodes": needs_custom_nodes,
-            # Additive compatibility mapping; existing callers keep the keys above.
             "compatibility": compatibility,
             "compatibility_label": COMPATIBILITY_LABELS[compatibility],
             "degrade_note": degrade_note,
+            "canonical_fit": result,
+            "profile": {
+                "runtime_status": enriched.get("runtime_status"),
+                "generation_summary": enriched.get("generation_summary"),
+                "generation_characteristics": enriched.get("generation_characteristics"),
+                "profile_confidence": enriched.get("profile_confidence"),
+            },
         }
 
     def evaluate_all(self, hardware: HardwareSnapshot, disk_free_gb: float | None = None) -> list[dict[str, Any]]:
+        from local_ai_hub.model_knowledge import enrich_model
+        from local_ai_hub.tiers import model_is_recommendable
+
         results = []
         for model in self.catalog.models():
-            evaluation = self.evaluate_model(model, hardware, disk_free_gb)
+            if not model_is_recommendable(model):
+                continue
+            enriched = enrich_model(model)
+            evaluation = self.evaluate_model(enriched, hardware, disk_free_gb)
             results.append(
                 {
-                    "model": _model_brief(model),
+                    "model": _model_brief(enriched),
                     **evaluation,
                 }
             )
@@ -266,16 +271,19 @@ class Recommender:
             # Default recommendations always prefer official models; community
             # uncensored variants remain selectable in the catalog and only become
             # a fallback primary when no official model fits the hardware.
-            feasible.sort(
-                key=lambda i: (
-                    i["model"].get("source_type") != "community",
-                    FIT_ORDER[i["fit"]],
-                    not i.get("needs_custom_nodes", False),
-                    i["score"],
-                    i["model"].get("quality_score", 0),
-                ),
-                reverse=True,
-            )
+            from local_ai_hub.tiers import candidate_priority_key
+
+            hw_dict = _snapshot_hw_dict(hardware, disk_free)
+
+            def _feasible_key(item: dict[str, Any], _cid: str = cid, _hw: dict[str, Any] = hw_dict) -> tuple[Any, ...]:
+                fit_dict = item.get("canonical_fit") or {}
+                return (
+                    1 if item["model"].get("source_type") == "community" else 0,
+                    0 if item["usable"] else 1,
+                    candidate_priority_key(_cid, item["model"], fit_dict, _hw),
+                )
+
+            feasible.sort(key=_feasible_key)
             infeasible = [i for i in items if not i["usable"]]
             infeasible.sort(key=lambda i: (i["score"], i["model"].get("recommended_vram_gb", 0)), reverse=True)
             primary = feasible[0] if feasible else None

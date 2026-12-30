@@ -582,6 +582,9 @@ class CategoryPlanCard(Card):
             fmt_gb(model.get("size_gb"), 2),
         ]
         box.box.addWidget(label(" · ".join(p for p in meta_parts if p), "monoMuted", wrap=True))
+        generation_summary = str(model.get("generation_summary") or "").strip()
+        if generation_summary:
+            box.box.addWidget(label(f"生成特点：{generation_summary}", "small", wrap=True))
         scores = (
             f"质量 {fmt_num(model.get('quality_score'), 1)}/10 · 速度 {fmt_num(model.get('speed_score'), 1)}/10 · "
             f"显存需求 {fmt_num(model.get('min_vram_gb'), 1)}–{fmt_num(model.get('recommended_vram_gb'), 1)} GB"

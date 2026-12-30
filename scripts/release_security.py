@@ -55,6 +55,9 @@ from local_ai_hub.security.integrity import (  # noqa: E402
 CRITICAL_NAMES = {
     "local_ai_hub/assets/app.ico",
     "local_ai_hub/data/model_catalog.json",
+    "local_ai_hub/data/model_profiles.json",
+    "local_ai_hub/data/hardware_profiles.json",
+    "local_ai_hub/data/tiers.json",
     "local_ai_hub/drama/data/genres.json",
     "local_ai_hub/lifecycle/data/model_catalog.json",
     "local_ai_hub/static/app.js",

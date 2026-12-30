@@ -399,8 +399,10 @@ def test_round12_catalog_ollama_detection_metadata(catalog: ModelCatalog) -> Non
         assert model["downloadable"] is True
         assert model["local_match"]["patterns"] == [model["deploy"]["ollama"]["pull"]]
     stats = catalog.stats()
-    assert stats["downloadable"] == 15
-    assert stats["local_only"] == 14
+    # v13: H3 NVFP4 and Qwen-Image 2.1 INT8 are downloadable recommendations
+    # even when not installed locally (clean-machine unified selection).
+    assert stats["downloadable"] == 17
+    assert stats["local_only"] == 12
 
 
 def test_round12_remote_deploy_command_fields_are_constrained(catalog: ModelCatalog) -> None:

@@ -11,12 +11,21 @@ from __future__ import annotations
 
 from typing import Any
 
+from .catalog import is_local_only
 from .gpu_catalog import format_vram, identify_gpu, load_gpu_catalog, vendor_label
 from .h3_reference import (
-    H3_NVFP4_DISPLAY_NAME,
+    H3_NVFP4_MEASURED_NOTE,
     H3_NVFP4_QUANT,
-    is_8gb_class_cuda,
-    supports_8gb_h3_nvfp4,
+    H3_RAM16_WARNING,
+    H3_ZERO_SPILL_RAM_GB,
+    h3_variant,
+)
+from .model_knowledge import (
+    enrich_model,
+    hardware_profile_rule,
+    load_profile_store,
+    profile_public_fields,
+    sanitize_non_cuda_obj,
 )
 
 STATUS_LABELS = {
@@ -773,14 +782,14 @@ def _fallback_profile(*, integrated: bool, ram_total: float) -> dict[str, dict[s
         ),
         "video": _r(
             "avoid",
-            "LTX-Video 2B",
-            "fp8",
+            "暂无已适配的一键方案",
+            "—",
             None,
             "—",
             False,
             "—",
-            "视频生成需要独立显存，核显/CPU 不建议",
-            "跳过视频生成，或换有独显的电脑",
+            "非 CUDA 后端暂无已适配的一键视频方案；核显/CPU 不建议硬跑视频生成",
+            "跳过视频生成，或换有 NVIDIA 独显的电脑",
         ),
         "audio": _r(
             "cpu_fallback",
@@ -801,7 +810,7 @@ def _fallback_profile(*, integrated: bool, ram_total: float) -> dict[str, dict[s
             "CPU 运行，分块处理",
             False,
             SINGLE,
-            "RealESRGAN 图片超分可 CPU 兜底（较慢）；SeedVR2 视频超分不建议",
+            "RealESRGAN 图片超分可 CPU 兜底（较慢）；视频超分需 CUDA 专属配方，非 CUDA 不推荐",
             "RealESRGAN x4plus（CPU 慢速兜底）",
         ),
         "3d": _r(
@@ -1011,6 +1020,509 @@ def _tier_label(
     return f"{BAND_LABELS.get(band, band)} · {backend_label}"
 
 
+_MODEL_RECOMMENDATION_SOURCES: dict[tuple[str, int, str, int], tuple[Any, Any]] = {}
+
+
+def _recommendation_sources() -> tuple[Any, Any]:
+    """Cached core model catalog + tier policy (single source of truth)."""
+
+    from .catalog import ModelCatalog
+    from .config import get_paths
+    from .tiers import load_tiers
+
+    paths = get_paths()
+    catalog_path = str(paths.catalog_file)
+    tiers_path = str(paths.tiers_file)
+    key = (
+        catalog_path,
+        paths.catalog_file.stat().st_mtime_ns if paths.catalog_file.exists() else 0,
+        tiers_path,
+        paths.tiers_file.stat().st_mtime_ns if paths.tiers_file.exists() else 0,
+    )
+    cached = _MODEL_RECOMMENDATION_SOURCES.get(key)
+    if cached is None:
+        cached = (ModelCatalog(paths.catalog_file), load_tiers(paths.tiers_file))
+        _MODEL_RECOMMENDATION_SOURCES.clear()
+        _MODEL_RECOMMENDATION_SOURCES[key] = cached
+    return cached
+
+
+def _derived_status(fit: dict[str, Any]) -> str:
+    if fit.get("fit") == "unavailable":
+        return "avoid"
+    if fit.get("below_min_requirements") or fit.get("uses_disk_streaming"):
+        return "degrade"
+    if fit.get("fit") == "ideal":
+        return "run"
+    if fit.get("fit") == "good" and not fit.get("needs_offload"):
+        return "run"
+    return "degrade"
+
+
+def _derived_offload(
+    category: str, model: dict[str, Any], fit: dict[str, Any], ram_total: float = 0.0
+) -> str:
+    if category == "video" and h3_variant(model) == "nvfp4":
+        if ram_total and ram_total < H3_ZERO_SPILL_RAM_GB:
+            return "16GB 内存实测每镜约 6GB 写盘（spill）；页面文件保持开启（32GB 内存才实测零写盘）"
+        if fit.get("uses_disk_streaming"):
+            return "SSD 流式 / 大页面文件（每镜约 6GB 写盘）；页面文件保持开启"
+        if fit.get("needs_offload"):
+            return "系统内存流式（tela --vram-budget 8gb --spark on）；页面文件保持开启"
+        return "不需要（全显存驻留）"
+    if fit.get("uses_disk_streaming"):
+        return "SSD 流式 / 大页面文件（可能写入磁盘）"
+    if fit.get("needs_offload"):
+        return "CPU 内存卸载（不写盘）"
+    if fit.get("fit") == "ideal":
+        return "不需要（全显存驻留）"
+    return "无需 CPU offload（全显存驻留）"
+
+
+def _ram_bucket_label(ram_total: float) -> str:
+    """把 31.4/15.7GB 这类可用内存读数归到用户可识别的容量档，避免误导文案。"""
+    if ram_total >= 30.0:
+        return "32GB"
+    if 15.0 <= ram_total < 30.0:
+        return "16GB"
+    if 8.0 <= ram_total < 15.0:
+        return "8GB"
+    if ram_total > 0:
+        return f"{ram_total:.1f}GB"
+    return "内存未知"
+
+
+def _derived_note(
+    category: str, model: dict[str, Any], fit: dict[str, Any], ram_total: float = 0.0
+) -> str:
+    reasons = fit.get("reasons") or []
+    reason = str(reasons[0]) if reasons else str(fit.get("fit_label") or "")
+    if category == "video" and h3_variant(model) == "nvfp4":
+        measured = "960×544 / 107 帧 / 4 步 / CFG1.0 / er_sde，单镜约 67.4–83.8 秒；页面文件保持开启"
+        if ram_total and ram_total < H3_ZERO_SPILL_RAM_GB:
+            return (
+                "MiniMax H3 NVFP4（tela --vram-budget 8gb --spark on）："
+                f"{H3_RAM16_WARNING}；仍为视频主线方案（LTX 仅作草稿备选）；{measured}"
+            )
+        if fit.get("uses_disk_streaming"):
+            return (
+                "MiniMax H3 NVFP4（tela --vram-budget 8gb --spark on）："
+                f"32GB 内存实测零写盘（spill 0MB）；仍为视频主线方案（LTX 仅作草稿备选）；{measured}"
+            )
+        if fit.get("fit") == "ideal" and not fit.get("needs_offload"):
+            return f"MiniMax H3 NVFP4 全显存驻留；{H3_NVFP4_MEASURED_NOTE}；{measured}"
+        return (
+            "MiniMax H3 NVFP4 系统内存流式、32GB 内存实测零写盘："
+            f"{measured}；{H3_NVFP4_MEASURED_NOTE}"
+        )
+    if category == "image" and "qwen-image-2.1" in str(model.get("id") or ""):
+        return f"Qwen-Image 2.1 INT8（中文提示词/文字渲染优先）；{fit.get('fit_label') or ''}：{reason}"
+    if fit.get("below_min_requirements"):
+        return "显存低于最低要求，可能无法运行（仅作降级建议）：" + "；".join(
+            str(x) for x in fit.get("below_min_requirements") or []
+        )
+    return f"{fit.get('fit_label') or '可运行'}：{reason}" if reason else str(fit.get("fit_label") or "可运行")
+
+
+def _derived_context(vram_total: float, ram_total: float, model: dict[str, Any], fit: dict[str, Any]) -> int:
+    _ = (ram_total, model, fit)
+    if vram_total >= 80.0:
+        return 131072
+    if vram_total >= 40.0:
+        return 65536
+    if vram_total >= 20.0:
+        return 32768
+    if vram_total >= 14.0:
+        return 16384
+    if vram_total >= 6.0:
+        return 8192
+    return 4096
+
+
+def _apply_unified_recommendations(
+    hardware: dict[str, Any],
+    template: dict[str, dict[str, Any]],
+    *,
+    legacy_tier: str,
+    vram_total: float,
+    ram_total: float,
+) -> None:
+    """Overlay every CUDA scenario with evaluate_model-derived selections.
+
+    The old band templates remain only as fallback copy for non-CUDA hosts;
+    for CUDA hardware the model, quant, status, offload/disk label and notes
+    all come from the canonical fit + catalog quality/speed ranking.
+    """
+
+    from .tiers import (
+        build_all_tiers,
+        display_name_for_model,
+    )
+    from .tiers import profile_public_fields as _profile_fields
+
+    catalog, tiers_data = _recommendation_sources()
+    all_plans = build_all_tiers(
+        tiers_data,
+        hardware,
+        catalog,
+        installed={},
+        launch_context=None,
+    )
+    plans_by_id = {str(p.get("id") or ""): p for p in all_plans.get("tiers") or []}
+    legacy_plan: dict[str, Any] = plans_by_id.get(legacy_tier) or next(iter(plans_by_id.values()), {})
+    media_plan = plans_by_id.get("extreme") or legacy_plan
+    legacy_text_cat = next(
+        (c for c in legacy_plan.get("categories") or [] if c.get("category") == "text"), None
+    )
+    primary = (legacy_text_cat or {}).get("primary")
+    alternatives = (legacy_text_cat or {}).get("alternatives") or []
+    old_text = template.get("text") or {}
+    if isinstance(primary, dict) and isinstance(primary.get("model"), dict):
+        model = primary["model"]
+        fit = primary.get("fit") or {}
+        installed = bool(primary.get("installed"))
+        alt_names = [
+            display_name_for_model(a["model"], installed=bool(a.get("installed")))
+            for a in alternatives[:2]
+            if isinstance(a, dict) and isinstance(a.get("model"), dict)
+        ]
+        context = _derived_context(vram_total, ram_total, model, fit)
+        row = _r(
+            _derived_status(fit),
+            display_name_for_model(model, installed=installed),
+            str(model.get("quant") or ""),
+            context,
+            _derived_offload("text", model, fit, ram_total),
+            bool(fit.get("uses_disk_streaming")),
+            str(old_text.get("concurrency") or "单任务（并发 1）"),
+            _derived_note("text", model, fit, ram_total),
+            "；".join(alt_names) if alt_names else "暂无其他已适配的文本替代",
+        )
+        row["_profile"] = _profile_fields(model)
+        row["_model"] = model
+        template["text"] = row
+    else:
+        row = _r(
+            "avoid",
+            "暂无已适配的一键方案",
+            "—",
+            None,
+            "—",
+            False,
+            "—",
+            str((legacy_text_cat or {}).get("note") or "当前硬件暂无可部署的文本模型"),
+            "",
+        )
+        template["text"] = row
+
+    for cat_id in ("image", "video", "audio", "upscale", "3d"):
+        old = template.get(cat_id) or {}
+        cat = next((c for c in media_plan.get("categories") or [] if c.get("category") == cat_id), None)
+        primary = (cat or {}).get("primary")
+        alternatives = (cat or {}).get("alternatives") or []
+        if not isinstance(primary, dict) or not isinstance(primary.get("model"), dict):
+            note = str((cat or {}).get("note") or "当前硬件暂无已适配的可用方案")
+            template[cat_id] = _r(
+                "avoid",
+                "暂无已适配的一键方案",
+                "—",
+                None,
+                "—",
+                False,
+                "—",
+                note,
+                "可查看同硬件其他档位或等待更多已适配模型",
+            )
+            continue
+        model = primary["model"]
+        fit = primary.get("fit") or {}
+        installed = bool(primary.get("installed"))
+        alt_names = []
+        for alt in alternatives[:3]:
+            alt_model = alt.get("model") if isinstance(alt, dict) else None
+            if not isinstance(alt_model, dict):
+                continue
+            alt_name = display_name_for_model(alt_model, installed=bool(alt.get("installed")))
+            if cat_id == "video" and "ltx" in str(alt_model.get("id") or "").lower():
+                alt_name += "（草稿备选）"
+            alt_names.append(alt_name)
+        row = _r(
+            _derived_status(fit),
+            display_name_for_model(model, installed=installed),
+            str(model.get("quant") or ""),
+            None,
+            _derived_offload(cat_id, model, fit, ram_total),
+            bool(fit.get("uses_disk_streaming")) or bool(primary.get("write_warning")),
+            (
+                "单任务（并发 1）"
+                if cat_id in {"image", "video", "3d"}
+                else str(old.get("concurrency") or "单任务（并发 1）")
+            ),
+            _derived_note(cat_id, model, fit, ram_total),
+            "；".join(alt_names) if alt_names else "暂无其他已适配替代",
+        )
+        row["_profile"] = _profile_fields(model)
+        row["_model"] = model
+        template[cat_id] = row
+
+
+def _apply_non_cuda_recommendations(
+    hardware: dict[str, Any],
+    template: dict[str, dict[str, Any]],
+    *,
+    profile_id: str,
+    active_backend: str,
+    vram_total: float,
+    ram_total: float,
+    unified: bool,
+    cpu_only: bool,
+    integrated: bool,
+    pool: float,
+) -> None:
+    """Build a conservative non-CUDA plan from the same profile/catalog pool.
+
+    No CUDA-only model name ever enters these rows.  If a category has no
+    adapted fallback (video), the row carries an explicit explanation instead
+    of an empty/broken state.
+    """
+
+    from .tiers import build_all_tiers, display_name_for_model
+
+    catalog, tiers_data = _recommendation_sources()
+    plans = build_all_tiers(tiers_data, hardware, catalog, installed={}).get("tiers") or []
+    chosen_plan: dict[str, Any] = next(
+        (
+            p
+            for p in plans
+            if any((c.get("category") == "text" and c.get("primary")) for c in p.get("categories") or [])
+        ),
+        plans[0] if plans else {},
+    )
+    low_only = bool(cpu_only or integrated)
+    backend_name = {
+        "mps": "Apple Metal/MPS",
+        "rocm": "AMD ROCm",
+        "vulkan": "Intel Vulkan/oneAPI",
+        "cpu": "CPU",
+    }.get(active_backend, active_backend or "非 CUDA")
+    backend_note = (
+        f"非 CUDA（{backend_name}）后端一键部署链路未适配；以下为保守回退建议，"
+        "需自行配置对应 ROCm/Vulkan/Metal/CPU 运行环境，不代表已通过本机实测。"
+    )
+
+    # Text: choose from the same unified easy tier under CPU-conservative fit.
+    text_cat = next((c for c in chosen_plan.get("categories") or [] if c.get("category") == "text"), None)
+    primary = (text_cat or {}).get("primary")
+    if isinstance(primary, dict) and isinstance(primary.get("model"), dict):
+        model = primary["model"]
+        fit = primary.get("fit") or {}
+        if low_only:
+            status = "cpu_fallback"
+        elif unified or active_backend == "rocm":
+            status = "run" if fit.get("usable") else "degrade"
+        else:
+            status = "degrade"
+        context = _derived_context(vram_total, ram_total, model, fit)
+        if unified:
+            offload_txt = "统一内存池（CPU/Metal 保守运行；不按独立显存卸载）"
+        elif low_only:
+            offload_txt = f"系统内存常驻（约 {float(model.get('size_gb') or 0):g}GB），不使用独立显存"
+        else:
+            offload_txt = f"CPU/系统内存保守运行（{backend_name} 加速需自配后端）"
+        alt_names = [
+            display_name_for_model(a["model"], installed=False)
+            for a in (text_cat or {}).get("alternatives") or []
+            if isinstance(a, dict) and isinstance(a.get("model"), dict)
+        ][:2]
+        row = _r(
+            status,
+            display_name_for_model(model, installed=False),
+            str(model.get("quant") or "GGUF/Ollama 量化"),
+            context,
+            offload_txt,
+            False,
+            "单任务（并发 1）",
+            f"{backend_note} 文本模型可走 Ollama CPU/对应后端保守运行；{_derived_note('text', model, fit, ram_total)}",
+            "；".join(alt_names) if alt_names else "暂无其他已适配的保守文本替代",
+        )
+        row["_profile"] = profile_public_fields(model)
+        row["_model"] = model
+        template["text"] = row
+    else:
+        template["text"] = _r(
+            "cpu_fallback" if low_only else "degrade",
+            "暂无已适配的一键方案",
+            "—",
+            None,
+            "CPU/系统内存",
+            False,
+            "—",
+            f"{backend_note} 当前没有满足最低资源门槛的已适配文本模型。",
+            "可减少上下文或升级内存后重试",
+        )
+
+    # Conservative allow-list from hardware_profiles.json (runtime_status=supported only).
+    conservative = hardware_profile_rule("non_cuda_conservative", {}) or {}
+    allowed = {
+        "image": [str(x) for x in (conservative.get("image") or [])],
+        "upscale": [str(x) for x in (conservative.get("upscale") or [])],
+        "3d": [str(x) for x in (conservative.get("3d") or [])],
+    }
+
+    def _pick(category: str) -> dict[str, Any] | None:
+        for mid in allowed.get(category) or []:
+            raw = catalog.get(mid)
+            if not isinstance(raw, dict):
+                continue
+            model = enrich_model(raw)
+            profile = load_profile_store().profile_for(mid)
+            if isinstance(profile, dict) and profile.get("runtime_status") != "supported":
+                continue
+            return model
+        return None
+
+    def _conservative_row(
+        category: str,
+        *,
+        low_model: str,
+        low_status: str,
+        gpu_status: str,
+        note: str,
+        fallback_alt: str,
+    ) -> dict[str, Any]:
+        model = _pick(category)
+        if not isinstance(model, dict):
+            return _r(
+                "avoid" if low_only else "degrade",
+                "暂无已适配的一键方案",
+                "—",
+                None,
+                "—",
+                False,
+                "—",
+                f"{backend_note} {note}",
+                fallback_alt,
+            )
+        status = low_status if low_only else gpu_status
+        row = _r(
+            status,
+            display_name_for_model(model, installed=False),
+            str(model.get("quant") or "fp16 / 保守回退"),
+            None,
+            "—",
+            False,
+            "单任务（并发 1）" if category in {"image", "3d"} else "单任务（并发 1）",
+            f"{backend_note} {note}",
+            fallback_alt,
+        )
+        row["_profile"] = profile_public_fields(model)
+        row["_model"] = model
+        return row
+
+    template["image"] = _conservative_row(
+        "image",
+        low_model="Stable Diffusion XL Base 1.0",
+        low_status="avoid",
+        gpu_status="degrade",
+        note="图像仅保守回退到 SDXL 类基础模型；完整一键链路需 CUDA 或自行配置非 CUDA 后端。",
+        fallback_alt="暂无其他已适配的一键回退",
+    )
+    template["video"] = _r(
+        "avoid" if low_only else "degrade",
+        "暂无已适配的一键方案",
+        "—",
+        None,
+        "—",
+        False,
+        "—",
+        "非 CUDA 后端暂无已适配的一键视频方案；不展示 CUDA 专属视频模型，也不收入一键部署/测试候选池。",
+        "可自行验证 ROCm/Vulkan/MPS/CPU 社区工作流，或改用 CUDA 设备",
+    )
+    template["upscale"] = _conservative_row(
+        "upscale",
+        low_model="RealESRGAN x4plus",
+        low_status="cpu_fallback",
+        gpu_status="degrade",
+        note="超分仅保守回退到 RealESRGAN 等轻量路径，分块处理；高负载视频超分未适配。",
+        fallback_alt="暂无其他已适配的一键回退",
+    )
+    template["3d"] = _conservative_row(
+        "3d",
+        low_model="TripoSR",
+        low_status="avoid",
+        gpu_status="degrade",
+        note="3D 仅保留实验性保守回退，需自行验证 Vulkan/ROCm/MPS 链路；非一键已适配方案。",
+        fallback_alt="暂无其他已适配的一键回退",
+    )
+
+    # Audio: ASR/TTS runs conservatively on CPU/backend paths.
+    audio_model: dict[str, Any] | None = None
+    for raw in catalog.models(category="audio"):
+        cand = enrich_model(raw)
+        prof = load_profile_store().profile_for(cand.get("id"))
+        if isinstance(prof, dict) and prof.get("runtime_status") == "supported":
+            audio_model = cand
+            if not is_local_only(cand):
+                break
+    if isinstance(audio_model, dict):
+        audio_status = "cpu_fallback" if low_only else ("run" if (unified or active_backend == "rocm") else "degrade")
+        row = _r(
+            audio_status,
+            display_name_for_model(audio_model, installed=False),
+            str(audio_model.get("quant") or "int8"),
+            None,
+            "CPU/系统内存运行；长音频分段处理",
+            False,
+            "单任务（并发 1）",
+            f"{backend_note} 语音识别可在 CPU 上保守运行；语音合成/克隆需自行验证后端支持。",
+            "暂无其他已适配的一键回退",
+        )
+        row["_profile"] = profile_public_fields(audio_model)
+        row["_model"] = audio_model
+        template["audio"] = row
+    else:
+        template["audio"] = _r(
+            "cpu_fallback" if low_only else "degrade",
+            "暂无已适配的一键方案",
+            "—",
+            None,
+            "—",
+            False,
+            "单任务（并发 1）",
+            f"{backend_note} 当前没有已适配的语音模型。",
+            "暂无其他已适配的一键回退",
+        )
+
+
+def _downgrade_non_cuda_template(
+    template: dict[str, dict[str, Any]], *, preserve_status: bool = False
+) -> None:
+    """Keep non-CUDA hosts conservative and never show CUDA-only recipes."""
+
+    for key, model in (
+        ("image", "Stable Diffusion XL Base 1.0"),
+        ("video", "暂无已适配的一键方案"),
+        ("upscale", "RealESRGAN x4plus"),
+        ("3d", "TripoSR"),
+    ):
+        row = template.get(key)
+        if not row:
+            continue
+        raw = str(row.get("model") or "")
+        replace_needed = any(tok in raw for tok in ("H3", "Qwen-Image", "SeedVR2", "TRELLIS", "Hunyuan", "Wan"))
+        if replace_needed:
+            row["model"] = model
+            row["quant"] = "—" if key == "video" else "fp8 / fp16（需自配后端或 CPU 兜底）"
+        if not preserve_status and row.get("status") == "run":
+            row["status"] = "degrade"
+        if key in {"image", "video", "upscale", "3d"}:
+            row["ssd_stream"] = False
+            row["note"] = (
+                "非 CUDA 后端保守降级，不展示 CUDA 专属配方；"
+                "需自行配置 ROCm/Vulkan/MPS 或 CPU 兜底；"
+            ) + str(row.get("note") or "")
+
+
 def build_personal_recommendation(
     hardware: dict[str, Any],
     *,
@@ -1089,44 +1601,37 @@ def build_personal_recommendation(
     if unknown_gpu and vendor == "nvidia" and active_backend == "cuda":
         profile_id = "unknown-gpu"
 
-    # Scenario templates.
-    if cpu_only or integrated:
-        template = _fallback_profile(integrated=integrated, ram_total=ram_total)
-    else:
-        template = _band_profiles().get(band, _band_profiles()["8gb"])
-        template = {key: dict(value) for key, value in template.items()}
-
-    # Context-specific adjustments.
+    # Scenario recommendations: CUDA uses the unified multi-tier profile engine;
+    # every non-CUDA host uses the conservative profile-rule builder (never the
+    # old hard-coded band template / CUDA-only names).
     has_cuda_backend = active_backend == "cuda"
-    h3_8gb_32 = supports_8gb_h3_nvfp4(has_cuda=has_cuda_backend, vram_total_gb=vram_total, ram_total_gb=ram_total)
-    h3_8gb_low_ram = is_8gb_class_cuda(has_cuda=has_cuda_backend, vram_total_gb=vram_total) and not h3_8gb_32
-    if profile_id == "8gb" and h3_8gb_32:
-        template["video"] = _r(
-            "degrade",
-            H3_NVFP4_DISPLAY_NAME,
-            H3_NVFP4_QUANT,
-            None,
-            "系统内存流式（tela --vram-budget 8gb --spark on）；页面文件保持开启",
-            False,
-            SINGLE,
-            "系统内存流式、实测零写盘：960×544 / 107 帧 / 4 步 / CFG1.0 / er_sde，"
-            "单镜约 67.4–83.8 秒；页面文件保持开启",
-            "LTX-Video 2B（更省内存的草稿方案）；Wan 2.2 TI2V 5B（需更多显存）",
+    legacy_tier = LEGACY_TIER.get(band, "balanced")
+    if cpu_only or integrated:
+        legacy_tier = "easy"
+    if has_cuda_backend and not cpu_only and not integrated and not unified:
+        template: dict[str, dict[str, Any]] = {}
+        _apply_unified_recommendations(
+            hardware,
+            template,
+            legacy_tier=legacy_tier,
+            vram_total=vram_total,
+            ram_total=ram_total,
         )
-    elif profile_id == "8gb" and h3_8gb_low_ram:
-        ram_txt = f"{ram_total:.1f}GB" if ram_total else "不足 32GB"
-        template["video"] = _r(
-            "degrade",
-            "LTX-Video 2B",
-            "fp8",
-            None,
-            "VAE 解码阶段 CPU offload（约 1GB）",
-            False,
-            SINGLE,
-            f"768×512、≤121 帧短片；本机内存 {ram_txt}：MiniMax H3 NVFP4 + tela 在 16GB 内存下每镜约 6GB 写盘"
-            "（8GB 显存 + 32GB 内存实测零写盘、单镜约 67–84 秒），故默认退回 LTX；升级到 32GB 内存后可改选 H3",
-            "MiniMax H3 Ref2VA 33B NVFP4（需 32GB 内存才实测零写盘；内存不足时每镜约 6GB 写盘）",
+    else:
+        template = {}
+        _apply_non_cuda_recommendations(
+            hardware,
+            template,
+            profile_id=profile_id,
+            active_backend=active_backend,
+            vram_total=vram_total,
+            ram_total=ram_total,
+            unified=unified,
+            cpu_only=cpu_only,
+            integrated=integrated,
+            pool=pool,
         )
+
     if profile_id == "apple-unified":
         for key, row in template.items():
             if key == "text" and row["status"] == "run":
@@ -1139,9 +1644,9 @@ def build_personal_recommendation(
                 if row["status"] == "run":
                     row["status"] = "degrade"
                 row["note"] = (
-                    "统一内存可用约 "
-                    f"{pool:.0f}GB，可尝试 MPS 路径但依赖工具链支持（ComfyUI/SeedVR2/TRELLIS 的 MPS 轮子"
-                    "需自行验证），速度/稳定性不如同显存 CUDA；" + row["note"]
+                    "Apple 统一内存可用约 "
+                    f"{pool:.0f}GB，可尝试 MPS 保守回退但依赖工具链支持"
+                    "（非 CUDA 一键链路未适配，需自行验证 MPS 轮子），速度/稳定性不等同 CUDA；" + row["note"]
                 )
             elif key == "audio" and row["status"] == "run":
                 row["note"] = "Apple Silicon 建议优先用 CPU/CoreML 语音链路；MPS 加速取决于工具链支持；" + row["note"]
@@ -1160,7 +1665,7 @@ def build_personal_recommendation(
             if row["status"] == "run":
                 row["status"] = "degrade"
             row["note"] = (
-                "Intel Arc 当前一键部署仍以 CUDA 为主，需自行配置 Vulkan/oneAPI（或 CPU 兜底）。" + row["note"]
+                "Intel Arc：非 CUDA 后端一键部署未适配，需自行配置 Vulkan/oneAPI（或 CPU 兜底）；" + row["note"]
             )
     if profile_id == "unknown-gpu" or unknown_gpu:
         for key, row in template.items():
@@ -1199,6 +1704,8 @@ def build_personal_recommendation(
     scenarios: list[dict[str, Any]] = []
     for sid, sname in SCENARIO_ORDER:
         row = template[sid]
+        raw_prof = row.get("_profile")
+        prof: dict[str, Any] = raw_prof if isinstance(raw_prof, dict) else {}
         scenarios.append(
             {
                 "id": sid,
@@ -1215,6 +1722,12 @@ def build_personal_recommendation(
                 "concurrency": row["concurrency"],
                 "note": row["note"],
                 "alternative": row["alternative"],
+                "profile": prof,
+                "generation_characteristics": prof.get("generation_characteristics") or {},
+                "generation_summary": str(prof.get("generation_summary") or ""),
+                "generation_highlight": str(prof.get("generation_highlight") or ""),
+                "profile_confidence": str(prof.get("profile_confidence") or ""),
+                "profile_evidence": list(prof.get("profile_evidence") or []),
             }
         )
 
@@ -1293,10 +1806,18 @@ def build_personal_recommendation(
         "reason": text["note"],
         "status": text["status"],
         "status_label": text["status_label"],
+        "profile": text.get("profile") or {},
+        "generation_characteristics": text.get("generation_characteristics") or {},
+        "generation_summary": text.get("generation_summary") or "",
+        "generation_highlight": text.get("generation_highlight") or "",
     }
 
     # Limitations / reasons.
     limits: list[str] = []
+    video_row = by_id["video"]
+    video_h3 = h3_variant({"name": video_row["model"]}) == "nvfp4"
+    video_ssd = bool(video_row.get("ssd_stream"))
+    non_cuda_host = not has_cuda_backend
     if cpu_only:
         limits.append("未检测到可用独立显卡：只建议轻量文本/语音，图像、视频、3D 不建议在本机跑")
     elif integrated:
@@ -1306,36 +1827,77 @@ def build_personal_recommendation(
             f"Apple 统一内存与系统共用：按总内存约 70% 估算可用 {pool:.0f}GB，GPU 满载时系统会变慢，不按独立显存处理"
         )
     elif vram_total <= 6:
-        limits.append(f"显存仅 {vram_total:g}GB：仅建议 4B 级文本模型；图像/视频/3D 多数需要降级或跳过")
-    elif vram_total <= 8:
-        if profile_id == "8gb" and h3_8gb_32:
+        if non_cuda_host:
             limits.append(
-                "8GB 显存 + 32GB 内存：视频首选 MiniMax H3 Ref2VA 33B NVFP4 + turbo LoRA + tela，"
-                "系统内存流式实测零写盘；960×544 / 107 帧 / 4 步单镜约 67–84 秒；页面文件保持开启；"
-                "仍按降级档使用，生成前关闭占显存程序"
-            )
-        elif profile_id == "8gb" and h3_8gb_low_ram:
-            limits.append(
-                f"8GB 显存但系统内存仅 {ram_total:.1f}GB：视频默认退回 LTX-Video 2B；"
-                "MiniMax H3 在 16GB 内存下每镜约 6GB 写盘，升级到 32GB 内存后可零写盘（实测 67–84 秒/镜）"
+                f"显存仅 {vram_total:g}GB（非 CUDA）：仅保守回退轻量文本与基础超分；"
+                "图像/视频/3D 一键链路未适配，不再推荐重型模型"
             )
         else:
-            limits.append("8GB 显存：文本 9B / SDXL 可跑，但视频、3D、SeedVR2 超分需降级；不要同时开多个生成任务")
+            limits.append(
+                f"显存仅 {vram_total:g}GB：仅建议 4B 级文本模型与 SDXL/LTX 降级方案；"
+                "27B/35B 与 H3 等显存不足的模型已从正常推荐中过滤"
+            )
+    elif vram_total <= 8:
+        if non_cuda_host:
+            limits.append(
+                "8GB 显存（非 CUDA）：建议走保守回退（轻量文本 / SDXL 类图像 / RealESRGAN 超分）；"
+                "视频与 3D 暂无已适配一键方案，不要同时开多个生成任务"
+            )
+        elif video_h3:
+            if video_ssd or (ram_total and ram_total < H3_ZERO_SPILL_RAM_GB):
+                limits.append(
+                    f"8GB 显存 + {_ram_bucket_label(ram_total)} 内存：视频仍主推 "
+                    "MiniMax H3 Ref2VA 33B NVFP4 + turbo LoRA + tela；"
+                    "16GB 内存下每镜约 6GB 写盘（spill），升级到 32GB 内存可降至零写盘；LTX-Video 2B 仅作草稿备选"
+                )
+            else:
+                limits.append(
+                    f"8GB 显存 + {_ram_bucket_label(ram_total)} 内存：视频首选 "
+                    "MiniMax H3 Ref2VA 33B NVFP4 + turbo LoRA + tela，"
+                    "32GB 内存实测零写盘；960×544 / 107 帧 / 4 步单镜约 67–84 秒；页面文件保持开启；"
+                    "仍按降级档使用，生成前关闭占显存程序"
+                )
+        else:
+            limits.append("8GB 显存：文本 9B / SDXL 可跑，但视频、3D、超分需降级；不要同时开多个生成任务")
     elif vram_total <= 16:
-        limits.append(
-            "12–16GB 显存：能覆盖主流图像和轻量视频；MiniMax H3 33B 建议 NVFP4 + turbo LoRA + tela 配方"
-            "（最低 8GB 显存 + 32GB 内存实测零写盘），16GB 显存放宽批处理并留余量"
-        )
+        if video_h3:
+            mode_txt = (
+                "16GB 内存下每镜约 6GB 写盘（spill），建议升级 32GB 内存"
+                if (video_ssd or (ram_total and ram_total < H3_ZERO_SPILL_RAM_GB))
+                else "32GB 内存实测零写盘（spill 0MB）"
+            )
+            limits.append(
+                "12–16GB 显存：视频主推 MiniMax H3 Ref2VA 33B NVFP4 + turbo LoRA + tela；" + mode_txt
+            )
+        elif non_cuda_host:
+            limits.append("12–16GB 显存（非 CUDA）：按保守回退评估，视频/3D 等一键链路未适配")
+        else:
+            limits.append("12–16GB 显存：能覆盖主流图像和轻量视频，16GB 显存放宽批处理并留余量")
     elif vram_total <= 24:
-        limits.append(
-            "24GB 显存：主流图像/视频全显存；MiniMax H3 33B 建议 NVFP4 + turbo LoRA + tela 配方"
-            "（主模型约 11.95GB，32GB 内存实测零写盘），无需沿用旧 INT8 的 SSD 流式方案"
-        )
+        if non_cuda_host:
+            limits.append("24GB 显存（非 CUDA）：后端一键链路未适配，按保守回退评估，不能套用 CUDA 全显存结论")
+        elif video_h3:
+            if ram_total and ram_total < H3_ZERO_SPILL_RAM_GB:
+                limits.append(
+                    "24GB 显存 + "
+                    f"{_ram_bucket_label(ram_total)} 内存：视频主推 MiniMax H3 Ref2VA 33B NVFP4 + turbo LoRA + tela；"
+                    "16GB 内存实测每镜约 6GB 写盘（spill），不套用 32GB 内存零写盘结论；页面文件保持开启"
+                )
+            else:
+                limits.append(
+                    "24GB 显存 + "
+                    f"{_ram_bucket_label(ram_total)} 内存：视频主推 MiniMax H3 Ref2VA 33B NVFP4 + turbo LoRA + tela；"
+                    "32GB 内存实测零写盘（spill 0MB），无需沿用旧 INT8 的 SSD 流式方案"
+                )
+        else:
+            limits.append("24GB 显存：主流图像/视频全显存")
     elif vram_total <= 32:
-        limits.append(
-            "32GB 显存：大部分工作负载全显存；MiniMax H3 33B 用 NVFP4 + turbo LoRA + tela 更轻"
-            "（32GB 内存实测零写盘），仍标为降级尝鲜但不再要求 SSD 流式"
-        )
+        if non_cuda_host:
+            limits.append("32GB 显存（非 CUDA）：按保守回退评估，不推出 CUDA 专属一键配方")
+        else:
+            limits.append(
+                "32GB 显存：大部分工作负载全显存；MiniMax H3 33B NVFP4 + turbo LoRA + tela 按实际内存选择驻留/卸载"
+            )
     elif vram_total <= 64:
         limits.append("48–64GB 工作站显存：目录内全部场景可全显存驻留、无需 offload；同时跑多任务仍要留显存给系统/显示")
     else:
@@ -1415,9 +1977,6 @@ def build_personal_recommendation(
         f"{primary_rec['title']}；{other_summary}"
     )
 
-    legacy_tier = LEGACY_TIER.get(band, "balanced")
-    if cpu_only or integrated:
-        legacy_tier = "easy"
     headline = f"{raw_name} · {vram_desc} · {backend_label}：{tier_label}"
 
     multi_detected = {
@@ -1437,7 +1996,7 @@ def build_personal_recommendation(
     }
 
     catalog = load_gpu_catalog(catalog_path) if catalog_path is not None else load_gpu_catalog()
-    return {
+    result = {
         "schema_version": 1,
         "catalog_updated_at": str(catalog.get("updated_at") or ""),
         "catalog_count": int(catalog.get("gpu_count") or len(catalog.get("gpus") or [])),
@@ -1500,6 +2059,10 @@ def build_personal_recommendation(
         "legacy_tier": legacy_tier,
         "total_cycles": 6,
     }
+    if non_cuda_host:
+        for key in ("primary", "scenarios", "limits", "alternatives", "simple_summary", "headline"):
+            result[key] = sanitize_non_cuda_obj(result.get(key))
+    return result
 
 
 def attach_personalized(hardware: dict[str, Any]) -> dict[str, Any]:

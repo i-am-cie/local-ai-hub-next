@@ -3217,6 +3217,9 @@ class OnboardingPage(ScrollPage):
                 wrap=True,
             )
         )
+        shortage = opts.get("tier_shortage")
+        if isinstance(shortage, dict) and shortage.get("reason"):
+            card.box.addWidget(label(f"档位说明：{shortage['reason']}", "warn", wrap=True))
         return card
 
     def _trial_action_card(self, opts: dict[str, Any], run: dict[str, Any], running: bool) -> Card:
@@ -3266,13 +3269,40 @@ class OnboardingPage(ScrollPage):
             card.box.addWidget(label(str(tier["tagline"]), "small", wrap=True))
         bundles = tier.get("bundles") or []
         if bundles:
-            bundle_text = " · ".join(
-                f"{TRIAL_CATEGORY_LABELS.get(str(b.get('category')), str(b.get('category')))}：{b.get('name')}"
-                for b in bundles[:3]
-                if isinstance(b, dict) and b.get("name")
-            )
-            if bundle_text:
-                card.box.addWidget(label(f"配套模型：{bundle_text}", "small", wrap=True))
+            bundle_parts = []
+            for b in bundles[:3]:
+                if not isinstance(b, dict) or not b.get("name"):
+                    continue
+                cat_label = TRIAL_CATEGORY_LABELS.get(str(b.get("category")), str(b.get("category")))
+                part = f"{cat_label}：{b.get('name')}"
+                if b.get("available") is False:
+                    part += "（暂无/跨档去重，见下方说明）"
+                bundle_parts.append(part)
+            if bundle_parts:
+                card.box.addWidget(label(f"配套模型：{' · '.join(bundle_parts)}", "small", wrap=True))
+            for b in bundles[:3]:
+                if not isinstance(b, dict) or b.get("available") is False:
+                    continue
+                summary = str(b.get("generation_summary") or "").strip()
+                if summary:
+                    cat_label = TRIAL_CATEGORY_LABELS.get(str(b.get("category")), str(b.get("category")))
+                    card.box.addWidget(
+                        label(f"{cat_label}生成特点：{summary}", "small", wrap=True)
+                    )
+            for b in bundles[:3]:
+                if isinstance(b, dict) and b.get("available") is False:
+                    note = str(b.get("note") or "").strip()
+                    if note:
+                        card.box.addWidget(label(f"说明：{note}", "small", wrap=True))
+            for gap in (tier.get("bundle_gaps") or [])[:3]:
+                if isinstance(gap, dict) and gap.get("reason"):
+                    card.box.addWidget(
+                        label(
+                            f"未展示{gap.get('name') or gap.get('category')}：{gap.get('reason')}",
+                            "small",
+                            wrap=True,
+                        )
+                    )
 
         configs = tier.get("configs") or []
         for idx, cfg in enumerate(configs):
@@ -3300,6 +3330,9 @@ class OnboardingPage(ScrollPage):
                 head.addWidget(badge(f"需下载 {float(cfg.get('size_gb') or 0):g} GB", "blue"))
             head.addStretch(1)
             col.addLayout(head)
+            generation_summary = str(cfg.get("generation_summary") or "").strip()
+            if generation_summary:
+                col.addWidget(label(f"生成特点：{generation_summary}", "small", wrap=True))
 
             pred = cfg.get("predicted") or {}
             prediction = cfg.get("prediction") or {}

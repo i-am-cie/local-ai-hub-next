@@ -81,18 +81,19 @@ def test_release_manifest_puts_github_first_and_updater_uses_get_only() -> None:
 
 @pytest.mark.parametrize("pack_id", ["comfyui-minimax-i2v", "comfyui-seedvr2-upscale"])
 def test_blueprint_dependent_packs_have_bundled_fallback_without_comfy(pack_id: str) -> None:
-    """P1-7: packs are usable on a clean machine without local blueprints."""
+    """P1-7（v0.30.3 起改为失败关闭）: 无本地 blueprint 时不造假兜底图。"""
     data = json.loads(
         (ROOT / "src" / "local_ai_hub" / "drama" / "data" / "workflow_packs.json").read_text(encoding="utf-8")
     )
     pack = next(item for item in data["items"] if item["id"] == pack_id)
-    assert pack.get("fallback_workflow"), f"{pack_id} must embed fallback_workflow"
+    assert not pack.get("fallback_workflow"), f"{pack_id} must not embed a fake PNG fallback"
     graph, report = workflow_graph.resolve_pack_graph(pack, None)
-    assert graph, f"{pack_id} should fall back to bundled graph"
-    assert report.get("fallback_used") is True
-    assert any("兜底" in w for w in report.get("warnings", []))
-    class_types = {str(node.get("class_type") or "") for node in graph.values() if isinstance(node, dict)}
-    assert {"LoadImage", "SaveImage"}.issubset(class_types)
+    assert not graph, f"{pack_id} must fail closed without a blueprint/workflow"
+    assert report.get("valid") is False
+    assert report.get("errors"), report
+    assert any("未绑定" in str(e) or "工作流" in str(e) for e in report.get("errors") or [])
+    assert report.get("fallback_used") in (None, False)
+    assert report.get("simulated") in (None, False)
 
 
 def test_community_ai_acl_is_tightened_and_backups_removed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

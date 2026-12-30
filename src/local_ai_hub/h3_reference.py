@@ -25,7 +25,7 @@ H3_NVFP4_RECIPE = (
 H3_NVFP4_MEASURED_NOTE = (
     "32GB 内存实测零写盘（spill 0MB）：960×544 / 107 帧 / 4 步 / CFG1.0 / er_sde，单镜约 67.4–83.8 秒；页面文件保持开启"
 )
-H3_RAM16_WARNING = "16GB 内存实测每镜约 6GB 写盘（spill）；升级到 32GB 内存后可降到 0.00GB 写盘"
+H3_RAM16_WARNING = "16GB 内存实测每镜约 6GB 写盘（spill）；升级到 32GB 内存后可降到零写盘"
 H3_INT8_LEGACY_NOTE = "旧 INT8 + LoRA 实测 108.8–144.6 秒/镜，每镜写盘 10–17GB；已有 NVFP4 时优先复用 NVFP4"
 H3_MIN_VRAM_GB = 8.0
 H3_ZERO_SPILL_RAM_GB = 30.0
@@ -86,11 +86,32 @@ def h3_display_name(model: dict[str, Any]) -> str:
     return str(model.get("name") or "")
 
 
-def supports_8gb_h3_nvfp4(*, has_cuda: bool, vram_total_gb: float, ram_total_gb: float) -> bool:
-    """8GB-class NVIDIA CUDA card + >=30GB RAM (32GB machines often report 31.x)."""
+def supports_h3_nvfp4(
+    *, has_cuda: bool, vram_total_gb: float, ram_total_gb: float, ram_free_gb: float | None = None
+) -> bool:
+    """Generic minimum gate for H3 NVFP4 (full fit comes from evaluate_model).
 
-    return bool(has_cuda and 7.0 <= float(vram_total_gb or 0.0) <= 8.5 and float(ram_total_gb or 0.0) >= 30.0)
+    H3 is a >=8GB-VRAM CUDA recipe.  Smaller cards are not normal
+    recommendations; every >=8GB card is evaluated by the same fit math
+    (resident / RAM offload / disk streaming) instead of a single 8GB+32GB
+    hardware special case.
+    """
+
+    _ = ram_free_gb
+    return bool(
+        has_cuda
+        and float(vram_total_gb or 0.0) >= H3_MIN_VRAM_GB * 0.95
+        and float(ram_total_gb or 0.0) >= 16.0
+    )
+
+
+def supports_8gb_h3_nvfp4(*, has_cuda: bool, vram_total_gb: float, ram_total_gb: float) -> bool:
+    """Deprecated compatibility alias; use ``supports_h3_nvfp4`` + evaluate_model."""
+
+    return supports_h3_nvfp4(has_cuda=has_cuda, vram_total_gb=vram_total_gb, ram_total_gb=ram_total_gb)
 
 
 def is_8gb_class_cuda(*, has_cuda: bool, vram_total_gb: float) -> bool:
-    return bool(has_cuda and 7.0 <= float(vram_total_gb or 0.0) <= 8.5)
+    """Deprecated compatibility alias for the generic >=8GB CUDA gate."""
+
+    return bool(has_cuda and float(vram_total_gb or 0.0) >= H3_MIN_VRAM_GB * 0.95)

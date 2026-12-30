@@ -59,7 +59,50 @@ def test_build_trial_options_four_tiers_with_predictions(reference_hardware: dic
     qwen38 = next(c for c in hard if c["model_id"] == "qwen3.8-27b")
     assert qwen38["fit"]["uses_disk_streaming"] is False
     assert "不写盘" in qwen38["fit"]["resource_label"]
-    assert "不写盘" in next(t for t in opts["tiers"] if t["id"] == "hard")["resource_label"]
+    hard_tier = next(t for t in opts["tiers"] if t["id"] == "hard")
+    extreme_tier = next(t for t in opts["tiers"] if t["id"] == "extreme")
+    # 8GB/16GB 下 H3 只出现在一个档位（不跨档重复），且明确标注 6GB 写盘。
+    assert "可能写入磁盘" in extreme_tier["resource_label"]
+    assert "可能写入磁盘" not in hard_tier["resource_label"]
+    h3_bundle = next(b for b in extreme_tier["bundles"] if b["category"] == "video")
+    assert "MiniMax H3" in h3_bundle["name"]
+    assert h3_bundle["ssd_stream"] is True
+    assert "每镜约 6GB 写盘" in h3_bundle["note"]
+    all_bundle_names = [
+        (b["category"], b["name"])
+        for t in opts["tiers"]
+        for b in t.get("bundles") or []
+        if b.get("name")
+    ]
+    assert len(all_bundle_names) == len(set(all_bundle_names))
+
+
+def test_trial_configs_expose_profile_generation_characteristics(reference_hardware: dict[str, Any]) -> None:
+    core, life, tiers = _catalogs()
+    opts = trials.build_trial_options(
+        core_catalog=core,
+        lifecycle_catalog=life,
+        hardware=reference_hardware,
+        installed_map={},
+        tiers_data=tiers,
+        benchmark_records=[],
+    )
+    configs = [c for t in opts["tiers"] for c in t["configs"]]
+    assert configs
+    for cfg in configs:
+        assert cfg["generation_summary"]
+        assert cfg["generation_characteristics"].get("suitable_scenarios")
+        assert cfg["generation_characteristics"].get("weaknesses")
+        assert cfg["profile"]["runtime_status"] == "supported"
+        assert "（本机）" not in cfg["name"]
+    for tier in opts["tiers"]:
+        for bundle in tier.get("bundles") or []:
+            if not bundle.get("model_id"):
+                continue
+            assert "（本机）" not in bundle["name"]
+            assert bundle.get("generation_summary")
+            assert bundle.get("generation_characteristics", {}).get("suitable_scenarios")
+            assert bundle.get("profile", {}).get("profile_id")
 
 
 def test_trial_bundles_use_h3_nvfp4_on_8gb_32gb(reference_hardware: dict[str, Any]) -> None:
@@ -75,19 +118,21 @@ def test_trial_bundles_use_h3_nvfp4_on_8gb_32gb(reference_hardware: dict[str, An
         tiers_data=tiers,
         benchmark_records=[],
     )
-    for tier in opts["tiers"]:
-        video = next((b for b in tier["bundles"] if b["category"] == "video"), None)
-        assert video is not None, tier["id"]
-        assert video["name"] == H3_NVFP4_DISPLAY_NAME, tier["id"]
-        assert "Wan 2.2" not in video["name"] and "LTX" not in video["name"]
-        image = next((b for b in tier["bundles"] if b["category"] == "image"), None)
-        if image is not None:
-            assert image["name"] == QWEN_IMAGE_DISPLAY_NAME, tier["id"]
-            assert "Stable Diffusion XL" not in image["name"]
+    videos = [b for t in opts["tiers"] for b in t["bundles"] if b["category"] == "video" and b.get("name")]
+    h3_videos = [b for b in videos if b["name"] == H3_NVFP4_DISPLAY_NAME]
+    assert len(h3_videos) == 1, "H3 只应出现在一个档位，避免跨档重复"
+    images = [b for t in opts["tiers"] for b in t["bundles"] if b["category"] == "image" and b.get("name")]
+    qwen_images = [b for b in images if b["name"] == QWEN_IMAGE_DISPLAY_NAME]
+    assert len(qwen_images) == 1, "Qwen-Image 2.1 只应出现在一个档位"
+    assert all("Wan 2.2" not in name and "LTX" not in name for name in [b["name"] for b in h3_videos])
+    # 各品类跨档不重复（同名同品类最多出现一次）。
+    keys = [(b["category"], b["name"]) for t in opts["tiers"] for b in t["bundles"] if b.get("name")]
+    assert len(keys) == len(set(keys)), keys
     balanced = next(t for t in opts["tiers"] if t["id"] == "balanced")
-    assert any(b["category"] == "image" and b["name"] == QWEN_IMAGE_DISPLAY_NAME for b in balanced["bundles"])
+    assert any(b["category"] == "image" and b["name"] == QWEN_IMAGE_DISPLAY_NAME for b in balanced["bundles"]) is False
     extreme = next(t for t in opts["tiers"] if t["id"] == "extreme")
     assert any(b["category"] == "image" and b["name"] == QWEN_IMAGE_DISPLAY_NAME for b in extreme["bundles"])
+    assert any(b["category"] == "video" and b["name"] == H3_NVFP4_DISPLAY_NAME for b in extreme["bundles"])
     assert "写入磁盘" not in extreme["resource_label"]
     assert all(c["fit"]["uses_disk_streaming"] is False for c in extreme["configs"])
 
@@ -100,9 +145,14 @@ def test_trial_bundles_use_h3_nvfp4_on_8gb_32gb(reference_hardware: dict[str, An
         tiers_data=tiers,
         benchmark_records=[],
     )
-    video16 = next(b for t in opts16["tiers"] for b in t["bundles"] if b["category"] == "video")
-    assert video16["name"] != H3_NVFP4_DISPLAY_NAME
-    images16 = [b["name"] for t in opts16["tiers"] for b in t["bundles"] if b["category"] == "image"]
+    videos16 = [b for t in opts16["tiers"] for b in t["bundles"] if b["category"] == "video" and b.get("name")]
+    h3_16 = [b for b in videos16 if b["name"] == H3_NVFP4_DISPLAY_NAME]
+    assert len(h3_16) == 1
+    assert h3_16[0]["ssd_stream"] is True and "每镜约 6GB 写盘" in h3_16[0]["note"]
+    images16 = [b["name"] for t in opts16["tiers"] for b in t["bundles"] if b["category"] == "image" and b.get("name")]
+    assert len(images16) == len(set(images16)), "image bundle 不应跨档重复"
+    # 8GB+16GB 图像档按真实 fit/质量自然选 SDXL；Qwen-Image 2.1 不在此档硬凑。
+    assert images16 == ["Stable Diffusion XL Base 1.0"]
     assert QWEN_IMAGE_DISPLAY_NAME not in images16
 
 

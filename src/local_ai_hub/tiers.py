@@ -10,6 +10,12 @@ from pathlib import Path
 from typing import Any
 
 from .catalog import ModelCatalog, is_local_only
+from .model_knowledge import (
+    enrich_model,
+    evidence_overlay_for,
+    load_profile_store,
+    profile_public_fields,
+)
 from .recommendation_strategy import (
     DEFAULT_STRATEGY,
     candidate_sort_key,
@@ -336,8 +342,17 @@ def _assess_current(
     current_vram_cap = max(0.0, vram_free - min(vram_free, VRAM_PLANNING_RESERVE_GB)) if vram_free_known else 0.0
     current_ram_cap = max(0.0, ram_available - min(ram_available, reserve)) if ram_available_known else 0.0
     ram_offload_budget = float(budgets.get("ram_offload_gb") or 0.0)
-    current_ram_offload = min(ram_offload_budget, current_ram_cap) if ram_available_known else 0.0
-    current_disk_stream = min(disk_stream, max(0.0, float(budgets.get("disk_stream_gb") or 0.0)))
+    # Single source of truth: evaluate_model uses the full post-reserve system
+    # RAM as the offload budget on >=30GB machines when the tier allows disk
+    # streaming.  Keep the live "current" assessment on the same rule instead
+    # of silently reverting to the 16GB reference cap (12.5GB).
+    ram_planning = float(metrics.get("ram_planning_gb") or 0.0)
+    disk_cap = float(budgets.get("disk_stream_gb") or 0.0)
+    if disk_cap > 0 and ram_planning >= 30.0:
+        current_ram_offload = max(0.0, ram_planning - reserve)
+    else:
+        current_ram_offload = min(ram_offload_budget, current_ram_cap) if ram_available_known else 0.0
+    current_disk_stream = min(disk_stream, max(0.0, disk_cap))
 
     unknown_reasons: list[str] = []
     if cpu_only:
@@ -505,6 +520,33 @@ def _assess_current(
     return result
 
 
+def _profile_for_model(model: dict[str, Any]) -> dict[str, Any] | None:
+    try:
+        return load_profile_store().profile_for(model.get("id"))
+    except Exception:  # noqa: BLE001 - custom test catalogs may run without bundled profiles
+        return None
+
+
+def model_is_recommendable(model: dict[str, Any]) -> bool:
+    """Only catalog/adapted models with runtime_status=supported enter plans."""
+
+    profile = _profile_for_model(model)
+    if isinstance(profile, dict):
+        return profile.get("runtime_status") == "supported" and profile.get("lifecycle_status") != "retired"
+    # Backward compatibility for custom ModelCatalog fixtures: a model with a
+    # deploy spec and a non-retired lifecycle remains eligible.
+    return str(model.get("lifecycle_status") or "active") != "retired"
+
+
+def _profile_enriched_models(models: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for model in models:
+        if not model_is_recommendable(model):
+            continue
+        out.append(enrich_model(model))
+    return out
+
+
 def evaluate_model(
     model: dict[str, Any],
     hardware: dict[str, Any],
@@ -651,6 +693,10 @@ def evaluate_model(
         ram_offload = ram_available_after_reserve
     else:
         ram_offload = min(float(budgets.get("ram_offload_gb") or 0.0), ram_available_after_reserve)
+    if category == "text" and size <= 4.5 and vram >= 3.0 and ram_planning >= 8.0:
+        # 4GB/低显存机器保留 4B 级轻量文本兜底：权重略超显存时借用少量系统内存
+        # 卸载（不是 SSD 流式），避免整台低配机器没有任何可执行文本方案。
+        ram_offload = max(ram_offload, min(size, ram_available_after_reserve))
     usable = vram_cap + ram_offload + disk_stream
     vram_ideal = vram_cap * VRAM_IDEAL_RATIO
 
@@ -660,14 +706,20 @@ def evaluate_model(
     max_size = float(budgets.get("max_model_size_gb") or 999.0)
     too_large_for_tier = size > max_size
     bold_attempt = False
+    min_vram = float(requirements.get("min_vram_gb") or 0.0)
+    min_ram = float(requirements.get("min_ram_gb") or 0.0)
+    below_min_vram = bool(has_cuda and min_vram > 0 and vram < min_vram * (1.0 - REQUIREMENT_TOLERANCE))
+    # Hardware-profile rule min_ram_hard_filter: system RAM below a model's
+    # declared minimum is never rescued by disk streaming (e.g. 8GB+8GB H3).
+    min_ram_short = bool(min_ram > 0 and metrics["ram_gb"] < min_ram * (1.0 - REQUIREMENT_TOLERANCE))
+    # Generic minimum-VRAM guard: text models that do not meet the catalog's
+    # minimum VRAM are not normal recommendations, and any large model whose
+    # minimum VRAM is unmet is filtered rather than hidden behind disk
+    # streaming.  Small fallback models (4B / SDXL / LTX) may still appear as
+    # explicitly degraded suggestions when the fit math supports them.
+    hard_vram_short = bool(below_min_vram and (category == "text" or size > max(8.0, vram * 1.5)))
 
-    if too_large_for_tier:
-        fit = "insufficient"
-        fit_reason_code, fit_reason_label = "tier_limit", "超出档位定位上限"
-        reasons.append(
-            f"模型 {size:g} GB 超出「{tier['name']}」档位定位上限 {max_size:g} GB（档位意图护栏，不随显存放大）"
-        )
-    elif size and not disk_ok:
+    if size and not disk_ok:
         fit = "insufficient"
         fit_reason_code, fit_reason_label = "insufficient_disk", "磁盘空间不足"
         if is_installed:
@@ -680,6 +732,25 @@ def evaluate_model(
                 f"模型体积 {size:g} GB，{disk_mount or '目标盘'} 剩余 {disk_free:.1f} GB，"
                 f"下载后不足 {DISK_HEADROOM_GB:g} GB 余量（判定基于 {disk_label}）"
             )
+    elif min_ram_short and (category == "text" or size > max(8.0, vram * 1.5) or min_ram >= 16.0):
+        fit = "insufficient"
+        fit_reason_code, fit_reason_label = "below_min_ram", "内存不足（低于最低要求，已过滤）"
+        reasons.append(
+            f"系统内存 {metrics['ram_gb']:g} GB 低于模型最低要求 {min_ram:g} GB；"
+            "内存不足，已从正常推荐过滤（不靠磁盘流式强行放行）"
+        )
+    elif hard_vram_short:
+        fit = "insufficient"
+        fit_reason_code, fit_reason_label = "below_min_vram", "显存不足（低于最低要求，可能无法运行）"
+        reasons.append(
+            f"显存 {vram:g} GB 低于模型最低要求 {min_vram:g} GB，显存不足，可能无法运行；不作为正常推荐"
+        )
+    elif too_large_for_tier:
+        fit = "insufficient"
+        fit_reason_code, fit_reason_label = "tier_limit", "超出档位定位上限"
+        reasons.append(
+            f"模型 {size:g} GB 超出「{tier['name']}」档位定位上限 {max_size:g} GB（档位意图护栏，不随显存放大）"
+        )
     elif required <= vram_ideal:
         fit = "ideal"
         fit_reason_code, fit_reason_label = "resident", "可全量驻留显存"
@@ -740,6 +811,27 @@ def evaluate_model(
             reasons.append(f"磁盘判定基于 {disk_label}")
         else:
             reasons.append("磁盘容量未知，跳过磁盘余量限制")
+    # 极低显存（如 2GB）跑轻量媒体模型：虽然可借系统内存卸载，但显存远低于
+    # 最低门槛时应保留为带明确风险的“大胆尝试”，不能标成可正常推荐。
+    if (
+        fit not in {"insufficient", "ideal"}
+        and below_min_vram
+        and vram > 0
+        and vram < min_vram * 0.5
+        and size <= 8.0
+        and category in {"video", "image", "3d", "upscale", "audio"}
+    ):
+        fit = "extreme"
+        bold_attempt = True
+        fit_reason_code = "bold_vram_short"
+        fit_reason_label = "显存不足，可能无法运行"
+        bold_warning = (
+            f"榨干档保留大胆尝试候选：显存 {vram:g} GB 明显低于最低要求 {min_vram:g} GB，"
+            "可能无法运行或极慢；请降低分辨率/帧数，失败属预期"
+        )
+        reasons.append(
+            f"显存 {vram:g} GB 低于模型最低要求 {min_vram:g} GB；榨干档保留大胆尝试候选，可能无法运行"
+        )
     needs_offload = (fit == "extreme" and not bold_attempt) or (fit == "good" and required > vram_cap)
     if fit != "insufficient":
         if fit == "extreme" and not bold_attempt:
@@ -795,7 +887,11 @@ def evaluate_model(
         warnings.append(f"当前实时资源未知：{current.get('current_unknown_reason') or '无法确认'}")
     return {
         "fit": fit,
-        "fit_label": fit_reason_label if bold_attempt else _fit_label(fit, needs_offload, cpu_only=False),
+        "fit_label": (
+            fit_reason_label
+            if bold_attempt or fit_reason_code in {"below_min_ram", "below_min_vram"}
+            else _fit_label(fit, needs_offload, cpu_only=False)
+        ),
         "fit_reason_code": fit_reason_code,
         "fit_reason_label": fit_reason_label,
         "bold_attempt": bold_attempt,
@@ -1249,6 +1345,251 @@ def _launch_for_model(
     return cmds
 
 
+def canonical_evaluation_tier() -> dict[str, Any]:
+    """Return the single hardware-evaluation budget profile.
+
+    The extreme tier has the widest fit envelope (all fits allowed, disk
+    streaming permitted).  Hardware capability itself is enforced by
+    ``evaluate_model`` (minimum VRAM / disk / CUDA checks) and by the ranking
+    helpers below, so non-text recommendations no longer change with the
+    selected benchmark tier or a curated per-VRAM preferred list.
+    """
+
+    try:
+        from .config import get_paths
+
+        data = load_tiers(get_paths().tiers_file)
+        for item in data.get("tiers") or []:
+            if item.get("id") == "extreme":
+                return item
+    except Exception:  # noqa: BLE001 - fall back to a conservative built-in envelope
+        pass
+    return {
+        "id": "extreme",
+        "name": "榨干",
+        "allowed_fits": None,
+        "budgets": {
+            "max_model_size_gb": 80.0,
+            "ram_offload_gb": 12.5,
+            "disk_stream_gb": 48.0,
+            "reference_vram_gb": 8.0,
+            "reference_ram_gb": 16.0,
+        },
+    }
+
+
+def _residency_rank(fit: dict[str, Any]) -> int:
+    key = str(fit.get("fit") or "")
+    if key == "ideal":
+        return 0
+    if key == "good":
+        return 1 if fit.get("needs_offload") else 0
+    if key == "tight":
+        return 1
+    if key == "extreme":
+        return 2
+    return 3
+
+
+def candidate_priority_key(
+    category: str,
+    model: dict[str, Any],
+    fit: dict[str, Any],
+    hardware: dict[str, Any],
+    *,
+    installed: bool = False,
+    evidence_bonus: float = 0.0,
+) -> tuple[Any, ...]:
+    """Unified ranking from evaluate_model fit + catalog quality/speed data.
+
+    No VRAM band or model-name special cases live here:
+
+    * video keeps the highest-quality usable recipe first (H3 NVFP4 wins
+      whenever it is usable; its fit/resource label still says whether it is
+      resident, RAM-offloaded or disk-streaming).  LTX/Wan only lead when the
+      higher-quality candidate is genuinely unusable.
+    * large image models (>12 GB) are promoted only when the hardware has
+      comfort headroom (>=16 GB VRAM or >=32 GB system RAM) or the model is
+      fully resident; otherwise a smaller image model leads and the large one
+      stays visible as a degraded alternative.
+    * text/audio/upscale/3d prefer resident fits, then quality/speed.
+    """
+
+    metrics = hardware_metrics(hardware)
+    vram = float(metrics.get("vram_gb") or 0.0)
+    ram = float(metrics.get("ram_gb") or 0.0)
+    size = float(model.get("size_gb") or 0.0)
+    quality = float(model.get("quality_score") or 0.0)
+    if evidence_bonus:
+        quality = min(10.0, quality + max(0.0, float(evidence_bonus)))
+    speed = float(model.get("speed_score") or 0.0)
+    below_min = 1 if fit.get("below_min_requirements") else 0
+    residency = _residency_rank(fit)
+    comfort_penalty = 0
+    if (
+        category == "image"
+        and size > 12.0
+        and fit.get("fit") != "ideal"
+        and not (vram >= 16.0 or ram >= 30.0)
+    ):
+        comfort_penalty = 1
+    if category in {"video", "image"}:
+        return (
+            comfort_penalty,
+            below_min,
+            -quality,
+            residency,
+            -speed,
+            0 if installed else 1,
+            str(model.get("id") or ""),
+        )
+    # On very small VRAM (<8GB) keep resident lightweight models ahead of
+    # offloaded larger ones; once a model is genuinely usable elsewhere,
+    # catalog quality leads and the fit label still reports offload/disk mode.
+    low_vram_comfort = 1 if category == "text" and vram < 8.0 and fit.get("fit") != "ideal" else 0
+    return (
+        comfort_penalty,
+        below_min,
+        low_vram_comfort,
+        -quality,
+        residency,
+        -speed,
+        0 if installed else 1,
+        str(model.get("id") or ""),
+    )
+
+
+def evaluate_category_candidates(
+    models: list[dict[str, Any]],
+    category: str,
+    hardware: dict[str, Any],
+    *,
+    installed_map: dict[str, dict[str, Any]] | None = None,
+    eval_tier: dict[str, Any] | None = None,
+    benchmark_records: list[dict[str, Any]] | None = None,
+    community_stats: dict[str, dict[str, Any]] | None = None,
+    reserved_ids: set[str] | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+    """Evaluate a category with the canonical tier and return (usable, unusable, skipped_local_only)."""
+
+    installed = installed_map or {}
+    tier_for_eval = eval_tier or canonical_evaluation_tier()
+    reserved = reserved_ids or set()
+    candidates: list[dict[str, Any]] = []
+    skipped_local = 0
+    for raw_model in models:
+        model = enrich_model(raw_model)
+        if not model_is_recommendable(model):
+            continue
+        if str(model.get("id") or "") in reserved:
+            continue
+        local = installed.get(model["id"]) or {}
+        if is_local_only(model) and not local.get("installed"):
+            skipped_local += 1
+            continue
+        fit = evaluate_model(model, hardware, tier_for_eval, installed=local)
+        candidates.append(
+            {
+                "model": model,
+                "fit": fit,
+                "installed": bool(local.get("installed")),
+            }
+        )
+    usable = [
+        item
+        for item in candidates
+        if item["fit"].get("usable") and not item["fit"].get("bold_attempt")
+    ]
+    for item in usable:
+        overlay = evidence_overlay_for(
+            str(item["model"].get("id") or ""),
+            hardware,
+            benchmark_records=benchmark_records,
+            community_stats=community_stats,
+        )
+        item["evidence_overlay"] = overlay
+    usable.sort(
+        key=lambda item: candidate_priority_key(
+            category,
+            item["model"],
+            item["fit"],
+            hardware,
+            installed=item["installed"],
+            evidence_bonus=float((item.get("evidence_overlay") or {}).get("bonus") or 0.0),
+        )
+    )
+    unusable = [item for item in candidates if not item["fit"].get("usable") and not item["fit"].get("bold_attempt")]
+    return usable, unusable, skipped_local
+
+
+
+def display_name_for_model(model: dict[str, Any], *, installed: bool = False) -> str:
+    """User-facing model name consistent across all recommendation entries.
+
+    Local-only wording such as "（本机）" must never be shown for a model that
+    is not actually scanned on this machine.
+    """
+
+    from .h3_reference import H3_NVFP4_DISPLAY_NAME, h3_variant
+
+    mid = str(model.get("id") or "")
+    variant = h3_variant(model)
+    if variant == "nvfp4":
+        return H3_NVFP4_DISPLAY_NAME
+    if variant == "int8":
+        return "MiniMax H3 Ref2VA 33B INT8（旧）"
+    raw = str(model.get("name") or mid)
+    if mid == "qwen-image-2.1-int8-local" or "qwen-image-2.1" in mid:
+        return "Qwen-Image 2.1 INT8（本机）" if installed else "Qwen-Image 2.1 INT8"
+    if installed:
+        return raw
+    import re
+
+    cleaned = re.sub(r"\s*[（(][^（）()]*本机[^（）()]*[）)]", "", raw).strip()
+    return cleaned or raw
+
+
+def choose_text_primary_for_tier(
+    tier_id: str,
+    hardware: dict[str, Any],
+    *,
+    catalog: ModelCatalog | None = None,
+    tiers_data: dict[str, Any] | None = None,
+    installed_map: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Return the same primary text candidate that build_tier_plan selects."""
+
+    from .config import get_paths
+
+    cat = catalog or ModelCatalog(get_paths().catalog_file)
+    data = tiers_data or load_tiers(get_paths().tiers_file)
+    tier = next((t for t in data.get("tiers") or [] if t.get("id") == tier_id), None)
+    if tier is None:
+        tier = canonical_evaluation_tier()
+    installed = installed_map or {}
+    usable: list[dict[str, Any]] = []
+    for raw_model in cat.models(category="text"):
+        model = enrich_model(raw_model)
+        if not model_is_recommendable(model):
+            continue
+        if tier["id"] not in (model.get("tier_tags") or []):
+            continue
+        local = installed.get(model["id"]) or {}
+        if is_local_only(model) and not local.get("installed"):
+            continue
+        fit = evaluate_model(model, hardware, tier, installed=local)
+        if not fit.get("usable") or fit.get("bold_attempt"):
+            continue
+        usable.append({"model": model, "fit": fit, "installed": bool(local.get("installed"))})
+    if not usable:
+        return None
+    usable.sort(
+        key=lambda item: candidate_priority_key(
+            "text", item["model"], item["fit"], hardware, installed=item["installed"]
+        )
+    )
+    return usable[0]
+
 def build_tier_plan(
     tier: dict[str, Any],
     hardware: dict[str, Any],
@@ -1257,6 +1598,9 @@ def build_tier_plan(
     categories: list[dict[str, Any]] | None = None,
     launch_context: dict[str, str] | None = None,
     strategy: str | None = None,
+    reserved_primary_ids: dict[str, set[str]] | None = None,
+    benchmark_records: list[dict[str, Any]] | None = None,
+    community_stats: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Build the full category-by-category plan for a single tier."""
 
@@ -1269,6 +1613,7 @@ def build_tier_plan(
     total_size = 0.0
     total_download = 0.0
     local_ready = 0
+    canonical_tier = canonical_evaluation_tier()
 
     def empty_note(
         category_models: list[dict[str, Any]],
@@ -1319,16 +1664,20 @@ def build_tier_plan(
             "launch": _launch_for_model(model, local, launch_context),
             "recommendation_score": item.get("score"),
             "strategy": strategy_id,
+            "evidence_overlay": item.get("evidence_overlay") or {},
+            "profile": profile_public_fields(model),
         }
 
     for cat in cats:
         cat_id = cat["id"]
         preferred_ids = list(preferred_cfg.get(cat_id) or [])
         preferred_rank = {mid: idx for idx, mid in enumerate(preferred_ids)}
-        category_models = catalog.models(category=cat_id)
+        category_models = _profile_enriched_models(catalog.models(category=cat_id))
         candidates: list[dict[str, Any]] = []
         local_only_skipped = 0
         for model in category_models:
+            # Catalog tier_tags express tier intent (lightweight vs flagship);
+            # hardware fit still comes from the single canonical evaluate_model.
             if tier["id"] not in (model.get("tier_tags") or []):
                 continue
             local = installed.get(model["id"]) or {}
@@ -1338,19 +1687,36 @@ def build_tier_plan(
             if is_local_only(model) and not local.get("installed"):
                 local_only_skipped += 1
                 continue
-            fit = evaluate_model(model, hardware, tier, installed=local)
+            fit_tier = tier if cat_id == "text" else canonical_tier
+            fit = evaluate_model(model, hardware, fit_tier, installed=local)
             candidates.append({"model": model, "fit": fit})
-        usable = [c for c in candidates if c["fit"]["usable"]]
-        usable.sort(
-            key=lambda c: _candidate_sort_key(
-                c["model"],
-                c["fit"],
-                preferred_rank,
-                allow_extreme_first=tier["id"] == "extreme",
-                installed=bool((installed.get(c["model"]["id"]) or {}).get("installed")),
-                strategy=strategy_id,
+        all_usable = [c for c in candidates if c["fit"]["usable"] and not c["fit"].get("bold_attempt")]
+        for item in all_usable:
+            mid = str(item["model"].get("id") or "")
+            item["evidence_overlay"] = evidence_overlay_for(
+                mid,
+                hardware,
+                benchmark_records=benchmark_records,
+                community_stats=community_stats,
+            )
+        all_usable.sort(
+            key=lambda c: (
+                preferred_rank.get(str(c["model"].get("id") or ""), 10_000)
+                if cat_id == "text"
+                else 0,
+                candidate_priority_key(
+                    cat_id,
+                    c["model"],
+                    c["fit"],
+                    hardware,
+                    installed=bool((installed.get(c["model"]["id"]) or {}).get("installed")),
+                    evidence_bonus=float((c.get("evidence_overlay") or {}).get("bonus") or 0.0),
+                ),
             )
         )
+        reserved_for_cat = set((reserved_primary_ids or {}).get(cat_id) or set())
+        omitted_due_to_reserve: list[str] = []
+        usable = list(all_usable)
         for item in usable:
             model = item["model"]
             item["score"] = score_candidate(
@@ -1362,8 +1728,21 @@ def build_tier_plan(
             )
         unusable = [c for c in candidates if not c["fit"]["usable"]]
 
-        primary = decorate(usable[0]) if usable else None
-        alternatives = [decorate(c) for c in usable[1:3]]
+        # 每个档位先独立选出真实 fit/质量/可用性最合适的第一名；若该模型
+        # 已在其他档位展示，不为凑四档改推低一名，而是本档留空并说明原因。
+        natural_primary = usable[0] if usable else None
+        natural_id = str(natural_primary["model"].get("id") or "") if natural_primary else ""
+        if natural_id and natural_id in reserved_for_cat:
+            omitted_due_to_reserve = [natural_id]
+            primary = None
+        else:
+            primary = decorate(natural_primary) if natural_primary else None
+        # 备选只展示未与其他档位主选重复的候选；无主选时列表可为空。
+        alternatives = [
+            decorate(c)
+            for c in usable[1:3]
+            if str(c["model"].get("id") or "") not in reserved_for_cat
+        ]
         nearest = []
         nearest_sorted = sorted(
             unusable, key=lambda c: (-float(c["model"].get("quality_score") or 0), c["model"]["id"])
@@ -1385,6 +1764,14 @@ def build_tier_plan(
             else:
                 total_download += nominal_size * DISK_MODEL_FACTOR
 
+        if primary is None and omitted_due_to_reserve:
+            omitted_name = display_name_for_model(natural_primary["model"], installed=False) if natural_primary else ""
+            category_note: str | None = (
+                f"本档最合适模型「{omitted_name}」已在其他档位展示；为避免同一模型跨档重复，"
+                "本档不展示该品类主选，也不临时改推次优模型凑数"
+            )
+        else:
+            category_note = None if primary else empty_note(category_models, candidates, local_only_skipped, unusable)
         category_plans.append(
             {
                 "category": cat_id,
@@ -1395,7 +1782,8 @@ def build_tier_plan(
                 "primary": primary,
                 "alternatives": alternatives,
                 "nearest_unusable": nearest,
-                "note": None if primary else empty_note(category_models, candidates, local_only_skipped, unusable),
+                "note": category_note,
+                "omitted_due_to_cross_tier_dedupe": omitted_due_to_reserve if primary is None else [],
             }
         )
 
@@ -1404,12 +1792,34 @@ def build_tier_plan(
     warnings: list[str] = list(tier.get("warnings") or [])
     metrics = hardware_metrics(hardware)
 
+    # H3 resource/write wording follows the model profile's measured RAM
+    # threshold: 32GB RAM is the measured zero-write configuration, while
+    # 16GB RAM (including 24GB VRAM + 16GB RAM) writes ~6GB per shot.
+    from .h3_reference import H3_RAM16_WARNING, H3_ZERO_SPILL_RAM_GB, h3_variant
+
+    ram_total = float(metrics.get("ram_gb") or 0.0)
+    for category_plan in category_plans:
+        primary_item = category_plan.get("primary")
+        if not primary_item or category_plan.get("category") != "video":
+            continue
+        model = primary_item.get("model") or {}
+        if h3_variant(model) != "nvfp4":
+            continue
+        if ram_total and ram_total < H3_ZERO_SPILL_RAM_GB:
+            primary_item["write_warning"] = H3_RAM16_WARNING
+            primary_item["resource_mode"] = "ram_spill_16gb"
+            if not any("每镜约 6GB 写盘" in warning for warning in warnings):
+                warnings.append("MiniMax H3 NVFP4：" + H3_RAM16_WARNING)
+        else:
+            primary_item["write_warning"] = ""
+            primary_item["resource_mode"] = "zero_write_32gb"
+
     # "榨干"档位不藏私：把所有已命中的本机模型都列入完整资产清单，
     # 而不只展示每个品类的一个首选，便于用户一次看清整套本地栈。
     all_local_roster: list[dict[str, Any]] = []
     if tier.get("include_all_local"):
         for cat in cats:
-            for model in catalog.models(category=cat["id"]):
+            for model in _profile_enriched_models(catalog.models(category=cat["id"])):
                 local = installed.get(model["id"]) or {}
                 if not local.get("installed"):
                     continue
@@ -1457,6 +1867,10 @@ def build_tier_plan(
         if x["usable"] and x["fit"].get("uses_disk_streaming")
     )
     pagefile_gb = max(pagefile_candidates, default=0.0)
+    if pagefile_gb > 0 and not any("页面文件" in warning for warning in warnings):
+        warnings.append(
+            f"本档位磁盘流式模型需预留页面文件预算约 {pagefile_gb:g} GB；请将页面文件放在高速 SSD 并留足余量"
+        )
     disk_required_total = total_download + pagefile_gb
     disk_free = float(metrics["disk_free_gb"] or 0.0)
     disk_known = bool(metrics.get("disk_known"))
@@ -1622,11 +2036,33 @@ def build_all_tiers(
     installed: dict[str, dict[str, Any]] | None = None,
     launch_context: dict[str, str] | None = None,
     strategy: str | None = None,
+    benchmark_records: list[dict[str, Any]] | None = None,
+    community_stats: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    """Build all four tiers with each tier first choosing its natural best pick.
+
+    Every tier independently ranks supported models by real hardware fit,
+    quality and availability.  Only afterwards are cross-tier duplicates
+    removed: a model stays in the first tier that naturally selected it and
+    conflicting later tiers drop that category with an explicit note instead
+    of promoting a lower-ranked or unsupported model just to fill four tiers.
+    """
+
     categories = catalog.categories()
     strategy_id = normalize_strategy(strategy)
-    plans = [
-        build_tier_plan(
+    tiers = list(tiers_data.get("tiers") or [])
+    priority_ids = ("extreme", "easy", "hard", "balanced")
+    ordered = sorted(
+        tiers,
+        key=lambda t: (
+            priority_ids.index(str(t.get("id"))) if str(t.get("id")) in priority_ids else len(priority_ids),
+            TIER_ORDER.index(str(t.get("id"))) if str(t.get("id")) in TIER_ORDER else len(TIER_ORDER),
+        ),
+    )
+    reserved: dict[str, set[str]] = {str(c.get("id")): set() for c in categories}
+    plans_by_id: dict[str, dict[str, Any]] = {}
+    for tier in ordered:
+        plan = build_tier_plan(
             tier,
             hardware,
             catalog,
@@ -1634,14 +2070,44 @@ def build_all_tiers(
             categories=categories,
             launch_context=launch_context,
             strategy=strategy_id,
+            reserved_primary_ids=reserved,
+            benchmark_records=benchmark_records,
+            community_stats=community_stats,
         )
-        for tier in tiers_data["tiers"]
-    ]
+        plan = dict(plan)
+        plan["id"] = str(tier.get("id") or "")
+        plans_by_id[plan["id"]] = plan
+        for cat in plan.get("categories") or []:
+            primary = cat.get("primary") or {}
+            model = primary.get("model") if isinstance(primary, dict) else None
+            if isinstance(model, dict) and model.get("id"):
+                reserved.setdefault(str(cat.get("category")), set()).add(str(model["id"]))
+    plans = [plans_by_id[str(t.get("id"))] for t in tiers if str(t.get("id")) in plans_by_id]
+    try:
+        store = load_profile_store()
+        profile_meta = {
+            "profile_db_version": store.version,
+            "profile_db_schema_version": store.schema_version,
+            "profile_db_sha256": store.content_sha256,
+        }
+    except Exception:  # noqa: BLE001
+        profile_meta = {}
     return {
         "reference_machine": tiers_data.get("reference_machine"),
         "hardware_profile": hardware.get("profile") or {},
         "catalog_version": catalog.version,
         "catalog_updated_at": catalog.updated_at,
         "strategy": strategy_info(strategy_id),
+        "tier_deduplication": {
+            "cross_tier_unique": True,
+            "collision_order": list(priority_ids),
+            "pool": "runtime_status=supported only; research/unsupported never used as fallback",
+            "selection_policy": (
+                "每档先独立选真实 fit/质量/可用性最合适模型；仅做跨档去重，"
+                "不为了四档不同改推次优或未验证模型"
+            ),
+            "shortage_policy": "最优模型与其他档位冲突或候选不足时，本档留空并说明，不用次优模型硬凑，也不重复同一模型",
+        },
+        **profile_meta,
         "tiers": plans,
     }

@@ -143,6 +143,9 @@ class PersonalizedAdviceCard(Card):
         ml = label(model_line, "small", wrap=True)
         ml.setStyleSheet("font-weight: 600;")
         card.box.addWidget(ml)
+        generation_summary = str(scene.get("generation_summary") or "").strip()
+        if generation_summary:
+            card.box.addWidget(label(f"生成特点：{generation_summary}", "small", wrap=True))
         bits: list[str] = []
         if scene.get("context"):
             bits.append(f"上下文 {scene['context']}")

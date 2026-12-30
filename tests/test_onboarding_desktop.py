@@ -1221,7 +1221,7 @@ def test_trial_wizard_orders_choices_before_start_and_ready_models_first(qapp, l
         container.close()
 
 
-def test_personalized_advice_card_shows_h3_nvfp4_on_8_32_and_ltx_on_8_16(qapp):
+def test_personalized_advice_card_shows_h3_nvfp4_zero_write_on_8_32_and_spill_on_8_16(qapp):
     from PySide6.QtWidgets import QLabel
 
     from local_ai_hub.desktop.hardware_advice import PersonalizedAdviceCard
@@ -1241,9 +1241,9 @@ def test_personalized_advice_card_shows_h3_nvfp4_on_8_32_and_ltx_on_8_16(qapp):
     assert "NVFP4 + turbo LoRA + tela" in text32
     assert "零写盘" in text32 and "tela" in text32
     text16 = card_text(16.0)
-    assert "LTX-Video 2B" in text16
+    assert "MiniMax H3 Ref2VA 33B NVFP4" in text16
     assert "每镜约 6GB 写盘" in text16
-    assert "MiniMax H3" in text16
+    assert "LTX-Video 2B（草稿备选）" in text16
 
 
 def test_select_all_professional_falls_back_to_light_when_only_option(qapp, life_paths, offline):

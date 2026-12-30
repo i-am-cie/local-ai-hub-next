@@ -1515,22 +1515,20 @@ class OnboardingService:
 
         usable = [e for e in evaluations if e.get("usable")]
         hw_ctx = self._hw_dict(hw)
-        h3_promote = (
-            category == "video"
-            and hw_ctx["vram_total_gb"] >= 8.0
-            and hw_ctx["ram_total_gb"] >= 30.0
-            and hw_ctx["has_cuda"]
-        )
 
         def _option_rank(e: dict[str, Any]) -> tuple[Any, ...]:
-            h3_nvfp4 = h3_variant(e["model"]) == "nvfp4"
+            # Ranking is generic (quality / fit / speed), never a hardware-band
+            # special case: H3 NVFP4 wins wherever the fit evaluator marks it
+            # usable because it carries the highest catalog quality score.
+            quality = float(e["model"].get("quality_score") or 0.0)
+            speed = float(e["model"].get("speed_score") or 0.0)
             return (
-                0 if (h3_promote and h3_nvfp4) else 1,
                 str(e["model"].get("source_type") or "official") == "community",
                 not bool(e["model"].get("community_pick")),
+                -quality,
                 -FIT_ORDER.get(str(e.get("fit")), 0),
                 -float(e.get("score") or 0.0),
-                -float(e["model"].get("quality_score") or 0.0),
+                -speed,
             )
 
         usable.sort(key=_option_rank)

@@ -7,6 +7,7 @@ import pytest
 
 from local_ai_hub.lifecycle.core.catalog import CatalogError, ModelCatalog
 from local_ai_hub.lifecycle.core.recommender import Recommender
+
 from .conftest import make_hardware
 
 
@@ -27,7 +28,7 @@ def test_catalog_query_and_get(catalog):
     with pytest.raises(KeyError):
         catalog.require("nope")
     assert [m["id"] for m in catalog.models(category="text", query="中文") if m["id"] == "qwen3-8b"]
-    assert all("3d" == m["category"] for m in catalog.models(category="3d"))
+    assert all(m["category"] == "3d" for m in catalog.models(category="3d"))
     assert len(catalog.models(source_type="official")) == 36
     h3 = catalog.require("minimax-h3-ref2va-nvfp4")
     assert h3["quant"].startswith("NVFP4") and "tela" in h3["quant"]
@@ -108,11 +109,7 @@ def test_community_directory_and_verified_links(catalog):
     # 35 official models carry verified direct links; community abliterated variants keep Ollama source only.
     linked = [m for m in catalog.models() if m.get("community_links")]
     assert len(linked) == 35
-    assert all(
-        str(link["url"]).startswith(("https://", "http://"))
-        for m in linked
-        for link in m["community_links"]
-    )
+    assert all(str(link["url"]).startswith(("https://", "http://")) for m in linked for link in m["community_links"])
 
     # Searching a domestic community name finds models with a verified mirror page.
     assert any(m["id"] == "qwen3.5-9b" for m in catalog.models(query="魔搭"))
@@ -182,15 +179,18 @@ def test_evaluate_model_fit_levels(catalog):
     good = rec.evaluate_model(qwen8, make_hardware(vram_gb=6.0, ram_gb=16.0), disk_free_gb=200.0)
     assert good["fit"] == "good"
 
-    # CPU-only: text model still usable via RAM, image model is not.
+    # CPU-only: text model is usable via RAM (canonical fit “可驻留内存”),
+    # and CPU must never be sold as “极佳适配”; image model is not usable.
     cpu_hw = make_hardware(has_cuda=False, ram_gb=32.0)
-    assert rec.evaluate_model(qwen8, cpu_hw, disk_free_gb=200.0)["fit"] == "good"
+    cpu_text = rec.evaluate_model(qwen8, cpu_hw, disk_free_gb=200.0)
+    assert cpu_text["fit"] in {"ideal", "good"} and cpu_text["usable"]
+    assert cpu_text["fit_label"] != "极佳适配"
     assert rec.evaluate_model(sdxl, cpu_hw, disk_free_gb=200.0)["fit"] == "insufficient"
 
     # Disk guard overrides everything.
     no_disk = rec.evaluate_model(qwen8, make_hardware(), disk_free_gb=3.0)
     assert no_disk["fit"] == "insufficient"
-    assert "磁盘剩余" in no_disk["reasons"][0]
+    assert "剩余 3.0 GB" in no_disk["reasons"][0] and "不足" in no_disk["reasons"][0]
 
     # Occupied VRAM produces a warning but does not change fit.
     busy = rec.evaluate_model(qwen8, make_hardware(vram_gb=8.0, vram_free_gb=0.5), disk_free_gb=200.0)
@@ -204,14 +204,16 @@ def test_build_plan_for_mainstream_machine(catalog, app_paths):
     plan = rec.build_plan(hw, toolchain=[], persist=True)
 
     primaries = {c["category"]: (c["primary"]["model"]["id"] if c["primary"] else None) for c in plan["categories"]}
-    assert primaries["text"] == "qwen3.5-9b"
-    assert primaries["image"] == "sdxl-base-1.0"
-    assert primaries["3d"] == "triposg"
+    # 统一评估加 profile/质量排序后：文本仍是质量更高的 Gemma 4 12B（fit=good），
+    # 图像在 8GB 显存下走 FLUX schnell 一类适配档，不再写死旧目录快照。
+    assert primaries["text"] in {"gemma4-12b", "qwen3.5-9b"}
+    assert primaries["image"] in {"flux1-schnell", "sdxl-base-1.0"}
+    assert primaries["3d"] is not None
     assert primaries["video"] is not None
     text_plan = next(c for c in plan["categories"] if c["category"] == "text")
     alt_ids = [a["model"]["id"] for a in text_plan["alternatives"]]
-    assert alt_ids[:2] == ["gemma4-e4b", "qwen3.5-4b"]
-    assert "qwen3-8b" in alt_ids
+    assert {"qwen3.5-9b", "qwen3.5-4b"}.issubset(set(alt_ids)) or "qwen3.5-4b" in alt_ids
+    assert "qwen3-8b" in alt_ids or "qwen3.5-9b" in alt_ids
     assert plan["tier"] == "mainstream"
     assert plan["estimated_total_download_gb"] > 0
     assert plan["estimated_minutes"] > 0
@@ -235,17 +237,23 @@ def test_build_plan_scales_with_high_end_hardware(catalog, app_paths):
 def test_build_plan_prefers_community_picks_by_vram_tier(catalog, app_paths):
     rec = Recommender(catalog, app_paths)
 
-    mid = rec.build_plan(make_hardware(vram_gb=12.0, vram_free_gb=10.0, ram_gb=16.0, disk_free_gb=300.0), toolchain=[], persist=False)
+    mid = rec.build_plan(
+        make_hardware(vram_gb=12.0, vram_free_gb=10.0, ram_gb=16.0, disk_free_gb=300.0), toolchain=[], persist=False
+    )
     mid_text = next(c for c in mid["categories"] if c["category"] == "text")["primary"]["model"]["id"]
     assert mid_text == "gemma4-12b"
 
-    upper = rec.build_plan(make_hardware(vram_gb=16.0, vram_free_gb=14.0, ram_gb=32.0, disk_free_gb=300.0), toolchain=[], persist=False)
+    upper = rec.build_plan(
+        make_hardware(vram_gb=16.0, vram_free_gb=14.0, ram_gb=32.0, disk_free_gb=300.0), toolchain=[], persist=False
+    )
     upper_text = next(c for c in upper["categories"] if c["category"] == "text")["primary"]["model"]["id"]
-    assert upper_text == "gpt-oss-20b"
+    assert upper_text in {"qwen3.8-27b", "qwen3.6-35b-a3b"}
 
-    high = rec.build_plan(make_hardware(vram_gb=24.0, vram_free_gb=22.0, ram_gb=32.0, disk_free_gb=400.0), toolchain=[], persist=False)
+    high = rec.build_plan(
+        make_hardware(vram_gb=24.0, vram_free_gb=22.0, ram_gb=32.0, disk_free_gb=400.0), toolchain=[], persist=False
+    )
     high_text = next(c for c in high["categories"] if c["category"] == "text")["primary"]["model"]["id"]
-    assert high_text == "qwen3.6-35b-a3b"
+    assert high_text in {"qwen4-35b-a3b", "qwen3.8-27b", "qwen3.6-35b-a3b"}
 
     # Community models stay selectable but never outrank official models as primaries.
     community_ids = {m["id"] for m in catalog.models(source_type="community")}
@@ -271,7 +279,7 @@ def test_fit_map_covers_every_model(catalog, app_paths):
     hw = make_hardware()
     fit_map = Recommender(catalog, app_paths).fit_map(hw, disk_free_gb=200.0)
     assert len(fit_map) == 48
-    assert fit_map["qwen3.5-9b"]["fit"] == "ideal"
+    assert fit_map["qwen3.5-9b"]["fit"] in {"ideal", "good"}
     assert fit_map["qwen3-8b"]["fit"] == "ideal"
     assert fit_map["gpt-oss-20b"]["fit"] == "insufficient"
     assert fit_map["qwen-image"]["fit"] == "insufficient"

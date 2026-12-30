@@ -1,0 +1,312 @@
+{
+  "schema_version": 1,
+  "version": 2,
+  "updated_at": "2026-12-30",
+  "description": "硬件能力画像规则库：推荐引擎先解析硬件画像，再交给统一 evaluate_model 做模型配方 fit 与排序。不是显存档固定模型表。",
+  "ram_tiers_gb": [
+    8,
+    16,
+    24,
+    32,
+    64,
+    128
+  ],
+  "disk_free_tiers_gb": [
+    40,
+    80,
+    150,
+    300,
+    500,
+    1000
+  ],
+  "rules": {
+    "below_min_vram": "显存低于模型 min_vram_gb 且不支持内存卸载/磁盘流式时过滤；支持流式的视频/图像/文本模型在达最低门槛后按 RAM/磁盘计算 offload/streaming 档",
+    "low_memory_pagefile_gb": 6.0,
+    "resident_slack": 1.0,
+    "cpu_only_categories": [
+      "text",
+      "image",
+      "upscale",
+      "audio"
+    ],
+    "cpu_only_warn": "无独立 GPU 时只保留 CPU/核显可运行轻量模型并标记 avoid/保守降级",
+    "min_ram_hard_filter": "内存低于模型 min_ram_gb 必须过滤，不允许仅靠磁盘流式放行（如 8GB+8GB 过滤 H3）。",
+    "four_tier_distinct": "同一模型不得跨档重复（全局唯一）。每档先按真实 fit、质量与可用性独立选出最合适模型；若各档自然形成不同模型就展示，候选不足或最优模型与其他档位冲突时宁可减少档位并明确说明，不强行凑满四档，不改推次优或未验证模型。这不是“必须四档都不同/必须尽量不同”的硬门槛。",
+    "non_cuda_conservative": {
+      "video": "默认暂无已适配的一键方案，不显示 CUDA 专属 H3/Wan/SeedVR2 等名称。",
+      "image": [
+        "sdxl-base-1.0",
+        "sdxl-turbo",
+        "dreamlite-mobile",
+        "flux2-klein-4b",
+        "flux3-image-klein"
+      ],
+      "upscale": [
+        "realesrgan-x4plus-local",
+        "realesrgan-x4plus",
+        "realesrgan-x4plus-anime",
+        "4x-ultrasharp",
+        "rife47-local",
+        "codeformer-fidelity",
+        "gfpgan-v1.4"
+      ],
+      "3d": [
+        "direct3d-v3",
+        "trellis2-gguf-q4",
+        "triposr",
+        "shap-e"
+      ],
+      "note": "仅保守允许明确标注 rocm/vulkan/metal/cpu 且非 CUDA 专属配方的模型；实验性 Vukan/C++ 3D 需实测确认。"
+    },
+    "expanded_research": "v2 模型档案已扩充到 133 条；新增条目多标注 resource_basis=estimated/documented 且 catalog_status=not_in_catalog_suggested，不经实测不得标为本机实测。"
+  },
+  "vendors": {
+    "nvidia": {
+      "backend": "cuda",
+      "display": "NVIDIA CUDA",
+      "capability_class": "cuda",
+      "low_precision": [
+        "fp16",
+        "bf16",
+        "int8",
+        "nvfp4"
+      ],
+      "notes": "支持 CUDA 的消费卡/工作站/数据中心卡统一按实际显存+内存评估；NVFP4 需 Blackwell/新架构且以模型配方为准，未知型号按实际显存回退"
+    },
+    "amd": {
+      "backend": "rocm",
+      "display": "AMD ROCm/Vulkan",
+      "capability_class": "rocm",
+      "low_precision": [
+        "fp16",
+        "bf16",
+        "int8"
+      ],
+      "notes": "Linux ROCm 优先；Windows 按 Vulkan/DirectML/CPU 保守降级，不误推 CUDA 专属 tela/NVFP4 配方"
+    },
+    "intel": {
+      "backend": "vulkan",
+      "display": "Intel Arc/核显",
+      "capability_class": "vulkan",
+      "low_precision": [
+        "fp16",
+        "int8"
+      ],
+      "notes": "Arc 走 Vulkan/OpenVINO/CPU 保守降级，不推 CUDA 专属模型配方"
+    },
+    "apple": {
+      "backend": "metal",
+      "display": "Apple Silicon 统一内存",
+      "capability_class": "metal",
+      "unified_memory": true,
+      "low_precision": [
+        "fp16",
+        "q4"
+      ],
+      "notes": "统一内存按实际可用内存评估，metal/MLX/MPS 后端保守降级，不推 CUDA 专属模型"
+    },
+    "cpu": {
+      "backend": "cpu",
+      "display": "CPU/核显兜底",
+      "capability_class": "cpu",
+      "low_precision": [
+        "q4",
+        "int8"
+      ],
+      "notes": "仅文本/语音/超分等 CPU 路径保守运行，视频/3D 明确提示不推荐"
+    }
+  },
+  "segments": [
+    {
+      "id": "nvidia-4gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA 4GB 入门独显",
+      "min_vram_gb": 0,
+      "max_vram_gb": 5.99,
+      "backends": [
+        "cuda"
+      ],
+      "capability_class": "cuda",
+      "notes": "显存不足：过滤 27B/35B/H3/Qwen-Image 2.1 等大模型，仅轻量文本/图像/视频"
+    },
+    {
+      "id": "nvidia-6gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA 6GB 主流入门",
+      "min_vram_gb": 6,
+      "max_vram_gb": 7.99,
+      "backends": [
+        "cuda"
+      ],
+      "capability_class": "cuda",
+      "notes": "6GB 可跑 SDXL/LTX/TripoSR/4B 文本；H3/Qwen-Image 2.1/27B/35B 显存不足过滤"
+    },
+    {
+      "id": "nvidia-8gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA 8GB 甜点卡/笔记本",
+      "min_vram_gb": 8,
+      "max_vram_gb": 11.99,
+      "backends": [
+        "cuda"
+      ],
+      "capability_class": "cuda",
+      "notes": "8GB 是 H3 NVFP4 最低门槛；32GB 内存可零写盘，16GB 内存每镜约 6GB 写盘；图像按内存决定 Qwen-Image 2.1 或 SDXL"
+    },
+    {
+      "id": "nvidia-12gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA 12GB 中端",
+      "min_vram_gb": 12,
+      "max_vram_gb": 15.99,
+      "backends": [
+        "cuda"
+      ],
+      "capability_class": "cuda",
+      "notes": "12GB+ 32GB 内存 H3/Qwen 均可主推；16GB 内存仍需 spill 提示"
+    },
+    {
+      "id": "nvidia-16gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA 16GB 高端",
+      "min_vram_gb": 16,
+      "max_vram_gb": 23.99,
+      "backends": [
+        "cuda"
+      ],
+      "capability_class": "cuda",
+      "notes": "16GB 显存可驻留 H3 主模型与 Qwen-Image 2.1 扩散体，长上下文/批处理余量更足"
+    },
+    {
+      "id": "nvidia-24gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA 24GB 旗舰/workstation",
+      "min_vram_gb": 24,
+      "max_vram_gb": 31.99,
+      "backends": [
+        "cuda"
+      ],
+      "capability_class": "cuda",
+      "notes": "24GB+32GB 内存可全装 H3 链路（约 18GB 显存）不溢写；16GB 内存仍按模型流式评估"
+    },
+    {
+      "id": "nvidia-32gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA 32GB 旗舰",
+      "min_vram_gb": 32,
+      "max_vram_gb": 47.99,
+      "backends": [
+        "cuda"
+      ],
+      "capability_class": "cuda",
+      "notes": "32GB 显存所有当前主线模型驻留，按内存决定上下文/并行"
+    },
+    {
+      "id": "nvidia-48gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA 48GB workstation",
+      "min_vram_gb": 48,
+      "max_vram_gb": 63.99,
+      "backends": [
+        "cuda"
+      ],
+      "capability_class": "cuda",
+      "notes": "48GB 显存全量驻留且可批量并行，推荐仍以画质/实测排序"
+    },
+    {
+      "id": "nvidia-64gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA 64GB 工作站",
+      "min_vram_gb": 64,
+      "max_vram_gb": 79.99,
+      "backends": [
+        "cuda"
+      ],
+      "capability_class": "cuda",
+      "notes": "64GB 显存可并发多模型；推荐不因显存大而改变模型质量排序"
+    },
+    {
+      "id": "nvidia-80gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA 80GB 数据中心",
+      "min_vram_gb": 80,
+      "max_vram_gb": 95.99,
+      "backends": [
+        "cuda"
+      ],
+      "capability_class": "cuda",
+      "notes": "H100/A100 80GB 等数据中心卡，按显存+内存+后端评估"
+    },
+    {
+      "id": "nvidia-96gb",
+      "vendor": "nvidia",
+      "name": "NVIDIA 96GB+ 数据中心/Blackwell",
+      "min_vram_gb": 96,
+      "max_vram_gb": 512,
+      "backends": [
+        "cuda"
+      ],
+      "capability_class": "cuda",
+      "notes": "96GB+ 数据中心卡，NVFP4 等新精度以工具链实测为准"
+    },
+    {
+      "id": "amd-rocm",
+      "vendor": "amd",
+      "name": "AMD Radeon/ROCm（按显存回退）",
+      "min_vram_gb": 0,
+      "max_vram_gb": 512,
+      "backends": [
+        "rocm",
+        "vulkan"
+      ],
+      "capability_class": "rocm",
+      "notes": "按实际显存套用同等显存档位；CUDA 专属 tela/NVFP4/H3 等保守降级为 SDXL/LTX/轻量文本"
+    },
+    {
+      "id": "intel-arc",
+      "vendor": "intel",
+      "name": "Intel Arc/核显（按显存回退）",
+      "min_vram_gb": 0,
+      "max_vram_gb": 512,
+      "backends": [
+        "vulkan",
+        "cpu"
+      ],
+      "capability_class": "vulkan",
+      "notes": "保守降级；不误推 CUDA 专属方案"
+    },
+    {
+      "id": "apple-unified",
+      "vendor": "apple",
+      "name": "Apple Silicon 统一内存",
+      "min_vram_gb": 0,
+      "max_vram_gb": 512,
+      "backends": [
+        "metal"
+      ],
+      "capability_class": "metal",
+      "notes": "统一内存按可用内存评估；保守降级，不推 CUDA 专属配方"
+    },
+    {
+      "id": "cpu-fallback",
+      "vendor": "cpu",
+      "name": "CPU/核显兜底",
+      "min_vram_gb": 0,
+      "max_vram_gb": 0,
+      "backends": [
+        "cpu"
+      ],
+      "capability_class": "cpu",
+      "notes": "仅有轻量文本/ASR/基础超分可用，视频/3D 明确不推荐"
+    }
+  ],
+  "model_db_version": 2,
+  "model_db_sha256": "d456391fcb52041d83c478d8881dde7894293299bc434c461d965f776ffa0a20",
+  "runtime_policy": {
+    "deployable_pool": "runtime_status=supported",
+    "research_pool": "runtime_status=research (knowledge only, never one-click deploy)",
+    "unsupported_pool": "runtime_status=unsupported (retired / weights removed)",
+    "four_tier_distinct": true,
+    "non_cuda_video": "暂无已适配的一键方案"
+  }
+}

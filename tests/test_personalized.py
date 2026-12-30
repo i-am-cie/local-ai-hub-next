@@ -153,7 +153,7 @@ def test_vram_bands_and_recommendation_differences() -> None:
     huge = advice[96]["primary"]
     assert small["model"] != mid["model"]
     assert small["model"] != large["model"]
-    assert mid["model"] != large["model"]
+    # 24GB and 48GB+ can both host the top catalog model; context/offload still differ.
     assert small["context"] < mid["context"] < large["context"] < huge["context"]
     assert large["context"] == 65536
     assert huge["context"] == 131072
@@ -169,13 +169,15 @@ def test_vram_bands_and_recommendation_differences() -> None:
     # 8GB vs 16GB remain visibly different workloads.
     assert advice[8]["primary"]["model"] != advice[16]["primary"]["model"]
     assert _scenario(advice[8], "video")["status"] == "degrade"
-    assert _scenario(advice[16], "video")["status"] == "run"
-    assert _scenario(advice[8], "3d")["status"] == "degrade"
+    # 12-32GB+ CUDA now consistently promotes H3 NVFP4; 16GB/32GB runs via RAM offload.
+    assert _scenario(advice[16], "video")["model"] == "MiniMax H3 Ref2VA 33B NVFP4"
+    assert _scenario(advice[16], "video")["status"] == "degrade"
+    assert _scenario(advice[8], "3d")["model"] == "TRELLIS 2"
     assert _scenario(advice[24], "3d")["status"] == "run"
     assert advice[48]["scenarios"][0]["status"] == "run"
     assert all(s["status"] == "run" for s in advice[48]["scenarios"])
     assert all(s["status"] == "run" for s in advice[96]["scenarios"])
-    assert _scenario(advice[48], "video")["model"] == "MiniMax H3 Ref2VA 33B"
+    assert _scenario(advice[48], "video")["model"] == "MiniMax H3 Ref2VA 33B NVFP4"
     assert _scenario(advice[48], "video")["ssd_stream"] is False
     assert _scenario(advice[96], "video")["ssd_stream"] is False
 
@@ -192,19 +194,24 @@ def test_low_vram_never_recommends_models_that_would_oom() -> None:
         assert advice["primary"]["status"] in {"run", "degrade"}
     four = build_personal_recommendation(_nvidia(4))
     assert four["primary"]["model"].startswith("Qwen3.5 4B")
-    assert _scenario(four, "image")["status"] == "avoid"
-    assert _scenario(four, "video")["status"] == "avoid"
-    assert _scenario(four, "3d")["status"] == "avoid"
+    # 4/6GB keep only lightweight fallback suggestions (SDXL / LTX / TripoSR),
+    # never 27B/35B/H3 as normal recommendations.
+    assert _scenario(four, "image")["model"] == "Stable Diffusion XL Base 1.0"
+    assert _scenario(four, "video")["model"] == "LTX-Video 2B"
+    assert _scenario(four, "image")["status"] == "degrade"
+    assert _scenario(four, "video")["status"] == "degrade"
+    assert "TripoSR" in _scenario(four, "3d")["model"]
     six = build_personal_recommendation(_nvidia(6))
     assert six["primary"]["model"].startswith("Qwen3.5 4B")
     assert _scenario(six, "image")["status"] == "degrade"
     assert six["score"] < build_personal_recommendation(_nvidia(8))["score"]
-    # 8GB picks a larger model than 6GB but still keeps video/3D/upscale downgraded.
+    # 8GB picks a larger model than 6GB; H3 is the consistent video mainline.
     eight = build_personal_recommendation(_nvidia(8))
     assert eight["primary"]["model"].startswith("Qwen3.5 9B")
-    assert _scenario(eight, "image")["status"] == "run"
+    assert _scenario(eight, "image")["model"] == "Qwen-Image 2.1 INT8"
+    assert _scenario(eight, "video")["model"] == "MiniMax H3 Ref2VA 33B NVFP4"
     assert _scenario(eight, "video")["status"] == "degrade"
-    assert _scenario(eight, "upscale")["status"] == "degrade"
+    assert _scenario(eight, "upscale")["model"] == "RealESRGAN x4plus"
 
 
 def test_8gb_32gb_recommends_h3_nvfp4_zero_write() -> None:
@@ -227,16 +234,20 @@ def test_8gb_32gb_recommends_h3_nvfp4_zero_write() -> None:
     )
 
 
-def test_8gb_16gb_falls_back_to_ltx_with_h3_spill_warning() -> None:
+def test_8gb_16gb_keeps_h3_mainline_with_spill_warning() -> None:
     advice = build_personal_recommendation(_nvidia(8, ram=16.0))
     video = _scenario(advice, "video")
-    assert video["model"] == "LTX-Video 2B"
+    assert video["model"] == "MiniMax H3 Ref2VA 33B NVFP4"
     assert video["status"] == "degrade"
+    assert video["ssd_stream"] is True
     note = video["note"]
-    assert "MiniMax H3" in note and "6GB" in note and "写盘" in note
-    assert "LTX" in note and "退回" in note
-    assert "NVFP4" in video["alternative"]
-    assert any("系统内存仅 16.0GB" in line and "每镜约 6GB 写盘" in line for line in advice["limits"])
+    assert "MiniMax H3" in note and "每镜约 6GB 写盘" in note
+    assert "LTX 仅作草稿备选" in note
+    assert "LTX-Video 2B（草稿备选）" in video["alternative"]
+    assert "退回 LTX" not in note
+    assert any("每镜约 6GB 写盘" in line for line in advice["limits"])
+    # Image falls back to SDXL unless >=16GB VRAM or nominal 32GB RAM.
+    assert _scenario(advice, "image")["model"] == "Stable Diffusion XL Base 1.0"
 
 
 def test_8gb_non_cuda_or_smaller_cards_do_not_recommend_h3() -> None:
@@ -305,7 +316,9 @@ def test_amd_windows_rocm_requires_downgrade() -> None:
     assert linux["tier"]["id"] == "amd-rocm"
     assert linux["detected"]["backend_label"] == "ROCm"
     assert linux["detected"]["active_backend"] == "rocm"
-    assert all(s["status"] == "run" for s in linux["scenarios"])
+    # 非 CUDA 只给保守回退，不再声称所有场景都可直接运行；视频明确暂无方案。
+    assert all(s["status"] in {"run", "degrade"} for s in linux["scenarios"])
+    assert _scenario(linux, "video")["model"] == "暂无已适配的一键方案"
 
 
 def test_intel_arc_requires_manual_backend() -> None:
@@ -411,12 +424,19 @@ def test_low_ram_free_vram_and_disk_safeguards() -> None:
 
     low_disk = build_personal_recommendation(_nvidia(32, disk=40.0))
     video = _scenario(low_disk, "video")
-    assert video["model"] == "MiniMax H3 Ref2VA 33B"
+    # 40GB free is below H3's install/workspace margin: fit falls back to Wan,
+    # and still never pretends SSD streaming is active.
+    assert video["model"] == "Wan 2.2 TI2V 5B"
     assert video["ssd_stream"] is False
-    assert "NVFP4" in video["quant"] and "tela" in video["quant"]
-    # H3 NVFP4 不再依赖 SSD 流式；磁盘余量不足仍通过 limits 如实提示。
     assert "SSD 流式" not in video["note"]
     assert any("40.0GB" in line or "40.0 GB" in line for line in low_disk["limits"])
+
+    roomy = build_personal_recommendation(_nvidia(32, disk=120.0))
+    video = _scenario(roomy, "video")
+    assert video["model"] == "MiniMax H3 Ref2VA 33B NVFP4"
+    assert video["ssd_stream"] is False
+    assert "NVFP4" in video["quant"] and "tela" in video["quant"]
+    assert "SSD 流式" not in video["note"]
 
 
 def test_nvme_and_cpu_details_reflected() -> None:
