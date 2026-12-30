@@ -1,10 +1,10 @@
-; Local AI Hub - Inno Setup installer script (v0.30.1)
-; Build: iscc /DAppVersion=0.30.1 /DSourceDir=... /DOutputDir=... installer\LocalAIHub.iss
+; Local AI Hub - Inno Setup installer script (v0.30.2)
+; Build: iscc /DAppVersion=0.30.2 /DSourceDir=... /DOutputDir=... installer\LocalAIHub.iss
 ; Installs the PyInstaller onedir bundle (LocalAIHub.exe + _internal) and registers
 ; Start Menu / Desktop shortcuts, Add/Remove Programs, App Paths and DataDir.
 
 #ifndef AppVersion
-  #define AppVersion "0.30.1"
+  #define AppVersion "0.30.2"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\dist\LocalAIHub"

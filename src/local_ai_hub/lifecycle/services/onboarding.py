@@ -2716,6 +2716,7 @@ class OnboardingService:
                     "installed": bool(cfg.get("installed")),
                     "predicted": dict(cfg.get("predicted") or {}),
                     "prediction": dict(cfg.get("prediction") or {}),
+                    "fit": dict(cfg.get("fit") or {}),
                     "status": "queued",
                     "phase": "queued",
                     "percent": 0,
@@ -2885,6 +2886,7 @@ class OnboardingService:
                         timeout=240.0,
                         progress_cb=_on_benchmark_progress,
                     )
+                    benchmark.update(bench.query_ollama_loaded_model(base_url, runtime_model))
                     benchmark.update(
                         {
                             "hardware_fingerprint": fingerprint,

@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The project follows
 
 ## [Unreleased]
 
+## [0.30.2] - 2026-12-30
+
+### Fixed
+
+- **模型测试向导图像配套模型误显 Stable Diffusion XL**：按本机 8GB 显存 + 32GB 内存实测口径，`Qwen-Image 2.1 INT8` 为实际出图 / 首帧主模型（`qwen_image_2.1_int8_convrot.safetensors` 6.76GB + `qwen3.5-9b` 文本编码器 8.82GB + VAE 0.63GB），环境清单已注明「出图 / 首帧主模型」。根因：`model_trials.py::_bundle_names()` 没有对图像做与视频同等的最优配方覆盖，且 `_trial_installed_map()` 未识别本机 Qwen ComfyUI 权重时 planner 退回 SDXL。现新增 `QWEN_IMAGE_DISPLAY_NAME = "Qwen-Image 2.1 INT8（本机）"`，`_bundle_names()` 新增 `prefer_qwen_image`（与 H3 同一硬件判断：CUDA、显存 ≥8GB、内存 ≥30GB），balanced / hard / extreme 等所有含 image bundle 的档位统一显示 `Qwen-Image 2.1 INT8（本机）`；easy 档原本无 image 则保持无；16GB 机器不推 Qwen。
+- 测试同步：`tests/test_model_trials.py` 断言 8GB+31.4GB 下 balanced / extreme 等所有含 image 的 bundle 均为 Qwen 且不含 Stable Diffusion XL、16GB 机器不出现 Qwen；原有四档视频为 H3、榨干档不写盘断言保留。
+- **模型测试向导多模型去重**：用户反馈同一模型出现在多个档位、无法让用户自行对比选择；新增 `_dedupe_trial_cards()` 使同一 `model_id` 全局只保留在一个档位（每档先保留一个不重复模型，再按档位补充唯一候选，每档最多 3 个），新增 `_tier_resource_summary()` 按去重后配置汇总资源标签。8GB+32GB 输出变为 easy=[qwen3.5-4b]、balanced=[gemma4-e4b, qwen3.5-9b]、hard=[qwen3.6-35b-a3b, qwen3.8-27b]、extreme=[qwen4-35b-a3b]；16GB 硬件同样无跨档重复。
+- **实测加载占用与输出节选**：`benchmark.query_ollama_loaded_model()` 读取 Ollama `/api/ps` 的 `size` / `size_vram`，换算 `loaded_total_gb` / `loaded_vram_gb` / `loaded_ram_gb`（仅本机尝试，失败静默跳过）；引导跑分完成合并真实加载占用；桌面结果卡新增「实测加载占用：显存 x GB · 内存 y GB」（无实测回退「资源判定：...」）与「输出节选：...」；标题改为「可选：实测多种文本模型」，说明同一模型只出现一次、可同时勾选多个对比，页脚提示结合输出节选、实测加载占用与耗时选择。
+- 测试同步：`tests/test_model_trials.py` 增加唯一模型与实测加载占用/输出节选断言；`tests/test_review_features.py` 增加 `/api/ps` 查询测试；`tests/test_onboarding_desktop.py` 更新标题断言；受影响回归 13 个文件 **223 passed, 1 warning（74.06s）**。
+
+### Changed
+
+- 版本统一升至 `0.30.2`；更新 README 下载区、USER_GUIDE 与协作记录，补充图像配套 Qwen-Image 2.1 INT8（本机）、模型去重与实测加载占用/输出节选口径及根因说明。
+- 本版本仅包含模型测试向导图像配套模型修复与受影响回归，不重复改动 v0.30.0 / v0.30.1 已发布功能。
+
 ## [0.30.1] - 2026-12-30
 
 ### Fixed

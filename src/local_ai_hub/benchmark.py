@@ -369,6 +369,49 @@ def run_ollama_benchmark(
     }
 
 
+def query_ollama_loaded_model(
+    base_url: str,
+    ollama_model: str,
+    *,
+    timeout: float = 1.5,
+) -> dict[str, Any]:
+    """Read the loaded model's real memory footprint from Ollama ``/api/ps``."""
+
+    def _matches(candidate: Any) -> bool:
+        left = str(candidate or "").strip().lower()
+        right = str(ollama_model or "").strip().lower()
+        if not left or not right:
+            return False
+        return left == right or left.split(":", 1)[0] == right.split(":", 1)[0]
+
+    try:
+        request = urllib.request.Request(base_url.rstrip("/") + "/api/ps", method="GET")
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - local Ollama endpoint
+            data = json.loads(response.read().decode("utf-8", errors="replace"))
+    except Exception:  # noqa: BLE001 - load telemetry is best effort
+        return {}
+    models = data.get("models") if isinstance(data, dict) else None
+    if not isinstance(models, list):
+        return {}
+    for item in models:
+        if not isinstance(item, dict):
+            continue
+        if not any(_matches(item.get(key)) for key in ("name", "model")):
+            continue
+        raw_size = item.get("size")
+        raw_vram = item.get("size_vram")
+        if not isinstance(raw_size, (int, float)) or isinstance(raw_size, bool) or raw_size <= 0:
+            return {}
+        total_gb = round(float(raw_size) / (1024**3), 2)
+        result: dict[str, Any] = {"loaded_total_gb": total_gb}
+        if isinstance(raw_vram, (int, float)) and not isinstance(raw_vram, bool) and raw_vram >= 0:
+            vram_gb = round(float(raw_vram) / (1024**3), 2)
+            result["loaded_vram_gb"] = vram_gb
+            result["loaded_ram_gb"] = round(max(0.0, total_gb - vram_gb), 2)
+        return result
+    return {}
+
+
 def vram_breakdown(
     model: dict[str, Any],
     hardware: dict[str, Any],

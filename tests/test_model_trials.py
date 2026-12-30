@@ -14,6 +14,7 @@ from local_ai_hub.h3_reference import H3_NVFP4_DISPLAY_NAME
 from local_ai_hub.lifecycle.config import AppPaths as LifecyclePaths
 from local_ai_hub.lifecycle.container import AppContainer
 from local_ai_hub.lifecycle.core.catalog import ModelCatalog as LifecycleCatalog
+from local_ai_hub.model_trials import QWEN_IMAGE_DISPLAY_NAME
 from local_ai_hub.tiers import load_tiers
 
 
@@ -43,7 +44,9 @@ def test_build_trial_options_four_tiers_with_predictions(reference_hardware: dic
     assert ids == ["easy", "balanced", "hard", "extreme"]
     assert next(t for t in opts["tiers"] if t["id"] == "balanced")["recommended"] is True
     configs = [c for t in opts["tiers"] for c in t["configs"]]
-    assert len(configs) >= 8
+    assert len(configs) >= 4
+    model_ids = [c["model_id"] for c in configs]
+    assert len(model_ids) == len(set(model_ids)), "同一模型不应出现在多个档位"
     assert all(c["testable"] and c["predicted"]["tokens_per_sec"] > 0 for c in configs)
     assert all(c["predicted"]["time_512_s"] > 0 for c in configs)
 
@@ -77,7 +80,14 @@ def test_trial_bundles_use_h3_nvfp4_on_8gb_32gb(reference_hardware: dict[str, An
         assert video is not None, tier["id"]
         assert video["name"] == H3_NVFP4_DISPLAY_NAME, tier["id"]
         assert "Wan 2.2" not in video["name"] and "LTX" not in video["name"]
+        image = next((b for b in tier["bundles"] if b["category"] == "image"), None)
+        if image is not None:
+            assert image["name"] == QWEN_IMAGE_DISPLAY_NAME, tier["id"]
+            assert "Stable Diffusion XL" not in image["name"]
+    balanced = next(t for t in opts["tiers"] if t["id"] == "balanced")
+    assert any(b["category"] == "image" and b["name"] == QWEN_IMAGE_DISPLAY_NAME for b in balanced["bundles"])
     extreme = next(t for t in opts["tiers"] if t["id"] == "extreme")
+    assert any(b["category"] == "image" and b["name"] == QWEN_IMAGE_DISPLAY_NAME for b in extreme["bundles"])
     assert "写入磁盘" not in extreme["resource_label"]
     assert all(c["fit"]["uses_disk_streaming"] is False for c in extreme["configs"])
 
@@ -92,6 +102,8 @@ def test_trial_bundles_use_h3_nvfp4_on_8gb_32gb(reference_hardware: dict[str, An
     )
     video16 = next(b for t in opts16["tiers"] for b in t["bundles"] if b["category"] == "video")
     assert video16["name"] != H3_NVFP4_DISPLAY_NAME
+    images16 = [b["name"] for t in opts16["tiers"] for b in t["bundles"] if b["category"] == "image"]
+    assert QWEN_IMAGE_DISPLAY_NAME not in images16
 
 
 def test_high_end_hardware_has_no_disk_streaming_in_extreme(high_end_hardware: dict[str, Any]) -> None:
@@ -273,9 +285,15 @@ def test_onboarding_trial_thread_downloads_tests_and_uploads(
                 "total_s": 16.2,
                 "output_tokens": 88,
                 "prompt_tokens": 12,
+                "sample": "本地部署更私密。",
             }
 
         monkeypatch.setattr(onboarding_mod.bench, "run_ollama_benchmark", fake_benchmark)
+        monkeypatch.setattr(
+            onboarding_mod.bench,
+            "query_ollama_loaded_model",
+            lambda base_url, model: {"loaded_total_gb": 7.6, "loaded_vram_gb": 5.5, "loaded_ram_gb": 2.1},
+        )
         monkeypatch.setattr(onboarding_mod.bench, "load_benchmarks", lambda path: [])
         saved_records: list[dict[str, Any]] = []
 
@@ -298,6 +316,10 @@ def test_onboarding_trial_thread_downloads_tests_and_uploads(
         assert item["status"] == "done"
         assert item["percent"] == 100
         assert item["result"]["tokens_per_sec"] == 33.3
+        assert item["result"]["loaded_vram_gb"] == 5.5
+        assert item["result"]["loaded_ram_gb"] == 2.1
+        assert item["result"]["sample"] == "本地部署更私密。"
+        assert item["fit"]["resource_label"]
         assert item["result"]["delta_percent"] != 0
         assert saved_records and saved_records[-1]["source"] == "onboarding_trial"
 

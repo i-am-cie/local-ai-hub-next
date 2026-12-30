@@ -271,6 +271,26 @@ def test_run_ollama_benchmark_parses_timings(monkeypatch) -> None:
     assert "私密" in record["sample"]
 
 
+def test_query_ollama_loaded_model_reads_ps(monkeypatch) -> None:
+    def fake_urlopen(request, timeout=0):
+        assert request.full_url == "http://127.0.0.1:11434/api/ps"
+        return _fake_response(
+            {
+                "models": [
+                    {
+                        "name": "qwen3.5:9b",
+                        "size": 8 * 1024**3,
+                        "size_vram": 6 * 1024**3,
+                    }
+                ]
+            }
+        )
+
+    monkeypatch.setattr(bench.urllib.request, "urlopen", fake_urlopen)
+    load = bench.query_ollama_loaded_model("http://127.0.0.1:11434", "qwen3.5:9b")
+    assert load == {"loaded_total_gb": 8.0, "loaded_vram_gb": 6.0, "loaded_ram_gb": 2.0}
+
+
 def test_run_ollama_benchmark_error_paths(monkeypatch) -> None:
     def failing_urlopen(request, timeout=0):
         raise TimeoutError("timed out")

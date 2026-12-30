@@ -1188,7 +1188,7 @@ def test_trial_wizard_orders_choices_before_start_and_ready_models_first(qapp, l
         texts = [label.text() for label in page.findChildren(QLabel)]
         joined = "\n".join(texts)
         assert "先测再决定" not in joined
-        assert "可选：实测一套文本模型" in joined
+        assert "可选：实测多种文本模型" in joined
         assert "本次已选 / 已就绪模型" in joined
 
         # 按钮位于模型/档位勾选列表之后，且在结果/上传之前。
@@ -1211,7 +1211,7 @@ def test_trial_wizard_orders_choices_before_start_and_ready_models_first(qapp, l
         ready_idx = index_of_text("本次已选 / 已就绪模型")
         tier_idx = index_of_text("轻松档")
         action_idx = index_of_start_button()
-        header_idx = index_of_text("可选：实测一套文本模型")
+        header_idx = index_of_text("可选：实测多种文本模型")
         assert -1 not in (ready_idx, tier_idx, action_idx, header_idx)
         assert ready_idx < header_idx < tier_idx < action_idx
         assert page._trial_start_btn is not None and page._trial_start_btn.isEnabled()

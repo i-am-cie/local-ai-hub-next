@@ -3194,7 +3194,7 @@ class OnboardingPage(ScrollPage):
         card = Card(margins=(20, 16, 20, 16), spacing=7)
         top = QHBoxLayout()
         top.setSpacing(8)
-        top.addWidget(label("可选：实测一套文本模型", "h2"), 1)
+        top.addWidget(label("可选：实测多种文本模型", "h2"), 1)
         hw = opts.get("hardware") or {}
         if hw.get("summary"):
             top.addWidget(badge(str(hw["summary"]), "gray"))
@@ -3202,8 +3202,8 @@ class OnboardingPage(ScrollPage):
         card.box.addWidget(
             label(
                 "引导已按你的用途和硬件选好并准备好了模型。下面按轻松 / 中等 / 吃力 / 榨干四个档位"
-                "列出可作为文本用途的验证配置；如需验证，在下方勾选后点「开始测试所选配置」，"
-                "软件会自动下载缺少的文本模型并跑一次真实测试；不测试也可以直接开始使用。",
+                "列出不同的文本模型（同一模型只出现一次），可同时勾选多个对比；软件会自动下载缺少的"
+                "文本模型并依次跑真实测试，不测试也可以直接开始使用。",
                 "muted",
                 wrap=True,
             )
@@ -3211,7 +3211,8 @@ class OnboardingPage(ScrollPage):
         card.box.addWidget(
             label(
                 "预测 = 基于当前硬件的理论估算；实测 = 本机 Ollama 流式生成"
-                "（temperature=0，固定提示词，最多 96 tokens）。配套的图像/视频/3D 模型只是推荐搭配，不参与本次跑分。",
+                "（temperature=0，固定提示词，最多 96 tokens），并记录实际加载占用与总耗时。"
+                "配套的图像/视频/3D 模型只是推荐搭配，不参与本次跑分。",
                 "small",
                 wrap=True,
             )
@@ -3452,12 +3453,33 @@ class OnboardingPage(ScrollPage):
                         wrap=True,
                     )
                 )
+                load_parts: list[str] = []
+                loaded_vram = res.get("loaded_vram_gb")
+                loaded_ram = res.get("loaded_ram_gb")
+                loaded_total = res.get("loaded_total_gb")
+                if isinstance(loaded_vram, (int, float)):
+                    load_parts.append(f"显存 {float(loaded_vram):g} GB")
+                if isinstance(loaded_ram, (int, float)):
+                    load_parts.append(f"内存 {float(loaded_ram):g} GB")
+                if load_parts:
+                    row.addWidget(label("实测加载占用：" + " · ".join(load_parts), "small", wrap=True))
+                elif isinstance(loaded_total, (int, float)):
+                    row.addWidget(label(f"实测加载占用：{float(loaded_total):g} GB", "small", wrap=True))
+                else:
+                    fit_label = str((item.get("fit") or {}).get("resource_label") or "")
+                    if fit_label:
+                        row.addWidget(label(f"资源判定：{fit_label}", "small", wrap=True))
+                sample = str(res.get("sample") or "").strip()
+                if sample:
+                    preview = sample[:120] + ("…" if len(sample) > 120 else "")
+                    row.addWidget(label(f"输出节选：{preview}", "small", wrap=True))
                 card.box.addLayout(row)
                 if idx < len(ordered) - 1:
                     card.box.addWidget(hline())
             card.box.addWidget(
                 label(
-                    "实测数据来自本机 Ollama 流式跑分，并已写入本机跑分库；下次打开性能页可直接复用。",
+                    "实测数据来自本机 Ollama 流式跑分，并已写入本机跑分库；下次打开性能页可直接复用。"
+                    "请结合输出节选、实测加载占用和耗时，选择最适合自己的模型。",
                     "small",
                     wrap=True,
                 )

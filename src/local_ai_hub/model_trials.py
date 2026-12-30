@@ -27,6 +27,7 @@ from .benchmark import (
 from .h3_reference import H3_NVFP4_DISPLAY_NAME
 from .tiers import build_tier_plan, evaluate_model, hardware_metrics
 
+QWEN_IMAGE_DISPLAY_NAME = "Qwen-Image 2.1 INT8（本机）"
 TRIAL_STATE_FILENAME = "model_trials.json"
 
 # Coarse hardware buckets are uploaded instead of raw GPU/CPU/hostname details.
@@ -214,7 +215,9 @@ def _h3_nvfp4_preferred(hardware: dict[str, Any]) -> bool:
     )
 
 
-def _bundle_names(plan: dict[str, Any], *, prefer_h3_video: bool = False) -> list[dict[str, str]]:
+def _bundle_names(
+    plan: dict[str, Any], *, prefer_h3_video: bool = False, prefer_qwen_image: bool = False
+) -> list[dict[str, str]]:
     names: list[dict[str, str]] = []
     for cat in plan.get("categories") or []:
         category = str(cat.get("category") or "")
@@ -226,8 +229,59 @@ def _bundle_names(plan: dict[str, Any], *, prefer_h3_video: bool = False) -> lis
             name = str(model.get("name"))
             if category == "video" and prefer_h3_video:
                 name = H3_NVFP4_DISPLAY_NAME
+            elif category == "image" and prefer_qwen_image:
+                name = QWEN_IMAGE_DISPLAY_NAME
             names.append({"category": category, "name": name})
     return names
+
+
+def _tier_resource_summary(configs: list[dict[str, Any]]) -> tuple[str, str]:
+    if any(c["fit"]["uses_disk_streaming"] for c in configs):
+        return "部分配置可能写入磁盘", "amber"
+    if any(c["fit"]["needs_offload"] for c in configs):
+        return "部分配置走内存卸载（不写盘）", "cyan"
+    if any(c["fit"]["fit"] != "ideal" for c in configs):
+        return "可运行，部分配置需就近释放资源（不写盘）", "cyan"
+    return "全部全量驻留显存", "green"
+
+
+def _dedupe_trial_cards(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep each model in only one tier so users compare distinct candidates.
+
+    Reserve the first usable model of every tier in tier order, then distribute
+    remaining unique alternatives without repeating any model across tiers.
+    """
+
+    used: set[str] = set()
+    picks: dict[str, list[dict[str, Any]]] = {}
+    for card in cards:
+        chosen: list[dict[str, Any]] = []
+        for cfg in card.get("configs") or []:
+            mid = str(cfg.get("model_id") or "")
+            if mid and mid not in used:
+                used.add(mid)
+                chosen.append(cfg)
+                break
+        picks[str(card.get("id") or "")] = chosen
+
+    for card in cards:
+        bucket = picks[str(card.get("id") or "")]
+        for cfg in card.get("configs") or []:
+            if len(bucket) >= 3:
+                break
+            mid = str(cfg.get("model_id") or "")
+            if mid and mid not in used:
+                used.add(mid)
+                bucket.append(cfg)
+
+    deduped: list[dict[str, Any]] = []
+    for card in cards:
+        configs = picks[str(card.get("id") or "")]
+        if not configs:
+            continue
+        label, tone = _tier_resource_summary(configs)
+        deduped.append({**card, "configs": configs, "resource_label": label, "resource_tone": tone})
+    return deduped
 
 
 def build_trial_options(
@@ -264,6 +318,7 @@ def build_trial_options(
     categories = core_catalog.categories()
     community = community_stats or {}
     prefer_h3_video = _h3_nvfp4_preferred(hardware)
+    prefer_qwen_image = prefer_h3_video
     tier_cards: list[dict[str, Any]] = []
     seen_pairs: set[tuple[str, str]] = set()
 
@@ -355,14 +410,7 @@ def build_trial_options(
             continue
         summary = plan.get("summary") or {}
         mode = str(summary.get("resource_mode") or ("empty" if not configs else "resident"))
-        if any(c["fit"]["uses_disk_streaming"] for c in configs):
-            tier_resource_label, tier_resource_tone = "部分配置可能写入磁盘", "amber"
-        elif any(c["fit"]["needs_offload"] for c in configs):
-            tier_resource_label, tier_resource_tone = "部分配置走内存卸载（不写盘）", "cyan"
-        elif any(c["fit"]["fit"] != "ideal" for c in configs):
-            tier_resource_label, tier_resource_tone = "可运行，部分配置需就近释放资源（不写盘）", "cyan"
-        else:
-            tier_resource_label, tier_resource_tone = "全部全量驻留显存", "green"
+        tier_resource_label, tier_resource_tone = _tier_resource_summary(configs)
         tier_cards.append(
             {
                 "id": tier_id,
@@ -375,11 +423,12 @@ def build_trial_options(
                 "resource_mode": mode,
                 "resource_label": tier_resource_label,
                 "resource_tone": tier_resource_tone,
-                "bundles": _bundle_names(plan, prefer_h3_video=prefer_h3_video),
+                "bundles": _bundle_names(plan, prefer_h3_video=prefer_h3_video, prefer_qwen_image=prefer_qwen_image),
                 "configs": configs,
             }
         )
 
+    tier_cards = _dedupe_trial_cards(tier_cards)
     metrics = hardware_metrics(hardware)
     return {
         "generated_at": _now(),
