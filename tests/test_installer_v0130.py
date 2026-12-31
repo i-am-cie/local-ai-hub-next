@@ -41,6 +41,7 @@ def test_spec_builds_onedir_not_onefile() -> None:
 
 def test_inno_script_contract() -> None:
     iss = (ROOT / "installer" / "LocalAIHub.iss").read_text(encoding="utf-8-sig")
+    safety = (ROOT / "installer" / "LocalAIHub.safety.iss").read_text(encoding="utf-8-sig")
     required = [
         "PrivilegesRequired=lowest",
         "PrivilegesRequiredOverridesAllowed=dialog commandline",
@@ -69,12 +70,204 @@ def test_inno_script_contract() -> None:
     ]
     for snippet in required:
         assert snippet in iss, snippet
+    assert '#include "LocalAIHub.safety.iss"' in iss
+    assert "IsOwnedDataDir" in safety
     assert (ROOT / "SOURCE.txt").is_file()
     source_note = (ROOT / "SOURCE.txt").read_text(encoding="utf-8")
     assert "https://github.com/i-am-cie/local-ai-hub-next/tree/v" in source_note
     assert "AGPL-3.0-only" in source_note
     assert (ROOT / "LICENSE").is_file()
     assert (ROOT / "THIRD_PARTY_NOTICES.md").is_file()
+
+
+def test_inno_uninstall_data_safety_contract() -> None:
+    main = (ROOT / "installer" / "LocalAIHub.iss").read_text(encoding="utf-8-sig")
+    safety = (ROOT / "installer" / "LocalAIHub.safety.iss").read_text(encoding="utf-8-sig")
+    combined = main + "\n" + safety
+    lowered = combined.lower()
+    # No process-image force kill and no recursive data deletion.
+    assert "taskkill" not in lowered
+    assert "deltree" not in lowered
+    assert "del /s" not in lowered
+    assert "rd /s" not in lowered
+    # Cancelling must be read-only; live app aborts/asks the user to exit, silent aborts non-zero.
+    init = main.split("function InitializeUninstall: Boolean;", 1)[1].split("procedure CurUninstallStepChanged", 1)[0]
+    assert "RegDeleteValue" not in init
+    assert "DeleteFile" not in init
+    assert "RegWrite" not in init
+    assert "Exec(" not in init
+    assert "HasLiveOrUncertainInstance" in init
+    assert "ExitProcess(5)" in init
+    assert "请先从系统托盘退出" in init
+    assert "instance.json" in init
+    assert "local_ai_hub.instance.lock" in init
+    # Scope separation and exact-path autostart ownership.
+    assert "function InstallScopeRoot: Integer;" in main
+    assert "IsAdminInstallMode" in main
+    assert "RemoveOwnedAutostartEntry(HKCU)" in main
+    assert "RemoveOwnedAutostartEntry(HKLM)" in main
+    assert "IsOwnedRunCommand" in safety
+    assert "CompareText(C, '\"' + E + '\" --minimized') = 0" in safety
+    # Path normalization walks every existing ancestor and rejects any reparse
+    # point / junction / unverifiable lookup; ownership tokens use OS GUIDs.
+    assert "NormalizeDirPath" in safety
+    assert "ParentPathIsSafe" in safety
+    assert "not ParentPathIsSafe(P)" in safety
+    assert "FILE_ATTRIBUTE_REPARSE_FLAG" in safety
+    assert "GetLastError()" in safety
+    assert "UuidCreate(G)" in safety
+    assert "GenerateOwnerToken" in safety
+    assert "GetSystemTime" not in safety
+    assert "lah-owner-" in safety
+    # Process exit vs access-denied/unknown is explicit; stale lock cleanup
+    # probes the real byte lock and rechecks before removing each file.
+    assert "PROCESS_STATE_EXITED" in safety
+    assert "PROCESS_STATE_ALIVE" in safety
+    assert "PROCESS_STATE_UNKNOWN" in safety
+    assert "ClassifyOpenProcessError" in safety
+    assert "ClassifyProcessExit" in safety
+    assert "ProbeLockOccupancy" in safety
+    assert "LockFileEx" in safety
+    assert "UnlockFileEx" in safety
+    assert "GetInstanceState" in safety
+    assert "INSTANCE_STATE_UNCERTAIN" in safety
+    assert "InstanceBlocksCleanup" in safety
+    lock_cleanup = safety.split("function CleanupOwnedLockFiles", 1)[1].split("function DeleteOwnedIfSafe", 1)[0]
+    assert lock_cleanup.count("IsOwnedDataDir(DataDir, Token)") >= 3
+    assert lock_cleanup.count("InstanceBlocksCleanup(DataDir)") >= 3
+    delete_safe = safety.split("function DeleteOwnedIfSafe", 1)[1].split("function CleanupOwnedDataFiles", 1)[0]
+    assert "IsNormalDirectory(Dir)" in delete_safe
+    assert "IsOwnedDataDir(DataDir, Token)" in delete_safe
+    assert "InstanceBlocksCleanup(DataDir)" in delete_safe
+    # Data ownership token + allow-list cleanup without wildcard/reparse traversal.
+    assert "OWNER_MARKER_NAME" in safety
+    assert "OWNER_REG_VALUE" in safety
+    assert "MarkerMatchesToken" in safety
+    assert "PathIsReparsePoint" in safety
+    assert "FILE_ATTRIBUTE_REPARSE_FLAG" in safety
+    assert "CleanupOwnedDataFiles" in safety
+    assert "CleanupOwnedLockFiles" in safety
+    assert "DeleteOwnedFile" in safety
+    cleanup = safety.split("function CleanupOwnedDataFiles", 1)[1]
+    assert "DelTree" not in cleanup.lower()
+    assert "FindFirst" not in cleanup
+    assert "RemoveDir(LifeDir)" in cleanup
+    assert "RemoveDir(DataDir)" in cleanup
+    assert "lifecycle" in safety
+    assert "DeleteOwnedFile(DataDir, OWNER_MARKER_NAME)" in safety
+    marker_block = cleanup.split("MarkerMatchesToken(DataDir, Token)", 1)[1]
+    assert "DeleteOwnedFile(DataDir, OWNER_MARKER_NAME)" in marker_block
+    # Narrowed allow-list follows actual generated locations: generic root
+    # settings.json is not deleted, lifecycle settings.json is.
+    assert "DeleteOwnedIfSafe(DataDir, Token, DataDir, 'settings.json'" not in safety
+    assert "DeleteOwnedIfSafe(DataDir, Token, DataDir, 'local_ai_hub.db'" not in safety
+    assert "DeleteOwnedIfSafe(DataDir, Token, DataDir, 'scan_cache.json', Count)" in safety
+    assert "DeleteOwnedIfSafe(DataDir, Token, LifeDir, 'settings.json', Count)" in safety
+    assert "DeleteOwnedIfSafe(DataDir, Token, LifeDir, 'local_ai_hub.db', Count)" in safety
+    assert "DeleteOwnedIfSafe(DataDir, Token, LifeDir, 'benchmarks.json', Count)" in safety
+    assert "DeleteOwnedIfSafe(DataDir, Token, LifeDir, 'local_overrides.json'" not in safety
+    # Uninstall prompt/default and legacy /DELETEDATA=1 are tightened, not a recursive delete.
+    assert "默认）将保留全部数据" in main
+    assert "RequestedDeleteData := ParamValue('DELETEDATA', '') = '1';" in main
+    assert "SuppressibleMsgBox" in main
+    assert "手动检查" in main
+    # Post-confirm rechecks preserve locks/data on late restart or ownership change.
+    post = main.split("procedure CurUninstallStepChanged", 1)[1]
+    assert "InstanceBlocksCleanup(DataDirToDelete)" in post
+    assert "IsOwnedDataDir(DataDirToDelete" in post
+    assert "已跳过清理并保留全部数据" in post
+
+
+def test_installer_docs_and_first_use_guide_contract() -> None:
+    desktop = (ROOT / "docs" / "DESKTOP.md").read_text(encoding="utf-8")
+    guide = (ROOT / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    for text in (desktop, guide, readme):
+        assert "默认保留" in text
+        assert "/DELETEDATA=1" in text
+        assert "手动" in text
+        assert "目录联接" in text
+        assert "settings.json" in text
+    assert "取消卸载" in desktop
+    assert "不按进程名" in readme or "不会按进程名" in readme
+    assert "UuidCreate" in desktop
+    assert "GUID" in desktop
+    assert "无法确认" in desktop and "无法确认" in guide and "无法确认" in readme
+    assert "重新核对" in desktop or "再次核对" in guide
+    assert "tests/installer_safety" in desktop
+    assert "tests/installer_safety" in changelog
+    assert "父级为目录联接" in guide or "父级为 junction" in desktop
+    assert "根 `settings.json`" in guide or "根 `settings.json`" in readme or "根 `settings.json`" in changelog
+    for snippet in (
+        "选择电脑里的 GGUF 文件",
+        "运行引擎（llama.cpp）",
+        "准备官方 CPU 便携运行时",
+        "验证并导入离线包",
+        "交给平台托管",
+        "测试一下",
+        "1+1等于几？请只回答数字。",
+        "移除登记",
+        "模型回复",
+        "开发版",
+        "已发布版",
+    ):
+        assert snippet in guide, snippet
+    assert "白名单" in desktop
+    assert "绝不递归" in desktop
+    assert "收紧" in changelog
+    assert "白名单" in changelog
+
+
+def test_isolated_installer_safety_entrypoint_contract() -> None:
+    stub_dir = ROOT / "tests" / "installer_safety"
+    stub = (stub_dir / "LocalAIHubInstallerSafetyStub.iss").read_text(encoding="utf-8-sig")
+    runner = (stub_dir / "run_isolated_installer_tests.ps1").read_text(encoding="utf-8-sig")
+    helper = (stub_dir / "lock_holder_helper.py").read_text(encoding="utf-8")
+    readme = (stub_dir / "README.md").read_text(encoding="utf-8")
+    # Stub is explicitly TEST-ONLY, installs nothing, and reuses the repo safety include.
+    assert "TEST-ONLY" in stub
+    assert '#include "..\\..\\installer\\LocalAIHub.safety.iss"' in stub
+    for required in ("CreateAppDir=no", "Uninstallable=no", "CreateUninstallRegKey=no"):
+        assert required in stub, required
+    section_lines = {line.strip() for line in stub.splitlines()}
+    for banned in ("[Files]", "[Registry]", "[Icons]", "[Dirs]", "[Run]", "[UninstallDelete]", "[Tasks]"):
+        assert banned not in section_lines, banned
+    assert "InitializeSetup" in stub and "Result := False" in stub
+    # Read-only instance metadata proof uses raw-byte + SHA-256 equality, not
+    # substring containment, after write, read-only probes and cleanup refusal.
+    assert "function ReadRaw" in stub
+    assert "GetSHA256OfFile" in stub
+    assert "live_instance_sample_valid" in stub
+    assert "live_instance_readonly" in stub
+    assert "live_instance_unchanged_after_cleanup_refusal" in stub
+    assert "Pos(ActiveJson, ReadAll(D + '\\instance.json'))" not in stub
+    # Runner creates a fresh unique TEMP run dir, rejects arguments/reuse, and
+    # never registers/installs/force-kills.
+    assert "if ($args.Count -gt 0)" in runner
+    assert "[System.Guid]::NewGuid()" in runner
+    assert "refusing to reuse existing directory" in runner
+    assert ".lah-isolated-run" in runner
+    assert "Assert-InRun" in runner
+    assert "New-Item -ItemType Junction" in runner
+    assert ".venv\\Scripts\\python.exe" in runner
+    lowered_runner = runner.lower()
+    assert "taskkill" not in lowered_runner
+    assert "stop-process" not in lowered_runner
+    assert "remove-item" not in lowered_runner
+    assert "reg.exe" not in lowered_runner
+    assert " reg add" not in lowered_runner
+    # Helper only works inside a marked fresh run dir and exits cleanly.
+    assert ".lah-isolated-run" in helper
+    assert "dont_write_bytecode" in helper
+    assert "release()" in helper
+    assert "taskkill" not in helper.lower()
+    assert "winreg" not in helper.lower()
+    # README documents boundaries and the fact that this is not a real install test.
+    assert "不是**真实安装/卸载/升级验证" in readme
+    assert "只在本轮新运行目录内" in readme
+    assert "不接受任何参数" in readme
+    assert "CreateAppDir=no" in readme and "Uninstallable=no" in readme
 
 
 def test_release_workflow_builds_artifacts_without_creating_release() -> None:

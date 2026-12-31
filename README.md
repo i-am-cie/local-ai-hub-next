@@ -11,21 +11,22 @@ Local AI Hub 是一个面向 Windows 的**本地 AI 工作台与模型管家**�
 
 ## 下载与安装
 
-- **最新版本**：[v0.30.5](https://github.com/i-am-cie/local-ai-hub-next/releases/tag/v0.30.5) · [Releases 发布页](https://github.com/i-am-cie/local-ai-hub-next/releases/latest)
-- **Windows 安装包（主渠道 GitHub Releases）**：[LocalAIHub-Setup-0.30.5.exe](https://github.com/i-am-cie/local-ai-hub-next/releases/download/v0.30.5/LocalAIHub-Setup-0.30.5.exe)
-- **图床镜像下载**：[LocalAIHub-Setup-0.30.5.exe](https://aka.doubaocdn.com/s/3BzpfVLAG9)
-- **文件大小**：43,386,597 字节（约 41.4 MB）
-- **SHA-256**：`9a9bfd074547f723a5ef5bcb25e6c7c1eb85d2a97a1dc648b15ab5583b575072`
-  - GitHub 校验文件：[LocalAIHub-Setup-0.30.5.exe.sha256](https://github.com/i-am-cie/local-ai-hub-next/releases/download/v0.30.5/LocalAIHub-Setup-0.30.5.exe.sha256)
-  - 图床校验文件：[SHA-256](https://aka.doubaocdn.com/s/1jeaa7RP5G)
+- **最新版本**：[v0.31.0](https://github.com/i-am-cie/local-ai-hub-next/releases/tag/v0.31.0) · [Releases 发布页](https://github.com/i-am-cie/local-ai-hub-next/releases/latest)
+- **Windows 安装包（GitHub Releases 官方下载）**：[LocalAIHub-Setup-0.31.0.exe](https://github.com/i-am-cie/local-ai-hub-next/releases/download/v0.31.0/LocalAIHub-Setup-0.31.0.exe)
+- **文件大小**：71,527,584 字节（约 68.2 MB）
+- **SHA-256**：`6ddd71dfaade5b92316aca15fbbd1dd1be3db937574a532d2dbdd54d50b61437`
+  - GitHub 校验文件：[LocalAIHub-Setup-0.31.0.exe.sha256](https://github.com/i-am-cie/local-ai-hub-next/releases/download/v0.31.0/LocalAIHub-Setup-0.31.0.exe.sha256)
+  - 发布签名：[LocalAIHub-Setup-0.31.0.exe.sig](https://github.com/i-am-cie/local-ai-hub-next/releases/download/v0.31.0/LocalAIHub-Setup-0.31.0.exe.sig)
 
 下载后建议先核对校验值：
 
 ```powershell
-Get-FileHash .\LocalAIHub-Setup-0.30.5.exe -Algorithm SHA256
+Get-FileHash .\LocalAIHub-Setup-0.31.0.exe -Algorithm SHA256
 ```
 
 安装包暂未购买商业代码签名证书，Windows 可能弹出 **SmartScreen** 提示；请先核对上面的 SHA-256，再选择「更多信息 → 仍要运行」。
+
+从旧版本升级：安装器设计为保留原数据目录；本次未实际覆盖安装，升级前建议备份重要漫剧项目、模型和工作区。
 
 ### 系统要求
 
@@ -41,13 +42,44 @@ Get-FileHash .\LocalAIHub-Setup-0.30.5.exe -Algorithm SHA256
 3. 在首页使用「交给 AI」「画一张图」「做 AI 漫剧」；需要 Open WebUI 兼容接入、ComfyUI/高级参数、MCP/端点或 AI 3D 建模时，可在右上角切换到「专业模式」。独立通用聊天页已移除，文本模型能力继续用于 AI 漫剧、交给 AI、模型测试与 AI 3D 建模。
 4. 「云服务」是可选自托管功能，不配置、不登录、断网时本地功能仍完整可用。
 
+## 本机已有 GGUF 托管与简单模式首次使用（v0.31.0）
+
+> 版本口径：以下简单模式同页首次使用流程自 v0.31.0 起随正式安装包提供；正式版使用发布公钥校验内置清单与更新资产，安装包与校验值以 GitHub Releases 和上方下载区为准。
+
+如果你已经有下载好的 `.gguf` 模型，可以直接在简单模式里完成「选择文件 → 准备或选择运行引擎 → 交给平台托管 → 测试一下 → 停止 / 重开找回 → 移除登记」，不需要重新下载模型、复制模型，也不需要填写环境变量。
+
+**界面操作位置**
+
+- **简单模式（推荐首次使用）**：打开「模型下载」→ 点「选择电脑里的 GGUF 文件」选择自己的 `.gguf`（也可对已扫描到的本地 GGUF 操作）。选中后同页会显示「运行引擎（llama.cpp）」卡片：
+  - 已有 llama.cpp 时，点「选择文件夹…」选中包含 `llama-server.exe` 的目录，页面显示检查结果并自动保存，下次打开直接复用；无需填环境变量，不修改系统 PATH。
+  - 没有现成运行时：Windows x64 下可先阅读卡片上显示的固定官方来源、文件名、大小、安装目录与 SHA-256，明确同意后点「准备官方 CPU 便携运行时」按需下载并校验；也可点「验证并导入离线包」选择已下载的官方 zip（只接受固定版本、大小与 SHA-256 完全一致的包），校验通过后解压到隔离目录；也可点「改用已准备的官方运行时」复用已安装的官方版本。
+  - 引擎就绪后，在选中卡点「交给平台托管」；托管过程显示进度，成功后卡片进入「本机托管模型（N 个）」区。运行中卡片提供同页「测试一下」与问题输入框（默认短问题「1+1等于几？请只回答数字。」），只把原问题发送给刚启动的本机模型，结果直接显示在卡片里；失败时会给出下一步提示与详细原因。卡片可「停止」「启动」与「移除登记」；停止或移除不会删除、改写原 GGUF。关闭应用后可重新打开找回托管记录并再次启动。
+- **专业模式**：打开「模型库」→ 顶部「选择已有 GGUF…」可直接选单个文件；也可点「立即扫描」，在本地 GGUF 卡片点「用平台托管」。已托管卡片提供停止/重启/移除入口；第三方在线服务或外部 llama.cpp/Ollama 只显示说明，不提供接管按钮。
+- **本机扫描配置**：进入「设置 → 本机扫描」，填写包含 `llama-server.exe` 的「llama.cpp 目录」并保存。若要让整个目录（包括目录**本身直属**的 `.gguf`）被发现，请在「模式与开关」中启用「自定义扫描目录」，到扫描配置加入额外扫描目录并「保存扫描配置」，再回模型库点「立即扫描」。
+- **移除托管**：已托管 GGUF 的「移除登记」会停止平台自有进程并只移除平台登记/运行配置，**不删除、不改写原 GGUF**；重新扫描后仍可再次托管。外部已有服务、外部端口占用不会接管、终止或删除。
+
+**依赖与路径**
+
+- 模型：任意本机已有 `.gguf` 文件（例如常见的小参数 GGUF；选择你自己的文件即可，平台不下载、不复制、不改写原文件）。
+- 运行时：可复用本机受信的 `llama-server.exe`（llama.cpp）文件夹；兼容「设置 → 本机扫描」的 `llama.cpp 目录`、`LLAMA_CPP_DIR` 环境变量与受控本地配置。经用户明确同意可按需准备固定版本的官方 CPU 便携运行包：`ggml-org/llama.cpp` `b13833` 的 `llama-b13833-bin-win-cpu-x64.zip`（27,825,834 字节，SHA-256 `b86e7b5691e792a8ea4686eb2039edab8cb44b50ae84700313e3fd9f7242becf`，来源 `https://github.com/ggml-org/llama.cpp/releases/tag/b13833`），保存到当前数据目录的隔离环境目录 `lifecycle/environments/llama-cpp-b13833-win-cpu-x64`。不跳过大小/摘要校验；不执行未校验的可执行文件；导入的离线包原文件只读；不覆盖未知目录；不修改系统 PATH、用户现有安装或原 GGUF。非 Windows x64 不提供自动准备，只提供选择目录或校验后导入离线包。
+- 托管记录：默认数据目录下保存平台登记、日志与进程归属信息；原 GGUF 与 `llama-server.exe` 留在原位置，只读引用，不创建副本或硬链接。HTTP/MCP 按 UID 托管分别使用 `POST /api/models/{uid}/manage` 与 `manage_existing_gguf`（受 `mcp_write_access` 写权限门控）。简单模式运行引擎检查与持久化、同页本机测试和托管生命周期操作均在本地完成，不调用外部服务。
+
+**实际限制**
+
+- 扫描根直属 GGUF 会按单个完整文件分别登记；自动跳过 `mmproj` / `projector` / 视觉投影器与分片（`-00001-of-00002`、`.part`、`.split` 等），按真实路径去重，并保留每根 150 条、缓存目录 200 条及默认 20 秒扫描时限。多个独立 `.gguf` 会各自成为可选记录，不会混成一个目录模型。
+- 默认 CPU 运行（`n_gpu_layers=0`、`ctx_size=2048`），不自动探测/启用 GPU 层；模型需为有效 GGUF，损坏文件头会明确拒绝。
+- 目前托管入口为桌面 GUI、REST API 与 MCP，**没有**新增 CLI `manage` 子命令；不自动下载模型；官方 CPU 运行时只在 Windows x64 且用户明确同意后准备，离线包必须匹配固定版本、大小与 SHA-256；不自动安装/接管外部运行时。
+- 不接管外部已启动的 llama.cpp/Ollama 进程；端口冲突会明确失败且不终止外部进程。卸载默认保留所有数据并先提示退出运行中的应用，不会按进程名强杀或影响其他路径/作用域的同名实例；`/DELETEDATA=1` 仅清理路径各级无目录联接、归属标记匹配、实例已明确退出且锁已释放目录中的白名单应用状态文件（按项目实际生成位置收窄，根 `settings.json` 等通用/位置不符文件保留），不递归删除目录，不删除原 GGUF、作品、其他用户文件或链接目标，无法确认归属/状态时保留并提示手动检查。旧版本按目录登记的记录仍可解析，重新扫描后按 per-file 记录更新。
+- 简单模式「测试一下」只做本机短问题真实推理并显示回复，不是通用聊天页；不改写用户输入，不添加上下文 system 提示，也不依赖 Open WebUI。失败时提示的下一步仅帮助定位（例如端口被占用先停止再启动），不自动关闭其他程序。
+- Blender MCP 自动发现只探测真正固定本地盘上的固定候选布局，不枚举可移动盘/网络盘/光驱/RAM disk，也不自动启用、探测端口或启动服务；入门引导与外部 MCP 页复用同一发现结果。
+
 ## 核心功能
 
 - **硬件识别与个性化建议**：读取实际显存、内存、CPU 与磁盘，给出可执行的模型档位、量化方案和运行建议；支持轻松 / 中等 / 吃力 / 榨干四档入口以及更细的专业配置。
 - **本地模型管理**：扫描已有模型，统一管理 Ollama、llama.cpp、ComfyUI 等运行环境；支持模型下载、部署、复用、目录在线更新与失败回滚。
 - **交给 AI（Agent）**：把需求拆成目标、缺少项与计划步骤；受控执行器可读写工作区、运行脚本与调用本机工具，危险操作会暂停并要求确认，支持审批、取消、回滚与产物清单，也可接入 Claude Code / Codex / OpenCode 等本机编程工具。
 - **简单 / 专业双模式**：简单模式只保留引导、模型部署、简化画图、AI 漫剧、交给 AI 等核心流程，不暴露 ComfyUI / Blender / MCP 等复杂界面；专业模式承接 Open WebUI 兼容前端接入、AI 3D 建模、ComfyUI、MCP、端点与高级参数。支持浅色 / 深色主题。
-- **AI 漫剧与画图**：覆盖剧本/分镜、资产设定、白模预演、关键帧、图生视频、配音、超分与合成导出；支持本机 ComfyUI 图像与视频模型。独立通用聊天页已移除，底层文本推理与模型测试保留。
+- **AI 漫剧与画图**：覆盖剧本/分镜、资产设定、白模预演、关键帧、图生视频、配音、超分与合成导出；内置视频合成工具，减少环境配置；支持本机 ComfyUI 图像与视频模型。独立通用聊天页已移除，底层文本推理与模型测试保留。
 - **AI 3D 建模（专业模式）**：自然语言 → 文本模型生成 Blender Python（bpy）建模脚本 → 脚本预览与确认 → 本机 Blender headless 执行 → 预览图与 `.blend / .glb / .obj` 导出；支持连续修改、超时/取消、失败备份恢复与严格脚本白名单。
 - **Open WebUI 兼容前端（专业模式）**：不内置、不捆绑 Open WebUI；仅提供外部前端地址配置与默认关闭的本地 OpenAI 兼容桥接（只监听 127.0.0.1、Bearer token 鉴权），密钥不出本机。详见 [Open WebUI 文档](docs/OPEN_WEBUI.md)。
 - **扩展能力**：MCP 与技能管理、社区动态只读浏览、反馈中心、问题诊断与数据备份。
@@ -70,14 +102,33 @@ Get-FileHash .\LocalAIHub-Setup-0.30.5.exe -Algorithm SHA256
 
 ## 从源码运行
 
+### 核心 CLI / 本地 API（不含桌面界面）
+
 ```powershell
 git clone https://github.com/i-am-cie/local-ai-hub-next.git
 cd local-ai-hub-next
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.lock
 .\.venv\Scripts\python.exe -m pip install -e .
+```
+
+需要开发 / 测试依赖（pytest、ruff、mypy 等）时再安装锁文件：
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.lock
+```
+
+命令行入口为 `local-ai-hub`（体检、扫描、档位、模型目录、本地 API 等，详见 [使用指南](docs/USAGE.md)）；纯 CLI / 本地 API 用户无需安装 PySide6。
+
+### 桌面 GUI（PySide6）
+
+在上面的虚拟环境基础上，额外安装桌面运行与打包依赖：
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-desktop.txt
 .\.venv\Scripts\python.exe -m local_ai_hub.desktop_app
 ```
+
+`requirements-desktop.txt` 经 `requirements.txt` 一并带入核心运行依赖；界面说明与参数见 [桌面端文档](docs/DESKTOP.md)。
 
 常用检查命令：
 

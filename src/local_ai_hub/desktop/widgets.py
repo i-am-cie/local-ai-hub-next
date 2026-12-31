@@ -6,6 +6,7 @@ import html
 from collections.abc import Iterable
 from datetime import datetime
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, cast
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
@@ -23,6 +24,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -33,6 +35,8 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QStyle,
+    QStyleOptionButton,
     QVBoxLayout,
     QWidget,
 )
@@ -73,6 +77,7 @@ CATEGORY_TONE = {
 RUNTIME_LABEL = {
     "ollama": "Ollama",
     "llama.cpp": "llama.cpp",
+    "llamacpp": "llama.cpp",
     "comfyui": "ComfyUI",
     "python": "Python",
     "huggingface": "HuggingFace",
@@ -194,6 +199,50 @@ def category_label(category: str | None, short: bool = False) -> str:
 def runtime_label(runtime: str | None) -> str:
     key = str(runtime or "")
     return RUNTIME_LABEL.get(key, key or "—")
+
+
+GGUF_HOSTABLE_RUNTIMES = {"gguf", "lmstudio"}
+
+
+def gguf_candidate_path(record: dict[str, Any]) -> str | None:
+    """返回一条扫描记录指向的本地 .gguf 路径；不可托管时返回 None。
+
+    仅做 UI 侧轻量判定，最终以 engine 解析为准。带 endpoint 的外部已运行服务
+    不属于“本机已有 GGUF 文件”，不提供托管入口。
+    """
+
+    if record.get("source") != "discovered":
+        return None
+    runtime = str(record.get("runtime") or "")
+    if runtime not in GGUF_HOSTABLE_RUNTIMES:
+        return None
+
+    install = str(record.get("install_path") or "").strip()
+    if install.lower().endswith(".gguf"):
+        return install
+
+    runtime_model = str(record.get("runtime_model") or "").strip()
+    candidates: list[str] = []
+    if install and runtime_model:
+        candidates.append(str(Path(install) / runtime_model))
+    raw_meta = record.get("metadata")
+    meta = raw_meta if isinstance(raw_meta, dict) else {}
+    files = meta.get("files") or []
+    first_file = str(files[0] or "") if files else ""
+    if first_file:
+        if install:
+            candidates.append(str(Path(install) / first_file))
+        candidates.append(first_file)
+    for candidate in candidates:
+        if candidate.lower().endswith(".gguf"):
+            return candidate
+    return None
+
+
+def is_external_service(record: dict[str, Any]) -> bool:
+    """已在外部运行、由原工具管理的接入服务（不接管、不自动启动）。"""
+
+    return bool(record.get("endpoint")) and str(record.get("runtime") or "") in {"llamacpp", "ollama"}
 
 
 def fmt_gb(value: Any, digits: int = 1, empty: str = "—") -> str:
@@ -1302,6 +1351,48 @@ class ToggleSwitch(QWidget):
         p.end()
 
 
+class CheckBox(QCheckBox):
+    """A check box whose checked indicator shows an explicit contrast check mark.
+
+    The global QSS styles the indicator as a filled block, but once an indicator
+    is styled Qt drops the native check glyph, so a checked box looked like an
+    unreadable solid square. This widget lets the base implementation paint the
+    box and label, then overlays a crisp ``on_accent`` polyline check on the
+    indicator when checked. ``setChecked`` / ``isChecked`` / ``isEnabled`` keep
+    their ``QCheckBox`` semantics.
+    """
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        if not self.isChecked():
+            return
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        rect = self.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, option, self)
+        if rect.isEmpty():
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        color = QColor(COLORS["on_accent"] if self.isEnabled() else COLORS["disabled_fg"])
+        pen = QPen(
+            color,
+            1.8,
+            Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap,
+            Qt.PenJoinStyle.RoundJoin,
+        )
+        painter.setPen(pen)
+        pad_x = rect.width() * 0.24
+        pad_y = rect.height() * 0.22
+        points = [
+            QPointF(rect.left() + pad_x, rect.center().y() + 0.5),
+            QPointF(rect.center().x() - 1.0, rect.bottom() - pad_y),
+            QPointF(rect.right() - pad_x, rect.top() + pad_y),
+        ]
+        painter.drawPolyline(points)
+        painter.end()
+
+
 class StatCard(Card):
     """Compact KPI card with title, large value and footnote."""
 
@@ -1503,6 +1594,7 @@ __all__ = [
     "CATEGORY_SHORT",
     "CATEGORY_TONE",
     "Card",
+    "CheckBox",
     "FIT_META",
     "FlowLayout",
     "ProgressBar",

@@ -12,20 +12,26 @@ from typing import Any
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QCheckBox,
     QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QProgressBar,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
+from ...model_trials import (
+    DISK_SPILL_CONSENT_TEXT,
+    DISK_SPILL_RISK_DETAIL,
+    config_uses_disk_streaming,
+)
 from ..hardware_advice import PersonalizedAdviceCard
 from ..links import GITHUB_REPO_URL, open_github_repo
 from ..widgets import (
     Card,
+    CheckBox,
     FlowLayout,
     ProgressBar,
     ResponsiveGrid,
@@ -166,6 +172,10 @@ class OnboardingPage(ScrollPage):
         self._trial_upload_busy = False
         self._trial_summary_label: Any = None
         self._trial_start_btn: Any = None
+        self._trial_disk_risk_note: Any = None
+        # 只有选中配置存在写入磁盘风险（fit.uses_disk_streaming）时才要求勾选知情确认。
+        self._trial_disk_ack: bool = False
+        self._trial_disk_ack_cb: Any = None
         self._trial_poll = QTimer(self)
         self._trial_poll.setInterval(800)
         self._trial_poll.timeout.connect(self._poll_trials)
@@ -381,6 +391,20 @@ class OnboardingPage(ScrollPage):
         except Exception:  # noqa: BLE001
             return True
         return mode != "complex"
+
+    def _plain_risk_label(self, text: object) -> str:
+        """简单模式下把落盘/流式类技术标签收敛成一句人话提示。
+
+        专业模式保留后端原始标签（含 SSD 流式、页面文件等术语）；简单模式
+        只保留“可能写入磁盘”这一条风险信息，避免堆术语。
+        """
+
+        raw = str(text or "")
+        if not self._is_simple():
+            return raw
+        if any(mark in raw for mark in ("写入磁盘", "流式", "页面文件", "spill")):
+            return "可能写入磁盘"
+        return raw
 
     def _reload_plan(self, *, quiet: bool = True) -> None:
         """Inline refresh of state + plan + deployments without a full detect."""
@@ -1088,6 +1112,31 @@ class OnboardingPage(ScrollPage):
         self.ctx.toast("已暂停该部署任务", "info", 2000)
         self._reload_plan()
 
+    def _resume_component(self, component_id: str) -> None:
+        if self._busy_action:
+            return
+        self._busy_action = "resume"
+        self._token += 1
+        token = self._token
+
+        def _work() -> dict[str, Any]:
+            return self.onboarding.resume_deployments(component_id=component_id)
+
+        def _ok(result: dict[str, Any]) -> None:
+            self._busy_action = None
+            if token != self._token:
+                return
+            resumed = result.get("resumed") or []
+            if resumed:
+                self.ctx.toast("已继续部署该任务", "info", 2000)
+            self._reload_plan()
+
+        def _err(message: str) -> None:
+            self._busy_action = None
+            self.ctx.toast(f"继续部署失败：{message}", "error", 3200)
+
+        run_task(_work, on_ok=_ok, on_err=_err)
+
     def _recheck_tool(self, tool_id: str) -> None:
         try:
             result = self.onboarding.recheck_tools(tool_id)
@@ -1260,9 +1309,9 @@ class OnboardingPage(ScrollPage):
             self._go_step(5)
             return
         pending = [d for d in status if d.get("status") in {"queued", "running", "paused"}]
-        failed = [d for d in status if d.get("status") == "failed"]
+        blocked = [d for d in status if d.get("status") in {"failed", "cancelled"}]
         succeeded = [d for d in status if d.get("status") == "succeeded"]
-        if not pending and not failed and succeeded:
+        if not pending and not blocked and succeeded:
             self._go_step(5)
 
     # ------------------------------------------------------------------ footer
@@ -1323,15 +1372,17 @@ class OnboardingPage(ScrollPage):
             skip.clicked.connect(self._skip)
             skip.setEnabled(not self._loading)
             row.addWidget(skip)
-        text, enabled = self._next_spec()
-        nxt = make_button(text, "primary", size="sm")
-        nxt.setEnabled(enabled and not self._loading)
-        if self._loading:
-            nxt.setToolTip("正在加载本机检测与推荐清单，请稍候…")
-        elif self._step == 2 and not enabled:
-            nxt.setToolTip("至少选择一项用途，才能进入下一步")
-        nxt.clicked.connect(self._on_next)
-        row.addWidget(nxt)
+        if self._step < 5:
+            text, enabled = self._next_spec()
+            nxt = make_button(text, "primary", size="sm")
+            nxt.setEnabled(enabled and not self._loading)
+            if self._loading:
+                nxt.setToolTip("正在加载本机检测与推荐清单，请稍候…")
+            elif self._step == 2 and not enabled:
+                nxt.setToolTip("至少选择一项用途，才能进入下一步")
+            nxt.clicked.connect(self._on_next)
+            row.addWidget(nxt)
+        # 第 5 步（完成页）自己持有唯一主按钮「完成引导」，footer 不再渲染重复主入口。
         card.box.addLayout(row)
         return card
 
@@ -1593,6 +1644,8 @@ class OnboardingPage(ScrollPage):
             return f"{name} 已完成。", "green"
         if status == "failed":
             return friendly_error(dep.get("error") or "这次没有成功。"), "red"
+        if status == "cancelled":
+            return "已取消；已下载的部分已保留，可以重新开始。", "gray"
         return "正在处理…", "gray"
 
     def _simple_progress_header(self) -> Card:
@@ -1674,11 +1727,19 @@ class OnboardingPage(ScrollPage):
             if stage_name and dep_status == "running":
                 card.box.addWidget(label(f"当前阶段：{stage_name}", "small"))
             card.box.addWidget(label(text, "small" if tone != "red" else "warn", wrap=True))
+            cid = dep.get("component_id")
             if dep_status == "failed":
                 retry = make_button("重试一次", "secondary", size="sm")
-                cid = dep.get("component_id")
                 retry.clicked.connect(lambda _=False, target=cid: self._simple_retry(target))
                 card.box.addWidget(retry)
+            elif dep_status == "cancelled":
+                restart = make_button("重新开始", "secondary", size="sm")
+                restart.clicked.connect(lambda _=False, target=cid: self._simple_retry(target))
+                card.box.addWidget(restart)
+            elif dep_status == "paused":
+                resume = make_button("继续", "secondary", size="sm")
+                resume.clicked.connect(lambda _=False, target=cid: self._simple_resume(target))
+                card.box.addWidget(resume)
             self.body.addWidget(card)
 
         actions = Card(margins=(16, 12, 16, 12), spacing=6)
@@ -1703,7 +1764,6 @@ class OnboardingPage(ScrollPage):
         if ready_card is not None:
             self.body.addWidget(ready_card)
         self._add_trial_wizard()
-        self.body.addWidget(self._star_card(simple=True))
 
         actions = Card(margins=(16, 12, 16, 12), spacing=6)
         row = QHBoxLayout()
@@ -1714,6 +1774,8 @@ class OnboardingPage(ScrollPage):
         row.addWidget(start)
         actions.box.addLayout(row)
         self.body.addWidget(actions)
+        # Star 是可选项，放到完成动作之后作为次要入口，不与「开始使用」抢首屏位置。
+        self.body.addWidget(self._star_card(simple=True))
 
     def _simple_enter_home(self) -> None:
         self.ctx.navigate("dashboard")
@@ -1747,13 +1809,42 @@ class OnboardingPage(ScrollPage):
 
         run_task(_work, on_ok=_ok, on_err=_err)
 
+    def _simple_resume(self, component_id: str | None) -> None:
+        if self._simple_busy:
+            return
+        self._simple_busy = True
+        self._token += 1
+        token = self._token
+
+        def _work() -> dict[str, Any]:
+            return self.onboarding.resume_deployments(component_id=component_id)
+
+        def _ok(_result: dict[str, Any]) -> None:
+            self._simple_busy = False
+            if token != self._token:
+                return
+            with contextlib.suppress(Exception):
+                self._deploy_status = self.onboarding.deployment_status() or []
+            self._render()
+            if self._has_active_deploys():
+                self._poll.start()
+
+        def _err(message: str) -> None:
+            self._simple_busy = False
+            if token != self._token:
+                return
+            self.ctx.toast(f"继续没有成功。{friendly_error(message)}", "error", 3200)
+            self._render()
+
+        run_task(_work, on_ok=_ok, on_err=_err)
+
     def _simple_maybe_finish(self) -> None:
         if self._simple_phase == "done":
             return
         status = self._deploy_status or []
         active = [d for d in status if d.get("status") in {"queued", "running", "paused"}]
-        failed = [d for d in status if d.get("status") == "failed"]
-        if active or failed:
+        blocked = [d for d in status if d.get("status") in {"failed", "cancelled"}]
+        if active or blocked:
             return
         with contextlib.suppress(Exception):
             self.onboarding.complete()
@@ -1763,10 +1854,13 @@ class OnboardingPage(ScrollPage):
         self._sync_trial_poll()
 
     def _build_stepper(self) -> QWidget:
+        steps = self._state.get("steps") or []
+        # 步骤清单为空/缺失时不渲染空 Card，避免留下一条 22px 的空色带。
+        if not steps:
+            return QWidget()
         card = Card(margins=(14, 10, 14, 10), spacing=6)
         row = QHBoxLayout()
         row.setSpacing(6)
-        steps = self._state.get("steps") or []
         for idx, item in enumerate(steps):
             done = idx < self._step
             active = idx == self._step
@@ -2703,9 +2797,11 @@ class OnboardingPage(ScrollPage):
             err_card = Card(margins=(16, 12, 16, 12), spacing=5)
             err_card.box.addWidget(label("以下部署任务创建失败", "h2"))
             for item in errors:
-                err_card.box.addWidget(
-                    label(f"• {item.get('name') or item.get('model_id')}：{item.get('error')}", "error", wrap=True)
-                )
+                name = item.get("name") or item.get("model_id") or item.get("component_id") or "组件"
+                err_card.box.addWidget(label(f"• {name}：{item.get('error')}", "error", wrap=True))
+                hint = str(item.get("hint") or "").strip()
+                if hint:
+                    err_card.box.addWidget(label(f"修复建议：{hint}", "warn", wrap=True))
             self.body.addWidget(err_card)
 
         # 前置工具检查
@@ -2805,8 +2901,16 @@ class OnboardingPage(ScrollPage):
             retry = make_button("重试", "primary", size="xs")
             retry.clicked.connect(lambda _=False, cid=comp_id: self._retry_component(cid))
             actions.addWidget(retry)
-        if status in PAUSABLE_STATUSES:
-            pause = make_button("暂停" if status != "paused" else "继续", "secondary", size="xs")
+        elif status == "cancelled":
+            restart = make_button("重新开始", "secondary", size="xs")
+            restart.clicked.connect(lambda _=False, cid=comp_id: self._retry_component(cid))
+            actions.addWidget(restart)
+        if status == "paused":
+            resume = make_button("继续", "secondary", size="xs")
+            resume.clicked.connect(lambda _=False, cid=comp_id: self._resume_component(cid))
+            actions.addWidget(resume)
+        elif status in {"queued", "running"}:
+            pause = make_button("暂停", "secondary", size="xs")
             pause.clicked.connect(lambda _=False, cid=comp_id: self._pause_component(cid))
             actions.addWidget(pause)
         if status in CANCELABLE_STATUSES:
@@ -2892,15 +2996,47 @@ class OnboardingPage(ScrollPage):
 
     def _trial_toggle(self, cid: str, checked: bool) -> None:
         self._trial_checks[cid] = bool(checked)
+        # 选择变化后旧的磁盘写入确认不再沿用，必须针对新的选择组合重新确认。
+        self._trial_disk_ack = False
+        with contextlib.suppress(Exception):
+            if self._trial_disk_ack_cb is not None:
+                self._trial_disk_ack_cb.blockSignals(True)
+                self._trial_disk_ack_cb.setChecked(False)
+                self._trial_disk_ack_cb.blockSignals(False)
+        self._refresh_trial_controls()
+
+    def _selected_trial_configs(self) -> list[dict[str, Any]]:
+        configs = self._all_trial_configs()
+        return [configs[cid] for cid, on in self._trial_checks.items() if on and cid in configs]
+
+    def _trial_disk_ack_toggle(self, checked: bool) -> None:
+        self._trial_disk_ack = bool(checked)
         self._refresh_trial_controls()
 
     def _refresh_trial_controls(self) -> None:
+        selected = self._selected_trial_configs()
+        needs_disk_ack = any(config_uses_disk_streaming(cfg) for cfg in selected)
+        if not needs_disk_ack:
+            self._trial_disk_ack = False
         with contextlib.suppress(Exception):
             if self._trial_summary_label is not None:
                 self._trial_summary_label.setText(self._trial_selection_summary())
         with contextlib.suppress(Exception):
+            if self._trial_disk_risk_note is not None:
+                self._trial_disk_risk_note.setVisible(needs_disk_ack)
+        with contextlib.suppress(Exception):
+            if self._trial_disk_ack_cb is not None:
+                self._trial_disk_ack_cb.setVisible(needs_disk_ack)
+                self._trial_disk_ack_cb.blockSignals(True)
+                self._trial_disk_ack_cb.setChecked(bool(self._trial_disk_ack) if needs_disk_ack else False)
+                self._trial_disk_ack_cb.blockSignals(False)
+        with contextlib.suppress(Exception):
             if self._trial_start_btn is not None:
-                self._trial_start_btn.setEnabled(any(self._trial_checks.values()))
+                self._trial_start_btn.setEnabled(bool(selected) and (not needs_disk_ack or self._trial_disk_ack))
+                if needs_disk_ack and not self._trial_disk_ack:
+                    self._trial_start_btn.setToolTip("先勾选知情确认，再开始测试")
+                else:
+                    self._trial_start_btn.setToolTip("先在上方勾选要测试的文本模型；未勾选时不可开始")
 
     def _sync_trial_poll(self) -> None:
         run = (self._trial_state or {}).get("run") or {}
@@ -2950,6 +3086,16 @@ class OnboardingPage(ScrollPage):
         if not selected:
             self.ctx.toast("先勾选至少一个想测试的配置。", "warn", 2600)
             return
+        disk_spill = [configs[cid] for cid in selected if config_uses_disk_streaming(configs[cid])]
+        if disk_spill and not self._trial_disk_ack:
+            self.ctx.toast(
+                "请先勾选知情确认，再开始测试。",
+                "warn",
+                3600,
+            )
+            self._refresh_trial_controls()
+            return
+        disk_ack = bool(self._trial_disk_ack)
         missing = [configs[cid] for cid in selected if not configs[cid].get("installed")]
         download_gb = sum(float(c.get("size_gb") or 0.0) for c in missing)
         if download_gb >= 3.0:
@@ -2962,12 +3108,14 @@ class OnboardingPage(ScrollPage):
                 return
         epoch = self._trial_epoch + 1
         self._trial_epoch = epoch
+        # 每次开始测试都需要重新确认；避免旧勾选状态沿用到后续测试。
+        self._trial_disk_ack = False
         with contextlib.suppress(Exception):
             if self._trial_start_btn is not None:
                 self._trial_start_btn.setEnabled(False)
 
         def _work() -> dict[str, Any]:
-            return self.onboarding.start_model_trials(selected)
+            return self.onboarding.start_model_trials(selected, disk_write_ack=disk_ack)
 
         def _ok(state: dict[str, Any]) -> None:
             if epoch != self._trial_epoch:
@@ -3088,6 +3236,8 @@ class OnboardingPage(ScrollPage):
     def _add_trial_wizard(self) -> None:
         self._trial_summary_label = None
         self._trial_start_btn = None
+        self._trial_disk_ack_cb = None
+        self._trial_disk_risk_note = None
         opts = self._trial_options or {}
         tiers = opts.get("tiers") or []
         state = self._trial_state or opts.get("trial_state") or {}
@@ -3239,6 +3389,10 @@ class OnboardingPage(ScrollPage):
         """模型/档位列表之后的已选摘要与开始/重新测试操作条。"""
 
         card = Card(margins=(16, 12, 16, 12), spacing=6)
+        selected = self._selected_trial_configs()
+        needs_disk_ack = any(config_uses_disk_streaming(cfg) for cfg in selected)
+        if not needs_disk_ack:
+            self._trial_disk_ack = False
         row = QHBoxLayout()
         row.setSpacing(8)
         summary = label(self._trial_selection_summary(), "small", wrap=True)
@@ -3253,12 +3407,31 @@ class OnboardingPage(ScrollPage):
             )
             btn = make_button("重新测试所选配置" if has_results else "开始测试所选配置", "primary", size="sm")
             btn.setObjectName("trialStartButton")
-            btn.setEnabled(any(self._trial_checks.values()))
-            btn.setToolTip("先在上方勾选要测试的文本模型；未勾选时不可开始")
+            btn.setEnabled(bool(selected) and (not needs_disk_ack or self._trial_disk_ack))
+            btn.setToolTip(
+                "先勾选知情确认，再开始测试"
+                if needs_disk_ack and not self._trial_disk_ack
+                else "先在上方勾选要测试的文本模型；未勾选时不可开始"
+            )
             btn.clicked.connect(lambda _=False: self._trial_start())
             self._trial_start_btn = btn
             row.addWidget(btn)
         card.box.addLayout(row)
+        if not running:
+            note = label(DISK_SPILL_RISK_DETAIL, "warn", wrap=True)
+            note.setVisible(needs_disk_ack)
+            self._trial_disk_risk_note = note
+            card.box.addWidget(note)
+            ack_row = QHBoxLayout()
+            ack_row.setSpacing(8)
+            ack_cb = CheckBox(DISK_SPILL_CONSENT_TEXT)
+            ack_cb.setObjectName("trialDiskRiskCheckBox")
+            ack_cb.setChecked(bool(self._trial_disk_ack) if needs_disk_ack else False)
+            ack_cb.setVisible(needs_disk_ack)
+            ack_cb.toggled.connect(lambda checked: self._trial_disk_ack_toggle(bool(checked)))
+            self._trial_disk_ack_cb = ack_cb
+            ack_row.addWidget(ack_cb, 1)
+            card.box.addLayout(ack_row)
         return card
 
     def _trial_tier_card(
@@ -3279,7 +3452,7 @@ class OnboardingPage(ScrollPage):
         resource_tone = str(tier.get("resource_tone") or "gray")
         # 简单模式只说需要注意的事：全量驻留/无需卸载/不写盘的内存卸载等正向状态不展示。
         if resource_label and (not simple or resource_tone == "amber"):
-            top.addWidget(badge(resource_label, resource_tone))
+            top.addWidget(badge(self._plain_risk_label(resource_label), resource_tone))
         top.addStretch(1)
         card.box.addLayout(top)
         if tier.get("tagline") and not simple:
@@ -3305,9 +3478,7 @@ class OnboardingPage(ScrollPage):
                 summary = str(b.get("generation_summary") or "").strip()
                 if summary:
                     cat_label = TRIAL_CATEGORY_LABELS.get(str(b.get("category")), str(b.get("category")))
-                    card.box.addWidget(
-                        label(f"{cat_label}生成特点：{summary}", "small", wrap=True)
-                    )
+                    card.box.addWidget(label(f"{cat_label}生成特点：{summary}", "small", wrap=True))
             for b in bundles[:3]:
                 if isinstance(b, dict) and b.get("available") is False:
                     note = str(b.get("note") or "").strip()
@@ -3328,7 +3499,7 @@ class OnboardingPage(ScrollPage):
             cid = str(cfg.get("id") or "")
             row = QHBoxLayout()
             row.setSpacing(10)
-            cb = QCheckBox()
+            cb = CheckBox()
             cb.setChecked(bool(self._trial_checks.get(cid)))
             cb.setEnabled(not running)
             cb.stateChanged.connect(lambda _state=0, c=cid, box=cb: self._trial_toggle(c, box.isChecked()))
@@ -3337,14 +3508,19 @@ class OnboardingPage(ScrollPage):
             col.setSpacing(3)
             head = QHBoxLayout()
             head.setSpacing(6)
-            head.addWidget(label(str(cfg.get("name") or cfg.get("model_id")), "h3", wrap=True))
+            name_label = label(str(cfg.get("name") or cfg.get("model_id")), "h3", wrap=True)
+            # 允许名称在横排里占满剩余宽度：否则 wrap 标签在 QHBoxLayout 里被徽标
+            # 挤成 0 宽，模型名完全不可见。
+            name_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+            name_label.setMinimumWidth(120)
+            head.addWidget(name_label, 1)
             if cfg.get("quant") and not simple:
                 head.addWidget(badge(str(cfg["quant"]), "gray"))
             fit = cfg.get("fit") or {}
             fit_label = str(fit.get("resource_label") or "")
             fit_tone = str(fit.get("resource_tone") or "gray")
             if fit_label and (not simple or fit_tone == "amber"):
-                head.addWidget(badge(fit_label, fit_tone))
+                head.addWidget(badge(self._plain_risk_label(fit_label), fit_tone))
             if cfg.get("installed"):
                 head.addWidget(badge("已安装", "green"))
             else:
@@ -3691,15 +3867,25 @@ class OnboardingPage(ScrollPage):
         hero.box.addWidget(label("环境已就绪" if completed else "引导完成", "heroTitle"))
         ready_count = int(plan.get("verified") and 1 or 0) or int(totals.get("tools_ready") or 0)
         reuse = self._plan_reuse()
-        hero.box.addWidget(
-            label(
-                f"就绪项 {ready_count} · 复用本机 {len(reuse)} 项 · "
-                f"已检测模型 {int(totals.get('models') or 0)} 个 · 就绪工具 "
-                f"{int(totals.get('tools_ready') or 0)}/{int(totals.get('tools_total') or 0)}",
-                "muted",
-                wrap=True,
-            )
-        )
+        selected_n = len(self._plan_models())
+        installed_n = int(totals.get("models") or 0)
+        tools_total = int(totals.get("tools_total") or 0)
+        tools_ready = int(totals.get("tools_ready") or 0)
+        # 统计项只在有真实数据时展示：避免在推荐/实测卡片旁边出现“0 个模型”这类
+        # 与下方列表自相矛盾的空计数。计数口径分别对应本次选定模型与本机已装模型。
+        segments: list[str] = []
+        if ready_count:
+            segments.append(f"就绪项 {ready_count}")
+        if reuse:
+            segments.append(f"复用本机 {len(reuse)} 项")
+        if selected_n:
+            segments.append(f"本次选定模型 {selected_n} 个")
+        if installed_n:
+            segments.append(f"本机已装模型 {installed_n} 个")
+        if tools_total:
+            segments.append(f"就绪工具 {tools_ready}/{tools_total}")
+        subtitle = " · ".join(segments) or "需要的内容已经准备完成，可以开始使用了。"
+        hero.box.addWidget(label(subtitle, "muted", wrap=True))
         self.body.addWidget(hero)
 
         blocking = plan.get("blocking") or []
@@ -3745,8 +3931,6 @@ class OnboardingPage(ScrollPage):
                 card.box.addLayout(row)
             self.body.addWidget(card)
 
-        self.body.addWidget(self._star_card())
-
         actions = Card(margins=(16, 12, 16, 12), spacing=6)
         row = QHBoxLayout()
         row.setSpacing(8)
@@ -3766,3 +3950,5 @@ class OnboardingPage(ScrollPage):
         row.addWidget(dashboard_btn)
         actions.box.addLayout(row)
         self.body.addWidget(actions)
+        # Star 是可选项，放到完成/打开模型库/回到总览之后作为次要位置。
+        self.body.addWidget(self._star_card())

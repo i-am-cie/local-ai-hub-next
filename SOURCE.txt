@@ -1,11 +1,11 @@
 Local AI Hub
-Version: 0.30.5
+Version: 0.31.0
 
 Corresponding source code (this release):
-https://github.com/i-am-cie/local-ai-hub-next/tree/v0.30.5
+https://github.com/i-am-cie/local-ai-hub-next/tree/v0.31.0
 
 Release page and downloads:
-https://github.com/i-am-cie/local-ai-hub-next/releases/tag/v0.30.5
+https://github.com/i-am-cie/local-ai-hub-next/releases/tag/v0.31.0
 
 License: GNU Affero General Public License v3.0 only (AGPL-3.0-only)
 - Full license text: LICENSE (installed alongside this file)

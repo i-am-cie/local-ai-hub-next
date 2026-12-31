@@ -1,5 +1,5 @@
 # Build the Local AI Hub Windows installer (Inno Setup, onedir payload).
-# Usage: .\scripts\build_installer.ps1 [-Version 0.30.5] [-SourceDir dist\LocalAIHub] [-OutputDir dist]
+# Usage: .\scripts\build_installer.ps1 [-Version 0.31.0] [-SourceDir dist\LocalAIHub] [-OutputDir dist]
 param(
     [string]$Version = '',
     [string]$SourceDir = '',
@@ -22,6 +22,14 @@ $OutputDir = [System.IO.Path]::GetFullPath($(if ([System.IO.Path]::IsPathRooted(
 $exe = Join-Path $SourceDir 'LocalAIHub.exe'
 if (-not (Test-Path -LiteralPath $exe)) {
     throw "onedir payload not found: $exe (run scripts\build_desktop.ps1 first)"
+}
+
+# Fail-closed gate: the installer payload must ship the imageio-ffmpeg fallback
+# binary and its license/third-party notice; abort before Inno Setup otherwise.
+$mediaCheckScript = Join-Path $root 'scripts\check_bundle_media.py'
+& $python $mediaCheckScript --onedir-root $SourceDir
+if ($LASTEXITCODE -ne 0) {
+    throw "Installer payload media check (imageio-ffmpeg fallback) failed with exit code $LASTEXITCODE"
 }
 
 if (-not $Iscc) {

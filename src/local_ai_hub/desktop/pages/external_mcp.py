@@ -54,6 +54,7 @@ class ExternalMcpPage(ScrollPage):
         self._call_tool_edit: QLineEdit | None = None
         self._call_args_edit: QPlainTextEdit | None = None
         self._call_output_view: QPlainTextEdit | None = None
+        self._blender_dir_edit: QLineEdit | None = None
 
     # ------------------------------------------------------------- lifecycle
     def on_show(self, params: dict[str, Any] | None = None) -> None:
@@ -95,6 +96,7 @@ class ExternalMcpPage(ScrollPage):
         self._call_tool_edit = None
         self._call_args_edit = None
         self._call_output_view = None
+        self._blender_dir_edit = None
 
         overview = self._overview
         counts = overview.get("counts") or {}
@@ -153,6 +155,31 @@ class ExternalMcpPage(ScrollPage):
             )
         )
         self.body.addWidget(head)
+
+        # ---- blender-mcp install directory override (persisted setting)
+        dir_card = Card(flat=True, margins=(14, 10, 14, 10), spacing=4)
+        dir_card.box.addWidget(label("Blender MCP 安装目录（可选）", "h3"))
+        dir_card.box.addWidget(
+            label("留空则按常见目录自动探测；填写后优先使用该目录，优先级高于环境变量。", "small", wrap=True)
+        )
+        try:
+            current_dir = str(
+                (self.container.settings.describe().get("external_mcp") or {}).get("blender_mcp_dir") or ""
+            )
+        except Exception:
+            current_dir = ""
+        dir_row = QHBoxLayout()
+        dir_row.setSpacing(6)
+        dir_edit = QLineEdit()
+        dir_edit.setPlaceholderText(r"D:\AItools\mcp\blender-mcp")
+        dir_edit.setText(current_dir)
+        self._blender_dir_edit = dir_edit
+        dir_row.addWidget(dir_edit, 1)
+        save_dir_btn = make_button("保存目录", "ghost", size="sm")
+        save_dir_btn.clicked.connect(self._save_blender_dir)
+        dir_row.addWidget(save_dir_btn)
+        dir_card.box.addLayout(dir_row)
+        self.body.addWidget(dir_card)
 
         # ---- local candidates
         for cand in overview.get("local_candidates") or []:
@@ -445,6 +472,13 @@ class ExternalMcpPage(ScrollPage):
         self._run(
             lambda: self.container.external_mcp.set_enabled(server_id, enabled),
             f"已{'启用' if enabled else '停用'} {server_id}",
+        )
+
+    def _save_blender_dir(self) -> None:
+        value = self._blender_dir_edit.text().strip() if self._blender_dir_edit else ""
+        self._run(
+            lambda: self.container.settings.update({"external_mcp": {"blender_mcp_dir": value}}),
+            "已保存 Blender MCP 目录",
         )
 
     def _remove(self, server_id: str) -> None:

@@ -414,6 +414,13 @@ def load_remote_cache(paths: AppPaths) -> dict[str, Any] | None:
     if envelope.get("version") != payload.get("version"):
         logger.warning("remote_catalog.json version mismatch; ignoring cached snapshot")
         return None
+    # Newer caches carry envelope.digest; verify it when present so a truncated
+    # or hand-edited cache cannot masquerade as a synced snapshot.  Legacy
+    # caches written before the digest field existed stay valid.
+    recorded_digest = envelope.get("digest")
+    if recorded_digest is not None and recorded_digest != content_digest(payload):
+        logger.warning("remote_catalog.json digest mismatch; ignoring cached snapshot")
+        return None
     return envelope
 
 

@@ -55,6 +55,7 @@ class _StubOnboarding:
     def __init__(self) -> None:
         self.calls: list[tuple[str, Any]] = []
         self.plan_components: list[dict[str, Any]] = []
+        self.status: list[dict[str, Any]] = []
 
     def state(self) -> dict[str, Any]:
         return {"steps": [], "purposes": []}
@@ -66,7 +67,7 @@ class _StubOnboarding:
         return {"routes": [], "components": list(self.plan_components)}
 
     def deployment_status(self) -> list[dict[str, Any]]:
-        return []
+        return list(self.status)
 
     def set_purposes(self, ids: list[str]) -> None:
         self.calls.append(("set_purposes", list(ids)))
@@ -77,6 +78,10 @@ class _StubOnboarding:
     def deploy(self, component_id: str | None = None, purpose_ids: list[str] | None = None) -> dict[str, Any]:
         self.calls.append(("deploy", component_id))
         return {"deployed": []}
+
+    def resume_deployments(self, component_id: str | None = None) -> dict[str, Any]:
+        self.calls.append(("resume", component_id))
+        return {"resumed": [], "errors": []}
 
     def skip(self) -> None:
         self.calls.append(("skip", None))
@@ -367,6 +372,43 @@ def test_simple_skip_navigates_home_and_toast(qapp: QApplication) -> None:
         assert ctx.navigate_calls == ["dashboard"]
         assert container.onboarding.calls == [("skip", None)]
         assert any("设置" in toast for toast in ctx.toasts)
+    finally:
+        page.deleteLater()
+        qapp.processEvents()
+
+
+def test_simple_progress_paused_resume_failed_retry_cancelled_restart(qapp: QApplication) -> None:
+    container = _StubContainer(mode="simple")
+    ctx = _StubCtx()
+    page = OnboardingPage(container, ctx)
+    try:
+        container.onboarding.status = [
+            {"component_id": "text", "model_id": "qwen", "model_name": "Qwen", "status": "paused", "progress": 30},
+            {
+                "component_id": "image",
+                "model_id": "sdxl",
+                "model_name": "SDXL",
+                "status": "failed",
+                "progress": 0,
+                "error": "network reset",
+            },
+            {"component_id": "video", "model_id": "wan", "model_name": "Wan", "status": "cancelled", "progress": 10},
+        ]
+        page._deploy_status = list(container.onboarding.status)
+        page._simple_phase = "progress"
+        page._render()
+
+        # 暂停 → 继续走 resume_deployments，不重复提交。
+        _buttons(page, "继续")[0].click()
+        wait_until(qapp, lambda: ("resume", "text") in container.onboarding.calls and not page._simple_busy)
+        # 失败 → 重试一次，走 deploy(component_id=...)。
+        _buttons(page, "重试一次")[0].click()
+        wait_until(qapp, lambda: ("deploy", "image") in container.onboarding.calls and not page._simple_busy)
+        # 取消 → 重新开始，走 deploy(component_id=...)。
+        _buttons(page, "重新开始")[0].click()
+        wait_until(qapp, lambda: ("deploy", "video") in container.onboarding.calls and not page._simple_busy)
+        # 暂停续跑没有触发新提交。
+        assert all(cid != "text" for name, cid in container.onboarding.calls if name == "deploy")
     finally:
         page.deleteLater()
         qapp.processEvents()

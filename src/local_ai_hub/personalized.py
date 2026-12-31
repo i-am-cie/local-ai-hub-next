@@ -1059,9 +1059,7 @@ def _derived_status(fit: dict[str, Any]) -> str:
     return "degrade"
 
 
-def _derived_offload(
-    category: str, model: dict[str, Any], fit: dict[str, Any], ram_total: float = 0.0
-) -> str:
+def _derived_offload(category: str, model: dict[str, Any], fit: dict[str, Any], ram_total: float = 0.0) -> str:
     if category == "video" and h3_variant(model) == "nvfp4":
         if ram_total and ram_total < H3_ZERO_SPILL_RAM_GB:
             return "16GB 内存实测每镜约 6GB 写盘（spill）；页面文件保持开启（32GB 内存才实测零写盘）"
@@ -1092,9 +1090,7 @@ def _ram_bucket_label(ram_total: float) -> str:
     return "内存未知"
 
 
-def _derived_note(
-    category: str, model: dict[str, Any], fit: dict[str, Any], ram_total: float = 0.0
-) -> str:
+def _derived_note(category: str, model: dict[str, Any], fit: dict[str, Any], ram_total: float = 0.0) -> str:
     reasons = fit.get("reasons") or []
     reason = str(reasons[0]) if reasons else str(fit.get("fit_label") or "")
     if category == "video" and h3_variant(model) == "nvfp4":
@@ -1111,10 +1107,7 @@ def _derived_note(
             )
         if fit.get("fit") == "ideal" and not fit.get("needs_offload"):
             return f"MiniMax H3 NVFP4 全显存驻留；{H3_NVFP4_MEASURED_NOTE}；{measured}"
-        return (
-            "MiniMax H3 NVFP4 系统内存流式、32GB 内存实测零写盘："
-            f"{measured}；{H3_NVFP4_MEASURED_NOTE}"
-        )
+        return f"MiniMax H3 NVFP4 系统内存流式、32GB 内存实测零写盘：{measured}；{H3_NVFP4_MEASURED_NOTE}"
     if category == "image" and "qwen-image-2.1" in str(model.get("id") or ""):
         return f"Qwen-Image 2.1 INT8（中文提示词/文字渲染优先）；{fit.get('fit_label') or ''}：{reason}"
     if fit.get("below_min_requirements"):
@@ -1171,9 +1164,7 @@ def _apply_unified_recommendations(
     plans_by_id = {str(p.get("id") or ""): p for p in all_plans.get("tiers") or []}
     legacy_plan: dict[str, Any] = plans_by_id.get(legacy_tier) or next(iter(plans_by_id.values()), {})
     media_plan = plans_by_id.get("extreme") or legacy_plan
-    legacy_text_cat = next(
-        (c for c in legacy_plan.get("categories") or [] if c.get("category") == "text"), None
-    )
+    legacy_text_cat = next((c for c in legacy_plan.get("categories") or [] if c.get("category") == "text"), None)
     primary = (legacy_text_cat or {}).get("primary")
     alternatives = (legacy_text_cat or {}).get("alternatives") or []
     old_text = template.get("text") or {}
@@ -1494,9 +1485,7 @@ def _apply_non_cuda_recommendations(
         )
 
 
-def _downgrade_non_cuda_template(
-    template: dict[str, dict[str, Any]], *, preserve_status: bool = False
-) -> None:
+def _downgrade_non_cuda_template(template: dict[str, dict[str, Any]], *, preserve_status: bool = False) -> None:
     """Keep non-CUDA hosts conservative and never show CUDA-only recipes."""
 
     for key, model in (
@@ -1518,8 +1507,7 @@ def _downgrade_non_cuda_template(
         if key in {"image", "video", "upscale", "3d"}:
             row["ssd_stream"] = False
             row["note"] = (
-                "非 CUDA 后端保守降级，不展示 CUDA 专属配方；"
-                "需自行配置 ROCm/Vulkan/MPS 或 CPU 兜底；"
+                "非 CUDA 后端保守降级，不展示 CUDA 专属配方；需自行配置 ROCm/Vulkan/MPS 或 CPU 兜底；"
             ) + str(row.get("note") or "")
 
 
@@ -1866,9 +1854,7 @@ def build_personal_recommendation(
                 if (video_ssd or (ram_total and ram_total < H3_ZERO_SPILL_RAM_GB))
                 else "32GB 内存实测零写盘（spill 0MB）"
             )
-            limits.append(
-                "12–16GB 显存：视频主推 MiniMax H3 Ref2VA 33B NVFP4 + turbo LoRA + tela；" + mode_txt
-            )
+            limits.append("12–16GB 显存：视频主推 MiniMax H3 Ref2VA 33B NVFP4 + turbo LoRA + tela；" + mode_txt)
         elif non_cuda_host:
             limits.append("12–16GB 显存（非 CUDA）：按保守回退评估，视频/3D 等一键链路未适配")
         else:

@@ -92,9 +92,7 @@ def apply_private_permissions(path: Path | str) -> bool:
         return False
 
 
-def atomic_write_text(
-    path: Path | str, text: str, mode: int | None = None, *, private: bool = False
-) -> Path:
+def atomic_write_text(path: Path | str, text: str, mode: int | None = None, *, private: bool = False) -> Path:
     """Write ``text`` atomically: temp file in the same directory + ``os.replace``.
 
     A crash or power loss can never leave a half-written JSON document at the
@@ -127,12 +125,8 @@ def atomic_write_text(
     return target
 
 
-def atomic_write_json(
-    path: Path | str, data: Any, mode: int | None = None, *, private: bool = False
-) -> Path:
-    return atomic_write_text(
-        path, json.dumps(data, ensure_ascii=False, indent=2), mode=mode, private=private
-    )
+def atomic_write_json(path: Path | str, data: Any, mode: int | None = None, *, private: bool = False) -> Path:
+    return atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=2), mode=mode, private=private)
 
 
 def mask_secret(value: Any) -> str:
@@ -156,8 +150,17 @@ def is_secret_key(key: Any) -> bool:
     if not lowered:
         return False
     if lowered in {
-        "api_key", "apikey", "token", "access_key", "auth_token",
-        "client_secret", "secret_key", "password", "passwd", "authorization", "cookie",
+        "api_key",
+        "apikey",
+        "token",
+        "access_key",
+        "auth_token",
+        "client_secret",
+        "secret_key",
+        "password",
+        "passwd",
+        "authorization",
+        "cookie",
     }:
         return True
     if lowered.endswith(("_token", "_secret", "_password", "_passwd", "_api_key", "_apikey")):

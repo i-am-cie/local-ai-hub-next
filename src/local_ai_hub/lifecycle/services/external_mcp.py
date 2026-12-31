@@ -23,6 +23,7 @@ import queue
 import re
 import socket
 import subprocess
+import sys
 import threading
 import time
 import urllib.parse
@@ -48,6 +49,41 @@ BLENDER_SOCKET_PORT = 9876
 #: Generic relative layouts only; machine-specific absolute paths are supplied
 #: through ``LAH_BLENDER_MCP_DIR`` / ``BLENDER_MCP_DIR`` / ``LAH_TOOLS_ROOT``.
 BLENDER_MCP_DIRS: tuple[str, ...] = ()
+#: Bounded relative layouts scanned under the home directory and every fixed
+#: drive.  Depth and candidate count are fixed; there is no recursion, no
+#: symlink-loop walking and no script / command execution.
+_BLENDER_MCP_RELATIVE_LAYOUTS: tuple[Path, ...] = (
+    Path("AItools") / "mcp" / "blender-mcp",
+    Path("AItools") / "blender-mcp",
+    Path("mcp") / "blender-mcp",
+    Path("tools") / "mcp" / "blender-mcp",
+)
+
+#: Windows GetDriveTypeW return codes; only ``DRIVE_FIXED`` counts as a local
+#: fixed drive. Removable / network / CD-ROM / RAM disks are excluded from the
+#: bounded cross-drive scan.
+_DRIVE_UNKNOWN = 0
+_DRIVE_NO_ROOT_DIR = 1
+_DRIVE_REMOVABLE = 2
+_DRIVE_FIXED = 3
+_DRIVE_REMOTE = 4
+_DRIVE_CDROM = 5
+_DRIVE_RAMDISK = 6
+
+
+def _drive_type_w(root: str) -> int:
+    """Return the Windows ``GetDriveTypeW`` code for ``root``; 0 on any failure.
+
+    Kept as a module-level function so tests can monkeypatch the drive type
+    without touching ctypes. Non-Windows callers never reach this helper.
+    """
+
+    try:
+        import ctypes
+
+        return int(ctypes.windll.kernel32.GetDriveTypeW(root))
+    except Exception:  # noqa: BLE001 - drive introspection must never break discovery
+        return _DRIVE_UNKNOWN
 UNSAFE_NAME_CHARS = re.compile(r"[^A-Za-z0-9_-]+")
 _MAX_ARGS = 64
 _MAX_ARG_LEN = 1024
@@ -918,9 +954,61 @@ class ExternalMcpService:
 
     # ----------------------------------------------------------- local presets
     @staticmethod
-    def blender_mcp_dir() -> Path | None:
-        env_dir = os.environ.get("LAH_BLENDER_MCP_DIR") or os.environ.get("BLENDER_MCP_DIR")
+    def _fixed_drive_roots() -> list[Path]:
+        """Bounded fixed-drive roots (Windows only); never raises.
+
+        Only genuinely local fixed drives (``GetDriveTypeW == DRIVE_FIXED``) are
+        returned. Removable disks, network-mapped drives, CD-ROMs and RAM disks
+        are excluded. On non-Windows platforms the list is empty.
+        """
+
+        roots: list[Path] = []
+        if sys.platform != "win32":
+            return roots
+        try:
+            raw = os.listdrives()
+        except OSError:
+            raw = []
+        for entry in raw:
+            try:
+                root = Path(str(entry))
+            except (OSError, ValueError):
+                continue
+            if not str(root).strip():
+                continue
+            if _drive_type_w(str(root)) != _DRIVE_FIXED:
+                continue
+            roots.append(root)
+        return roots
+
+    def _settings_blender_dir(self) -> Path | None:
+        """Persisted user setting ``external_mcp.blender_mcp_dir``; None if unset."""
+
+        settings = getattr(self, "settings", None)
+        if settings is None:
+            return None
+        try:
+            data = settings.get() or {}
+            ext = data.get("external_mcp") or {}
+            value = str(ext.get("blender_mcp_dir") or "").strip()
+        except Exception:  # noqa: BLE001 - settings read must never break discovery
+            return None
+        return Path(value) if value else None
+
+    def blender_mcp_dir(self) -> Path | None:
+        """Locate the local blender-mcp install, first match wins.
+
+        Precedence: persisted user setting > environment overrides > built-in
+        ``BLENDER_MCP_DIRS`` > bounded common locations (home, then fixed drives).
+        Discovery only inspects directories; it never runs anything, probes a
+        port or trusts the install.
+        """
+
         candidates: list[Path] = []
+        settings_dir = self._settings_blender_dir()
+        if settings_dir is not None:
+            candidates.append(settings_dir)
+        env_dir = os.environ.get("LAH_BLENDER_MCP_DIR") or os.environ.get("BLENDER_MCP_DIR")
         if env_dir:
             candidates.append(Path(env_dir))
         tools_root = os.environ.get("LAH_TOOLS_ROOT")
@@ -928,11 +1016,17 @@ class ExternalMcpService:
             candidates.append(Path(tools_root) / "mcp" / "blender-mcp")
             candidates.append(Path(tools_root) / "blender-mcp")
         candidates.extend(Path(p) for p in BLENDER_MCP_DIRS)
-        candidates.append(Path.home() / "AItools" / "mcp" / "blender-mcp")
-        candidates.append(Path.home() / "blender-mcp")
+        home = Path.home()
+        candidates.extend(home / rel for rel in _BLENDER_MCP_RELATIVE_LAYOUTS)
+        for drive in self._fixed_drive_roots():
+            candidates.extend(drive / rel for rel in _BLENDER_MCP_RELATIVE_LAYOUTS)
         for candidate in candidates:
-            if candidate.is_dir():
-                return candidate
+            try:
+                if candidate.is_dir():
+                    return candidate
+            except OSError:
+                # inaccessible / permission-denied location: skip, never abort discovery
+                continue
         return None
 
     def ports(self) -> dict[str, Any]:
@@ -991,6 +1085,10 @@ class ExternalMcpService:
                 existing = self._find(str(cand["id"]))
                 if existing is None:
                     entry = self._new_entry(cand)
+                    # Auto-discovered registrations are untrusted and disabled:
+                    # discovery must not enable / probe / run the upstream server.
+                    # The user explicitly registers, probes and enables it afterwards.
+                    entry["enabled"] = False
                     self._state["servers"].append(entry)
                     added.append({"id": entry["id"], "name": entry["name"], "transport": entry["transport"]})
                     continue

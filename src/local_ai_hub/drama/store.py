@@ -281,9 +281,7 @@ class DramaStore:
             task["progress"] = progress
         return progress
 
-    def reconcile_stale_tasks(
-        self, reason: str, *, ownership: Any = None
-    ) -> list[dict[str, Any]]:
+    def reconcile_stale_tasks(self, reason: str, *, ownership: Any = None) -> list[dict[str, Any]]:
         """Mark orphaned queued/running tasks as failed.
 
         Cross-process ownership: a task still executing in another process
@@ -311,9 +309,7 @@ class DramaStore:
                     task["status"] = "failed"
                     task["finished_at"] = finished_at
                     task["error"] = reason
-                    self._safe_progress(task).update(
-                        {"percent": 100, "message": reason, "current_stage": None}
-                    )
+                    self._safe_progress(task).update({"percent": 100, "message": reason, "current_stage": None})
                     self.save_task(task)
                     self.append_log(
                         str(task.get("project_id") or ""),

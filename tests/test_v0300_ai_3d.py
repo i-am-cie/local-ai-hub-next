@@ -275,8 +275,10 @@ def test_approval_token_is_one_time(monkeypatch: pytest.MonkeyPatch, service: Ai
     plan = service.plan("一次性令牌")
     approval = service.approve(plan["project_id"], plan["plan_id"])
     token = approval["approval_token"]
+
     class _FailProc(_FakeProc):
         pass
+
     monkeypatch.setattr(module.subprocess, "Popen", lambda *a, **k: _FailProc(returncode=0))
     # 缺少产物 -> 失败已消耗令牌
     with pytest.raises(Ai3dError):

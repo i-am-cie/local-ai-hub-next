@@ -103,6 +103,7 @@ def test_scan_discovers_ollama_comfyui_and_model_dirs(app_paths, tmp_path, fake_
         )
         (custom / "gguf-only").mkdir()
         _make_blob(custom / "gguf-only" / "tiny.gguf", 10_000)
+        _make_blob(custom / "second.gguf", 10_000)
 
         container.settings.update({"scan": {"extra_roots": [str(custom)], "probe_network": True, "max_depth": 3}})
         # Simple mode: custom roots are ignored.
@@ -132,12 +133,15 @@ def test_scan_discovers_ollama_comfyui_and_model_dirs(app_paths, tmp_path, fake_
         assert summary2["found"] > summary["found"]
         names2 = {item["name"] for item in summary2["items"]}
         assert "org/minicpm/4b" in names2
-        assert "sd-demo" in names2 and "gguf-only" in names2
+        assert "sd-demo" in names2 and "tiny" in names2 and "second" in names2
         by_name2 = {m["name"]: m for m in container.store.list_models(source="discovered")}
         assert by_name2["org/minicpm/4b"]["category"] == "text"
         assert by_name2["org/minicpm/4b"]["runtime"] == "huggingface"
         assert by_name2["sd-demo"]["category"] == "image"
-        assert by_name2["gguf-only"]["runtime"] == "gguf" and by_name2["gguf-only"]["category"] == "text"
+        assert by_name2["tiny"]["runtime"] == "gguf" and by_name2["tiny"]["category"] == "text"
+        assert by_name2["second"]["runtime"] == "gguf" and by_name2["second"]["category"] == "text"
+        # 根直属 GGUF 直接落在 custom 根目录，不依赖子目录记录。
+        assert by_name2["second"]["install_path"] == str((custom / "second.gguf"))
 
         # Removing a model directory and rescanning prunes the stale record.
         for p in (custom / "gguf-only").iterdir():
@@ -145,7 +149,7 @@ def test_scan_discovers_ollama_comfyui_and_model_dirs(app_paths, tmp_path, fake_
         (custom / "gguf-only").rmdir()
         summary3 = container.discovery.scan()
         assert summary3["removed"] >= 1
-        assert "gguf-only" not in {m["name"] for m in container.store.list_models(source="discovered")}
+        assert "tiny" not in {m["name"] for m in container.store.list_models(source="discovered")}
         assert container.discovery.last_scan()["found"] == summary3["found"]
     finally:
         container.close()
@@ -264,7 +268,7 @@ def test_auto_discovered_roots_and_startup_scan(app_paths, tmp_path, monkeypatch
     auto_root = tmp_path / "E" / "llm" / "models"
     gguf_dir = auto_root / "Qwen4-35B-A3B-Uncensored-AD-IQ3_S"
     gguf_dir.mkdir(parents=True)
-    _make_blob(gguf_dir / "Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf", 10_000)
+    _make_blob(gguf_dir / "Qwen4-35B-A3B-Uncensored-AD-IQ3_S.gguf", 10_000)
     monkeypatch.setattr("local_ai_hub.scanner.discover_model_roots", lambda: [auto_root])
 
     container = AppContainer(app_paths, hardware=StubHardwareDetector())

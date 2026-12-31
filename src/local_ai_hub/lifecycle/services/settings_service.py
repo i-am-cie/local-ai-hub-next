@@ -264,6 +264,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "runtime": {
         "python_exe": "",
     },
+    "external_mcp": {
+        "blender_mcp_dir": "",
+    },
     "security": {
         "api_token": "",
         "api_token_auto_generated": False,
@@ -280,6 +283,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 #: Maximum length for a stored Python interpreter path (Chinese / spaced paths
 #: are kept intact; only absurdly long strings are rejected).
 PYTHON_EXE_MAX_LEN = 1024
+
+#: Maximum length for a stored blender-mcp install directory path.
+BLENDER_MCP_DIR_MAX_LEN = 1024
 
 # Feature switches that only take effect in complex mode.
 ADVANCED_FEATURES = (
@@ -440,6 +446,7 @@ class SettingsService:
             "deploy": data["deploy"],
             "workbench": data["workbench"],
             "runtime": data["runtime"],
+            "external_mcp": data["external_mcp"],
             "security": {
                 "api_token_set": bool((data.get("security") or {}).get("api_token")),
                 "api_token_hint": mask_secret((data.get("security") or {}).get("api_token")),
@@ -782,3 +789,15 @@ class SettingsService:
                 if len(value) > PYTHON_EXE_MAX_LEN:
                     raise SettingsError(f"runtime.python_exe must be at most {PYTHON_EXE_MAX_LEN} characters")
                 section["python_exe"] = value
+        if "external_mcp" in patch:
+            section = patch["external_mcp"]
+            if "blender_mcp_dir" in section:
+                value = section["blender_mcp_dir"]
+                if not isinstance(value, str):
+                    raise SettingsError("external_mcp.blender_mcp_dir must be a string")
+                value = value.strip()
+                if len(value) > BLENDER_MCP_DIR_MAX_LEN:
+                    raise SettingsError(
+                        f"external_mcp.blender_mcp_dir must be at most {BLENDER_MCP_DIR_MAX_LEN} characters"
+                    )
+                section["blender_mcp_dir"] = value

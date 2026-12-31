@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import os
 import shutil
 import socket
@@ -11,7 +12,7 @@ import time
 import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ from local_ai_hub.lifecycle.config import AppPaths
 from local_ai_hub.lifecycle.core.catalog import ModelCatalog
 from local_ai_hub.lifecycle.core.store import ModelStore
 from local_ai_hub.lifecycle.deploy.adapters import RuntimeAdapter, default_adapters
+from local_ai_hub.lifecycle.deploy.adapters.ollama import resolve_ollama_models_dir
 from local_ai_hub.lifecycle.deploy.context import DeployCancelled, DeployContext, DeployError
 from local_ai_hub.lifecycle.deploy.process_manager import ProcessManager
 from local_ai_hub.lifecycle.deploy.runner import CommandRunner, http_ok
@@ -58,7 +60,7 @@ _INTERRUPTED_ERROR = (
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def _stage_templates() -> list[dict[str, Any]]:
@@ -210,7 +212,139 @@ class DeploymentEngine:
             raise DeployError(f"不支持的运行时：{runtime}")
         if runtime not in (model.get("deploy") or {}):
             raise DeployError(f"模型 {model_id} 未提供 {runtime} 的部署配置")
+        return self._enqueue(model, runtime, dict(options or {}))
+
+    # --------------------------------------------------- existing GGUF托管
+    def submit_existing_gguf(
+        self,
+        model_uid: str | None = None,
+        model_path: str | None = None,
+        options: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """显式把本机已有的 GGUF 交给受信 llama.cpp 托管（不下载、不复制原文件）。
+
+        :param model_uid: 统一模型库中一条 ``source=discovered`` 的 GGUF 记录 uid。
+        :param model_path: 本地既有 ``.gguf`` 文件绝对路径（与 ``model_uid`` 二选一）。
+        :param options: 可含 ``port`` / ``alias`` / ``ctx_size`` / ``n_gpu_layers`` /
+            ``force`` / ``llama_cpp_dir`` 等；磁盘空间预检对既有模型默认跳过。
+        """
+
         options = dict(options or {})
+        options.setdefault("skip_disk_check", True)
+        model = self._resolve_existing_gguf(model_uid, model_path, options)
+        options["existing_model_uid"] = model.get("existing_model_uid")
+        return self._enqueue(model, "llamacpp", options)
+
+    def _resolve_existing_gguf(
+        self,
+        model_uid: str | None,
+        model_path: str | None,
+        options: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Build a synthetic catalog-like model dict for an existing GGUF record/path."""
+
+        if model_uid:
+            record = self.store.get_model(str(model_uid))
+            if not record:
+                raise KeyError(f"模型不存在：{model_uid}")
+            if record.get("source") != "discovered":
+                raise DeployError("仅可托管扫描接入（discovered）的模型记录；已托管的模型请直接启动/重启")
+            meta = record.get("metadata") or {}
+            gguf_path = self._gguf_path_from_record(record)
+            if gguf_path is None:
+                raise DeployError("该接入记录未指向可用的 GGUF 文件，无法托管")
+            if record.get("runtime") == "llamacpp" and record.get("endpoint"):
+                raise DeployError("该记录已是外部 llama.cpp 服务在线模型，平台不会自动接管外部服务")
+            size_gb = record.get("size_gb")
+            if not size_gb:
+                try:
+                    size_gb = round(gguf_path.stat().st_size / 1e9, 2)
+                except OSError:
+                    size_gb = None
+            alias = record.get("runtime_model") or gguf_path.stem
+            model: dict[str, Any] = {
+                "id": str(record["uid"]),
+                "name": record.get("name") or gguf_path.stem,
+                "category": record.get("category") or "text",
+                "size_gb": size_gb,
+                "runtime": "llamacpp",
+                "runtime_model": alias,
+                "gguf_path": str(gguf_path),
+                "existing_model_uid": str(record["uid"]),
+                "install_path": str(gguf_path),
+                "deploy": {"llamacpp": {"model": alias}},
+                "workbench": {"type": "chat"},
+                "capabilities": ["chat"],
+                "uncensored": bool(meta.get("uncensored")),
+                "source_type": "official",
+            }
+            return model
+
+        if model_path:
+            raw = str(model_path).strip()
+            if not raw:
+                raise DeployError("请选择已发现的 GGUF 记录（model_uid）或本地 .gguf 文件路径（model_path）")
+            gguf = Path(raw).expanduser()
+            try:
+                gguf = gguf.resolve()
+            except OSError as exc:
+                raise DeployError(f"GGUF 路径无法解析：{raw}（{exc}）") from exc
+            if gguf.suffix.lower() != ".gguf":
+                raise DeployError(f"指定文件不是 .gguf 格式：{gguf}")
+            try:
+                size_gb = round(gguf.stat().st_size / 1e9, 2)
+            except OSError:
+                size_gb = None
+            digest = hashlib.sha1(str(gguf).lower().encode("utf-8", errors="replace")).hexdigest()[:10]
+            model = {
+                "id": f"gguf:{digest}",
+                "name": gguf.stem,
+                "category": "text",
+                "size_gb": size_gb,
+                "runtime": "llamacpp",
+                "runtime_model": gguf.stem,
+                "gguf_path": str(gguf),
+                "existing_model_uid": None,
+                "install_path": str(gguf),
+                "deploy": {"llamacpp": {"model": gguf.stem}},
+                "workbench": {"type": "chat"},
+                "capabilities": ["chat"],
+                "uncensored": False,
+                "source_type": "official",
+            }
+            return model
+
+        raise DeployError("请选择已发现的 GGUF 记录（model_uid）或本地 .gguf 文件路径（model_path）")
+
+    @staticmethod
+    def _gguf_path_from_record(record: dict[str, Any]) -> Path | None:
+        """Resolve the GGUF file referenced by a discovered loose-GGUF record."""
+
+        # Mirrors LlamaCppAdapter.resolve_gguf_path, kept here for engine-side checks.
+        meta = record.get("metadata") or {}
+        install_path = record.get("install_path") or meta.get("path")
+        if isinstance(install_path, str) and install_path.strip():
+            base = Path(install_path.strip()).expanduser()
+            try:
+                if base.is_file():
+                    return base.resolve()
+            except OSError:
+                return None
+            rel = record.get("runtime_model") or (meta.get("files") or [None])[0]
+            if isinstance(rel, str) and rel.strip():
+                return (base / rel.strip()).resolve()
+        raw = meta.get("gguf_path")
+        if isinstance(raw, str) and raw.strip():
+            try:
+                return Path(raw.strip()).expanduser().resolve()
+            except OSError:
+                return None
+        return None
+
+    def _enqueue(self, model: dict[str, Any], runtime: str, options: dict[str, Any]) -> dict[str, Any]:
+        model_id = str(model["id"])
+        if runtime not in self.adapters:
+            raise DeployError(f"不支持的运行时：{runtime}")
 
         model_lock: TaskLock | None = None
         with self._lock:
@@ -350,7 +484,9 @@ class DeploymentEngine:
         try:
             persist(status="running", started_at=None, current_stage=STAGE_DEFS[0][0])
             self._append_log(dep_id, f"开始部署：{model['name']}（{model['id']}）· 运行时 {adapter.label}")
-            preflight_error = self._disk_preflight_error(model, ctx.options)
+            preflight_error = self._disk_preflight_error(
+                model, ctx.options, runtime, note_sink=lambda msg: self._append_log(dep_id, msg)
+            )
             if preflight_error:
                 stages[0]["status"] = "failed"
                 stages[0]["detail"] = preflight_error
@@ -460,9 +596,14 @@ class DeploymentEngine:
         endpoint = result.get("endpoint")
         port = result.get("port")
         pid = result.get("owned_pid")
+        gguf_parent = None
+        if result.get("gguf_path"):
+            with contextlib.suppress(OSError):
+                gguf_parent = str(Path(result["gguf_path"]).resolve().parent)
         install_path = (
             result.get("comfyui_root")
             or (str(Path(result["model_dir"]).parent) if result.get("model_dir") else None)
+            or gguf_parent
             or str(self.paths.work_dir / dep_id)
         )
         metadata: dict[str, Any] = {
@@ -478,6 +619,11 @@ class DeploymentEngine:
             "model_dir": result.get("model_dir"),
             "weights_dir": result.get("weights_dir"),
             "venv_py": result.get("venv_py"),
+            "gguf_path": result.get("gguf_path") or prior_meta.get("gguf_path"),
+            "existing_model_uid": result.get("existing_model_uid") or prior_meta.get("existing_model_uid"),
+            "alias": result.get("runtime_model") or prior_meta.get("alias"),
+            "llama_server": result.get("llama_server") or prior_meta.get("llama_server"),
+            "llama_cpp_dir": result.get("llama_cpp_dir") or prior_meta.get("llama_cpp_dir"),
             "workbench_type": (model.get("workbench") or {}).get("type"),
             "capabilities": model.get("capabilities"),
             "source_type": self.catalog.model_source(model),
@@ -525,8 +671,44 @@ class DeploymentEngine:
     def list_deployments(self, limit: int = 50) -> list[dict[str, Any]]:
         return self.store.list_deployments(limit=limit)
 
-    def _disk_preflight_error(self, model: dict[str, Any], options: dict[str, Any] | None) -> str | None:
-        """Refuse to start a large download when the target disk is too full."""
+    @staticmethod
+    def _disk_usage_safe(path: Path) -> tuple[Any, str]:
+        """Probe disk usage, walking up to an existing ancestor if needed.
+
+        Returns ``(usage, note)``; ``usage`` is ``None`` when the volume cannot
+        be read.
+        """
+
+        probe = path
+        for _ in range(6):
+            try:
+                return shutil.disk_usage(probe), ""
+            except OSError:
+                if probe.parent == probe:
+                    break
+                probe = probe.parent
+        return None, f"无法读取 {path}"
+
+    @staticmethod
+    def _emit_note(note_sink: Any, message: str) -> None:
+        if callable(note_sink):
+            note_sink(message)
+
+    def _disk_preflight_error(
+        self,
+        model: dict[str, Any],
+        options: dict[str, Any] | None,
+        runtime: str | None = None,
+        note_sink: Any = None,
+    ) -> str | None:
+        """Refuse to start a large download when the target disk is too full.
+
+        Python / ComfyUI / other runtimes write under ``work_dir`` and are
+        checked against its actual disk. Ollama models live in Ollama's own
+        storage (resolved via :func:`resolve_ollama_models_dir`); when that
+        location cannot be reliably determined the check is skipped and the
+        basis / limitation is passed to ``note_sink`` instead of blocking.
+        """
 
         if (options or {}).get("skip_disk_check"):
             return None
@@ -534,17 +716,27 @@ class DeploymentEngine:
         if size <= 0:
             return None
         required = round(size * 1.05 + 2.0, 2)
-        try:
-            usage = shutil.disk_usage(self.paths.work_dir)
+
+        targets: list[tuple[Path, str]] = [(Path(self.paths.work_dir), "应用工作目录")]
+        if runtime == "ollama":
+            ollama_dir, basis = resolve_ollama_models_dir()
+            if ollama_dir is None:
+                self._emit_note(note_sink, f"Ollama 模型存储位置无法可靠确定（{basis}），跳过该盘空间校验")
+            else:
+                targets.append((ollama_dir, f"Ollama 模型存储盘（{basis}）"))
+
+        for target, label in targets:
+            usage, note = self._disk_usage_safe(target)
+            if usage is None:
+                self._emit_note(note_sink, f"{label} 所在盘不可读取（{target}），跳过该盘空间校验：{note}")
+                continue
             free_gb = usage.free / 1024**3
-        except OSError:
-            return None
-        if free_gb < required:
-            drive = Path(self.paths.work_dir).anchor or str(self.paths.work_dir)
-            return (
-                f"磁盘空间不足：模型约 {size:g} GB，预计占用 {size * 1.05:.1f} GB（含余量共需 {required:g} GB），"
-                f"当前可用 {free_gb:.1f} GB（{drive}）。请清理磁盘或更换存储位置后重试。"
-            )
+            if free_gb < required:
+                drive = target.anchor or str(target)
+                return (
+                    f"磁盘空间不足：模型约 {size:g} GB，预计占用 {size * 1.05:.1f} GB（含余量共需 {required:g} GB），"
+                    f"当前可用 {free_gb:.1f} GB（{drive}）。请清理磁盘或更换存储位置后重试。"
+                )
         return None
 
     def _locate(self, dep_id: str) -> tuple[str, dict[str, Any] | None]:

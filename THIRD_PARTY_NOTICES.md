@@ -26,7 +26,22 @@
 | --- | --- | --- |
 | [PySide6-Essentials](https://doc.qt.io/qtforpython/) | Qt for Python 原生桌面界面 | LGPL-3.0 |
 | [pyinstaller](https://github.com/pyinstaller/pyinstaller) | 打包 Windows 单文件 EXE | GPL-2.0-or-later（带 bootloader 例外：打包出的可执行文件可按自身条款分发） |
-| [imageio-ffmpeg](https://github.com/imageio/imageio-ffmpeg) | ffmpeg 可执行文件回退来源（可选最佳尝试探测） | BSD-2-Clause |
+| [imageio-ffmpeg](https://github.com/imageio/imageio-ffmpeg) | ffmpeg 可执行文件回退来源（可选最佳尝试探测）；包装层与包内 FFmpeg 二进制许可拆分见下文 [imageio-ffmpeg 包装层与包内 FFmpeg 二进制](#imageio-ffmpeg-包装层与包内-ffmpeg-二进制许可拆分) | 包装层 BSD-2-Clause；包内 FFmpeg 二进制 GPL 系 |
+
+### imageio-ffmpeg 包装层与包内 FFmpeg 二进制（许可拆分）
+
+打包到桌面安装包的 `imageio-ffmpeg` 由**两层独立版权**组成，须分别归属；下表与条款以各上游发布物为准，本项目不改写、不替代上游 LICENSE 原文。
+
+| 层级 | 组件 / 版本 | 版权归属 | 许可证与条款 | 来源 / 源码获取 | 随包校验信息 |
+| --- | --- | --- | --- | --- | --- |
+| Python 包装层 | `imageio-ffmpeg` 0.8.2（wheel：`imageio_ffmpeg-0.8.2-py3-none-win_amd64.whl`） | Copyright (c) 2019–2025, imageio | **BSD 2-Clause License**：源码再分发须保留版权声明、条件清单与免责声明；二进制再分发须在文档/随附材料中复现同样声明；无担保（AS IS）。全文见 wheel 内 `imageio_ffmpeg-0.8.2.dist-info/licenses/LICENSE`，随安装包置于 `imageio_ffmpeg-0.8.2.dist-info/licenses/` | 上游源码：https://github.com/imageio/imageio-ffmpeg | wheel 大小 38,893,844 字节；SHA-256 `C5D528E1DAA9C17C71D7A600C31E1A0983CA739A20DD014159B2B7431B0B1EA7` |
+| 包内 FFmpeg 二进制 | `ffmpeg-win-x86_64-v9.0.2.exe`（`ffmpeg version 9.0.2-essentials_build-www.gyan.dev`，gcc 16.2.0 / MSYS2 构建） | Copyright (c) 2000–2026 the FFmpeg developers | **GPL 系构建**：构建配置含 `--enable-gpl --enable-version3`（同时静态链接 x264/x265/xvid/opus/vorbis 等 GPL/系统编解码库）；具体许可证版本（GPLv2+/GPLv3+）与允许/限制条款以 FFmpeg 官方 LICENSE 与 gyan.dev 构建说明为准。本项目未修改该二进制 | FFmpeg 源码：https://git.ffmpeg.org/ffmpeg.git ；gyan.dev Windows 构建：https://www.gyan.dev/ffmpeg/builds/ | 二进制 105,423,872 字节；SHA-256 `3256173F3F8BFFD7DF12227C68ADF68025EDB1832273A9530688A7BB1ED8EDEC` |
+
+补充说明：
+
+- 该 wheel **只附带 ffmpeg，未附带 ffprobe**；若运行环境依赖 ffprobe 元数据校验，需另行提供系统 ffprobe 或后续补充回退二进制。
+- 包装层 BSD-2 与 FFmpeg GPL 系条款并存于同一安装包；GPL 二进制作为独立可执行文件被子进程调用，未静态链入本项目自研代码。
+- 上表版本与哈希对应验收构建所用官方 wheel；后续升级版本时须同步更新本节版本号、二进制名与 SHA-256。
 
 ## 开发工具（`[project.optional-dependencies].dev`）
 

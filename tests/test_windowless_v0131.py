@@ -17,6 +17,7 @@ from local_ai_hub import config as app_config
 from local_ai_hub import hardware as hw
 from local_ai_hub.drama import adapters as drama_adapters
 from local_ai_hub.lifecycle.core import hardware as lifecycle_hw
+from local_ai_hub.lifecycle.core import toolchain
 from local_ai_hub.lifecycle.deploy import envpython
 from local_ai_hub.lifecycle.deploy import process_manager as pm_module
 from local_ai_hub.lifecycle.deploy import runner as runner_module
@@ -218,9 +219,13 @@ def test_external_mcp_stdio_is_windowless(monkeypatch: pytest.MonkeyPatch) -> No
 
 def test_drama_ffmpeg_concat_is_windowless(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     captured: dict[str, Any] = {}
+    monkeypatch.setattr(toolchain, "find_ffmpeg", lambda: "C:/fake/bin/ffmpeg.exe")
+    monkeypatch.setattr(drama_adapters, "_validate_compose_output", lambda _path: {"decoded": True})
 
     def fake_run(*args: Any, **kwargs: Any) -> SimpleNamespace:
         captured.update(kwargs)
+        captured["argv"] = args[0] if args else []
+        Path(captured["argv"][-1]).write_bytes(b"final")
         return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
     monkeypatch.setattr(drama_adapters.subprocess, "run", fake_run)
@@ -228,6 +233,7 @@ def test_drama_ffmpeg_concat_is_windowless(monkeypatch: pytest.MonkeyPatch, tmp_
     provider._concat([], tmp_path / "final.mp4")
     _assert_hidden(captured)
     assert captured["check"] is True
+    assert captured["argv"][0] == "C:/fake/bin/ffmpeg.exe"
 
 
 def test_check_catalog_bump_git_helper_is_windowless() -> None:

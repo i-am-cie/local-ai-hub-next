@@ -66,6 +66,7 @@ from .supabase_sync import (
     SupabaseCatalogClient,
     SupabaseError,
     apply_snapshot,
+    content_digest,
     load_remote_cache,
     raw_config,
     resolve_config,
@@ -776,12 +777,33 @@ class HubService:
             self._tier_cache.clear()
 
     def _apply_remote_cache(self) -> None:
+        """Restore the last applied remote snapshot on startup.
+
+        Priority policy (mirrors ``apply_snapshot`` / ``publish_catalog``):
+        * Newer remote version than the built-in catalog -> remote wins.
+        * Same version but different catalog facts (``content_digest`` of
+          models/categories) -> the validated cache is a same-version content
+          refresh that was already synced and must win over built-in facts so
+          it survives restart.  Identical digest -> no-op (built-in stays).
+        * Older remote version -> never overwrites the built-in/current catalog.
+        * Caches that fail ``load_remote_cache`` validation (invalid payload,
+          version mismatch, digest mismatch) are ignored entirely.
+        Restoring never rewrites remote_catalog.json (``persist_cache=False``).
+        """
+
         cache = self._load_remote_cache_cached()
-        if (
-            cache
-            and int(cache.get("version") or 0) > self.catalog.version
-            and apply_snapshot(self.catalog, self.paths, cache, force=True, persist_cache=False).get("updated")
-        ):
+        if not cache:
+            return
+        cache_version = int(cache.get("version") or 0)
+        payload = cache.get("payload")
+        same_version_newer_facts = (
+            cache_version == self.catalog.version
+            and isinstance(payload, dict)
+            and content_digest(payload) != content_digest(self.catalog.data)
+        )
+        if (cache_version > self.catalog.version or same_version_newer_facts) and apply_snapshot(
+            self.catalog, self.paths, cache, force=True, persist_cache=False
+        ).get("updated"):
             self._catalog_source = "remote"
             self._catalog_source_type = _snapshot_source_type(cache)
             self._invalidate_derived_caches()

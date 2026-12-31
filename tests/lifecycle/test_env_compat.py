@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import socket
+import sys
 import threading
 from pathlib import Path
 from typing import Any
@@ -46,6 +47,13 @@ def _chinese_space_dir(tmp_path: Path, tool_dir: str) -> Path:
     return target
 
 
+def _block_imageio_ffmpeg(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Neutralize the optional imageio-ffmpeg bundled binary for PATH/dir cases."""
+
+    monkeypatch.setitem(sys.modules, "imageio_ffmpeg", None)
+    monkeypatch.setattr(toolchain_mod.sys, "path", [str(tmp_path)])
+
+
 def test_find_git_resolves_path_with_chinese_and_space(tmp_path, monkeypatch) -> None:
     git_dir = _chinese_space_dir(tmp_path, "Git")
     git_exe = git_dir / "git.exe"
@@ -60,6 +68,7 @@ def test_find_ffmpeg_finds_bundled_binary_in_non_ascii_path(tmp_path, monkeypatc
     ffmpeg_dir = _chinese_space_dir(tmp_path, "ffmpeg/bin")
     ffmpeg_exe = ffmpeg_dir / "ffmpeg.exe"
     ffmpeg_exe.write_text("")
+    _block_imageio_ffmpeg(monkeypatch, tmp_path)
     monkeypatch.setattr(toolchain_mod.shutil, "which", lambda _name: None)
     monkeypatch.setattr(toolchain_mod, "_candidate_dirs", lambda _tool: [ffmpeg_dir])
 
@@ -67,6 +76,7 @@ def test_find_ffmpeg_finds_bundled_binary_in_non_ascii_path(tmp_path, monkeypatc
 
 
 def test_missing_tool_returns_none(tmp_path, monkeypatch) -> None:
+    _block_imageio_ffmpeg(monkeypatch, tmp_path)
     monkeypatch.setattr(toolchain_mod.shutil, "which", lambda _name: None)
     monkeypatch.setattr(toolchain_mod, "_candidate_dirs", lambda _tool: [tmp_path / "nope"])
 

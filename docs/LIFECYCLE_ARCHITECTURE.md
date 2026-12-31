@@ -104,6 +104,7 @@ SQLite 数据库 `data/local_ai_hub.db`，核心表：
 关键机制：
 
 - **并发**：`ThreadPoolExecutor(max_workers=2)`，同一模型不允许重复提交（`DeploymentConflict` → 409）；已部署模型需 `options.force=true` 才允许重装。
+- **磁盘预检**：`_disk_preflight_error` 按运行时实际存储盘校验——Python / ComfyUI 等运行时校验 `work_dir` 所在盘；Ollama 模型落入 Ollama 自有存储（`OLLAMA_MODELS` 环境变量优先，缺省回退 `~/.ollama/models`），预检同时校验该盘。存储路径为远程/UNC/URL 或无法可靠解析时，跳过该盘校验并在部署日志记录依据与局限，不据此误拦。
 - **取消**：每个任务持有 `threading.Event`；`CommandRunner.run(..., on_chunk=..., cancel_event=...)` 使用独立读取线程 + 队列，即使子进程静默也能在 50ms 轮询粒度内响应取消，并通过 Windows `taskkill /PID <pid> /T /F`（POSIX 回退 `kill`）终止整棵进程树；取消后阶段保留已完成步骤，状态记为 `cancelled`。
 - **日志**：按任务写 `data/logs/deploy-<id>.log`，`ctx.log` / `ctx.log_stream` 追加并截断流式输出；API 支持 `tail` 读取尾部。
 - **进度**：每阶段更新 `progress` 与 `stages`（pending / running / succeeded / skipped / failed / cancelled）。

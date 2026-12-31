@@ -1,8 +1,8 @@
 {
   "algorithm": "ed25519",
-  "created_at": "2026-12-30T13:41:02+00:00",
+  "created_at": "2026-12-31T11:29:48+00:00",
   "files": {
-    "LocalAIHub.exe": "831f861032bed9561a6aa7adc6369d4314f5e414ed7261bafcf21900aafbf0c7",
+    "LocalAIHub.exe": "d5463b7871c515b762992b00df50d355848a990797ee6c0b073f217e1814565a",
     "_internal/PySide6/Qt6Core.dll": "2ddd0de52a60683fb8ae000e81755334a2892eb75e3b7a720a5cf721e6539835",
     "_internal/PySide6/Qt6Gui.dll": "a03a55835fc415136c6853b3606dbf2bfb54869deffefb7b9529a2c56a8ca62e",
     "_internal/PySide6/Qt6Widgets.dll": "2cc6d2221d25d95c2571baabf6afbf7f014f2831e38939f1a206883db264ac76",
@@ -29,7 +29,7 @@
     "_internal/_wmi.pyd": "6fb2c6316628664319b2abcf961f0cbbac809966a65b653c86e7864ad8701496",
     "_internal/_zoneinfo.pyd": "d3c5adfed715d0a0510a85f5a333fd02e0e77f7d7463e17c1a419aa2042ffe5a",
     "_internal/_zstd.pyd": "54e6acfbc1cb27c9afea0e133cadac68b89869ff1a14eb0c678d40eb9c655347",
-    "_internal/base_library.zip": "23517df9ca6f8125cacc7e50071a519453c7e9c7408bba2a0156f4a0ebac4554",
+    "_internal/base_library.zip": "5d0eb0678daeac24c37d4035a7bbefb2490fdc8f7671044c9f5e0cb3d92937d8",
     "_internal/httptools/parser/parser.cp314-win_amd64.pyd": "bdcb73e9154d6deb2bbc3bea2adb4855348f2e9099cf064bcbad95bbf9de0134",
     "_internal/httptools/parser/url_parser.cp314-win_amd64.pyd": "7f301c16f7bfea652ca1b31bb659dfea0e6f0796fa102fc4c91706f4fc961f22",
     "_internal/local_ai_hub/_native_core.cp314-win_amd64.pyd": "fd25cd20826a52011d0e37ed2837e7ca2f682ae763aafe785fb41bda5a08d349",
@@ -38,7 +38,7 @@
     "_internal/local_ai_hub/data/gpu_catalog.json": "dc1ce8600f017bfd4e77b949f5d1fb272a09c79a0162c456ae6826e7a4db2132",
     "_internal/local_ai_hub/data/hardware_profiles.json": "47c972ee054f649e8c6355452c67284739544326f29ce198b34ec68d60e2cc35",
     "_internal/local_ai_hub/data/model_catalog.json": "5358bdd5e7e4ddf2629523bd084a87c74814fdd1cdd6c5e7c540a1ed8b82f736",
-    "_internal/local_ai_hub/data/model_profiles.json": "0bba7c7a263e252d408a7b40de3e87bbb6d826c1572e83b6c5f991d5edd4731a",
+    "_internal/local_ai_hub/data/model_profiles.json": "9a6eb4e3db2595151ebf7805448f837bb66a6903e6a3fccf07de418714bc450d",
     "_internal/local_ai_hub/data/tiers.json": "7838a031af81cf8200f95d53fd2164e1f0edd19c18fc46d3085ab392c9ff29ee",
     "_internal/local_ai_hub/data/trust_snapshot.json": "09b196668246737aaddf620baa322e1359bc92921da4b6cb47b6711faa47b625",
     "_internal/local_ai_hub/data/trust_snapshot.json.sig": "6c8d99c1a14594a741506da06195740012a150670a81e81bcc8f49139375e5fb",
@@ -78,5 +78,5 @@
     "_internal/yaml/_yaml.cp314-win_amd64.pyd": "5ed26c5b45a2010b7cf4e51ddeec87d4bf1362b2c6190693dbc4af69ede2ada2"
   },
   "schema": 1,
-  "version": "0.30.5"
+  "version": "0.31.0"
 }

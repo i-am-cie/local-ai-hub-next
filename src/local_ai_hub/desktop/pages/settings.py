@@ -735,9 +735,7 @@ class SettingsPage(BasePage):
         from local_ai_hub.fsutil import atomic_write_text
 
         target.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(
-            target, json.dumps(preset, ensure_ascii=False, indent=2), private=include_secrets
-        )
+        atomic_write_text(target, json.dumps(preset, ensure_ascii=False, indent=2), private=include_secrets)
         return target
 
     def preview_import_endpoints(self, path: Path | str) -> dict[str, Any]:

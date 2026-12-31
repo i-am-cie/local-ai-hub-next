@@ -60,6 +60,7 @@ class RecheckToolsRequest(BaseModel):
 
 class TrialStartRequest(BaseModel):
     candidate_ids: list[str] = Field(default_factory=list)
+    disk_write_ack: bool = False
 
 
 class TrialUploadConsentRequest(BaseModel):
@@ -314,7 +315,9 @@ def onboarding_trial_status(request: Request) -> dict[str, Any]:
 @router.post("/onboarding/trials/start", tags=["onboarding"])
 def onboarding_trial_start(request: Request, body: TrialStartRequest) -> dict[str, Any]:
     try:
-        return container_of(request).onboarding.start_model_trials(body.candidate_ids)
+        return container_of(request).onboarding.start_model_trials(
+            body.candidate_ids, disk_write_ack=body.disk_write_ack
+        )
     except OnboardingError as exc:
         raise _bad_request(exc) from exc
 

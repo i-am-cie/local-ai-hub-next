@@ -18,11 +18,29 @@ class DeploymentRequest(BaseModel):
     options: dict[str, Any] = Field(default_factory=dict)
 
 
+class ExistingGgufRequest(BaseModel):
+    model_uid: str | None = None
+    model_path: str | None = None
+    options: dict[str, Any] = Field(default_factory=dict)
+
+
 # ------------------------------------------------------------- deployments
 @router.post("/deployments", status_code=status.HTTP_201_CREATED, tags=["deployments"])
 def create_deployment(request: Request, body: DeploymentRequest) -> dict[str, Any]:
     c = container_of(request)
     return c.engine.submit(body.model_id, runtime=body.runtime, options=body.options)
+
+
+@router.post("/deployments/existing-gguf", status_code=status.HTTP_201_CREATED, tags=["deployments"])
+def create_existing_gguf_deployment(request: Request, body: ExistingGgufRequest) -> dict[str, Any]:
+    """显式把本机已有的 GGUF 交给受信 llama.cpp 托管（不下载、不复制原文件）。"""
+
+    c = container_of(request)
+    return c.engine.submit_existing_gguf(
+        model_uid=body.model_uid,
+        model_path=body.model_path,
+        options=body.options,
+    )
 
 
 @router.get("/deployments", tags=["deployments"])
@@ -91,6 +109,15 @@ def get_model(request: Request, uid: str) -> dict[str, Any]:
     if not model:
         raise KeyError(f"模型不存在：{uid}")
     return model
+
+
+@router.post("/models/{uid}/manage", status_code=status.HTTP_201_CREATED, tags=["models"])
+def manage_existing_model(request: Request, uid: str, body: ExistingGgufRequest | None = None) -> dict[str, Any]:
+    """把一条已扫描接入的 GGUF 记录显式托管给本机 llama.cpp（只读引用原文件）。"""
+
+    c = container_of(request)
+    options = dict((body.options or {}) if body else {})
+    return c.engine.submit_existing_gguf(model_uid=uid, model_path=body.model_path if body else None, options=options)
 
 
 @router.post("/models/{uid}/start", tags=["models"])

@@ -125,6 +125,7 @@ class FakeAi3dService:
         self.calls: list[str] = []
         self.ready = ready
         self.execute_calls: list[dict[str, Any]] = []
+        self.approve_calls: list[tuple[str, str]] = []
         self.cancel_calls: list[str] = []
         self.projects: list[dict[str, Any]] = []
         self.status_data: dict[str, Any] = {
@@ -165,11 +166,27 @@ class FakeAi3dService:
             "status": "pending",
         }
 
+    def approve(self, project_id: str, plan_id: str) -> dict[str, Any]:
+        self.calls.append("approve")
+        self.approve_calls.append((project_id, plan_id))
+        return {"project_id": project_id, "plan_id": plan_id, "approval_token": "approval-token-1"}
+
     def execute(
-        self, project_id: str, plan_id: str, approved: bool = False, cancel_event: threading.Event | None = None
+        self,
+        project_id: str,
+        plan_id: str,
+        approved: bool = False,
+        approval_token: str | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> dict[str, Any]:
         self.execute_calls.append(
-            {"project_id": project_id, "plan_id": plan_id, "approved": approved, "event": cancel_event}
+            {
+                "project_id": project_id,
+                "plan_id": plan_id,
+                "approved": approved,
+                "approval_token": approval_token,
+                "event": cancel_event,
+            }
         )
         return {
             "project_id": project_id,
@@ -274,12 +291,14 @@ def test_ai3d_page_gates_execute_behind_plan(qapp: Any, monkeypatch: pytest.Monk
         assert "取消" in buttons
         assert execute_btn.isEnabled()
 
-        # 确认执行：只传对应 plan_id，approved=True。
+        # 确认执行：先审批取得 token，再只传对应 plan_id、approved=True 与 approval_token。
         execute_btn.click()
+        assert service.approve_calls == [("cube-1", "plan-1")]
         assert len(service.execute_calls) == 1
         call = service.execute_calls[0]
         assert call["approved"] is True
         assert call["plan_id"] == "plan-1"
+        assert call["approval_token"] == "approval-token-1"
         assert call["event"] is not None
 
         # 取消按钮：调用 cancel 并置位事件（模拟任务仍在执行中）。

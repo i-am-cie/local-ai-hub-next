@@ -429,7 +429,30 @@ def test_simulate_hardware_upgrade_compares_capacity(
     assert result["target"]["max_model_gb"] >= result["baseline"]["max_model_gb"]
     assert isinstance(result["newly_runnable"], list)
     assert result["note"]
-    assert result["category_changes"]
+    # The unified balanced tier already covers all six categories with the
+    # same primaries on the 8GB/16GB reference machine, so upgrading to
+    # 24GB/64GB changes capacity headroom but not the balanced category picks.
+    assert result["category_changes"] == []
+
+    # A constrained CPU-only baseline must report concrete category upgrades.
+    cpu_baseline = copy.deepcopy(reference_hardware)
+    cpu_baseline["gpus"] = []
+    cpu_baseline["accelerator"]["has_cuda"] = False
+    cpu_baseline["accelerator"]["vram_total_gb"] = 0.0
+    cpu_baseline["accelerator"]["vram_free_gb"] = 0.0
+    cpu_baseline["memory"]["total_gb"] = 16.0
+    cpu_baseline["memory"]["available_gb"] = 10.0
+    upgraded = simulate_hardware_upgrade(tiers_data, cpu_baseline, catalog, installed={}, vram_gb=24.0, ram_gb=64.0)
+    changes = {(c["category"], c["before_id"], c["after_id"]) for c in upgraded["category_changes"]}
+    assert changes == {
+        ("image", None, "sdxl-base-1.0"),
+        ("video", None, "ltx-video-2b"),
+        ("upscale", None, "realesrgan-x4plus"),
+        ("3d", None, "trellis-2"),
+    }
+    assert upgraded["baseline"]["runnable_count"] == 6
+    assert upgraded["target"]["runnable_count"] == 17
+    assert upgraded["delta_runnable"] == 11
 
     cpu_sim = simulate_hardware_upgrade(tiers_data, reference_hardware, catalog, installed={}, vram_gb=0.0, ram_gb=32.0)
     assert cpu_sim["target"]["has_cuda"] is False

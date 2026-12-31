@@ -69,10 +69,7 @@ def test_build_trial_options_four_tiers_with_predictions(reference_hardware: dic
     assert h3_bundle["ssd_stream"] is True
     assert "每镜约 6GB 写盘" in h3_bundle["note"]
     all_bundle_names = [
-        (b["category"], b["name"])
-        for t in opts["tiers"]
-        for b in t.get("bundles") or []
-        if b.get("name")
+        (b["category"], b["name"]) for t in opts["tiers"] for b in t.get("bundles") or [] if b.get("name")
     ]
     assert len(all_bundle_names) == len(set(all_bundle_names))
 

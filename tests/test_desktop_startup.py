@@ -56,12 +56,17 @@ def test_occupied_gui_exits_zero_without_window(
     # an early return must not touch them at all.
     from PySide6 import QtWidgets
 
+    # Import the module before patching QtWidgets.QApplication so the mock does
+    # not get bound into main_window's module namespace and leak into later
+    # tests that construct a real MainWindow.
+    real_qapplication = QtWidgets.QApplication
+    import local_ai_hub.desktop.main_window as main_window_module
+
+    assert main_window_module.QApplication is real_qapplication
+
     qapp_mock = MagicMock()
     window_mock = MagicMock()
     monkeypatch.setattr(QtWidgets, "QApplication", qapp_mock)
-
-    import local_ai_hub.desktop.main_window as main_window_module
-
     monkeypatch.setattr(main_window_module, "MainWindow", window_mock)
 
     rc = desktop_app._run_gui(data_dir=str(tmp_path), smoke=False)
@@ -70,6 +75,8 @@ def test_occupied_gui_exits_zero_without_window(
     assert len(notices) == 1
     qapp_mock.assert_not_called()
     window_mock.assert_not_called()
+    # The global mock patch must not be captured by the already-imported module.
+    assert main_window_module.QApplication is real_qapplication
 
 
 def test_degraded_lock_still_starts_gui(

@@ -33,7 +33,6 @@ import contextlib
 import ipaddress
 import json
 import os
-import shutil
 import subprocess
 import urllib.error
 import urllib.parse
@@ -1487,7 +1486,9 @@ class ProviderRegistry:
 
     def _compose_capability(self) -> dict[str, Any]:
         capability = self._default_capability("compose")
-        ffmpeg = shutil.which("ffmpeg")
+        from local_ai_hub.lifecycle.core.toolchain import find_ffmpeg
+
+        ffmpeg = find_ffmpeg()
         if ffmpeg:
             capability.update(
                 {
@@ -1495,11 +1496,13 @@ class ProviderRegistry:
                     "provider": "ffmpeg",
                     "provider_label": "ffmpeg 合成",
                     "simulated": False,
-                    "detail": "已检测到本机 ffmpeg；全部镜头具备真实视频后可自动合成成片。",
+                    "detail": "已检测到 FFmpeg（含内置回退）；全部镜头具备真实视频后可自动合成成片。",
                 }
             )
         else:
-            capability["detail"] = "未在本机 PATH 中检测到 ffmpeg；安装后可自动合成成片，当前仅生成成片清单预览。"
+            capability["detail"] = (
+                "未检测到 FFmpeg（PATH 与内置回退均不可用）；安装后可自动合成成片，当前仅生成成片清单预览。"
+            )
         return capability
 
 

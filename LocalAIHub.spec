@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec: native Windows desktop EXE (onedir, windowed, no WebUI).
+r"""PyInstaller spec: native Windows desktop EXE (onedir, windowed, no WebUI).
 
 The main distribution is an onedir bundle (``dist\LocalAIHub\LocalAIHub.exe``
 plus shared runtime files under ``_internal``) wrapped by the Inno Setup
@@ -10,9 +10,12 @@ Build with:
 or run .\\scripts\\build_desktop.ps1
 """
 
+import sys
+from importlib.metadata import PackageNotFoundError, distribution
+from importlib.util import find_spec
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 ROOT = Path(SPECPATH)  # noqa: F821 - injected by PyInstaller
 PKG = ROOT / "src" / "local_ai_hub"
@@ -32,6 +35,63 @@ datas = [
     (str(ROOT / "design-system"), "design-system"),
 ]
 
+# Optional desktop fallback: the official imageio-ffmpeg packaging layer plus
+# the ffmpeg binary it ships, so compose/validation can decode video on a
+# machine without a system ffmpeg. Everything is resolved dynamically from the
+# build environment (importlib.metadata + find_spec): no venv path, wheel name,
+# or version is hard-coded. Hidden imports are added only when the package is
+# actually present; if it is missing the build prints a prominent, diagnosable
+# warning instead of silently producing a bundle with no ffmpeg fallback.
+_ffmpeg_datas: list[tuple[str, str]] = []
+_ffmpeg_binaries: list[tuple[str, str]] = []
+_ffmpeg_hiddenimports: list[str] = []
+
+_imageio_dist = None
+_imageio_spec = None
+try:
+    _imageio_dist = distribution("imageio-ffmpeg")
+    _imageio_spec = find_spec("imageio_ffmpeg")
+except PackageNotFoundError:
+    _imageio_dist = None
+    _imageio_spec = None
+
+if _imageio_dist is not None and _imageio_spec is not None:
+    _imageio_version = _imageio_dist.metadata.get("Version", "unknown")
+    _pkg_dirs = list(_imageio_spec.submodule_search_locations or [])
+    if _pkg_dirs:
+        _pkg_dir = Path(_pkg_dirs[0])
+        _bin_dir = _pkg_dir / "binaries"
+        for _exe in sorted(_bin_dir.glob("ffmpeg*.exe")):
+            _ffmpeg_binaries.append((str(_exe), "imageio_ffmpeg/binaries"))
+        _ffmpeg_datas += collect_data_files("imageio_ffmpeg")
+
+    # License / notice metadata from the actual dist-info directory.
+    _dist_dir = getattr(_imageio_dist, "_path", None)
+    if _dist_dir is not None:
+        _dist_dir = Path(_dist_dir)
+        _notice_target = f"imageio_ffmpeg-{_imageio_version}.dist-info/licenses"
+        for _license in sorted(_dist_dir.glob("licenses/LICENSE*")):
+            _ffmpeg_datas.append((str(_license), _notice_target))
+        for _license in sorted(_dist_dir.glob("LICENSE*")):
+            _ffmpeg_datas.append((str(_license), _notice_target))
+
+    _ffmpeg_hiddenimports = ["imageio_ffmpeg", "imageio_ffmpeg.binaries"]
+    print(
+        f"[imageio-ffmpeg] found {_imageio_version} at {_pkg_dirs[0]}; "
+        f"bundling {len(_ffmpeg_binaries)} ffmpeg binary/ies and license notices."
+    )
+else:
+    print(
+        "WARNING [imageio-ffmpeg]: package NOT installed in the build environment; "
+        "this bundle will ship NO bundled ffmpeg fallback. Install the official "
+        "imageio-ffmpeg wheel (see requirements-desktop.txt) before producing a "
+        "release bundle, then verify the bundled ffmpeg.exe is present.",
+        file=sys.stderr,
+    )
+
+datas += _ffmpeg_datas
+_native_binaries += _ffmpeg_binaries
+
 hiddenimports = (
     collect_submodules("local_ai_hub.desktop")
     + collect_submodules("local_ai_hub.lifecycle")
@@ -46,6 +106,7 @@ hiddenimports = (
         "uvicorn.protocols.websockets.auto",
         "uvicorn.lifespan.off",
     ]
+    + _ffmpeg_hiddenimports
 )
 
 a = Analysis(

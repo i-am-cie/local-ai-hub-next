@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from local_ai_hub.lifecycle.deploy.context import DeployError
 from local_ai_hub.lifecycle.services.endpoints import EndpointError, EndpointService
@@ -484,6 +485,31 @@ class ToolRegistry:
             },
             deploy_model,
             required=["model_id"],
+            write=True,
+        )
+
+        def manage_existing_gguf(args: dict[str, Any]) -> dict[str, Any]:
+            dep = c.engine.submit_existing_gguf(
+                model_uid=args.get("model_uid"),
+                model_path=args.get("model_path"),
+                options=dict(args.get("options") or {}),
+            )
+            c.invalidate_plan()
+            return _dep_brief(dep)
+
+        self._add(
+            "manage_existing_gguf",
+            "显式把本机已有的 GGUF 交给受信 llama.cpp 托管：只读引用既有 .gguf 文件，不下载、不复制、不改写原文件；"
+            "可选择已扫描接入的 GGUF 记录（model_uid）或本地 .gguf 路径（model_path）。任务异步执行，可用 get_deployment 查询进度。",
+            {
+                "model_uid": {"type": "string", "description": "已扫描接入的 GGUF 模型记录 uid，如 local:gguf:xxxxxxxxxx"},
+                "model_path": {"type": "string", "description": "本地既有 .gguf 文件绝对路径（与 model_uid 二选一）"},
+                "options": {
+                    "type": "object",
+                    "description": "可选参数：port（端口）、alias（模型别名）、ctx_size、n_gpu_layers、force、llama_cpp_dir",
+                },
+            },
+            manage_existing_gguf,
             write=True,
         )
 

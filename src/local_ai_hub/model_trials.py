@@ -47,6 +47,30 @@ from .tiers import (
 QWEN_IMAGE_DISPLAY_NAME = "Qwen-Image 2.1 INT8"
 TRIAL_STATE_FILENAME = "model_trials.json"
 
+# Explicit informed consent for trial configs that may write to disk
+# (``fit.uses_disk_streaming``).  Non-spill tiers never see it.  Keep the
+# wording short and plain: one note line plus one short checkbox; no stacked
+# SSD/pagefile/write-volume jargon, and no claim that the configuration will
+# keep writing to disk.
+DISK_SPILL_RISK_DETAIL = "该配置可能写入磁盘并变慢，速度以实际运行情况为准。"
+DISK_SPILL_CONSENT_TEXT = "我了解可能写入磁盘并变慢"
+
+
+def config_uses_disk_streaming(config: Any) -> bool:
+    """Return True only when a trial config really relies on disk streaming/pagefile."""
+
+    if not isinstance(config, dict):
+        return False
+    fit = config.get("fit")
+    return isinstance(fit, dict) and fit.get("uses_disk_streaming") is True
+
+
+def selection_uses_disk_streaming(configs: list[dict[str, Any]]) -> bool:
+    """Return True when any selected trial config has a real disk-spill risk."""
+
+    return any(config_uses_disk_streaming(cfg) for cfg in configs)
+
+
 # Coarse hardware buckets are uploaded instead of raw GPU/CPU/hostname details.
 # Only measurements and rounded memory capacities leave the machine.
 _ANON_ROW_ALLOWED = (
@@ -366,8 +390,7 @@ def _non_cuda_bundles(
                     "resource_label": "暂无已适配的一键方案",
                     "resource_tone": "gray",
                     "note": (
-                        f"{cat_name}：非 CUDA 后端暂无已适配的一键方案，"
-                        "不显示 CUDA 专属视频模型，也不作为可部署候选。"
+                        f"{cat_name}：非 CUDA 后端暂无已适配的一键方案，不显示 CUDA 专属视频模型，也不作为可部署候选。"
                     ),
                 }
             )

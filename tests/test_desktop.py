@@ -334,6 +334,50 @@ def test_dashboard_live_poll_updates_rings_and_stops_when_hidden(qapp: QApplicat
         qapp.processEvents()
 
 
+def _deterministic_balanced_plan() -> dict:
+    """Fixed balanced-tier plan: no dependence on live recommendations.
+
+    On the reference 8GB/16GB machine the real balanced plan only has a text
+    primary because v0.30.4 cross-tier dedupe omits SDXL / LTX-Video (already
+    shown in easy/extreme).  This fixture pins three deployable categories
+    plus a duplicate and an out-of-catalog id so bulk deploy, ordering,
+    deduplication and filtering are asserted against explicit model ids.
+    """
+
+    return {
+        "tier": {"id": "balanced", "name": "中等"},
+        "recommendation_strategy": {"id": "balanced", "name": "均衡模式"},
+        "categories": [
+            {"category": "text", "name": "文本生成", "primary": {"model": {"id": "gemma4-e4b"}}},
+            {"category": "image", "name": "图像生成", "primary": {"model": {"id": "sdxl-base-1.0"}}},
+            {"category": "video", "name": "视频生成", "primary": {"model": {"id": "ltx-video-2b"}}},
+            {"category": "text", "name": "文本生成（重复）", "primary": {"model": {"id": "gemma4-e4b"}}},
+            {"category": "audio", "name": "语音", "primary": {"model": {"id": "not-in-deploy-catalog"}}},
+        ],
+    }
+
+
+def test_tier_deploy_items_filters_dedupes_and_preserves_order(qapp: QApplication, service) -> None:
+    window = make_window(qapp, service)
+    try:
+        plan = _deterministic_balanced_plan()
+        items = window.tier_deploy_items("balanced", plan=plan)
+        assert [item["model"]["id"] for item in items] == ["gemma4-e4b", "sdxl-base-1.0", "ltx-video-2b"]
+        assert [item["category"] for item in items] == ["文本生成", "图像生成", "视频生成"]
+
+        # Out-of-catalog / empty plans produce no deployable items.
+        empty_plan = {
+            "tier": {"id": "balanced", "name": "中等"},
+            "categories": [
+                {"category": "text", "name": "文本生成", "primary": {"model": {"id": "not-in-deploy-catalog"}}},
+            ],
+        }
+        assert window.tier_deploy_items("balanced", plan=empty_plan) == []
+    finally:
+        window.close()
+        qapp.processEvents()
+
+
 def test_tier_deploy_buttons_and_bulk_deploy(qapp: QApplication, service, monkeypatch, reference_hardware) -> None:
     # Tier recommendations depend on the detected GPU/RAM. Pin the reference
     # machine so this test asserts the same catalog models on CI runners too.
@@ -363,7 +407,22 @@ def test_tier_deploy_buttons_and_bulk_deploy(qapp: QApplication, service, monkey
 
         monkeypatch.setattr(window, "confirm", lambda *args, **kwargs: True)
         monkeypatch.setattr(window.lifecycle.engine, "submit", fake_submit)
-        window.confirm_deploy_tier("balanced")
+
+        # Empty plan: warn and never submit anything.
+        empty_plan = {
+            "tier": {"id": "balanced", "name": "中等"},
+            "recommendation_strategy": {"id": "balanced", "name": "均衡模式"},
+            "categories": [
+                {"category": "text", "name": "文本生成", "primary": {"model": {"id": "not-in-deploy-catalog"}}},
+            ],
+        }
+        window.confirm_deploy_tier("balanced", plan=empty_plan)
+        assert submitted == []
+        assert "暂无可一键部署的模型" in window._toast.text()
+
+        # Deterministic balanced plan with 3 deployable categories + duplicates/filtering.
+        plan = _deterministic_balanced_plan()
+        window.confirm_deploy_tier("balanced", plan=plan)
         wait_until(qapp, lambda: len(submitted) == 3 and window.current_key == "deploy")
         assert submitted == ["gemma4-e4b", "sdxl-base-1.0", "ltx-video-2b"]
     finally:

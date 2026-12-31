@@ -224,9 +224,7 @@ def test_serve_allows_loopback_without_token(monkeypatch: pytest.MonkeyPatch) ->
     assert cli.main(["serve", "--host", "127.0.0.1"]) == 0
 
 
-def test_lifecycle_cli_rejects_non_loopback_without_token(
-    monkeypatch: pytest.MonkeyPatch, capsys, tmp_path
-) -> None:
+def test_lifecycle_cli_rejects_non_loopback_without_token(monkeypatch: pytest.MonkeyPatch, capsys, tmp_path) -> None:
     from local_ai_hub.lifecycle import cli as lifecycle_cli
 
     captured: dict[str, Any] = {}

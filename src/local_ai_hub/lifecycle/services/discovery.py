@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import time
 import urllib.parse
 from collections.abc import Iterator
@@ -63,6 +64,24 @@ DEFAULT_SCAN_DEADLINE_SECONDS = 20.0
 COMFY_MIN_BYTES = 1_000_000
 #: Weight extensions recognised in ComfyUI folders (onnx excluded upstream).
 COMFY_WEIGHT_EXTS = {".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".gguf"}
+#: 投影 / 视觉编码器辅助 GGUF：作为组件存在，不作为独立大模型登记。
+_PROJECTOR_MARKS = ("mmproj", "projector", "visual projector", "vision projector")
+#: 分片文件名，如 ``model-00001-of-00002.gguf``。
+_SHARD_RE = re.compile(r"-\d{3,}-of-\d{3,}")
+#: 分片 / 分卷后缀（``.part``、``.split``、``.gguf.part``）。
+_SHARD_SUFFIXES = (".part", ".split")
+
+
+def _skip_gguf(name: str) -> str | None:
+    """Return the reason a loose GGUF file must be skipped, or ``None`` to keep it."""
+
+    low = name.lower()
+    if any(mark in low for mark in _PROJECTOR_MARKS):
+        return "projector"
+    stem = Path(low).stem
+    if _SHARD_RE.search(stem) or low.endswith(_SHARD_SUFFIXES) or any(s in low for s in _SHARD_SUFFIXES):
+        return "shard"
+    return None
 # Auxiliary ComfyUI weight folders: LoRA / VAE / text encoders are support
 # components (``component``), upscale + frame interpolation folders are the
 # super-resolution category. They are scanned per file so the onboarding wizard
@@ -488,6 +507,55 @@ class DiscoveryService:
                 if depth + 1 < max_depth:
                     stack.append((path, depth + 1))
 
+    def _complete_ggufs(self, directory: Path) -> list[Path]:
+        """List loose complete GGUF files in ``directory`` (skip projector/shards)."""
+
+        out: list[Path] = []
+        try:
+            entries = list(os.scandir(directory))
+        except OSError:
+            return out
+        for entry in entries:
+            name = entry.name
+            if not name.lower().endswith(".gguf"):
+                continue
+            if _skip_gguf(name) is not None:
+                continue
+            out.append(Path(entry.path))
+        return out
+
+    def _gguf_file_record(
+        self, gguf: Path, scanner: str, is_lm_studio: bool
+    ) -> dict[str, Any]:
+        """Build a per-file discovered record for one loose complete GGUF."""
+
+        try:
+            real = str(gguf.resolve())
+            size = gguf.stat().st_size
+        except OSError:
+            real = str(gguf)
+            size = 0
+        real_path = Path(real)
+        return {
+            "uid": _uid("gguf", real),
+            "model_id": gguf.name,
+            "name": gguf.stem,
+            "category": "text",
+            "runtime": "lmstudio" if is_lm_studio else "gguf",
+            "runtime_model": gguf.name,
+            "status": "available",
+            "endpoint": None,
+            "port": None,
+            "install_path": str(real_path),
+            "size_gb": round(size / 1e9, 2),
+            "metadata": {
+                "scanner": scanner,
+                "path": str(gguf.parent),
+                "gguf_path": str(real_path),
+                "files": [gguf.name],
+            },
+        }
+
     def _hf_record(
         self,
         model_dir: Path,
@@ -540,8 +608,23 @@ class DiscoveryService:
     def _scan_model_roots(self, extra_roots: list[str], deadline: float | None = None) -> list[dict[str, Any]]:
         records: list[dict[str, Any]] = []
         seen_paths: set[str] = set()
+        seen_files: set[str] = set()
         max_depth = int((self.settings.get().get("scan") or {}).get("max_depth") or 3)
         comfy_roots = {str(p.resolve()).lower() for p in find_comfyui_roots(self.paths, extra_roots)}
+
+        def _add_gguf(gguf: Path, scanner: str, is_lm_studio: bool) -> bool:
+            """Deduplicate by resolved real path and append a per-file GGUF record."""
+
+            try:
+                real_key = str(gguf.resolve()).lower()
+            except OSError:
+                real_key = str(gguf).lower()
+            if real_key in seen_files:
+                return False
+            seen_files.add(real_key)
+            records.append(self._gguf_file_record(gguf, scanner, is_lm_studio))
+            return True
+
         for root_info in self.roots():
             if self._hit_deadline(deadline):
                 break
@@ -577,6 +660,15 @@ class DiscoveryService:
                     # Dedicated cache roots only hold models--* entries.
                     continue
             is_lm_studio = any(tag in resolved_root for tag in ("lm-studio", "lmstudio", ".lmstudio"))
+            scanner = "lmstudio" if is_lm_studio else "gguf-scan"
+
+            # 根目录直属的完整 GGUF（不仅扫描子目录）。
+            for gguf in self._complete_ggufs(root):
+                if self._hit_deadline(deadline) or per_root > 150:
+                    break
+                if _add_gguf(gguf, scanner, is_lm_studio):
+                    per_root += 1
+
             for directory in self._iter_dirs(root, max_depth, deadline):
                 if per_root > 150:
                     break
@@ -605,36 +697,14 @@ class DiscoveryService:
                 weight_files = [n for n in names if Path(n).suffix.lower() in WEIGHT_EXT]
                 if not weight_files:
                     continue
-                top_weights = [n for n in weight_files if Path(n).suffix.lower() == ".gguf"]
-                if top_weights:
-                    per_root += 1
-                    display = directory.name
-                    gguf_size = 0
-                    for wf in top_weights[:200]:
-                        try:
-                            gguf_size += (directory / wf).stat().st_size
-                        except OSError:
-                            pass
-                    records.append(
-                        {
-                            "uid": _uid("gguf", str(directory)),
-                            "model_id": display,
-                            "name": display,
-                            "category": "text",
-                            "runtime": "lmstudio" if is_lm_studio else "gguf",
-                            "runtime_model": top_weights[0],
-                            "status": "available",
-                            "endpoint": None,
-                            "port": None,
-                            "install_path": str(directory),
-                            "size_gb": round(gguf_size / 1e9, 2),
-                            "metadata": {
-                                "scanner": "lmstudio" if is_lm_studio else "gguf-scan",
-                                "path": str(directory),
-                                "files": top_weights[:50],
-                            },
-                        }
-                    )
+                complete_ggufs = self._complete_ggufs(directory)
+                if complete_ggufs:
+                    # 每个独立完整 GGUF 分别登记为独立记录，不只取 top_weights[0]。
+                    for gguf in complete_ggufs:
+                        if self._hit_deadline(deadline) or per_root > 150:
+                            break
+                        if _add_gguf(gguf, scanner, is_lm_studio):
+                            per_root += 1
                     continue
                 category = classify_name(directory.name)
                 if category is None:

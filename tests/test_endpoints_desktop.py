@@ -101,7 +101,10 @@ def test_add_probe_toggle_remove_through_form(
         wait_until(qapp, lambda: svc().get_endpoint(endpoint_id)["status"] == "disabled")
 
         page.remove_endpoint(endpoint_id)
-        wait_until(qapp, lambda: svc().list_endpoints() == [])
+        wait_until(
+            qapp,
+            lambda: svc().list_endpoints() == [] and any("删除" in msg for msg, _ in window.toasts),
+        )
         assert any("删除" in msg for msg, _ in window.toasts)
     finally:
         page.close()

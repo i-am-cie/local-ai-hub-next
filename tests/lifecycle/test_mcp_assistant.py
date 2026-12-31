@@ -283,6 +283,9 @@ def test_assistant_chats_with_llamacpp_openai_endpoint(container, monkeypatch):
 
 def test_assistant_write_tool_and_failures(container, monkeypatch):
     _add_chat_model(container)
+    # Write tools fail closed unless the user enabled MCP write access.
+    assert container.settings.feature_enabled("mcp_write_access") is False
+    container.settings.update({"features": {"mcp_write_access": True}})
     container.store.upsert_model(
         {
             "uid": "managed:qwen3-0.6b",

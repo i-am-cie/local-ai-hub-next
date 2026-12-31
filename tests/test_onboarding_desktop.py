@@ -656,6 +656,16 @@ class StubOnboarding:
     def status(self) -> dict[str, Any]:
         return {"status": self._state["status"], "step": self._state["step"]}
 
+    def should_auto_start(self) -> bool:
+        return self._state["status"] == "not_started"
+
+    def should_resume(self) -> bool:
+        return self._state["status"] == "in_progress"
+
+    def resume_deployments(self, component_id: str | None = None) -> dict[str, Any]:
+        self.calls["resume"].append(component_id)
+        return {"resumed": [], "errors": []}
+
     def start(self, route_id: str | None = None) -> dict[str, Any]:
         self._state["status"] = "in_progress"
         return self.state()
@@ -790,6 +800,13 @@ class StubOnboarding:
         self.calls["restore_plan"].append({})
         return self.state()
 
+    # ------------------------------------------------------------------ model trials
+    def start_model_trials(self, candidate_ids: list[str], *, disk_write_ack: bool = False) -> dict[str, Any]:
+        self.calls["start_model_trials"].append(
+            {"candidate_ids": list(candidate_ids), "disk_write_ack": bool(disk_write_ack)}
+        )
+        return {"run": {"status": "running", "items": []}, "upload": {}}
+
     def saved_plan(self) -> dict[str, Any] | None:
         return None
 
@@ -821,13 +838,16 @@ def test_main_window_auto_opens_wizard_on_first_launch(qapp, tmp_paths, offline,
         assert window.top_title.text() == "环境引导"
         # Onboarding is no longer a sidebar entry; internal route still works.
         assert "onboarding" not in window.nav_buttons
-        assert window.lifecycle.settings.onboarding_first_run_done() is True
+        # 向导刚自动打开、用户尚未明确跳过/完成：首启标记不落库，否则中途关窗后不再续走。
+        assert window.lifecycle.settings.onboarding_first_run_done() is False
         if "onboarding" in window.pages:
             wait_until(qapp, lambda: window.pages["onboarding"]._loaded)
 
         # After completion a new launch lands on the workbench.
         # 离线桩硬件下计划存在未就绪项，按契约走「跳过未完成项，仍然完成」的强制路径。
         lifecycle.onboarding.complete("text-coding", force=True)
+        # 明确完成后才把首启“已展示”标记落库。
+        assert lifecycle.settings.onboarding_first_run_done() is True
         second = MainWindow(service, lifecycle=lifecycle)
         try:
             second.show()
@@ -929,6 +949,44 @@ def test_legacy_settings_user_does_not_get_auto_wizard(qapp, tmp_paths, offline,
         window.close()
         qapp.processEvents()
         lifecycle.close()
+
+
+def test_interrupted_wizard_resumes_on_relaunch(qapp, tmp_paths, offline, monkeypatch):
+    from local_ai_hub.lifecycle_bridge import build_lifecycle_container
+
+    monkeypatch.delenv("LAH_SKIP_ONBOARDING", raising=False)
+    lifecycle = build_lifecycle_container(tmp_paths)
+    lifecycle.settings.update({"scan": {"extra_roots": [], "probe_network": False}})
+    lifecycle.toolchain = lambda refresh=False: []  # type: ignore[method-assign]
+
+    ob = lifecycle.onboarding
+    ob.start()
+    ob.set_purposes(["drama", "image"])
+    ob.set_tier("balanced")
+    ob.set_choice("text", "local")
+    ob.set_step(2)
+    # 中途关窗：尚未跳过/完成，首启标记仍未落库。
+    assert lifecycle.settings.onboarding_first_run_done() is False
+    lifecycle.close()
+
+    # 模拟重启：同一数据目录新建容器，应回到中断步骤并保留之前的选择。
+    lifecycle2 = build_lifecycle_container(tmp_paths)
+    lifecycle2.toolchain = lambda refresh=False: []  # type: ignore[method-assign]
+    service2 = HubService(paths=tmp_paths)
+    second = MainWindow(service2, lifecycle=lifecycle2)
+    try:
+        second.show()
+        qapp.processEvents()
+        assert second.current_key == "onboarding"
+        page = second.pages["onboarding"]
+        wait_until(qapp, lambda: page._loaded)
+        assert page._step == 2
+        assert page._state.get("purposes") == ["drama", "image"]
+        assert page._state.get("choices") == {"text": "local"}
+    finally:
+        second.close()
+        qapp.processEvents()
+        lifecycle2.close()
 
 
 def test_page_resumes_in_progress_purpose_and_tier_on_reopen(qapp, life_paths, offline):
@@ -1221,9 +1279,7 @@ def test_trial_wizard_orders_choices_before_start_and_ready_models_first(qapp, l
         container.close()
 
 
-def test_simple_mode_trial_wizard_only_shows_problems_not_positive_status(
-    qapp, life_paths, offline
-):
+def test_simple_mode_trial_wizard_only_shows_problems_not_positive_status(qapp, life_paths, offline):
     container = _offline_container(life_paths)
     stub = StubOnboarding()
     page, _ctx = _make_page(container, stub)
@@ -1303,7 +1359,9 @@ def test_simple_mode_trial_wizard_only_shows_problems_not_positive_status(
         assert "预计约 30 tokens/s" in joined
         assert "Qwen4 35B" in joined
         assert "需下载 20 GB" in joined
-        assert "可能写入磁盘（SSD 流式）" in joined
+        # 简单模式只保留人话风险提示，去掉 SSD 流式等术语。
+        assert "可能写入磁盘" in joined
+        assert "SSD 流式" not in joined
 
         # 专业模式保留完整档位徽标、配套模型与生成特点。
         card = page._trial_tier_card(easy_tier, {}, running=False, simple=False)
@@ -1454,6 +1512,130 @@ def test_pause_and_cancel_call_service(qapp, life_paths, offline):
         cancel_btn.click()
         wait_until(qapp, lambda: not page._loading)
         assert stub.calls["cancel"][-1] == "text"
+    finally:
+        page.deleteLater()
+        qapp.processEvents()
+        container.close()
+
+
+def test_paused_component_offers_resume(qapp, life_paths, offline):
+    status = [
+        {
+            "component_id": "text",
+            "component_title": "文本模型",
+            "deployment_id": "d1",
+            "model_id": "qwen3-0.6b",
+            "model_name": "Qwen3 0.6B",
+            "status": "paused",
+            "progress": 45,
+            "current_stage": "download",
+            "error": None,
+            "hint": "",
+            "logs": "",
+            "resumed_from": "",
+            "paused": True,
+        },
+    ]
+    container = _offline_container(life_paths)
+    stub = StubOnboarding(deploy_status=status)
+    page, _ctx = _make_page(container, stub)
+    try:
+        page._load()
+        wait_until(qapp, lambda: page._loaded and not page._loading)
+        page._go_step(4)
+        wait_until(qapp, lambda: page._step == 4 and not page._loading)
+
+        resume_btn = next(b for b in page.findChildren(QPushButton) if b.text() == "继续")
+        resume_btn.click()
+        wait_until(qapp, lambda: not page._loading)
+        # 暂停任务走 engine.resume 续跑，不重复提交新任务。
+        assert stub.calls["resume"][-1] == "text"
+        assert all(c["component_id"] != "text" for c in stub.calls["deploy"])
+    finally:
+        page.deleteLater()
+        qapp.processEvents()
+        container.close()
+
+
+def test_cancelled_component_offers_restart(qapp, life_paths, offline):
+    status = [
+        {
+            "component_id": "image",
+            "component_title": "图像模型",
+            "deployment_id": "d2",
+            "model_id": "sdxl-local",
+            "model_name": "本机 SDXL",
+            "status": "cancelled",
+            "progress": 20,
+            "current_stage": "download",
+            "error": None,
+            "hint": "",
+            "logs": "",
+            "resumed_from": "",
+            "paused": False,
+        },
+    ]
+    container = _offline_container(life_paths)
+    stub = StubOnboarding(deploy_status=status)
+    page, _ctx = _make_page(container, stub)
+    try:
+        page._load()
+        wait_until(qapp, lambda: page._loaded and not page._loading)
+        page._go_step(4)
+        wait_until(qapp, lambda: page._step == 4 and not page._loading)
+
+        restart_btn = next(b for b in page.findChildren(QPushButton) if b.text() == "重新开始")
+        restart_btn.click()
+        wait_until(qapp, lambda: not page._loading)
+        # 取消后重新开始复用 deploy(component_id=...)，不调 resume。
+        assert stub.calls["deploy"][-1]["component_id"] == "image"
+        assert "resume" not in stub.calls
+    finally:
+        page.deleteLater()
+        qapp.processEvents()
+        container.close()
+
+
+def test_failed_component_row_shows_error_hint_and_retry(qapp, life_paths, offline):
+    # 创建失败、没有 deployment 记录的组件：服务侧以 failed 行回传原因与建议。
+    status = [
+        {
+            "component_id": "text",
+            "component_title": "文本模型",
+            "deployment_id": "",
+            "model_id": "qwen3-0.6b",
+            "model_name": "Qwen3 0.6B",
+            "status": "failed",
+            "progress": 0,
+            "current_stage": None,
+            "error": "network reset",
+            "hint": "网络超时，建议换镜像/代理后重试",
+            "logs": "",
+            "resumed_from": "",
+            "paused": False,
+        },
+    ]
+    container = _offline_container(life_paths)
+    stub = StubOnboarding(deploy_status=status)
+    page, _ctx = _make_page(container, stub)
+    try:
+        page._load()
+        wait_until(qapp, lambda: page._loaded and not page._loading)
+        page._go_step(4)
+        wait_until(qapp, lambda: page._step == 4 and not page._loading)
+
+        from PySide6.QtWidgets import QLabel
+
+        joined = "\n".join(lab.text() for lab in page.findChildren(QLabel))
+        # 失败行内必须展示具体组件名、失败原因与下一步建议，不能只给 toast 失败条数。
+        assert "Qwen3 0.6B" in joined
+        assert "network reset" in joined
+        assert "网络超时，建议换镜像/代理后重试" in joined
+
+        retry_btn = next(b for b in page.findChildren(QPushButton) if b.text() == "重试")
+        retry_btn.click()
+        wait_until(qapp, lambda: not page._loading)
+        assert stub.calls["deploy"][-1]["component_id"] == "text"
     finally:
         page.deleteLater()
         qapp.processEvents()
@@ -1889,6 +2071,267 @@ def test_real_service_purpose_cards_with_local_gguf_and_missing_ollama(qapp, lif
         assert "未安装工具：ollama" in joined
         assert "将复用本机已有 1 项，无需下载" in joined
         assert not any(t.startswith("○ ") for t in badges)
+    finally:
+        page.deleteLater()
+        qapp.processEvents()
+        container.close()
+
+
+# ------------------------------------------- v0.30.5 disk-spill trial consent
+def _trial_options_with_spill() -> dict[str, Any]:
+    return {
+        "hardware": {"summary": "8GB 显存 · 16GB 内存"},
+        "tiers": [
+            {
+                "id": "easy",
+                "name": "轻松",
+                "recommended": True,
+                "resource_label": "全量驻留显存",
+                "resource_tone": "green",
+                "configs": [
+                    {
+                        "id": "easy-safe",
+                        "name": "Qwen3.5 4B",
+                        "installed": True,
+                        "size_gb": 2.9,
+                        "fit": {
+                            "resource_label": "全量驻留显存",
+                            "resource_tone": "green",
+                            "uses_disk_streaming": False,
+                        },
+                        "predicted": {"tokens_per_sec": 30, "ttft_s": 1.2, "time_512_s": 17},
+                        "prediction": {"confidence": "estimated"},
+                    }
+                ],
+            },
+            {
+                "id": "extreme",
+                "name": "榨干",
+                "resource_label": "可能写入磁盘（SSD 流式）",
+                "resource_tone": "amber",
+                "configs": [
+                    {
+                        "id": "extreme-spill",
+                        "name": "Qwen4 35B",
+                        "installed": True,
+                        "size_gb": 20.0,
+                        "fit": {
+                            "resource_label": "可能写入磁盘（SSD 流式）",
+                            "resource_tone": "amber",
+                            "uses_disk_streaming": True,
+                        },
+                        "predicted": {"tokens_per_sec": 5, "ttft_s": 1.5, "time_512_s": 80},
+                        "prediction": {"confidence": "estimated"},
+                    }
+                ],
+            },
+        ],
+    }
+
+
+def _render_trial_wizard(qapp, container, page, options):
+    page._load()
+    wait_until(qapp, lambda: page._loaded and not page._loading)
+    container.settings.update({"mode": "simple"})
+    page._plan = make_plan()
+    page._plan["models"] = list((page._plan.get("recommendations") or {}).get("models") or [])
+    page._simple_phase = "done"
+    page._trial_options = options
+    page._trial_state = {"run": {}, "upload": {}}
+    page._render()
+    qapp.processEvents()
+
+
+def _trial_options_without_spill() -> dict[str, Any]:
+    opts = _trial_options_with_spill()
+    opts["tiers"] = [t for t in opts["tiers"] if t["id"] == "easy"]
+    return opts
+
+
+def test_trial_disk_spill_requires_explicit_ack_before_start(qapp, life_paths, offline):
+    from PySide6.QtWidgets import QLabel
+
+    container = _offline_container(life_paths)
+    stub = StubOnboarding()
+    page, ctx = _make_page(container, stub)
+    try:
+        _render_trial_wizard(qapp, container, page, _trial_options_with_spill())
+
+        # 默认选中轻松档（不写盘）：没有任何额外交互，开始按钮可用。
+        assert page._trial_checks.get("easy-safe") is True
+        assert page._trial_disk_ack_cb is not None and page._trial_disk_ack_cb.isHidden()
+        assert page._trial_start_btn is not None and page._trial_start_btn.isEnabled()
+
+        # 勾选榨干档（真实 uses_disk_streaming=True）：状态徽标 + 一个短勾选框，无重复长说明。
+        page._trial_toggle("extreme-spill", True)
+        qapp.processEvents()
+        labels = [lab.text() for lab in page.findChildren(QLabel)]
+        # 除规划器状态徽标外，不出现额外的长风险说明；术语只出现在既有徽标里。
+        for jargon in ("页面文件", "写入量", "持续写入"):
+            assert all(jargon not in text for text in labels)
+        # 勾选框本身是一句短白话，不堆术语。
+        assert page._trial_disk_ack_cb is not None and not page._trial_disk_ack_cb.isHidden()
+        assert page._trial_disk_ack_cb.text() == "我了解可能写入磁盘并变慢"
+        for jargon in ("页面文件", "写入量", "持续写入"):
+            assert jargon not in page._trial_disk_ack_cb.text()
+        assert not page._trial_disk_ack_cb.isChecked()
+        assert page._trial_start_btn is not None and not page._trial_start_btn.isEnabled()
+
+        # 未确认时即使绕过禁用按钮直接触发开始，也必须阻止并提示。
+        page._trial_start()
+        qapp.processEvents()
+        assert stub.calls["start_model_trials"] == []
+        assert any("知情确认" in message for message, _tone in ctx.toasts)
+
+        # 勾选确认后才能开始；调用后端时必须显式带 disk_write_ack=True。
+        page._trial_disk_ack_cb.setChecked(True)
+        qapp.processEvents()
+        assert page._trial_start_btn.isEnabled()
+        page._trial_start()
+        wait_until(qapp, lambda: len(stub.calls["start_model_trials"]) == 1)
+        call = stub.calls["start_model_trials"][0]
+        assert "extreme-spill" in call["candidate_ids"]
+        assert call["disk_write_ack"] is True
+        assert page._trial_disk_ack is False
+    finally:
+        page.deleteLater()
+        qapp.processEvents()
+        container.close()
+
+
+def test_trial_without_disk_spill_keeps_original_flow_and_reset_on_change(qapp, life_paths, offline):
+    from PySide6.QtWidgets import QLabel
+
+    container = _offline_container(life_paths)
+    stub = StubOnboarding()
+    page, ctx = _make_page(container, stub)
+    try:
+        _render_trial_wizard(qapp, container, page, _trial_options_without_spill())
+
+        # 只选不写盘的轻松档：无风险说明、无确认框，点击开始保持原有行为。
+        joined = "\n".join(lab.text() for lab in page.findChildren(QLabel) if lab.isVisible())
+        assert "可能写入磁盘" not in joined
+        assert page._trial_disk_ack_cb is not None and page._trial_disk_ack_cb.isHidden()
+        page._trial_start()
+        wait_until(qapp, lambda: len(stub.calls["start_model_trials"]) == 1)
+        wait_until(qapp, lambda: str((page._trial_state or {}).get("run", {}).get("status")) == "running")
+        call = stub.calls["start_model_trials"][0]
+        assert call["candidate_ids"] == ["easy-safe"]
+        assert call["disk_write_ack"] is False
+        assert not any("知情确认" in message for message, _tone in ctx.toasts)
+
+        # 选择变化后旧确认不沿用：拒绝榨干档再重新勾选，必须重新确认。
+        page._trial_options = _trial_options_with_spill()
+        page._trial_state = {"run": {}, "upload": {}}
+        page._render()
+        qapp.processEvents()
+        page._trial_toggle("extreme-spill", True)
+        page._trial_disk_ack_cb.setChecked(True)
+        qapp.processEvents()
+        assert page._trial_disk_ack is True and page._trial_start_btn.isEnabled()
+        page._trial_toggle("extreme-spill", False)
+        qapp.processEvents()
+        assert page._trial_disk_ack is False
+        assert page._trial_disk_ack_cb.isHidden()
+        assert page._trial_start_btn.isEnabled()
+        page._trial_toggle("extreme-spill", True)
+        qapp.processEvents()
+        assert not page._trial_disk_ack_cb.isChecked()
+        assert not page._trial_start_btn.isEnabled()
+    finally:
+        page.deleteLater()
+        qapp.processEvents()
+        container.close()
+
+
+def test_finish_page_keeps_actions_and_star_after_them(qapp, life_paths, offline):
+    from PySide6.QtWidgets import QLabel, QWidget
+
+    container = _offline_container(life_paths)
+    stub = StubOnboarding()
+    page, ctx = _make_page(container, stub)
+    try:
+        page._load()
+        wait_until(qapp, lambda: page._loaded and not page._loading)
+        container.settings.update({"mode": "complex"})
+        page._step = 5
+        page._render()
+        qapp.processEvents()
+
+        joined = "\n".join(lab.text() for lab in page.findChildren(QLabel))
+        # 完成页不再出现与下方推荐/实测卡片自相矛盾的“0 个模型”空计数。
+        assert "已检测模型 0 个" not in joined
+        assert "0 个模型" not in joined
+
+        texts = [b.text() for b in page.findChildren(QPushButton)]
+        # 完成 / 打开模型库 / 回到总览 / 上一步功能都保留。
+        assert "完成引导" in texts
+        assert "打开模型库" in texts
+        assert "回到总览" in texts
+        assert any("上一步" in t for t in texts)
+
+        def card_index(btn: QPushButton) -> int:
+            for i in range(page.body.count()):
+                w = page.body.itemAt(i).widget()
+                if isinstance(w, QWidget) and btn in w.findChildren(QPushButton):
+                    return i
+            return -1
+
+        finish = next(b for b in page.findChildren(QPushButton) if b.text() == "完成引导")
+        star = page.findChild(QPushButton, "onboardingStarBtn")
+        assert star is not None
+        # Star 是次要可选项，排在完成动作之后，不抢完成按钮位置。
+        assert card_index(finish) < card_index(star)
+    finally:
+        page.deleteLater()
+        qapp.processEvents()
+        container.close()
+
+
+def test_finish_page_has_single_primary_finish_entry(qapp, life_paths, offline):
+    container = _offline_container(life_paths)
+    stub = StubOnboarding()
+    page, _ctx = _make_page(container, stub)
+    try:
+        page._load()
+        wait_until(qapp, lambda: page._loaded and not page._loading)
+        page._step = 5
+        page._render()
+        qapp.processEvents()
+
+        finish_buttons = [b for b in page.findChildren(QPushButton) if b.text() == "完成引导"]
+        # 完成页动作卡与 footer 不得重复渲染“完成引导”主入口，全局只能有一个。
+        assert len(finish_buttons) == 1
+        # footer 第 5 步不再渲染下一步主按钮。
+        footer_texts = [b.text() for b in page.findChildren(QPushButton)]
+        assert footer_texts.count("完成引导") == 1
+    finally:
+        page.deleteLater()
+        qapp.processEvents()
+        container.close()
+
+
+def test_stepper_hidden_when_steps_missing(qapp, life_paths, offline):
+    from PySide6.QtWidgets import QFrame
+
+    container = _offline_container(life_paths)
+    stub = StubOnboarding()
+    page, _ctx = _make_page(container, stub)
+    try:
+        page._load()
+        wait_until(qapp, lambda: page._loaded and not page._loading)
+
+        # 正常步骤清单：步骤条存在 chip。
+        normal = page._build_stepper()
+        qapp.processEvents()
+        assert len(normal.findChildren(QFrame)) > 0
+
+        # 步骤清单为空/缺失：不渲染空 Card，避免留下 22px 空色带。
+        page._state["steps"] = []
+        empty = page._build_stepper()
+        qapp.processEvents()
+        assert empty.findChildren(QFrame) == []
+        assert empty.findChildren(QPushButton) == []
     finally:
         page.deleteLater()
         qapp.processEvents()

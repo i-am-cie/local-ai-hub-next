@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import argparse
-import secrets
 import contextlib
 import json
+import secrets
 import sys
 from pathlib import Path
 from typing import Any
@@ -77,11 +77,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
         )
     token = resolve_token(
         getattr(args, "token", None),
-        settings=(
-            settings_service.get()
-            if (settings_service is not None and is_loopback_host(args.host))
-            else None
-        ),
+        settings=(settings_service.get() if (settings_service is not None and is_loopback_host(args.host)) else None),
     ).strip()
     if not token and is_loopback_host(args.host):
         if settings_service is not None:

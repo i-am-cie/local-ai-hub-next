@@ -12,6 +12,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
+    QFileDialog,
     QHBoxLayout,
     QPlainTextEdit,
     QVBoxLayout,
@@ -28,7 +29,9 @@ from ..widgets import (
     card_title,
     clear_layout,
     fmt_time,
+    gguf_candidate_path,
     hline,
+    is_external_service,
     label,
     make_button,
     status_meta,
@@ -259,6 +262,9 @@ class ModelsPage(ScrollPage):
         self._extra_roots: list[str] = []
         self._busy: set[str] = set()
         self._verify_status: dict[str, str] = {}
+        self._errors: dict[str, str] = {}
+        self._hosted_disc_uids: set[str] = set()
+        self._hosted_gguf_paths: set[str] = set()
         self._f_source = "all"
         self._f_category = "all"
         self._f_status = "all"
@@ -297,6 +303,7 @@ class ModelsPage(ScrollPage):
             self._stats = data.get("stats") or {}
             self._last_scan = data.get("last_scan")
             self._extra_roots = data.get("extra_roots") or []
+            self._index_hosted()
             self._render()
 
         def _err(message: str) -> None:
@@ -336,13 +343,16 @@ class ModelsPage(ScrollPage):
         if uid in self._busy:
             return
         self._busy.add(uid)
+        self._errors.pop(uid, None)
         self._render()
 
         def _ok(_data: Any) -> None:
             self.ctx.toast(ok_message, "success")
 
         def _err(message: str) -> None:
+            self._errors[uid] = message
             self.ctx.toast(f"操作失败：{message}", "error", 3600)
+            self._render()
 
         def _done() -> None:
             self._busy.discard(uid)
@@ -362,10 +372,27 @@ class ModelsPage(ScrollPage):
         uid = str(m.get("uid"))
         self._action(uid, self.container.engine.restart_model, f"已重启 {m.get('name') or uid}")
 
+    def _is_hosted_gguf(self, m: dict[str, Any]) -> bool:
+        """平台托管的既有 GGUF（受信 llama.cpp，卸载只移除登记、保留原文件）。"""
+
+        if m.get("source") != "managed":
+            return False
+        if str(m.get("runtime") or "") == "llamacpp":
+            return True
+        meta = m.get("metadata") if isinstance(m.get("metadata"), dict) else {}
+        return bool(meta.get("existing_gguf") or meta.get("gguf_path"))
+
     def _uninstall(self, m: dict[str, Any]) -> None:
         uid = str(m.get("uid"))
         managed = m.get("source") == "managed"
-        if managed:
+        if managed and self._is_hosted_gguf(m):
+            text = (
+                f"确定卸载「{m.get('name') or uid}」的平台托管登记吗？\n"
+                "仅移除平台登记与运行配置，原始 GGUF 文件保留在磁盘上，不会被删除；"
+                "重新扫描后仍可再次接入或托管。"
+            )
+            ok = self.ctx.confirm("移除托管登记", text, "移除登记", danger=True)
+        elif managed:
             text = f"确定卸载「{m.get('name') or uid}」吗？将停止服务并删除平台托管的模型文件与运行时配置，此操作不可恢复。"
             ok = self.ctx.confirm("卸载模型", text, "卸载", danger=True)
         else:
@@ -374,6 +401,72 @@ class ModelsPage(ScrollPage):
         if not ok:
             return
         self._action(uid, self.container.engine.uninstall_model, "已卸载" if managed else "已移除接入记录")
+
+    # ------------------------------------------------------ existing GGUF hosting
+    def _host_existing(self, uid: str | None, path: str | None) -> None:
+        """显式把本机已有 GGUF 交给受信 llama.cpp 托管（不下载、不复制原文件）。"""
+
+        label_text = "本地 GGUF 文件"
+        if uid:
+            record = next((x for x in self._models if str(x.get("uid")) == uid), {})
+            label_text = str(record.get("name") or uid)
+            text = (
+                f"确定把「{label_text}」交给平台托管吗？\n"
+                "平台将用本机受信 llama.cpp 启动该模型，原 GGUF 文件保留在原位置，不会被复制或改写；"
+                "后续停止 / 重启 / 卸载都只作用于平台登记，不删除原文件。"
+            )
+        else:
+            text = (
+                "确定托管所选的本地 GGUF 文件吗？\n"
+                "平台将用本机受信 llama.cpp 启动该模型，原文件保留在原位置，不会被复制或改写。"
+            )
+        ok = self.ctx.confirm("托管已有 GGUF", text, "托管并启动", danger=False)
+        if not ok:
+            return
+
+        busy_key = uid or f"path:{path}"
+        if busy_key in self._busy:
+            return
+        self._busy.add(busy_key)
+        self._errors.pop(busy_key, None)
+        self._render()
+
+        def _work() -> Any:
+            return self.container.engine.submit_existing_gguf(
+                model_uid=uid, model_path=path, options={}
+            )
+
+        def _ok(_data: Any) -> None:
+            self.ctx.toast(f"已托管 {label_text}，正在启动…", "success")
+            if hasattr(self.ctx, "data_changed"):
+                self.ctx.data_changed("models", "workbench", "dashboard")
+
+        def _err(message: str) -> None:
+            self._errors[busy_key] = message
+            self.ctx.toast(f"托管失败：{message}", "error", 3600)
+            self._render()
+
+        def _done() -> None:
+            self._busy.discard(busy_key)
+            self.refresh(quiet=True)
+
+        run_task(_work, on_ok=_ok, on_err=_err, on_done=_done)
+
+    def _pick_gguf_file(self) -> None:
+        start = ""
+        picked, _ = QFileDialog.getOpenFileName(
+            self, "选择本地 GGUF 文件", start, "GGUF 模型 (*.gguf)"
+        )
+        if not picked:
+            return
+        candidate = Path(picked)
+        if not candidate.is_file():
+            self.ctx.toast("所选文件不存在，请重新选择", "error", 3000)
+            return
+        if candidate.suffix.lower() != ".gguf":
+            self.ctx.toast("所选文件不是 .gguf 模型文件，请重新选择", "error", 3000)
+            return
+        self._host_existing(None, str(candidate))
 
     def _open_logs(self, m: dict[str, Any]) -> None:
         dlg = ModelLogsDialog(self.container, str(m.get("uid")), str(m.get("name") or m.get("uid")), parent=self)
@@ -418,6 +511,32 @@ class ModelsPage(ScrollPage):
             out.append(m)
         return out
 
+    def _index_hosted(self) -> None:
+        """登记已被平台托管的 discovered 记录（按 existing_model_uid / gguf_path 匹配）。
+
+        已托管的扫描条目不再显示可点的托管按钮，避免重复提交触发 409 冲突。
+        """
+
+        self._hosted_disc_uids = set()
+        self._hosted_gguf_paths = set()
+        for m in self._models:
+            if m.get("source") != "managed":
+                continue
+            meta = m.get("metadata") if isinstance(m.get("metadata"), dict) else {}
+            linked = meta.get("existing_model_uid")
+            if linked:
+                self._hosted_disc_uids.add(str(linked))
+            gguf_path = meta.get("gguf_path")
+            if gguf_path:
+                self._hosted_gguf_paths.add(str(gguf_path).lower())
+
+    def _already_hosted(self, record: dict[str, Any]) -> bool:
+        uid = str(record.get("uid") or "")
+        if uid in self._hosted_disc_uids:
+            return True
+        candidate = gguf_candidate_path(record)
+        return bool(candidate and candidate.lower() in self._hosted_gguf_paths)
+
     # ------------------------------------------------------------------ render
     def _render(self) -> None:
         scrollbar = self.scroll.verticalScrollBar()
@@ -436,6 +555,9 @@ class ModelsPage(ScrollPage):
         coding_btn = make_button("编程接入", "secondary", size="sm", icon_name="terminal")
         coding_btn.clicked.connect(lambda: self.ctx.navigate("coding_tools"))
         head.addWidget(coding_btn)
+        pick_btn = make_button("选择已有 GGUF…", "secondary", size="sm")
+        pick_btn.clicked.connect(self._pick_gguf_file)
+        head.addWidget(pick_btn)
         scan_btn = make_button("扫描中…" if self._scanning else "立即扫描", "primary", size="sm", icon_name="refresh")
         scan_btn.setEnabled(not self._scanning)
         scan_btn.clicked.connect(self._scan)
@@ -530,7 +652,7 @@ class ModelsPage(ScrollPage):
         if not self._models:
             self.empty(
                 "模型库为空",
-                "尚未扫描到本机模型。应用启动会自动扫描常见模型目录，也可以点击上方「立即扫描」接入已装好的第三方模型。",
+                "尚未扫描到本机模型。应用启动会自动扫描常见模型目录，也可以点击上方「立即扫描」接入已装好的第三方模型，或「选择已有 GGUF…」把本机已有权重交给平台托管。",
             )
         elif not filtered:
             self.empty("没有符合筛选条件的模型", "调整上方来源 / 类别 / 状态筛选条件。")
@@ -544,7 +666,7 @@ class ModelsPage(ScrollPage):
             if discovered:
                 if managed:
                     self.body.addWidget(hline())
-                self.body.addWidget(label("扫描接入的第三方模型（只登记，不改动原文件）", "h2"))
+                self.body.addWidget(label("扫描接入的模型（只登记，不改动原文件；本机 GGUF 可交给平台托管）", "h2"))
                 for m in discovered:
                     self.body.addWidget(self._model_card(m))
 
@@ -570,7 +692,10 @@ class ModelsPage(ScrollPage):
         top.addWidget(badge(st_label, st_tone))
         runtime = str(m.get("runtime") or "")
         top.addWidget(badge(RUNTIME_LABEL.get(runtime, runtime or "—"), "gray"))
-        if not managed:
+        already_hosted = (not managed) and self._already_hosted(m)
+        if already_hosted:
+            top.addWidget(badge("已由平台托管", "green"))
+        elif not managed:
             top.addWidget(badge("第三方", "amber"))
         top.addStretch(1)
         top.addWidget(label(fmt_time(m.get("updated_at") or m.get("created_at")), "small"))
@@ -606,10 +731,27 @@ class ModelsPage(ScrollPage):
         if note:
             card.layout.addWidget(label(str(note), "muted", wrap=True))
 
+        hostable_path = gguf_candidate_path(m)
+        external = is_external_service(m)
+        if already_hosted:
+            card.layout.addWidget(
+                label("该 GGUF 已由平台托管，请在上方「平台部署」卡片中启动 / 停止 / 重启。", "small", wrap=True)
+            )
+        elif not managed and hostable_path:
+            card.layout.addWidget(
+                label("本机已有 GGUF 权重，可交给平台受信 llama.cpp 托管；原文件不会被复制或改写。", "small", wrap=True)
+            )
+        elif not managed and external:
+            card.layout.addWidget(label("外部工具运行的服务，本平台只做登记，不接管、也不自动启动。", "small", wrap=True))
+        elif not managed:
+            card.layout.addWidget(label("由外部工具加载与管理，本平台只做登记", "small"))
+
+        error_msg = self._errors.get(uid)
+        if error_msg:
+            card.layout.addWidget(label(f"错误：{error_msg}", "error", wrap=True))
+
         actions = QHBoxLayout()
         actions.setSpacing(6)
-        if not managed:
-            actions.addWidget(label("由外部工具加载与管理，本平台只做登记", "small"))
         actions.addStretch(1)
         if managed:
             if status == "running":
@@ -629,11 +771,22 @@ class ModelsPage(ScrollPage):
             logs_btn = make_button("日志", "ghost", size="sm")
             logs_btn.clicked.connect(lambda _=False, m=m: self._open_logs(m))
             actions.addWidget(logs_btn)
+        elif hostable_path and not already_hosted:
+            host_btn = make_button("用平台托管", "primary", size="sm")
+            host_btn.setEnabled(not busy)
+            host_btn.clicked.connect(lambda _=False, m=m: self._host_existing(str(m.get("uid") or ""), None))
+            actions.addWidget(host_btn)
+        elif already_hosted:
+            actions.addWidget(badge("已由平台托管", "green"))
         verify_btn = make_button("校验完整性", "ghost", size="sm")
         verify_btn.setEnabled(not busy)
         verify_btn.clicked.connect(lambda _=False, m=m: self._verify(m))
         actions.addWidget(verify_btn)
-        uninstall_btn = make_button("卸载" if managed else "移除接入", "danger", size="sm")
+        if managed and self._is_hosted_gguf(m):
+            uninstall_caption = "移除登记"
+        else:
+            uninstall_caption = "卸载" if managed else "移除接入"
+        uninstall_btn = make_button(uninstall_caption, "danger", size="sm")
         uninstall_btn.setEnabled(not busy)
         uninstall_btn.clicked.connect(lambda _=False, m=m: self._uninstall(m))
         actions.addWidget(uninstall_btn)

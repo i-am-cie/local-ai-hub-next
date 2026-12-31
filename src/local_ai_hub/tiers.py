@@ -742,9 +742,7 @@ def evaluate_model(
     elif hard_vram_short:
         fit = "insufficient"
         fit_reason_code, fit_reason_label = "below_min_vram", "显存不足（低于最低要求，可能无法运行）"
-        reasons.append(
-            f"显存 {vram:g} GB 低于模型最低要求 {min_vram:g} GB，显存不足，可能无法运行；不作为正常推荐"
-        )
+        reasons.append(f"显存 {vram:g} GB 低于模型最低要求 {min_vram:g} GB，显存不足，可能无法运行；不作为正常推荐")
     elif too_large_for_tier:
         fit = "insufficient"
         fit_reason_code, fit_reason_label = "tier_limit", "超出档位定位上限"
@@ -829,9 +827,7 @@ def evaluate_model(
             f"榨干档保留大胆尝试候选：显存 {vram:g} GB 明显低于最低要求 {min_vram:g} GB，"
             "可能无法运行或极慢；请降低分辨率/帧数，失败属预期"
         )
-        reasons.append(
-            f"显存 {vram:g} GB 低于模型最低要求 {min_vram:g} GB；榨干档保留大胆尝试候选，可能无法运行"
-        )
+        reasons.append(f"显存 {vram:g} GB 低于模型最低要求 {min_vram:g} GB；榨干档保留大胆尝试候选，可能无法运行")
     needs_offload = (fit == "extreme" and not bold_attempt) or (fit == "good" and required > vram_cap)
     if fit != "insufficient":
         if fit == "extreme" and not bold_attempt:
@@ -1426,12 +1422,7 @@ def candidate_priority_key(
     below_min = 1 if fit.get("below_min_requirements") else 0
     residency = _residency_rank(fit)
     comfort_penalty = 0
-    if (
-        category == "image"
-        and size > 12.0
-        and fit.get("fit") != "ideal"
-        and not (vram >= 16.0 or ram >= 30.0)
-    ):
+    if category == "image" and size > 12.0 and fit.get("fit") != "ideal" and not (vram >= 16.0 or ram >= 30.0):
         comfort_penalty = 1
     if category in {"video", "image"}:
         return (
@@ -1495,11 +1486,7 @@ def evaluate_category_candidates(
                 "installed": bool(local.get("installed")),
             }
         )
-    usable = [
-        item
-        for item in candidates
-        if item["fit"].get("usable") and not item["fit"].get("bold_attempt")
-    ]
+    usable = [item for item in candidates if item["fit"].get("usable") and not item["fit"].get("bold_attempt")]
     for item in usable:
         overlay = evidence_overlay_for(
             str(item["model"].get("id") or ""),
@@ -1520,7 +1507,6 @@ def evaluate_category_candidates(
     )
     unusable = [item for item in candidates if not item["fit"].get("usable") and not item["fit"].get("bold_attempt")]
     return usable, unusable, skipped_local
-
 
 
 def display_name_for_model(model: dict[str, Any], *, installed: bool = False) -> str:
@@ -1589,6 +1575,7 @@ def choose_text_primary_for_tier(
         )
     )
     return usable[0]
+
 
 def build_tier_plan(
     tier: dict[str, Any],
@@ -1699,21 +1686,44 @@ def build_tier_plan(
                 benchmark_records=benchmark_records,
                 community_stats=community_stats,
             )
-        all_usable.sort(
-            key=lambda c: (
-                preferred_rank.get(str(c["model"].get("id") or ""), 10_000)
-                if cat_id == "text"
-                else 0,
-                candidate_priority_key(
-                    cat_id,
-                    c["model"],
-                    c["fit"],
-                    hardware,
-                    installed=bool((installed.get(c["model"]["id"]) or {}).get("installed")),
-                    evidence_bonus=float((c.get("evidence_overlay") or {}).get("bonus") or 0.0),
-                ),
+
+        def _candidate_order_key(
+            c: dict[str, Any],
+            *,
+            _cat_id: str = cat_id,
+            _preferred_rank: dict[str, int] = preferred_rank,
+        ) -> tuple[Any, ...]:
+            mid = str(c["model"].get("id") or "")
+            is_installed = bool((installed.get(c["model"]["id"]) or {}).get("installed"))
+            priority = candidate_priority_key(
+                _cat_id,
+                c["model"],
+                c["fit"],
+                hardware,
+                installed=is_installed,
+                evidence_bonus=float((c.get("evidence_overlay") or {}).get("bonus") or 0.0),
             )
-        )
+            if _cat_id == "text":
+                if strategy_id == DEFAULT_STRATEGY:
+                    # Default tier identity keeps the curated text order first,
+                    # then the unified fit/quality ranking.
+                    return (_preferred_rank.get(mid, 10_000), priority)
+                # Explicit strategies (installed_first / speed / quality /
+                # low_resource / extreme) must actually change the ranking.
+                return (
+                    0,
+                    _candidate_sort_key(
+                        c["model"],
+                        c["fit"],
+                        _preferred_rank,
+                        allow_extreme_first=tier["id"] == "extreme",
+                        installed=is_installed,
+                        strategy=strategy_id,
+                    ),
+                )
+            return (0, priority)
+
+        all_usable.sort(key=_candidate_order_key)
         reserved_for_cat = set((reserved_primary_ids or {}).get(cat_id) or set())
         omitted_due_to_reserve: list[str] = []
         usable = list(all_usable)
@@ -1738,11 +1748,7 @@ def build_tier_plan(
         else:
             primary = decorate(natural_primary) if natural_primary else None
         # 备选只展示未与其他档位主选重复的候选；无主选时列表可为空。
-        alternatives = [
-            decorate(c)
-            for c in usable[1:3]
-            if str(c["model"].get("id") or "") not in reserved_for_cat
-        ]
+        alternatives = [decorate(c) for c in usable[1:3] if str(c["model"].get("id") or "") not in reserved_for_cat]
         nearest = []
         nearest_sorted = sorted(
             unusable, key=lambda c: (-float(c["model"].get("quality_score") or 0), c["model"]["id"])
@@ -2103,8 +2109,7 @@ def build_all_tiers(
             "collision_order": list(priority_ids),
             "pool": "runtime_status=supported only; research/unsupported never used as fallback",
             "selection_policy": (
-                "每档先独立选真实 fit/质量/可用性最合适模型；仅做跨档去重，"
-                "不为了四档不同改推次优或未验证模型"
+                "每档先独立选真实 fit/质量/可用性最合适模型；仅做跨档去重，不为了四档不同改推次优或未验证模型"
             ),
             "shortage_policy": "最优模型与其他档位冲突或候选不足时，本档留空并说明，不用次优模型硬凑，也不重复同一模型",
         },

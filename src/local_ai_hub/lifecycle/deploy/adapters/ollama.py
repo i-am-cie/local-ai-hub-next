@@ -33,6 +33,34 @@ OLLAMA_API_TAGS = "/api/tags"
 _OLLAMA_PCT_RE = re.compile(r"(\d{1,3})%")
 _OLLAMA_SPEED_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(B|KB|MB|GB)/s", re.IGNORECASE)
 _OLLAMA_SPEED_MULT = {"B": 1.0, "KB": 1024.0, "MB": 1024**2, "GB": 1024**3}
+_OLLAMA_URL_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
+
+
+def resolve_ollama_models_dir() -> tuple[Path | None, str]:
+    """Resolve the local Ollama model storage directory.
+
+    Resolution order mirrors Ollama's own runtime:
+    1. ``OLLAMA_MODELS`` environment variable, when it points to a local path.
+    2. The per-user default ``~/.ollama/models`` (Ollama's built-in default on
+       Windows / macOS / Linux).
+
+    Returns ``(path, basis)``. ``path`` is ``None`` when the location cannot be
+    relied on (URL / UNC network share, unresolved or unreadable); ``basis``
+    records where the decision came from and the limitation so callers can log
+    it instead of silently skipping the disk check.
+    """
+
+    raw = (os.environ.get("OLLAMA_MODELS") or "").strip()
+    if raw:
+        if _OLLAMA_URL_RE.match(raw) or raw.startswith("\\\\") or raw.startswith("//"):
+            return None, "OLLAMA_MODELS 指向远程/网络位置（URL/UNC），无法可靠判断本地存储盘"
+        candidate = Path(raw).expanduser()
+        try:
+            candidate = candidate.resolve()
+        except OSError:
+            return None, "OLLAMA_MODELS 路径无法解析，无法判断本地存储盘"
+        return candidate, "OLLAMA_MODELS 环境变量"
+    return (Path.home() / ".ollama" / "models").resolve(), "Ollama 默认目录 ~/.ollama/models"
 
 
 def _parse_ollama_pull_line(text: str) -> tuple[int | None, str | None]:
@@ -221,13 +249,23 @@ class OllamaAdapter(RuntimeAdapter):
         if not spec.get("pull"):
             raise DeployError("模型目录缺少 Ollama 拉取配置")
         need_gb = float(ctx.model.get("size_gb") or 0)
-        usage = shutil.disk_usage(str(ctx.paths.data_dir))
-        free_gb = usage.free / 1024**3
-        if free_gb < need_gb * 1.1 + 1.0:
-            raise DeployError(f"磁盘剩余 {free_gb:.1f} GB，不足以容纳模型（约 {need_gb} GB）及运行余量")
+
+        models_dir, basis = resolve_ollama_models_dir()
+        if models_dir is None:
+            # 存储位置无法可靠判断：不据此拦截，记录依据与局限，以 pull 阶段为准。
+            ctx.log(f"Ollama 模型存储位置无法可靠确定（{basis}），跳过模型盘空间预检")
+            free_label = "未知"
+        else:
+            usage = shutil.disk_usage(models_dir)
+            free_gb = usage.free / 1024**3
+            if free_gb < need_gb * 1.1 + 1.0:
+                raise DeployError(
+                    f"磁盘剩余 {free_gb:.1f} GB，不足以容纳模型（约 {need_gb} GB）及运行余量（{models_dir}）"
+                )
+            ctx.log(f"Ollama 模型盘剩余空间：{free_gb:.1f} GB ✓（{basis}）")
+            free_label = f"{free_gb:.1f} GB"
         ctx.log(f"目标模型：{ctx.model['name']}（{spec['pull']}，约 {need_gb} GB）")
-        ctx.log(f"数据盘剩余空间：{free_gb:.1f} GB ✓")
-        return {"detail": f"磁盘余量 {free_gb:.1f} GB，满足需求"}
+        return {"detail": f"模型盘余量 {free_label}，满足需求"}
 
     def stage_prepare_runtime(self, ctx: DeployContext) -> dict[str, Any]:
         exe = self.find_exe()

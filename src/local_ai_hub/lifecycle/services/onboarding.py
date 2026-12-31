@@ -111,6 +111,9 @@ DEFAULT_STATE: dict[str, Any] = {
     "plan_saved_at": None,
     "plan_snapshot": None,
     "completed_forced": False,
+    # 最近一次一键安装中创建失败（无 deployment 记录）的组件尝试；保留原因与
+    # 修复建议，供向导组件行展示。重试成功后对应条目清除。
+    "deploy_errors": [],
 }
 
 
@@ -341,6 +344,8 @@ class OnboardingService:
             state["choices"] = {}
         if not isinstance(state.get("deployments"), list):
             state["deployments"] = []
+        if not isinstance(state.get("deploy_errors"), list):
+            state["deploy_errors"] = []
         if not isinstance(state.get("purposes"), list):
             state["purposes"] = []
         state["purposes"] = [str(p) for p in state["purposes"] if p]
@@ -358,6 +363,18 @@ class OnboardingService:
         tmp = self.state_file.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(self.state_file)
+
+    # -- first-run flag sync -------------------------------------------------
+    # 状态源优先级：``onboarding.json``（status/step/choices/purposes...）是唯一
+    # 事实源；settings 里的 ``onboarding.first_run_done`` 只是为旧安装保留的“已展示
+    # 一次”标记，避免老用户升级后再次弹向导。该标记**只**在用户明确选择（跳过/
+    # 完成）时置位，重置时一并清空；首次自动打开向导时不落库。
+    def _mark_first_run_done(self, done: bool) -> None:
+        settings = getattr(self.c, "settings", None)
+        setter = getattr(settings, "set_onboarding_first_run_done", None)
+        if callable(setter):
+            with contextlib.suppress(Exception):
+                setter(done)
 
     def _next_steps(self, state: dict[str, Any], plan: dict[str, Any] | None) -> list[dict[str, Any]]:
         purposes = (plan or {}).get("selected_purpose_ids") or list(state.get("purposes") or [])
@@ -417,13 +434,25 @@ class OnboardingService:
             state = self._load_state()
         state["steps"] = copy.deepcopy(ONBOARDING_STEPS)
         state["total_steps"] = len(ONBOARDING_STEPS)
+        # should_auto_start：全新安装、向导尚未开始；needs_resume：向导进行中被
+        # 中断（关窗/崩溃），下次启动应回到中断步骤续走。跳过/完成后两者均为 False。
         state["should_auto_start"] = state["status"] == "not_started"
+        state["needs_resume"] = state["status"] == "in_progress"
+        state["deploy_errors"] = list(state.get("deploy_errors") or [])
         state.update(self._state_extras(state))
         return state
 
     def should_auto_start(self) -> bool:
+        """Fresh install, wizard has not started yet."""
+
         with self._lock:
             return self._load_state()["status"] == "not_started"
+
+    def should_resume(self) -> bool:
+        """Wizard was interrupted mid-flow; resume it on next launch."""
+
+        with self._lock:
+            return self._load_state()["status"] == "in_progress"
 
     def status(self) -> dict[str, Any]:
         state = self.state()
@@ -433,6 +462,7 @@ class OnboardingService:
             "step": state["step"],
             "completed": state["status"] == "completed",
             "should_auto_start": state["should_auto_start"],
+            "needs_resume": state["needs_resume"],
             "completed_at": state["completed_at"],
             "purposes": state.get("purposes"),
             "tier": state.get("tier"),
@@ -825,6 +855,8 @@ class OnboardingService:
             state = self._load_state()
             state["status"] = "dismissed"
             self._save_state(state)
+        # 用户明确选择跳过：这才把首启“已展示”标记落库。
+        self._mark_first_run_done(True)
         return self.state()
 
     def complete(self, route_id: str | None = None, *, force: bool = False) -> dict[str, Any]:
@@ -857,6 +889,8 @@ class OnboardingService:
             else:
                 state.pop("completed_forced", None)
             self._save_state(state)
+        # 用户明确选择完成：这才把首启“已展示”标记落库。
+        self._mark_first_run_done(True)
 
         # Refresh model registration best-effort after finishing the wizard.
         with contextlib.suppress(Exception):
@@ -871,6 +905,8 @@ class OnboardingService:
                         path.unlink()
             self._save_state(copy.deepcopy(DEFAULT_STATE))
         self._detect_cache = None
+        # 重置后两套状态源一起回到“未引导”：settings 标记同步清空，可重新进入引导。
+        self._mark_first_run_done(False)
         return self.state()
 
     def _validate_route(self, route_id: str) -> dict[str, Any]:
@@ -1043,18 +1079,17 @@ class OnboardingService:
             )
 
         # ---- blender-mcp
+        # Reuse the same ExternalMcpService discovery as the external MCP page:
+        # persisted setting > env > built-in > bounded common / fixed-drive
+        # locations. Discovery only inspects directories; it never probes,
+        # trusts or launches the install from here.
         mcp_dir = None
-        tools_root = Path(os.environ["LAH_TOOLS_ROOT"]) if os.environ.get("LAH_TOOLS_ROOT") else home / "AItools"
-        for candidate in (
-            Path(os.environ.get("LAH_BLENDER_MCP_DIR", "")) if os.environ.get("LAH_BLENDER_MCP_DIR") else None,
-            Path(os.environ.get("BLENDER_MCP_DIR", "")) if os.environ.get("BLENDER_MCP_DIR") else None,
-            tools_root / "mcp" / "blender-mcp",
-            tools_root / "blender-mcp",
-            home / "blender-mcp",
-        ):
-            if candidate is not None and candidate.is_dir():
-                mcp_dir = candidate
-                break
+        try:
+            detected_dir = self.c.external_mcp.blender_mcp_dir()
+            if detected_dir is not None:
+                mcp_dir = Path(detected_dir)
+        except Exception:  # noqa: BLE001 - detection must fall back to missing
+            mcp_dir = None
         if mcp_dir is not None:
             detail = f"已检测到 blender-mcp：{mcp_dir}"
             if probe:
@@ -2198,9 +2233,11 @@ class OnboardingService:
                 }
             )
 
-        if created:
-            with self._lock:
-                state = self._load_state()
+        handled_ids = {item["component_id"] for item in created}
+        handled_ids.update(item["component_id"] for item in skipped)
+        with self._lock:
+            state = self._load_state()
+            if created:
                 merged = list(state.get("deployments") or [])
                 for item in created:
                     # Drop the stale prior record for this component so a resumed
@@ -2212,7 +2249,32 @@ class OnboardingService:
                 if state["status"] in {"not_started", "dismissed"}:
                     state["status"] = "in_progress"
                     state["started_at"] = state.get("started_at") or _now()
-                self._save_state(state)
+            # 失败尝试持久化：已处理（成功/跳过/在途）的组件清除旧失败记录，
+            # 本次新失败条目按 component_id 覆盖写入，供向导组件行展示原因与建议。
+            prior_errors = [
+                e for e in state.get("deploy_errors") or [] if e.get("component_id") not in handled_ids
+            ]
+            fresh_errors = [
+                {
+                    "component_id": e.get("component_id"),
+                    "component_title": next(
+                        (c.get("title") for c in components if c["id"] == e.get("component_id")),
+                        "",
+                    ),
+                    "model_id": e.get("model_id"),
+                    "model_name": e.get("name"),
+                    "error": e.get("error"),
+                    "hint": e.get("hint"),
+                    "failed_at": _now(),
+                }
+                for e in errors
+            ]
+            known = {e.get("component_id") for e in prior_errors}
+            for e in fresh_errors:
+                if e["component_id"] not in known:
+                    prior_errors.append(e)
+            state["deploy_errors"] = prior_errors
+            self._save_state(state)
 
         return {
             "created": created,
@@ -2226,9 +2288,11 @@ class OnboardingService:
     def deployment_status(self) -> list[dict[str, Any]]:
         state = self._load_state()
         result: list[dict[str, Any]] = []
+        handled_ids: set[str] = set()
         for rec in state.get("deployments") or []:
             if not isinstance(rec, dict):
                 continue
+            handled_ids.add(str(rec.get("component_id") or ""))
             dep_id = str(rec.get("deployment_id") or "")
             dep = None
             try:
@@ -2257,6 +2321,29 @@ class OnboardingService:
                     "logs": logs,
                     "paused": status == "paused" or bool(rec.get("paused")),
                     "resumed_from": rec.get("resumed_from") or "",
+                }
+            )
+        # 创建失败、没有 deployment 记录的组件：以 failed 行回传原因与修复建议，
+        # 向导可据此展示失败组件并提供单项重试（复用 deploy(component_id=...)）。
+        for err in state.get("deploy_errors") or []:
+            cid = str(err.get("component_id") or "")
+            if not cid or cid in handled_ids:
+                continue
+            result.append(
+                {
+                    "component_id": cid,
+                    "component_title": err.get("component_title"),
+                    "deployment_id": "",
+                    "model_id": err.get("model_id"),
+                    "model_name": err.get("model_name"),
+                    "status": "failed",
+                    "progress": 0,
+                    "current_stage": None,
+                    "error": err.get("error"),
+                    "hint": err.get("hint"),
+                    "logs": "",
+                    "paused": False,
+                    "resumed_from": "",
                 }
             )
         return result
@@ -2356,6 +2443,32 @@ class OnboardingService:
             except Exception as exc:  # noqa: BLE001
                 errors.append({"component_id": rec.get("component_id"), "deployment_id": dep_id, "error": str(exc)})
         return {"paused": paused, "errors": errors}
+
+    def resume_deployments(self, component_id: str | None = None) -> dict[str, Any]:
+        """Resume paused / cancelled / failed onboarding deployment jobs.
+
+        Reuses the engine resume path (retained breakpoints) instead of
+        submitting a brand-new duplicate job.
+        """
+
+        state = self._load_state()
+        resumed: list[dict[str, Any]] = []
+        errors: list[dict[str, Any]] = []
+        for rec in state.get("deployments") or []:
+            if not isinstance(rec, dict):
+                continue
+            if component_id and rec.get("component_id") != component_id:
+                continue
+            dep_id = str(rec.get("deployment_id") or "")
+            try:
+                dep = self.c.store.get_deployment(dep_id)
+                status = str((dep or {}).get("status") or "")
+                if status in {"paused", "cancelled", "failed"}:
+                    self.c.engine.resume(dep_id)
+                    resumed.append({"component_id": rec.get("component_id"), "deployment_id": dep_id, "status": status})
+            except Exception as exc:  # noqa: BLE001
+                errors.append({"component_id": rec.get("component_id"), "deployment_id": dep_id, "error": str(exc)})
+        return {"resumed": resumed, "errors": errors}
 
     # ---------------------------------------------------------- plan persistence
     def export_plan(self) -> dict[str, Any]:
@@ -2671,8 +2784,15 @@ class OnboardingService:
         with self._trial_lock:
             return self._trial_status_locked()
 
-    def start_model_trials(self, candidate_ids: list[str]) -> dict[str, Any]:
-        """Validate selected configs and start sequential download + benchmark."""
+    def start_model_trials(self, candidate_ids: list[str], *, disk_write_ack: bool = False) -> dict[str, Any]:
+        """Validate selected configs and start sequential download + benchmark.
+
+        Configs whose ``fit.uses_disk_streaming`` is true may need SSD streaming
+        / the Windows pagefile during the test.  Whether disk writes actually
+        occur depends on available RAM and the real run; starting them still
+        requires an explicit informed acknowledgment from the caller.  Other
+        configs keep the old behavior and need no extra confirmation.
+        """
 
         wanted = [str(cid) for cid in (candidate_ids or []) if str(cid).strip()]
         wanted = list(dict.fromkeys(wanted))
@@ -2686,6 +2806,12 @@ class OnboardingService:
         selected = [by_id[cid] for cid in wanted if cid in by_id and by_id[cid].get("testable")]
         if not selected:
             raise OnboardingError("所选配置当前不可测试")
+        disk_spill = [cfg for cfg in selected if trials.config_uses_disk_streaming(cfg)]
+        if disk_spill and not disk_write_ack:
+            names = "、".join(str(cfg.get("name") or cfg.get("model_id") or "") for cfg in disk_spill[:3])
+            raise OnboardingError(
+                f"所选配置（{names}）可能写入磁盘并变慢，请先勾选知情确认后再开始测试"
+            )
 
         with self._trial_lock:
             current = self._trial_status_locked()

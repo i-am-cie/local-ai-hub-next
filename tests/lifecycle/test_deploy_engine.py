@@ -2,14 +2,19 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import namedtuple
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from local_ai_hub.lifecycle.container import AppContainer
+from local_ai_hub.lifecycle.deploy import engine as engine_module
 from local_ai_hub.lifecycle.deploy.adapters.base import RuntimeAdapter
+from local_ai_hub.lifecycle.deploy.adapters.ollama import resolve_ollama_models_dir
 from local_ai_hub.lifecycle.deploy.context import DeployContext, DeployError
 from local_ai_hub.lifecycle.deploy.engine import DeploymentConflict, DeploymentEngine
+
 from .conftest import make_hardware
 
 
@@ -324,3 +329,121 @@ def test_fit_map_and_catalog_payload(engine_factory):
     payload = container.catalog_payload()
     assert all(m["fit"]["usable"] for m in payload["models"])
     assert payload["total"] < 47
+
+
+# ------------------------------------------------------------ disk preflight
+
+
+def _disk_usage(free_gb: float):
+    usage = namedtuple("usage", ["total", "used", "free"])
+    return usage(100 * 1024**3, 99 * 1024**3, free_gb * 1024**3)
+
+
+def test_disk_preflight_blocks_when_ollama_models_disk_is_full(engine_factory, monkeypatch, tmp_path):
+    engine, _ = engine_factory()
+    monkeypatch.setenv("OLLAMA_MODELS", str(tmp_path / "ollama-models"))
+    ollama_dir, _basis = resolve_ollama_models_dir()
+
+    seen: list[str] = []
+
+    def fake_disk_usage(path):
+        seen.append(str(Path(path).resolve()))
+        free_gb = 1.0 if Path(path).resolve() == ollama_dir.resolve() else 200.0
+        return _disk_usage(free_gb)
+
+    monkeypatch.setattr(engine_module.shutil, "disk_usage", fake_disk_usage)
+
+    notes: list[str] = []
+    err = engine._disk_preflight_error(
+        {"id": "m", "size_gb": 5.0}, {}, "ollama", note_sink=notes.append
+    )
+    assert err is not None and "磁盘空间不足" in err
+    assert str(ollama_dir.resolve()) in seen
+    assert notes == []
+
+
+def test_disk_preflight_passes_when_ollama_models_disk_has_space(engine_factory, monkeypatch, tmp_path):
+    engine, _ = engine_factory()
+    monkeypatch.setenv("OLLAMA_MODELS", str(tmp_path / "ollama-models"))
+    ollama_dir, _basis = resolve_ollama_models_dir()
+
+    seen: list[str] = []
+
+    def fake_disk_usage(path):
+        seen.append(str(Path(path).resolve()))
+        return _disk_usage(200.0)
+
+    monkeypatch.setattr(engine_module.shutil, "disk_usage", fake_disk_usage)
+
+    notes: list[str] = []
+    err = engine._disk_preflight_error(
+        {"id": "m", "size_gb": 5.0}, {}, "ollama", note_sink=notes.append
+    )
+    assert err is None
+    assert str(ollama_dir.resolve()) in seen
+    assert str(Path(engine.paths.work_dir).resolve()) in seen
+    assert notes == []
+
+
+def test_disk_preflight_uses_default_ollama_dir_without_env(engine_factory, monkeypatch):
+    engine, _ = engine_factory()
+    monkeypatch.delenv("OLLAMA_MODELS", raising=False)
+
+    seen: list[str] = []
+
+    def fake_disk_usage(path):
+        seen.append(str(Path(path).resolve()))
+        return _disk_usage(200.0)
+
+    monkeypatch.setattr(engine_module.shutil, "disk_usage", fake_disk_usage)
+
+    err = engine._disk_preflight_error({"id": "m", "size_gb": 5.0}, {}, "ollama")
+    assert err is None
+    expected = (Path.home() / ".ollama" / "models").resolve()
+    assert str(expected) in seen
+
+
+@pytest.mark.parametrize("remote", ["http://127.0.0.1:11434/models", r"\\server\share\models"])
+def test_disk_preflight_skips_unreliable_remote_ollama_path(engine_factory, monkeypatch, remote):
+    engine, _ = engine_factory()
+    monkeypatch.setenv("OLLAMA_MODELS", remote)
+
+    seen: list[str] = []
+
+    def fake_disk_usage(path):
+        seen.append(str(Path(path).resolve()))
+        return _disk_usage(200.0)
+
+    monkeypatch.setattr(engine_module.shutil, "disk_usage", fake_disk_usage)
+
+    notes: list[str] = []
+    err = engine._disk_preflight_error(
+        {"id": "m", "size_gb": 5.0}, {}, "ollama", note_sink=notes.append
+    )
+    assert err is None
+    assert notes and any("远程/网络位置" in n or "跳过" in n for n in notes)
+    # 不可靠的 Ollama 存储盘不参与预检；只有应用工作目录被校验。
+    assert seen == [str(Path(engine.paths.work_dir).resolve())]
+
+
+def test_disk_preflight_python_runtime_checks_work_dir_only(engine_factory, monkeypatch):
+    engine, _ = engine_factory()
+    resolver_calls: list[Any] = []
+    monkeypatch.setattr(
+        engine_module,
+        "resolve_ollama_models_dir",
+        lambda: (resolver_calls.append(True), (None, "spy"))[1],
+    )
+
+    seen: list[str] = []
+
+    def fake_disk_usage(path):
+        seen.append(str(Path(path).resolve()))
+        return _disk_usage(1.0)
+
+    monkeypatch.setattr(engine_module.shutil, "disk_usage", fake_disk_usage)
+
+    err = engine._disk_preflight_error({"id": "m", "size_gb": 5.0}, {}, "python")
+    assert err is not None and "磁盘空间不足" in err
+    assert resolver_calls == []
+    assert str(Path(engine.paths.work_dir).resolve()) in seen

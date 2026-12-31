@@ -120,8 +120,15 @@ def test_onboarding_mutation_and_deploy_routes(container):
         assert all(item["component_id"] not in {"blender", "blender_mcp"} for item in payload["errors"])
 
         deployments = client.get("/api/onboarding/deployments").json()["deployments"]
-        assert len(deployments) == len(payload["created"])
-        assert {d["component_id"] for d in deployments} == created_components
+        recorded = {d["component_id"]: d for d in deployments}
+        # 已创建任务的组件在列并带部署记录；创建失败的组件以 failed 行回传（deployment_id 为空）。
+        assert created_components <= set(recorded)
+        for cid in created_components:
+            assert recorded[cid]["deployment_id"]
+        for row in deployments:
+            if row["status"] == "failed":
+                assert row["deployment_id"] == ""
+                assert row["error"]
 
         state = client.get("/api/onboarding/state").json()
         assert state["status"] == "in_progress" and state["route_id"] == "drama"

@@ -567,8 +567,11 @@ def test_tts_provider_success_and_failure(service: DramaService) -> None:
         bad.execute(request)
 
 
-def test_ffmpeg_provider_success_preview_and_failure(service: DramaService) -> None:
+def test_ffmpeg_provider_success_preview_and_failure(monkeypatch: pytest.MonkeyPatch, service: DramaService) -> None:
     project = _create_project(service)
+    # Focus of this test is provider orchestration; media validation of the
+    # composed temp file is covered in test_drama_compose_ffmpeg.py.
+    monkeypatch.setattr(adapters, "_validate_compose_output", lambda _path: {"decoded": True})
     project_id = project["id"]
 
     def make_video_artifact(shot_id: str, simulated: bool) -> dict[str, Any]:

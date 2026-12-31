@@ -4,7 +4,37 @@ All notable changes to this project are documented here. The project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.31.0] - 2026-12-31
+
+### Added
+
+- **简单模式本机 GGUF 首次使用闭环**：简单模式「模型下载」选中 `.gguf` 后，同页显示「运行引擎（llama.cpp）」引导：可选择已有含 `llama-server.exe` 的文件夹并检查、持久化复用（无需环境变量、不改系统 PATH）；Windows x64 下经用户明确同意，可按固定官方 `ggml-org/llama.cpp` `b13833` CPU 便携运行时（`llama-b13833-bin-win-cpu-x64.zip`，27,825,834 字节，SHA-256 `b86e7b5691e792a8ea4686eb2039edab8cb44b50ae84700313e3fd9f7242becf`）在线准备到当前数据目录隔离环境目录，或校验后导入同一官方离线包；提供来源、大小、目录说明、进度、取消、重试与固定摘要校验。已托管卡片同页支持「测试一下」与原始问题输入，只把问题发给本机刚启动的模型并显示结果；失败提供下一步与原因；启动、停止、移除登记有进度并同步计数，移除登记不删除、不改写原 GGUF。全程不接管外部已运行服务。
+- **本机已有 GGUF 交给平台托管（桌面 UI / REST / MCP）**：专业模式「模型库」支持顶部「选择已有 GGUF…」及扫描卡片「用平台托管 / 移除登记」，简单模式支持选择 `.gguf`、同页运行引擎准备/选择、托管、测试、停止与移除登记。平台只读引用既有 `.gguf` 原文件（不下载、不复制、不硬链接、不改写），由本机受信 `llama-server.exe` 或经用户同意准备/校验的隔离官方 CPU 运行时启动，并按平台自有 PID、创建时间、命令行与端口归属管理；停止/重启只回收自有进程。运行时兼容「设置 → 本机扫描」中的 `llama.cpp 目录`、`LLAMA_CPP_DIR` 与受控本地配置；默认 CPU（`n_gpu_layers=0`、`ctx_size=2048`），不自动探测 GPU 层。按 UID 入口为 `POST /api/models/{uid}/manage` 与 MCP `manage_existing_gguf`（受 `mcp_write_access` 写权限门控）；外部服务、外部进程或端口占用不接管、不终止、不删除。
+- **可维护的安装器卸载安全回归入口**：`tests/installer_safety/` 提供无外部路径参数、每次在系统临时目录新建唯一运行目录的隔离测试入口（拒绝复用旧目录；仅编译无安装节的 TEST-ONLY 桩，不触碰宿主真实安装、注册表或用户数据），用真实字节锁夹具与父级目录联接夹具验证共享安全逻辑。
+
+### Fixed
+
+- **安装器卸载数据保护与作用域隔离**：`installer/LocalAIHub.iss` 与共享安全逻辑 `installer/LocalAIHub.safety.iss` 移除卸载前的 `taskkill /F /IM LocalAIHub.exe /T` 与无条件开机启动项删除，取消卸载不再有副作用；初始化阶段只读检查本安装数据目录的实例与控制状态，运行中交互提示退出并中止，静默以退出码 5 中止，不按进程映像名杀进程，不影响其他路径或作用域的同名实例。数据目录、归属标记与开机启动项按 `IsAdminInstallMode` 区分 HKCU/HKLM；开机启动项仅在 `Run\LocalAIHub` 精确指向本次 `{app}\LocalAIHub.exe` 时清理，保留升级目录/数据与正常安装后的自检。默认保留所有用户数据；兼容保留 `/DELETEDATA=1` 并**收紧**为：仅当当前作用域注册表 token 与 `.local-ai-hub-installer-owner` 标记匹配、路径每一级父目录和目标都是普通目录（拒绝父级/子级 junction 等重解析点及无法确认的路径查询）、实例明确已退出且字节锁已释放时，才按项目实际生成位置的固定**白名单**逐文件清理已知应用状态/缓存，**不递归删除目录**，不删除 GGUF、作品、日志、运行时、用户放入的其他文件或链接目标；根 `settings.json` 等通用或位置不符的文件、混用/不明目录全部保留并提示手动检查。清理前（卸载确认后以及每个锁/白名单文件删除前）重新核对路径安全、归属、实例与锁占用；确认后实例又启动或归属变化则保留全部锁/数据，不强杀。新安装使用系统 `UuidCreate` 生成唯一 GUID 归属 token（不再按秒生成，生成失败不认领目录）；旧时间戳 token 升级继续按原 token 匹配保留。进程状态区分已退出（`OpenProcess` 错误 87 或退出码非 259）与无法确认（访问被拒/其他错误/`GetExitCodeProcess` 失败），并对锁文件做真实非阻塞字节锁探测；元数据损坏、只有锁无元数据或锁被持有均阻止清理。父级为目录联接、下一层为普通目录且含相同归属标记与样本文件的路径同样拒绝，链接及目标数据原样保留。
+- **扫描根目录直属 GGUF 漏扫**：`discovery.py` 对每个生效扫描根同时收集根目录直属 `.gguf` 与子目录模型，每条完整 GGUF 独立 per-file 登记（按真实路径去重，`install_path`/`metadata.gguf_path` 指向原文件）；跳过 `mmproj`/`projector`/视觉投影器与分片，保持每根 150 条、models-- 200 条与截止时限；旧目录形态记录仍可解析托管，多个独立 GGUF 可分别选择正确文件。
+- **llama.cpp 目录持久化位置兼容**：`llamacpp.py` 按显式文件 → `data_dir` → `data_dir.parent` → `core_data_dir` 依次查找并跳过坏 JSON，解决扫描/设置页写入的 `local_overrides.json` 与旧 adapter 读取位置不一致导致的误报未检测到受信 llama.cpp；重开找回可复用。
+- **Blender MCP 固定本地盘探测与入口复用**：仅保留系统 `GetDriveTypeW` 判定的固定本地盘，排除可移动盘、网络盘、光驱、RAM disk 与未知盘，仍只查固定候选布局，不递归、不探端口、不执行脚本；入门引导复用 `ExternalMcpService.blender_mcp_dir()`，与外部 MCP 接入页结果一致，发现条目保持 `enabled=false` 不自动信任或启动。
+- **H3/tela 出片保护与成片校验**：默认配方保持 960×544 / 107 帧 / NVFP4，不降级；渲染在目标目录独占临时目录输出，先校验 MP4 容器与视频内容（优先 ffprobe，缺失时用 ffmpeg 全解码校验编码、分辨率、帧数、时长等，拒绝空文件、伪造或严重截断），通过后才原子替换目标成片；失败、超时或校验失败保留原成片并只清理本次临时物。尊重 `TELA_SPILL_DIR`，不可用时回退到可写本地隔离目录，移除对固定机器盘符的依赖；`TelaH3Provider` 原子写 prompt，去掉成片整文件重复读写；新增通用 `validate_video_playable()`（ffprobe 优先、缺失时 ffmpeg 全解码回退）。H3 NVFP4 权重匹配新增精确下划线别名 `minimax_h3_ref2va_nvfp4.safetensors`，保留官方连字符名与既有精确兼容别名，不接受子串/前缀匹配，INT8/FP8 不误选。`FFmpegComposeProvider._concat` 改为临时目录输出并校验可解码视频与有效时长后原子替换，失败或超时保留旧片并清理临时物；concat 复用共享 `toolchain.find_ffmpeg()`（PATH + 包内回退），找不到时明确失败关闭；Compose 能力探测同步改用 `find_ffmpeg()`。
+- **新机无系统 ffmpeg/ffprobe 的验片回退与正式打包媒体门禁**：`LocalAIHub.spec` 动态收集官方 `imageio-ffmpeg` 打包层数据、ffmpeg 二进制与许可（`importlib.metadata` + `find_spec`，不硬编码虚拟环境路径或版本）；开发构建缺包时保持告警。新增 fail-closed 的 `scripts/check_bundle_media.py`：`build_desktop.ps1` 构建完成后与 `build_installer.ps1` 调用 ISCC 前自动确认 onedir 存在包内 `imageio_ffmpeg/binaries/ffmpeg*.exe` 且可实际运行（`-version` 退出 0 并输出 ffmpeg）、`imageio_ffmpeg-*.dist-info/licenses/LICENSE*` 非空、`THIRD_PARTY_NOTICES.md` 含 imageio-ffmpeg/FFmpeg/BSD/GPL 许可归属信息；缺失或检查失败即非零退出并阻止正式发布。`THIRD_PARTY_NOTICES.md` 拆分包装层 BSD-2-Clause 与包内 FFmpeg 9.0.2 GPL 系二进制的归属、版本、哈希与源码获取说明，并注明上游 wheel 不含 ffprobe。
+- **模型测试向导磁盘写入知情确认**：仅当所选测试配置存在写入磁盘风险（`fit.uses_disk_streaming`）时，操作区显示简短风险说明与短勾选框；未勾选时开始按钮禁用并提示，确认仅对当前选择有效，改选配置或每次开始测试后重置。后端 `OnboardingService.start_model_trials(..., disk_write_ack=...)` 与 `POST /api/onboarding/trials/start` 同步强制校验，未确认的 spill 配置直接拒绝；不写盘配置流程不变。
+- **首次引导状态一致性与失败恢复**：向导中途关闭或崩溃后再次启动自动回到中断步骤，并保留已选用途、档位与模型选择；首启“已展示”标记只在用户明确跳过或完成后落库，重置时与 `onboarding.json` 一并清空，老用户不再被自动打扰。创建失败、暂无部署记录的组件在向导行内展示组件名、失败原因与修复建议，可单项重试或继续；暂停任务提供“继续”续跑，取消/失败提供“重新开始/重试”；完成页仅保留一个“完成引导”主入口，步骤为空时不再渲染空步骤条卡片。
+- **简单模式首页与向导界面收尾**：主窗口最小尺寸降至 1180×720（内容区可滚动，1280×720 可用）；简单模式首页三张主操作卡在首屏单行呈现，首页只保留一条必要落盘风险提示；“我的作品”改为通栏紧凑横向入口并保留查看按钮；“开始使用/完成引导”主入口置于 Star 之前，完成页统计按真实数据展示；新增带高对比对勾的 `CheckBox` 及禁用态样式。
+- **部署磁盘预检与 Ollama 存储口径**：`DeploymentEngine` 预检同时检查工作目录与 Ollama 实际模型目录（`OLLAMA_MODELS` 或默认 `~/.ollama/models`）；远程/UNC/无法读取位置不误拦，并通过部署日志记录依据与限制；Ollama adapter 与引擎统一使用该解析结果，Python/ComfyUI 仍检查工作目录所在盘。
+- **远程目录缓存与显式档位策略**：启动恢复远端缓存时，同版本但 `content_digest` 不同且通过校验的缓存快照可覆盖内置事实并跨重启保留，旧版本不回滚；`load_remote_cache` 校验新版 envelope.digest，拒绝截断或手改缓存；`build_tier_plan` 对显式策略（installed_first/speed/quality/low_resource/extreme）实际改变文本候选排序，默认策略保持既有优先序。
+
+### Changed
+
+- **桌面依赖与文档**：README 拆分核心 CLI 与桌面 GUI 依赖说明，`docs/DESKTOP.md` 更新入口与构建说明；同步 ARCHITECTURE / LIFECYCLE_ARCHITECTURE / SUPABASE / USER_GUIDE / DRAMA 文档（DRAMA 修正 H3 checkpoint 为 `minimax-h3-ref2va-nvfp4.safetensors`、sampler `euler`、默认 seed 20261216），并规范 `scripts/build_model_profiles.py`、`scripts/expand_model_profiles.py` 与 `cli.py` 的格式/UTC 用法。
+
+### Tests
+
+- 新增 `tests/test_v0305_h3_tela_atomic.py`、`tests/test_drama_compose_ffmpeg.py`、`tests/test_bundle_media_check.py`、`tests/test_v0305_llama_runtime.py`、`tests/test_v0305_first_use_ui.py`、`tests/test_v0305_host_gguf_ui.py`、`tests/test_v0305_simple_home_ui.py`、`tests/test_v0305_trial_disk_consent.py`、`tests/test_main_window_chrome.py` 及 `tests/lifecycle/` 中已有 GGUF/引擎/运行时/扫描/首启相关回归；覆盖原子出片与失败保留、ffmpeg 回退与打包媒体门禁、固定运行时规格与安全解压、本机 GGUF 选择到移除、磁盘知情确认、首启恢复、部署磁盘预检与远端缓存策略。
+- 扩充 `tests/test_installer_v0130.py`：安装器契约同时读取 `LocalAIHub.iss` 与 `LocalAIHub.safety.iss`，覆盖卸载安全/数据保护合约（禁止 `taskkill`/递归删除、取消初始化只读、运行中静默非零中止、作用域隔离、精确路径自启匹配、GUID 归属令牌、逐级重解析点检查、进程三态/字节锁探测、清理前重核、白名单收窄）及 `docs/DESKTOP.md`/`docs/USER_GUIDE.md`/`README.md`/`CHANGELOG.md` 文档一致性检查；`tests/installer_safety/` 提供隔离行为回归入口与真实字节锁夹具，验证共享安全逻辑（不执行真实安装/卸载）。
+- 标准回归见仓库 CI 配置（含核心测试、隔离桌面 GUI 分片与覆盖率门禁）；发布前已对版本、锁、vendor、代码质量与受影响测试做核查，结果记录在发布证据中。
 
 ## [0.30.5] - 2026-12-30
 
@@ -933,7 +963,7 @@ v0.22.0 反馈中心的发布治理与版本一致性修复（功能与 v0.22.0 
 
 - **onedir 构建**：`LocalAIHub.spec` 改为 `EXE(exclude_binaries=True)` + `COLLECT(name="LocalAIHub")`，产物 `dist\LocalAIHub\LocalAIHub.exe` + `_internal`（Qt/Python/VC runtime/资源共享，不再每次启动解压到 `%TEMP%`）。`scripts\build_desktop.ps1` 两遍构建后在最终目录刷新并回填 `_internal\local_ai_hub\data\integrity_manifest.json(.sig)`。
 - **多文件完整性清单**：`security/integrity.py` 识别 onedir 的安装根目录；`scripts/release_security.py` 新增 `--onedir-root` 与 `--asset-name`，清单覆盖 EXE + `_internal` 下 Qt/Python/VC runtime/`integrity*.pyd`/`base_library.zip` 等 16 个关键文件，保留 Ed25519 签名验签与反调试。
-- **Inno Setup 安装器**：`installer/LocalAIHub.iss` + `scripts/build_installer.ps1`（工具经 winget `JRSoftware.InnoSetup` 正规安装）。用户级默认 `%LOCALAPPDATA%\Programs\Local AI Hub`，`/ALLUSERS` 所有用户安装到 `Program Files`；`/VERYSILENT /DIR= /DATADIR= /LOG=`；数据目录自定义页（`/DATADIR=`/`--DATADIR=`）；创建/勾选开始菜单与桌面快捷方式；登记 ARP（DisplayName/DisplayVersion/Publisher/InstallLocation/DisplayIcon/UninstallString）、App Paths、`Software\LocalAIHub\DataDir`；安装后校验关键运行文件并执行 `--security-status`；卸载默认保留数据、询问或 `/DELETEDATA=1` 删除，并清理快捷方式/注册表/安装目录。附 NSIS 对照脚本 `installer\LocalAIHub.nsi`（仅 A/B，不进入主发行）。
+- **Inno Setup 安装器**：`installer/LocalAIHub.iss` + `scripts/build_installer.ps1`（工具经 winget `JRSoftware.InnoSetup` 正规安装）。用户级默认 `%LOCALAPPDATA%\Programs\Local AI Hub`，`/ALLUSERS` 所有用户安装到 `Program Files`；`/VERYSILENT /DIR= /DATADIR= /LOG=`；数据目录自定义页（`/DATADIR=`/`--DATADIR=`）；创建/勾选开始菜单与桌面快捷方式；登记 ARP（DisplayName/DisplayVersion/Publisher/InstallLocation/DisplayIcon/UninstallString）、App Paths、`Software\LocalAIHub\DataDir`；安装后校验关键运行文件并执行 `--security-status`；卸载默认保留数据、询问或 `/DELETEDATA=1` 删除，并清理快捷方式/注册表/安装目录。（历史行为；相关行为已在 `[0.31.0]` 收紧为不按进程名强杀、默认保留全部数据、`/DELETEDATA=1` 仅清理确认归属目录的白名单应用状态文件且不递归删目录，详见上方条目。）附 NSIS 对照脚本 `installer\LocalAIHub.nsi`（仅 A/B，不进入主发行）。
 - **数据目录与迁移**：`config.py` 新增安装器注册表 DataDir（frozen 时 HKCU 优先、HKLM 次之，源码模式忽略）；优先级 `--data-dir` > `LAH_DATA_DIR` > 注册表 DataDir > `%LOCALAPPDATA%\LocalAIHub\data`；`migrate_legacy_data` 首次启动复制旧默认目录的设置、生命周期与漫剧项目（不覆盖、不删旧数据，幂等标记）。
 - **在线更新 Setup 路径**：`app_update.py` 优先选择 `LocalAIHub-Setup-*.exe` 并记录 `package_kind/asset_name`；安装版生成 `apply_update.bat` 等待退出后 `/VERYSILENT` 覆盖安装到同一 `/DIR` 与 `/DATADIR`，成功后重启新版，失败记录日志并重启旧版，保留安装包与手动下载兜底；源码/便携模式给出手动运行 Setup 指引。
 - **测试与文档**：新增 `tests/test_installer_v0130.py`（安装器契约、onedir 清单、数据目录优先级/迁移、Setup 资产选择与静默安装脚本）；更新 `test_app_update.py` 文案断言；更新 README、USER_GUIDE、DEVELOPMENT、SECURITY、DESKTOP 与广播板/变更通告。
@@ -946,7 +976,7 @@ v0.22.0 反馈中心的发布治理与版本一致性修复（功能与 v0.22.0 
 ### Verification
 
 - A/B（本机）：onefile v0.12.8 构建 156.5s / 55.7MB / 冒烟 13.3s / 运行期生成 `_MEI*`；onedir+Inno 构建 143.3s + 20.9s / Setup 40.9MB / 安装后 128MB / 冒烟 11.3s / 无 `_MEI*`；NSIS 构建 44.7s / 40.0MB / 安装后 123.4MB / 冒烟 11.5s；两者卸载均无程序/注册表残留（Inno 修删除空的开始菜单目录），数据默认保留。
-- 本机静默安装（自定义目录/数据目录）→ 覆盖升级保留数据 → `--security-status` exit 0（16 文件）→ `--smoke-test` exit 0 → 卸载 `/DELETEDATA=1` 清理程序/快捷方式/ARP/App Paths/数据。
+- 本机静默安装（自定义目录/数据目录）→ 覆盖升级保留数据 → `--security-status` exit 0（16 文件）→ `--smoke-test` exit 0 → 卸载 `/DELETEDATA=1` 清理程序/快捷方式/ARP/App Paths/数据。（历史记录；旧版 `/DELETEDATA=1` 的递归数据删除行为后来已收紧，现状见 `[0.31.0]` 安装器数据保护条目与 `docs/DESKTOP.md`。）
 
 ## [0.12.8] - 2026-12-22
 

@@ -729,7 +729,7 @@ def test_service_github_only_sync_updates_catalog_and_status(tmp_paths: AppPaths
             "message": result["message"],
             "remote_version": 13,
             "updated": True,
-            "content_changed": False,
+            "content_changed": True,
         }
     ]
     # Remote facts fully replace the local snapshot (no stale fields kept).
@@ -759,7 +759,8 @@ def test_service_github_only_sync_updates_catalog_and_status(tmp_paths: AppPaths
 def test_service_fallback_supabase_error_to_github(tmp_paths: AppPaths, fake_clients) -> None:
     sup_state, gh_state = fake_clients
     sup_state.next = SupabaseError("supabase down")
-    payload = _remote_payload(tmp_paths, 13)
+    new_version = _builtin_payload(tmp_paths)["version"] + 1
+    payload = _remote_payload(tmp_paths, new_version)
     gh_state.next = _snapshot(payload, source="github")
     _enable_github(tmp_paths, priority="supabase", fallback=True)
     svc = HubService(paths=tmp_paths, background_sync=False)
@@ -772,7 +773,7 @@ def test_service_fallback_supabase_error_to_github(tmp_paths: AppPaths, fake_cli
     assert result["attempts"][0]["status"] == "error"
     assert "supabase down" in result["attempts"][0]["message"]
     assert result["attempts"][1]["status"] == "updated"
-    assert svc.catalog.version == 13
+    assert svc.catalog.version == new_version
     assert svc.sync_status()["catalog_source_type"] == "github"
     assert svc.sync_status()["last_error"] is None
 
@@ -800,7 +801,8 @@ def test_service_fallback_disabled_keeps_builtin_and_records_error(tmp_paths: Ap
 def test_service_fallback_github_error_to_supabase(tmp_paths: AppPaths, fake_clients) -> None:
     sup_state, gh_state = fake_clients
     gh_state.next = OnlineUpdateError("github down")
-    sup_state.next = _snapshot(_remote_payload(tmp_paths, 13), source="supabase")
+    new_version = _builtin_payload(tmp_paths)["version"] + 1
+    sup_state.next = _snapshot(_remote_payload(tmp_paths, new_version), source="supabase")
     _enable_github(tmp_paths, priority="github", fallback=True)
     svc = HubService(paths=tmp_paths, background_sync=False)
     result = svc.sync_catalog()
@@ -808,6 +810,7 @@ def test_service_fallback_github_error_to_supabase(tmp_paths: AppPaths, fake_cli
     assert result["source_type"] == "supabase"
     assert result["tried_sources"] == ["github", "supabase"]
     assert result["fallback_used"] is True
+    assert svc.catalog.version == new_version
     assert svc.sync_status()["catalog_source_type"] == "supabase"
 
 
@@ -900,11 +903,13 @@ def test_service_same_version_content_change_refreshes_then_debounces(tmp_paths:
 def test_service_explicit_source_and_invalid_source(tmp_paths: AppPaths, fake_clients) -> None:
     sup_state, gh_state = fake_clients
     _enable_github(tmp_paths, priority="supabase", fallback=True)
-    gh_state.next = _snapshot(_remote_payload(tmp_paths, 13), source="github")
+    new_version = _builtin_payload(tmp_paths)["version"] + 1
+    gh_state.next = _snapshot(_remote_payload(tmp_paths, new_version), source="github")
     svc = HubService(paths=tmp_paths, background_sync=False)
     result = svc.sync_catalog(source="github")
     assert result["status"] == "updated"
     assert result["tried_sources"] == ["github"]
+    assert svc.catalog.version == new_version
     bad = svc.sync_catalog(source="ftp")
     assert bad["status"] == "error"
     assert "不支持的目录源" in bad["message"]
@@ -912,10 +917,11 @@ def test_service_explicit_source_and_invalid_source(tmp_paths: AppPaths, fake_cl
 
 def test_service_failover_after_supabase_returns_invalid(tmp_paths: AppPaths, fake_clients) -> None:
     sup_state, gh_state = fake_clients
-    bad = _remote_payload(tmp_paths, 12)
+    new_version = _builtin_payload(tmp_paths)["version"] + 1
+    bad = _remote_payload(tmp_paths, new_version)
     del bad["models"][0]["license"]
-    sup_state.next = {"id": "latest", "version": 13, "payload": bad, "updated_at": "2026-12-20"}
-    gh_state.next = _snapshot(_remote_payload(tmp_paths, 13), source="github")
+    sup_state.next = {"id": "latest", "version": new_version, "payload": bad, "updated_at": "2026-12-20"}
+    gh_state.next = _snapshot(_remote_payload(tmp_paths, new_version), source="github")
     _enable_github(tmp_paths, priority="supabase", fallback=True)
     svc = HubService(paths=tmp_paths, background_sync=False)
     result = svc.sync_catalog()
@@ -923,16 +929,18 @@ def test_service_failover_after_supabase_returns_invalid(tmp_paths: AppPaths, fa
     assert result["attempts"][1]["status"] == "updated"
     assert result["status"] == "updated"
     assert result["source_type"] == "github"
+    assert svc.catalog.version == new_version
 
 
 def test_service_reset_remote_catalog_restores_builtin_source_type(tmp_paths: AppPaths, fake_clients) -> None:
     _sup_state, gh_state = fake_clients
     _enable_github(tmp_paths, priority="github", fallback=False)
-    gh_state.next = _snapshot(_remote_payload(tmp_paths, 13), source="github")
+    new_version = _builtin_payload(tmp_paths)["version"] + 1
+    gh_state.next = _snapshot(_remote_payload(tmp_paths, new_version), source="github")
     svc = HubService(paths=tmp_paths, background_sync=False)
     builtin_version = svc.catalog.version
     svc.sync_catalog()
-    assert svc.catalog.version == 13
+    assert svc.catalog.version == new_version
     reset = svc.reset_remote_catalog()
     assert reset["status"] == "reset"
     assert reset["cache_removed"] is True
@@ -1097,7 +1105,9 @@ def test_api_catalog_test_and_sync_source(
     monkeypatch.setattr(service_module, "SupabaseCatalogClient", _FakeSupabase)
     monkeypatch.setattr(service_module, "GitHubCatalogClient", _FakeGithub)
     FakeSupabaseState.next = SupabaseError("nope")
-    payload = _remote_payload(AppPaths.resolve(data_dir=tmp_path / "data"), 13)
+    data_paths = AppPaths.resolve(data_dir=tmp_path / "data")
+    new_version = _builtin_payload(data_paths)["version"] + 1
+    payload = _remote_payload(data_paths, new_version)
     FakeGithubState.next = _snapshot(payload, source="github")
     # Enable GitHub via REST first.
     resp = api_client.put(
@@ -1117,7 +1127,7 @@ def test_api_catalog_test_and_sync_source(
     assert result["tried_sources"] == ["github"]
     status = api_client.get("/api/v1/settings").json()
     assert status["catalog_source_type"] == "github"
-    assert status["last_sync"]["version"] == 13
+    assert status["last_sync"]["version"] == new_version
     bad = api_client.post("/api/v1/catalog/sync", json={"source": "bogus"})
     assert bad.status_code == 200  # service reports a structured error (not an exception)
     assert bad.json()["status"] == "error"
@@ -1171,7 +1181,8 @@ def test_mcp_online_tools_registered_and_write_gated(tmp_paths: AppPaths, monkey
     from local_ai_hub.lifecycle_bridge import build_lifecycle_container
 
     monkeypatch.setattr(service_module, "GitHubCatalogClient", _FakeGithub)
-    FakeGithubState.next = _snapshot(_remote_payload(tmp_paths, 13), source="github")
+    new_version = _builtin_payload(tmp_paths)["version"] + 1
+    FakeGithubState.next = _snapshot(_remote_payload(tmp_paths, new_version), source="github")
     hub = HubService(paths=tmp_paths, auto_scan=False, background_sync=False)
     container = build_lifecycle_container(tmp_paths, hub=hub)
     tools = {t["name"]: t for t in container.tools.list_tools()}
@@ -1189,8 +1200,13 @@ def test_mcp_online_tools_registered_and_write_gated(tmp_paths: AppPaths, monkey
         assert name in tools, name
         assert tools[name]["write"] is True
     assert tools["install_app_update"]["inputSchema"]["required"] == ["confirm"]
-    assert len(tools) == 93
-    assert len([t for t in tools.values() if t["write"]]) == 51
+    # The existing-GGUF hosting tool is an internal write tool and must stay
+    # registered alongside the online-update tools.
+    assert "manage_existing_gguf" in tools
+    assert tools["manage_existing_gguf"]["write"] is True
+    assert {"model_uid", "model_path", "options"} <= set(tools["manage_existing_gguf"]["inputSchema"]["properties"])
+    assert len(tools) == 94
+    assert len([t for t in tools.values() if t["write"]]) == 52
 
     # Status tool goes through the injected hub and is read-only.
     result = container.tools.execute("get_online_update_status", {})
@@ -1199,9 +1215,11 @@ def test_mcp_online_tools_registered_and_write_gated(tmp_paths: AppPaths, monkey
     assert "app_update" in result
     assert result["app_update"]["current_version"]
 
-    # Write tools are blocked when mcp_write_access is disabled.
+    # Write tools are blocked when mcp_write_access is disabled, including the
+    # newly registered existing-GGUF hosting tool.
     container.settings.update({"features": {"mcp_write_access": False}})
-    for name in write_tools:
+    assert container.settings.feature_enabled("mcp_write_access") is False
+    for name in (*write_tools, "manage_existing_gguf"):
         args = {"confirm": True} if name == "install_app_update" else {}
         with pytest.raises(ToolError, match="写操作已被禁用"):
             container.tools.execute(name, args, allow_write=False)
@@ -1216,6 +1234,7 @@ def test_mcp_online_tools_registered_and_write_gated(tmp_paths: AppPaths, monkey
             "poll_minutes": 0,
             "github": {"enabled": True, "raw_url": "https://raw.githubusercontent.com/o/r/main/catalog.json"},
         },
+        allow_write=True,
     )
     assert updated["priority"] == "github"
     assert updated["poll_minutes"] == 0
@@ -1223,22 +1242,22 @@ def test_mcp_online_tools_registered_and_write_gated(tmp_paths: AppPaths, monkey
     assert updated["github"]["configured"] is True
     assert hub.sync_status()["priority"] == "github"
     with pytest.raises(ToolError, match="未提供任何"):
-        container.tools.execute("update_online_settings", {})
+        container.tools.execute("update_online_settings", {}, allow_write=True)
     with pytest.raises(ToolError):
-        container.tools.execute("update_online_settings", {"priority": "bogus"})
+        container.tools.execute("update_online_settings", {"priority": "bogus"}, allow_write=True)
 
     # sync_catalog_now maps to the shared hub (fake GitHub client, no network).
-    synced = container.tools.execute("sync_catalog_now", {"source": "github"})
+    synced = container.tools.execute("sync_catalog_now", {"source": "github"}, allow_write=True)
     assert synced["status"] == "updated"
     assert synced["source_type"] == "github"
     assert synced["tried_sources"] == ["github"]
-    assert hub.catalog.version == 13
+    assert hub.catalog.version == new_version
     assert hub.sync_status()["catalog_source_type"] == "github"
 
     # install_app_update always needs confirm=true and refuses without a download.
     with pytest.raises(ToolError, match="确认"):
-        container.tools.execute("install_app_update", {"confirm": False})
+        container.tools.execute("install_app_update", {"confirm": False}, allow_write=True)
     with pytest.raises(ToolError, match="尚未下载"):
-        container.tools.execute("install_app_update", {"confirm": True})
+        container.tools.execute("install_app_update", {"confirm": True}, allow_write=True)
     with pytest.raises(ToolError):
-        container.tools.execute("download_app_update", {})
+        container.tools.execute("download_app_update", {}, allow_write=True)

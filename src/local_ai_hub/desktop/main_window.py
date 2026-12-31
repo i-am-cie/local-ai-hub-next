@@ -321,7 +321,9 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle(f"{DESKTOP_APP_NAME} v{APP_VERSION}")
         self.resize(1420, 920)
-        self.setMinimumSize(1180, 760)
+        # 最小高度对齐 720：主内容区可滚动，1280×720 这类紧凑笔记本窗口能自然放下，
+        # 不会被最小尺寸约束钳到 760。
+        self.setMinimumSize(1180, 720)
         self._apply_window_icon()
         # Restore the persisted theme (warm light is default) before building widgets
         # so icons / inline styles are created with the right palette.
@@ -364,12 +366,17 @@ class MainWindow(QMainWindow):
         self.refresh_chrome()
 
     def _should_auto_start_onboarding(self) -> bool:
-        """Open the guided setup wizard only on the very first launch.
+        """Open the wizard on a fresh install, or resume an interrupted wizard.
 
-        The "shown once" flag lives in lifecycle settings so a fresh install
-        (source or frozen) auto-opens exactly once, while skipping/completing
-        and upgrading from an older settings file never re-trigger it. Later
-        access is through the Settings page entry.
+        State source of truth is the onboarding service (``onboarding.json``):
+        - ``not_started``: fresh install, auto-open the wizard;
+        - ``in_progress``: wizard was interrupted (window closed / crash),
+          relaunch returns to the saved step and keeps choices;
+        - ``dismissed`` / ``completed``: never auto-open.
+
+        The legacy settings ``first_run_done`` flag only suppresses old users
+        after an explicit skip/complete; it is **not** written when the wizard
+        merely opens, so an interrupted wizard still resumes on next launch.
         """
 
         if os.environ.get("LAH_SKIP_ONBOARDING") or self.lifecycle is None:
@@ -379,13 +386,10 @@ class MainWindow(QMainWindow):
             done_getter = getattr(settings, "onboarding_first_run_done", None)
             if callable(done_getter) and done_getter():
                 return False
-            should = bool(self.lifecycle.onboarding.should_auto_start())
-            # Persist immediately so closing the window without pressing skip
-            # or complete still counts as "already shown once".
-            mark_done = getattr(settings, "set_onboarding_first_run_done", None)
-            if callable(mark_done):
-                mark_done(True)
-            return should
+            ob = self.lifecycle.onboarding
+            fresh = bool(getattr(ob, "should_auto_start", lambda: False)())
+            resume = bool(getattr(ob, "should_resume", lambda: False)())
+            return fresh or resume
         except Exception:  # noqa: BLE001
             return False
 

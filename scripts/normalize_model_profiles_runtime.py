@@ -24,7 +24,8 @@ LIFE = ROOT / "src" / "local_ai_hub" / "lifecycle" / "data" / "model_catalog.jso
 
 
 def _adapter_for(model: dict[str, Any]) -> str:
-    deploy = model.get("deploy") if isinstance(model.get("deploy"), dict) else {}
+    raw_deploy: Any = model.get("deploy")
+    deploy: dict[str, Any] = raw_deploy if isinstance(raw_deploy, dict) else {}
     keys = [k for k in ("ollama", "llama_cpp", "comfyui", "python") if deploy.get(k)]
     if keys:
         return keys[0]
@@ -74,8 +75,10 @@ def main() -> None:
             runtime_status = "research"
             adapter = ""
             note = "研究候选，尚未接入目录部署链路；不进入一键推荐与测试池"
-        resources = profile.get("resources") if isinstance(profile.get("resources"), dict) else {}
-        weights = resources.get("weights") if isinstance(resources.get("weights"), dict) else {}
+        raw_resources: Any = profile.get("resources")
+        resources: dict[str, Any] = raw_resources if isinstance(raw_resources, dict) else {}
+        raw_weights: Any = resources.get("weights")
+        weights: dict[str, Any] = raw_weights if isinstance(raw_weights, dict) else {}
         backends = [str(b).lower() for b in (resources.get("backends") or [])]
         runtime = str(resources.get("runtime") or "")
         recipes = profile.get("recipes") if isinstance(profile.get("recipes"), list) else []

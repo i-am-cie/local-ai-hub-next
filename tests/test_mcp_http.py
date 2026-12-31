@@ -67,7 +67,6 @@ def test_mcp_http_bridge_requires_independent_token() -> None:
         endpoint = server.start()
         token = server.token()
         assert len(token) >= 32
-        base = endpoint.replace("/api/mcp", "")
 
         def post(headers=None, body=b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}'):
             req = urllib.request.Request(

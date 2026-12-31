@@ -175,3 +175,37 @@ def test_external_mcp_page_registers_local_candidate(qapp, tmp_path, monkeypatch
         page.deleteLater()
         qapp.processEvents()
         container.close()
+
+
+def test_external_mcp_page_saves_blender_dir_and_echoes(qapp, tmp_path, monkeypatch):
+    monkeypatch.setattr(ExternalMcpService, "blender_mcp_dir", staticmethod(lambda: None))
+    monkeypatch.setattr(
+        "local_ai_hub.lifecycle.services.external_mcp._tcp_open",
+        lambda host, port, timeout=0.3: False,
+    )
+    container = AppContainer(LifecyclePaths.resolve(data_dir=tmp_path / "lifecycle"), hardware=StubHardwareDetector())
+    ctx = FakeCtx()
+    page = ExternalMcpPage(container, ctx)
+    try:
+        page.reload()
+        wait_until(qapp, lambda: page._loaded)
+        assert page._blender_dir_edit is not None
+        page._blender_dir_edit.setText("  D:/AItools/mcp/blender-mcp  ")
+        page._save_blender_dir()
+        wait_until(
+            qapp,
+            lambda: container.settings.get()["external_mcp"]["blender_mcp_dir"] == "D:/AItools/mcp/blender-mcp",
+        )
+        # a fresh reload re-reads the persisted setting into the input
+        page.reload()
+        wait_until(
+            qapp,
+            lambda: (
+                page._blender_dir_edit is not None and page._blender_dir_edit.text() == "D:/AItools/mcp/blender-mcp"
+            ),
+        )
+    finally:
+        page.close()
+        page.deleteLater()
+        qapp.processEvents()
+        container.close()

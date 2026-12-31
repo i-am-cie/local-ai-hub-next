@@ -573,6 +573,8 @@ QCheckBox { spacing: 8px; color: $checkbox_fg; }
 QCheckBox::indicator { width: 16px; height: 16px; border-radius: 5px; border: 1px solid $border_strong; background: $input; }
 QCheckBox::indicator:checked { background: $accent; border-color: $accent; }
 QCheckBox:disabled { color: $disabled_fg; }
+QCheckBox::indicator:disabled { background: $disabled_bg; border-color: $input_disabled_border; }
+QCheckBox::indicator:disabled:checked { background: $primary_disabled_bg; border-color: $primary_disabled_bg; }
 
 QProgressBar { background: $progress_bg; border: none; border-radius: 4px; height: 7px; text-align: center; color: transparent; }
 QProgressBar::chunk { background: $accent; border-radius: 4px; }

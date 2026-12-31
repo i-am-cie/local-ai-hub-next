@@ -128,6 +128,14 @@ if ($SkipIntegrityManifest -or -not $hasPrivateKey) {
     Copy-Item -LiteralPath $manifestSigPath -Destination (Join-Path $bundleData 'integrity_manifest.json.sig') -Force
 }
 
+# Fail-closed gate: the final onedir must ship the imageio-ffmpeg fallback binary
+# and its license/third-party notice; abort before reporting success otherwise.
+$mediaCheckScript = Join-Path $root 'scripts\check_bundle_media.py'
+& $python $mediaCheckScript --onedir-root (Join-Path $root 'dist\LocalAIHub')
+if ($LASTEXITCODE -ne 0) {
+    throw "Bundle media check (imageio-ffmpeg fallback) failed with exit code $LASTEXITCODE"
+}
+
 $exe = Join-Path $root 'dist\LocalAIHub\LocalAIHub.exe'
 if (-not (Test-Path -LiteralPath $exe)) {
     throw "Build finished but $exe was not produced"

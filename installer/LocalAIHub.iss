@@ -1,10 +1,10 @@
-; Local AI Hub - Inno Setup installer script (v0.30.5)
-; Build: iscc /DAppVersion=0.30.5 /DSourceDir=... /DOutputDir=... installer\LocalAIHub.iss
+; Local AI Hub - Inno Setup installer script (v0.31.0)
+; Build: iscc /DAppVersion=0.31.0 /DSourceDir=... /DOutputDir=... installer\LocalAIHub.iss
 ; Installs the PyInstaller onedir bundle (LocalAIHub.exe + _internal) and registers
 ; Start Menu / Desktop shortcuts, Add/Remove Programs, App Paths and DataDir.
 
 #ifndef AppVersion
-  #define AppVersion "0.30.5"
+  #define AppVersion "0.31.0"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\dist\LocalAIHub"
@@ -97,10 +97,15 @@ Type: files; Name: "{autoprograms}\Local AI Hub\Uninstall Local AI Hub.lnk"
 Type: dirifempty; Name: "{autoprograms}\Local AI Hub"
 
 [Code]
+#include "LocalAIHub.safety.iss"
+
 var
   DataDirPage: TInputDirWizardPage;
   DeleteUserData: Boolean;
+  RequestedDeleteData: Boolean;
   DataDirToDelete: string;
+  DataDirOwnedByThisInstall: Boolean;
+  DataDirOwnerToken: string;
   DataDirPromptShown: Boolean;
 
 function StripQuotes(const S: string): string;
@@ -126,18 +131,23 @@ begin
   end;
 end;
 
+function InstallScopeRoot: Integer;
+begin
+  // Keep per-user and all-users installations in separate scopes so an
+  // uninstaller never reads or modifies the other installation's data.
+  if IsAdminInstallMode then
+    Result := HKLM
+  else
+    Result := HKCU;
+end;
+
 function RegistryDataDir: string;
 var
   Value: string;
 begin
   Result := '';
-  if RegQueryStringValue(HKCU, 'Software\LocalAIHub', 'DataDir', Value) and (Trim(Value) <> '') then
-  begin
-    Result := Value;
-    Exit;
-  end;
-  if RegQueryStringValue(HKLM, 'Software\LocalAIHub', 'DataDir', Value) and (Trim(Value) <> '') then
-    Result := Value;
+  if RegQueryStringValue(InstallScopeRoot, 'Software\LocalAIHub', 'DataDir', Value) and (Trim(Value) <> '') then
+    Result := AddBackslash(ExpandFileName(Value));
 end;
 
 function DefaultDataDir: string;
@@ -216,6 +226,9 @@ procedure InitializeWizard;
 begin
   DataDirToDelete := '';
   DeleteUserData := False;
+  RequestedDeleteData := False;
+  DataDirOwnedByThisInstall := False;
+  DataDirOwnerToken := '';
   DataDirPromptShown := False;
   DataDirPage := CreateInputDirPage(wpSelectTasks, '数据目录',
     '选择 Local AI Hub 的数据存放位置',
@@ -272,14 +285,31 @@ begin
   end;
 end;
 
-procedure StopRunningApp;
+procedure RemoveOwnedAutostartEntry(RootKey: Integer);
 var
-  ResultCode: Integer;
+  Value: string;
+  AppExe: string;
 begin
-  // Tray apps stay alive after the window closes; end them before uninstalling
-  // so no file handles or lock files remain.
-  Exec('taskkill.exe', '/F /IM LocalAIHub.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Sleep(500);
+  AppExe := ExpandConstant('{app}\LocalAIHub.exe');
+  if not RegQueryStringValue(RootKey, RUN_KEY_PATH, RUN_VALUE_NAME, Value) then
+    Exit;
+  if IsOwnedRunCommand(Value, AppExe) then
+  begin
+    if not RegDeleteValue(RootKey, RUN_KEY_PATH, RUN_VALUE_NAME) then
+      Log('无法移除本安装自己的开机启动项，请手动检查：' + Value);
+  end
+  else
+    Log('保留不属于本安装的开机启动项：' + Value);
+end;
+
+procedure RemoveOwnedAutostartEntries;
+begin
+  // The app writes a per-user Run value; never remove another installation's
+  // same-name value (different executable path). Machine scope is only touched
+  // by an all-users uninstaller.
+  RemoveOwnedAutostartEntry(HKCU);
+  if IsAdminInstallMode then
+    RemoveOwnedAutostartEntry(HKLM);
 end;
 
 procedure CleanupLegacyShortcuts;
@@ -307,9 +337,43 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Missing: string;
-  ExePath, SecurityData: string;
+  ExePath, SecurityData, DataDir, RegToken: string;
   ResultCode: Integer;
+  DataDirExists, DataDirEmpty, DataDirReparse: Boolean;
 begin
+  if CurStep = ssInstall then
+  begin
+    // Record ownership only for a fresh/empty data dir or an existing fresh
+    // install whose marker matches this scope's token. A pre-existing mixed
+    // user directory is never claimed.
+    DataDir := ExpandFileName(GetDataDir(''));
+    DataDirExists := DirExists(DataDir);
+    DataDirReparse := PathIsReparsePoint(DataDir);
+    DataDirEmpty := False;
+    if DataDirExists and (not DataDirReparse) then
+      DataDirEmpty := DirectoryEmpty(DataDir);
+    DataDirOwnedByThisInstall := False;
+    DataDirOwnerToken := '';
+    RegToken := '';
+    if RegQueryStringValue(InstallScopeRoot, 'Software\LocalAIHub', OWNER_REG_VALUE, RegToken) then
+      RegToken := Trim(RegToken)
+    else
+      RegToken := '';
+    if IsSafeDataDir(DataDir) and (not DataDirReparse) then
+    begin
+      if ((not DataDirExists) or DataDirEmpty) then
+      begin
+        DataDirOwnerToken := GenerateOwnerToken;
+        // If the OS GUID source failed, do not claim ownership of any directory.
+        DataDirOwnedByThisInstall := Trim(DataDirOwnerToken) <> '';
+      end
+      else if (RegToken <> '') and MarkerMatchesToken(DataDir, RegToken) then
+      begin
+        DataDirOwnerToken := RegToken;
+        DataDirOwnedByThisInstall := True;
+      end;
+    end;
+  end;
   if CurStep = ssPostInstall then
   begin
     CleanupLeftoverTempFiles;
@@ -331,67 +395,152 @@ begin
         '请重新下载官方安装包后重试；当前文件可能不完整或被篡改。', mbError, MB_OK);
       Abort;
     end;
+    // Persist a per-install data-dir ownership marker only after the installed
+    // payload and security self-check succeeded. If marker persistence fails,
+    // clear ownership instead of claiming an unmarked directory.
+    DataDir := ExpandFileName(GetDataDir(''));
+    if DataDirOwnedByThisInstall and (Trim(DataDirOwnerToken) <> '') then
+    begin
+      if not FileExists(OwnerMarkerPath(DataDir)) and not WriteOwnerMarker(DataDir, DataDirOwnerToken) then
+      begin
+        DataDirOwnedByThisInstall := False;
+        DataDirOwnerToken := '';
+      end
+      else if not MarkerMatchesToken(DataDir, DataDirOwnerToken) then
+      begin
+        DataDirOwnedByThisInstall := False;
+        DataDirOwnerToken := '';
+      end;
+      if DataDirOwnedByThisInstall then
+        RegWriteStringValue(InstallScopeRoot, 'Software\LocalAIHub', OWNER_REG_VALUE, DataDirOwnerToken)
+      else
+        RegDeleteValue(InstallScopeRoot, 'Software\LocalAIHub', OWNER_REG_VALUE);
+    end
+    else
+      RegDeleteValue(InstallScopeRoot, 'Software\LocalAIHub', OWNER_REG_VALUE);
   end;
-end;
-
-procedure RemoveAutostartEntry;
-begin
-  // Remove the per-user (and any machine-wide) autostart Run entry written by the app.
-  RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'LocalAIHub');
-  RegDeleteValue(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Run', 'LocalAIHub');
 end;
 
 function InitializeUninstall: Boolean;
 var
-  Answer: Integer;
-  RegValue: string;
+  Token: string;
 begin
   Result := True;
+  // Read-only initialization: no files, registry values, autostart entries or
+  // processes are touched before the user confirms the uninstall.
   DataDirToDelete := '';
   DeleteUserData := False;
-  StopRunningApp;
-  RemoveAutostartEntry;
-  if RegQueryStringValue(HKCU, 'Software\LocalAIHub', 'DataDir', RegValue) and (Trim(RegValue) <> '') then
-    DataDirToDelete := ExpandFileName(RegValue)
-  else if RegQueryStringValue(HKLM, 'Software\LocalAIHub', 'DataDir', RegValue) and (Trim(RegValue) <> '') then
-    DataDirToDelete := ExpandFileName(RegValue)
-  else
-    DataDirToDelete := ExpandConstant('{localappdata}\LocalAIHub\data');
+  RequestedDeleteData := ParamValue('DELETEDATA', '') = '1';
+  DataDirOwnerToken := '';
+  DataDirOwnedByThisInstall := False;
 
-  if ParamValue('DELETEDATA', '') = '1' then
+  DataDirToDelete := RegistryDataDir;
+  if Trim(DataDirToDelete) = '' then
+    DataDirToDelete := AddBackslash(ExpandFileName(ExpandConstant('{localappdata}\LocalAIHub\data')))
+  else
+    DataDirToDelete := AddBackslash(ExpandFileName(DataDirToDelete));
+
+  Token := '';
+  if RegQueryStringValue(InstallScopeRoot, 'Software\LocalAIHub', OWNER_REG_VALUE, Token) then
+    Token := Trim(Token)
+  else
+    Token := '';
+  DataDirOwnerToken := Token;
+  DataDirOwnedByThisInstall := IsOwnedDataDir(DataDirToDelete, Token);
+
+  if HasLiveOrUncertainInstance(DataDirToDelete) then
   begin
-    DeleteUserData := True;
-    DataDirToDelete := RegistryDataDir;
-    if Trim(DataDirToDelete) = '' then
-      DataDirToDelete := ExpandConstant('{localappdata}\LocalAIHub\data');
-    Exit;
-  end;
-  if not UninstallSilent then
-  begin
-    Answer := MsgBox('是否同时删除用户数据目录？' + #13#10 + DataDirToDelete + #13#10#13#10 +
-      '默认保留用户数据（设置、模型目录配置、漫剧项目等）；选择“否”将保留。',
-      mbConfirmation, MB_YESNO or MB_DEFBUTTON2);
-    DeleteUserData := Answer = IDYES;
+    if UninstallSilent then
+    begin
+      Log('Local AI Hub 正在运行，或单实例锁/进程状态无法确认已退出，已中止卸载；请先退出应用后重试。数据目录：' + DataDirToDelete);
+      ExitProcess(5);
+    end;
+    MsgBox('检测到 Local AI Hub 正在运行，或本安装数据目录的单实例锁/进程状态无法确认（例如权限不足、元数据损坏或锁仍被占用）。' + #13#10 +
+      '请先从系统托盘退出 Local AI Hub，再重新运行卸载。' + #13#10 +
+      '若确认应用已退出仍看到此提示，请手动检查数据目录下的 instance.json 与 local_ai_hub.instance.lock 后重试。' + #13#10 +
+      '卸载程序不会按进程名强制结束程序，也不会影响其他位置的同名实例。',
+      mbError, MB_OK);
+    Result := False;
   end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  LockFile: string;
+  Answer: Integer;
+  FreshOwned: Boolean;
 begin
+  if CurUninstallStep = usUninstall then
+  begin
+    // Runs only after the user confirmed the uninstall in the standard
+    // prompt. Cancelling that prompt has no side effects.
+    DeleteUserData := RequestedDeleteData;
+    if (not UninstallSilent) and (not RequestedDeleteData) then
+    begin
+      Answer := MsgBox('卸载将保留所有模型、作品和你放入的其他文件。' + #13#10#13#10 +
+        '是否同时清理本安装确认拥有的应用配置/缓存？' + #13#10 +
+        '只会清理本次安装创建、带归属标记的数据目录中的已知应用状态文件；' + #13#10 +
+        '不会递归删除目录，也不会删除模型/GGUF、作品、其他文件或链接目标。' + #13#10#13#10 +
+        '选择“否”（默认）将保留全部数据。',
+        mbConfirmation, MB_YESNO or MB_DEFBUTTON2);
+      DeleteUserData := Answer = IDYES;
+    end;
+  end;
   if CurUninstallStep = usPostUninstall then
   begin
     CleanupLegacyShortcuts;
     DeleteFile(ExpandConstant('{autoprograms}\Local AI Hub\Uninstall Local AI Hub.lnk'));
-    // Always remove the empty single-instance lock file; keep the rest of the
-    // data directory unless the user explicitly chose to delete it.
-    if Trim(DataDirToDelete) <> '' then
+    RemoveOwnedAutostartEntries;
+    // Recheck ownership, path safety, process state and lock occupancy after
+    // the user's confirmation. A late restart or a path that changed into a
+    // parent-junction layout must preserve all locks/data.
+    FreshOwned := IsOwnedDataDir(DataDirToDelete, DataDirOwnerToken);
+    if FreshOwned then
     begin
-      LockFile := AddBackslash(DataDirToDelete) + 'local_ai_hub.instance.lock';
-      if FileExists(LockFile) then
-        DeleteFile(LockFile);
+      if InstanceBlocksCleanup(DataDirToDelete) then
+      begin
+        Log('卸载确认后检测到实例重新运行或退出状态/锁占用无法确认，已跳过清理并保留全部数据：' + DataDirToDelete);
+        SuppressibleMsgBox('检测到 Local AI Hub 可能已重新运行，或单实例锁/进程状态无法确认，已跳过清理并保留全部数据：' + #13#10 +
+          DataDirToDelete + #13#10#13#10 +
+          '请先退出应用，再重新运行卸载。卸载程序不会强制结束任何进程。',
+          mbInformation, MB_OK, IDOK);
+      end
+      else
+      begin
+        if CleanupOwnedLockFiles(DataDirToDelete, DataDirOwnerToken) > 0 then
+          Log('已清理本安装自己的单实例锁文件：' + DataDirToDelete);
+        if DeleteUserData then
+        begin
+          if InstanceBlocksCleanup(DataDirToDelete) then
+          begin
+            Log('清理锁后检测到实例重新运行或状态无法确认，已跳过数据清理并保留全部数据：' + DataDirToDelete);
+            SuppressibleMsgBox('清理过程中检测到 Local AI Hub 可能已重新运行，或状态无法确认，已跳过数据清理并保留全部数据：' + #13#10 +
+              DataDirToDelete + #13#10#13#10 +
+              '请先退出应用，再重新运行卸载。',
+              mbInformation, MB_OK, IDOK);
+          end
+          else
+          begin
+            CleanupOwnedDataFiles(DataDirToDelete, DataDirOwnerToken);
+            Log('已清理本安装确认拥有的应用状态文件；数据目录：' + DataDirToDelete);
+            if not DirectoryEmpty(DataDirToDelete) then
+              SuppressibleMsgBox('已清理本安装确认拥有的应用配置/缓存状态文件。' + #13#10 +
+                '数据目录中仍有模型、作品、日志、运行时或其他文件未被递归删除，已原样保留：' + #13#10 +
+                DataDirToDelete + #13#10#13#10 +
+                '如确认不再需要，请退出应用后手动检查并删除该目录中不再需要的文件。',
+                mbInformation, MB_OK, IDOK);
+          end;
+        end;
+      end;
+    end
+    else
+    begin
+      Log('未清理数据目录：无法确认该目录归本次安装可靠所有（含父级联接或归属标记变化），已全部保留：' + DataDirToDelete);
+      if DeleteUserData then
+        SuppressibleMsgBox('未清理数据目录：无法确认该目录由本次安装可靠拥有或其中混有其他文件，已全部保留。' + #13#10 +
+          DataDirToDelete + #13#10#13#10 +
+          '卸载不会递归删除目录。请先确认其中不再需要模型、作品、你放入的其他文件及链接目标；' + #13#10 +
+          '如需清理，请退出应用后手动检查并删除该目录中你自己的文件。',
+          mbInformation, MB_OK, IDOK);
     end;
-    if DeleteUserData and (Trim(DataDirToDelete) <> '') then
-      DelTree(DataDirToDelete, True, True, True);
   end;
 end;

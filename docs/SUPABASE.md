@@ -82,7 +82,7 @@ python scripts/publish_catalog.py
 - 勾选「应用启动时自动检查更新」（可选；写入 `auto_sync: true`，之后每次 `HubService` 启动自动同步一次，失败不阻塞启动）
 - 保存配置 → 立即拉取最新目录
 
-保存后以原子写方式写入 `~/.local-ai-hub/settings.json`（POSIX 权限 `0600`）；再次打开时输入框留空表示保持原 key/URL，也可勾选「清除已保存的 Anon Key」或「清除已保存的 URL」（API 字段 `clear_anon_key` / `clear_url`，同时提交新值与清除标志返回 422）；GET 接口只返回 `anon_key_masked`；`settings.json` 出现非 UTF-8 字节时按默认值降级并记录 warning。URL 白名单在所有入口统一生效（`PUT /api/v1/settings/supabase`、`resolve_config` 读取环境变量/设置文件、`SupabaseCatalogClient` 构造）：远程 URL 必须使用 `https://`（localhost 例外），主机只允许合法 DNS 标签组成的 `*.supabase.co`（拒绝反斜杠、`%` 转义、空白、首尾点、连续点、非法标签与尾随换行；自建兼容服务需显式设置 `LAH_ALLOW_CUSTOM_SUPABASE=1`）；端口同样校验：格式非法或尾随冒号被拒，远程主机只允许默认 HTTPS 端口 443（或缺省），localhost 允许任意合法端口；环境变量里的非法 URL 会让同步返回 `error`、状态返回 `config_error`，不会把 anon key 发出。同版本的远程 payload 若与本地摘要不同，`scripts/publish_catalog.py` 会拒绝发布（除非 `--force` 或先提升 `version`）。远程快照还会校验所有外部 `source_url` 为受信任域名的 `https://` 链接，并对 `deploy` 命令字段（Ollama pull tag、llama.cpp repo/file/args、ComfyUI 下载路径、Python entry/下载模板）执行严格白名单校验，其中 `comfyui.note` 仅允许无控制字符、≤160 字符的单行文本，`ollama.pull` 不允许首尾空白，`llama_cpp.args` 只允许显式参数白名单（有界整数标志、枚举值、回环 `--host` 与合法 `--port`，未知 flag/裸 token 被拒）；目录在更新时返回 `changes` 摘要（added/removed/changed 数量与 id 列表）。当远程目录生效时，控制台命令弹窗会显示「以下命令来自远程目录快照」警告并禁用脚本下载按钮。
+保存后以原子写方式写入 `~/.local-ai-hub/settings.json`（POSIX 权限 `0600`）；再次打开时输入框留空表示保持原 key/URL，也可勾选「清除已保存的 Anon Key」或「清除已保存的 URL」（API 字段 `clear_anon_key` / `clear_url`，同时提交新值与清除标志返回 422）；GET 接口只返回 `anon_key_masked`；`settings.json` 出现非 UTF-8 字节时按默认值降级并记录 warning。URL 白名单在所有入口统一生效（`PUT /api/v1/settings/supabase`、`resolve_config` 读取环境变量/设置文件、`SupabaseCatalogClient` 构造）：远程 URL 必须使用 `https://`（localhost 例外），主机只允许合法 DNS 标签组成的 `*.supabase.co`（拒绝反斜杠、`%` 转义、空白、首尾点、连续点、非法标签与尾随换行；自建兼容服务需显式设置 `LAH_ALLOW_CUSTOM_SUPABASE=1`）；端口同样校验：格式非法或尾随冒号被拒，远程主机只允许默认 HTTPS 端口 443（或缺省），localhost 允许任意合法端口；环境变量里的非法 URL 会让同步返回 `error`、状态返回 `config_error`，不会把 anon key 发出。同版本的远程 payload 若与本地摘要不同，`scripts/publish_catalog.py` 会拒绝发布（除非 `--force` 或先提升 `version`）。本地已应用的远程快照在启动时按以下优先级恢复：远程版本高于内置目录则远程优先；版本相同但模型/分类事实摘要（`content_digest`）不同，视为同版本内容刷新，经校验后的远程缓存优先于内置目录（同摘要则保持内置不覆盖）；较旧版本永不覆盖内置/当前目录；未通过 `load_remote_cache` 校验（非法 payload、版本不一致、`envelope.digest` 与 payload 摘要不一致）的缓存整体忽略；启动恢复只读缓存，不重写 `remote_catalog.json`。远程快照还会校验所有外部 `source_url` 为受信任域名的 `https://` 链接，并对 `deploy` 命令字段（Ollama pull tag、llama.cpp repo/file/args、ComfyUI 下载路径、Python entry/下载模板）执行严格白名单校验，其中 `comfyui.note` 仅允许无控制字符、≤160 字符的单行文本，`ollama.pull` 不允许首尾空白，`llama_cpp.args` 只允许显式参数白名单（有界整数标志、枚举值、回环 `--host` 与合法 `--port`，未知 flag/裸 token 被拒）；目录在更新时返回 `changes` 摘要（added/removed/changed 数量与 id 列表）。当远程目录生效时，控制台命令弹窗会显示「以下命令来自远程目录快照」警告并禁用脚本下载按钮。
 
 ### B. 环境变量
 
@@ -120,7 +120,7 @@ Accept: application/json
     "id": "latest",
     "version": 2,
     "updated_at": "2026-12-20T08:00:00+00:00",
-    "payload": { "schema_version": 1, "version": 12, "updated_at": "2026-12-29", "models": [] }
+    "payload": { "schema_version": 1, "version": 13, "updated_at": "2026-12-30", "models": [] }
   }
 ]
 ```

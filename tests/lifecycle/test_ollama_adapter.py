@@ -7,6 +7,7 @@ and tag lists are stubbed; only the adapter's decision logic is exercised.
 from __future__ import annotations
 
 import threading
+from collections import namedtuple
 from pathlib import Path
 from typing import Any
 
@@ -190,3 +191,47 @@ def test_start_model_refuses_when_port_occupied(app_paths) -> None:
         adapter.start_model(record, {}, app_paths, pm)
 
     assert pm.started == []
+
+
+# --------------------------------------------------------------- preflight
+
+
+def _heavy_model() -> dict[str, Any]:
+    return {
+        "id": "gpt-oss-20b",
+        "name": "GPT-OSS 20B",
+        "size_gb": 10.0,
+        "deploy": {"ollama": {"pull": "gpt-oss:20b"}},
+    }
+
+
+def test_stage_preflight_blocks_when_models_disk_full(app_paths, monkeypatch, tmp_path) -> None:
+    runner = FakeRunner()
+    pm = FakePM()
+    adapter = OllamaAdapter()
+    monkeypatch.setenv("OLLAMA_MODELS", str(tmp_path / "models"))
+    usage = namedtuple("usage", ["total", "used", "free"])
+    monkeypatch.setattr(
+        ollama_mod.shutil, "disk_usage", lambda _p: usage(100 * 1024**3, 99 * 1024**3, 0.5 * 1024**3)
+    )
+    ctx = _ctx(app_paths, _heavy_model(), runner, pm)
+
+    with pytest.raises(DeployError, match="磁盘剩余"):
+        adapter.stage_preflight(ctx)
+
+
+def test_stage_preflight_skips_disk_check_for_unreliable_path(app_paths, monkeypatch) -> None:
+    runner = FakeRunner()
+    pm = FakePM()
+    adapter = OllamaAdapter()
+    monkeypatch.setenv("OLLAMA_MODELS", "http://127.0.0.1:11434/models")
+
+    def _fail(_path: Path) -> None:
+        raise AssertionError("不应探测远程/UNC 路径")
+
+    monkeypatch.setattr(ollama_mod.shutil, "disk_usage", _fail)
+    ctx = _ctx(app_paths, _heavy_model(), runner, pm)
+
+    result = adapter.stage_preflight(ctx)
+
+    assert "未知" in result["detail"]

@@ -99,9 +99,7 @@ def supports_h3_nvfp4(
 
     _ = ram_free_gb
     return bool(
-        has_cuda
-        and float(vram_total_gb or 0.0) >= H3_MIN_VRAM_GB * 0.95
-        and float(ram_total_gb or 0.0) >= 16.0
+        has_cuda and float(vram_total_gb or 0.0) >= H3_MIN_VRAM_GB * 0.95 and float(ram_total_gb or 0.0) >= 16.0
     )
 
 

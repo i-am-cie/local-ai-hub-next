@@ -629,6 +629,139 @@ def test_remote_cache_startup_restore_does_not_rewrite_file(tmp_path: Path, monk
     assert paths.remote_catalog_file.stat().st_mtime_ns == before
 
 
+def _remote_cache_snapshot(
+    base: HubService, version: int, *, desc: str | None = None, digest: str | None = None
+) -> dict:
+    payload = copy.deepcopy(base.catalog.data)
+    payload["version"] = version
+    if desc is not None:
+        payload["models"][0]["description"] = desc
+    snapshot = {
+        "version": version,
+        "updated_at": "2026-12-17",
+        "payload": payload,
+        "source": "https://demo.supabase.co/rest/v1/model_catalog",
+        "source_type": "supabase",
+    }
+    if digest != "omit":
+        from local_ai_hub.supabase_sync import content_digest
+
+        snapshot["digest"] = digest if digest is not None else content_digest(payload)
+    return snapshot
+
+
+def test_remote_cache_same_version_different_digest_wins_without_rewriting(tmp_path: Path, monkeypatch) -> None:
+    from local_ai_hub.supabase_sync import content_digest, load_remote_cache, save_remote_cache
+
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    base = HubService(paths=paths, auto_scan=False, background_sync=False)
+    model_id = base.catalog.models()[0]["id"]
+    version = base.catalog.version
+    snapshot = _remote_cache_snapshot(base, version, desc="RESTORED-SAME-VERSION")
+    assert snapshot["digest"] == content_digest(snapshot["payload"])
+    save_remote_cache(paths, snapshot)
+    before_bytes = paths.remote_catalog_file.read_bytes()
+    before_mtime = paths.remote_catalog_file.stat().st_mtime_ns
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("startup restore must not rewrite remote_catalog.json")
+
+    import local_ai_hub.supabase_sync as sync_module
+
+    monkeypatch.setattr(sync_module, "save_remote_cache", forbidden)
+    svc = HubService(paths=paths, auto_scan=False, background_sync=False)
+    assert svc.catalog.version == version
+    assert svc.catalog.get(model_id)["description"] == "RESTORED-SAME-VERSION"
+    status = svc.sync_status()
+    assert status["catalog_source"] == "remote"
+    assert status["catalog_source_type"] == "supabase"
+    assert paths.remote_catalog_file.read_bytes() == before_bytes
+    assert paths.remote_catalog_file.stat().st_mtime_ns == before_mtime
+    assert load_remote_cache(paths)["digest"] == snapshot["digest"]
+
+
+def test_remote_cache_same_version_same_digest_does_not_override_builtin(tmp_path: Path) -> None:
+    from local_ai_hub.supabase_sync import load_remote_cache, save_remote_cache
+
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    base = HubService(paths=paths, auto_scan=False, background_sync=False)
+    model_id = base.catalog.models()[0]["id"]
+    builtin_desc = base.catalog.get(model_id)["description"]
+    version = base.catalog.version
+    snapshot = _remote_cache_snapshot(base, version)
+    save_remote_cache(paths, snapshot)
+    before = paths.remote_catalog_file.read_bytes()
+    assert load_remote_cache(paths) is not None
+
+    svc = HubService(paths=paths, auto_scan=False, background_sync=False)
+    assert svc.catalog.version == version
+    assert svc.catalog.get(model_id)["description"] == builtin_desc
+    status = svc.sync_status()
+    assert status["catalog_source"] == "builtin"
+    assert status["catalog_source_type"] == "builtin"
+    assert paths.remote_catalog_file.read_bytes() == before
+
+
+def test_remote_cache_older_version_never_overrides_builtin(tmp_path: Path) -> None:
+    from local_ai_hub.supabase_sync import load_remote_cache, save_remote_cache
+
+    paths = AppPaths.resolve(data_dir=tmp_path)
+    base = HubService(paths=paths, auto_scan=False, background_sync=False)
+    model_id = base.catalog.models()[0]["id"]
+    builtin_desc = base.catalog.get(model_id)["description"]
+    version = base.catalog.version
+    snapshot = _remote_cache_snapshot(base, version - 1, desc="OLDER-REMOTE")
+    save_remote_cache(paths, snapshot)
+    before = paths.remote_catalog_file.read_bytes()
+    assert load_remote_cache(paths) is not None
+
+    svc = HubService(paths=paths, auto_scan=False, background_sync=False)
+    assert svc.catalog.version == version
+    assert svc.catalog.get(model_id)["description"] == builtin_desc
+    assert svc.sync_status()["catalog_source"] == "builtin"
+    assert svc.sync_status()["catalog_source_type"] == "builtin"
+    assert paths.remote_catalog_file.read_bytes() == before
+
+
+def test_remote_cache_invalid_or_digest_mismatch_is_ignored(tmp_path: Path, caplog) -> None:
+    from local_ai_hub.supabase_sync import load_remote_cache, save_remote_cache
+
+    # 1) envelope.digest disagrees with payload -> rejected.
+    paths = AppPaths.resolve(data_dir=tmp_path / "digest")
+    base = HubService(paths=paths, auto_scan=False, background_sync=False)
+    tampered = _remote_cache_snapshot(base, base.catalog.version + 1, desc="TAMPERED", digest="0" * 64)
+    save_remote_cache(paths, tampered)
+    with caplog.at_level("WARNING"):
+        assert load_remote_cache(paths) is None
+    svc = HubService(paths=paths, auto_scan=False, background_sync=False)
+    assert svc.catalog.version == base.catalog.version
+    assert svc.sync_status()["catalog_source_type"] == "builtin"
+    assert any("digest mismatch" in record.message for record in caplog.records)
+
+    # 2) payload fails validate_catalog -> rejected.
+    paths_bad = AppPaths.resolve(data_dir=tmp_path / "invalid")
+    bad = _remote_cache_snapshot(base, base.catalog.version + 1)
+    del bad["payload"]["models"][0]["license"]
+    from local_ai_hub.supabase_sync import content_digest
+
+    bad["digest"] = content_digest(bad["payload"])
+    save_remote_cache(paths_bad, bad)
+    assert load_remote_cache(paths_bad) is None
+    svc_bad = HubService(paths=paths_bad, auto_scan=False, background_sync=False)
+    assert svc_bad.catalog.version == base.catalog.version
+    assert svc_bad.sync_status()["catalog_source_type"] == "builtin"
+
+    # 3) legacy cache without envelope.digest stays compatible and applies.
+    paths_legacy = AppPaths.resolve(data_dir=tmp_path / "legacy")
+    legacy = _remote_cache_snapshot(base, base.catalog.version + 1, desc="LEGACY-CACHE", digest="omit")
+    assert "digest" not in legacy
+    save_remote_cache(paths_legacy, legacy)
+    assert load_remote_cache(paths_legacy) is not None
+    svc_legacy = HubService(paths=paths_legacy, auto_scan=False, background_sync=False)
+    assert svc_legacy.catalog.version == base.catalog.version + 1
+    assert svc_legacy.sync_status()["catalog_source_type"] == "supabase"
+
+
 def test_export_redacts_unc_paths_and_disk_mounts() -> None:
     assert service_module._redact_paths_in_text(r"\\nas\share\models\x.gguf") == "x.gguf"
     assert service_module._redact_paths_in_text(r"load \\nas\share\models\x.gguf now") == "load x.gguf now"

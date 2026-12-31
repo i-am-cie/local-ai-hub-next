@@ -10,21 +10,25 @@ from __future__ import annotations
 
 import contextlib
 import re
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QTimer, QUrl
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
     QHBoxLayout,
+    QLineEdit,
     QVBoxLayout,
     QWidget,
 )
 
 from ...config import APP_NAME, APP_VERSION
+from ...lifecycle.services import llama_runtime
 from ..hardware_advice import PersonalizedAdviceCard
 from ..widgets import (
     Card,
@@ -37,6 +41,7 @@ from ..widgets import (
     copy_to_clipboard,
     fit_meta,
     fmt_gb,
+    gguf_candidate_path,
     label,
     make_button,
 )
@@ -44,6 +49,7 @@ from ..workers import run_task
 from .community import SimpleCommunityCard
 
 PRIVACY_NOTICE = "默认在本机运行，模型和作品都保存在你的电脑里；只有你主动接入远程模型地址时，内容才会发送出去。"
+DEFAULT_SIMPLE_TEST_PROMPT = "1+1等于几？请只回答数字。"
 
 PURPOSE_GROUPS: list[tuple[str, str, str]] = [
     ("text", "文本助手", "文本模型用于交给 AI、AI 3D 建模等流程。"),
@@ -159,6 +165,58 @@ def friendly_error(message: Any = "") -> str:
     return "这次没有成功，请再试一次；如果还不行，可以在「设置 → 关于」里导出诊断信息发给我们。"
 
 
+def hosting_error(message: Any = "") -> str:
+    """托管本机 GGUF 时的专属错误文案。
+
+    与普通「画图模型不可用」区分：托管失败多为缺少受信 llama.cpp 运行时或端口被
+    外部服务占用，不能泛化成「缺少需要的模型」，否则会误导用户去下载模型。
+    """
+
+    raw = str(message or "")
+    low = raw.lower()
+
+    def has(*keys: str) -> bool:
+        return any(k in raw or k in low for k in keys)
+
+    # 端口被外部进程/服务占用：本平台不接管、不终止外部进程。
+    if has("端口") and has("占用", "in use", "occupied"):
+        return "端口已被其他服务占用，本平台不会接管；请释放端口或换一个端口后重试。"
+    # 缺少受信 llama.cpp 运行时（llama-server 可执行文件）。
+    if has("llama-server", "llama.cpp", "llama_cpp", "llamacpp", "未检测到受信", "LLAMA_CPP_DIR"):
+        return (
+            "没有找到可用的 llama.cpp。请在本页「运行引擎（llama.cpp）」选择已有文件夹，"
+            "或按需准备官方 CPU 便携运行时；无需设置环境变量。"
+        )
+    # 启动健康检查超时。
+    if has("超时", "timeout", "timed out"):
+        return "模型启动超时，请稍后重试；若反复出现，可切换到专业模式查看 llama.cpp 日志。"
+    return friendly_error(raw)
+
+
+def local_test_error(message: Any = "") -> str:
+    """把本机测试推理失败转成可执行的下一步建议（不改写用户查询）。"""
+
+    raw = str(message or "")
+    low = raw.lower()
+
+    def has(*keys: str) -> bool:
+        return any(k in raw or k in low for k in keys)
+
+    if has("端口") and has("占用", "in use", "occupied"):
+        return "端口被其他程序占用，本平台不会接管；请关闭占用端口的程序，或重新启动模型后再试。"
+    if has(
+        "connection refused", "refused", "拒绝连接", "timeout", "timed out", "超时", "连接失败", "not running", "未启动"
+    ):
+        return "模型服务暂时没有响应。请先点「停止」，再点「启动」，等卡片显示「运行中」后重试。"
+    if has("空内容", "empty"):
+        return "模型没有返回内容。请重试一次；如果仍然为空，请先停止再启动模型。"
+    if has("内存", "memory", "out of memory", "vram"):
+        return "电脑当前内存不足。请关闭占资源的程序后，先停止再启动模型重试。"
+    if has("模型不存在", "not found", "找不到", "missing"):
+        return "找不到这个已托管的模型文件。请确认原 GGUF 文件仍在原位置，然后重启程序重试。"
+    return "这次测试没有成功。请重试一次；如果仍然失败，可以先「停止」再「启动」模型后重试。"
+
+
 class SimpleHomePage(ScrollPage):
     """Non-technical welcome page: big cards (交给 AI / 画图 / AI 漫剧)."""
 
@@ -230,9 +288,35 @@ class SimpleHomePage(ScrollPage):
 
         run_task(_work, on_ok=_ok, on_err=_err)
 
+    def _home_risk_text(self) -> str:
+        """Home 页只保留一条人话落盘风险提示；其余硬件细节收进专业模式。
+
+        命中真实的磁盘流式 / spill 场景时返回一句简短提示；零写盘、不写盘
+        或没有风险信号时返回空串，首页不重复警告、不堆术语。
+        """
+
+        advice = self._advice or {}
+        scenarios = advice.get("scenarios") or []
+        spill = any(isinstance(s, dict) and s.get("ssd_stream") for s in scenarios)
+        if not spill:
+            for raw in advice.get("limits") or []:
+                text = str(raw or "")
+                if (
+                    any(k in text for k in ("写盘", "spill", "页面文件"))
+                    and "零写盘" not in text
+                    and "不写盘" not in text
+                ):
+                    spill = True
+                    break
+        if spill:
+            return (
+                "注意：当前视频方案在本机可能写入磁盘并变慢；生成前先关掉占内存、显存的程序，速度以实际运行情况为准。"
+            )
+        return ""
+
     def _render(self) -> None:
         self.clear()
-        hero = Card(object_name="hero", margins=(24, 20, 24, 20), spacing=8)
+        hero = Card(object_name="hero", margins=(20, 14, 20, 14), spacing=6)
         hero.box.addWidget(label(f"欢迎使用{APP_NAME}", "heroTitle", wrap=True))
         hero.box.addWidget(
             label(
@@ -242,8 +326,12 @@ class SimpleHomePage(ScrollPage):
             )
         )
         self.body.addWidget(hero)
-        if self._advice:
-            self.body.addWidget(PersonalizedAdviceCard(self._advice, simple=True))
+
+        risk = self._home_risk_text()
+        if risk:
+            risk_card = Card(margins=(16, 12, 16, 12), spacing=6)
+            risk_card.box.addWidget(label(risk, "warn", wrap=True))
+            self.body.addWidget(risk_card)
 
         image_ready = self._available.get("image", False)
         image_installed = self._has_installed.get("image", False)
@@ -308,16 +396,10 @@ class SimpleHomePage(ScrollPage):
                 action=_drama_action,
             ),
         ]
-        grid = ResponsiveGrid(cards, max_cols=2, min_col_width=300, spacing=14, col_options=(2, 1))
+        # 三张主操作卡片优先在首屏一排放下；作品入口单独做通栏紧凑横条。
+        grid = ResponsiveGrid(cards, max_cols=3, min_col_width=280, spacing=14, col_options=(3, 2, 1))
         self.body.addWidget(grid)
-
-        works_card = Card(margins=(24, 20, 24, 20), spacing=12)
-        works_card.box.addWidget(label("我的作品", "h2", wrap=True))
-        works_card.box.addWidget(label("看看你生成过的图片和漫剧，也可以清理删掉不要的。", "muted", wrap=True))
-        works_btn = make_button("查看我的作品", "secondary")
-        works_btn.clicked.connect(lambda: self.ctx.navigate("works"))
-        works_card.box.addWidget(works_btn)
-        self.body.addWidget(works_card)
+        self.body.addWidget(self._works_entry_card())
         self.body.addWidget(SimpleCommunityCard(self.container, self.ctx))
 
         tip = Card(flat=True, margins=(16, 12, 16, 12), spacing=4)
@@ -351,29 +433,51 @@ class SimpleHomePage(ScrollPage):
         action_text: str,
         action,
     ) -> Card:
-        card = Card(margins=(24, 20, 24, 20), spacing=12)
+        card = Card(margins=(16, 14, 16, 14), spacing=10)
         top = QHBoxLayout()
         top.setSpacing(8)
         top.addWidget(badge(badge_text, tone))
         top.addStretch(1)
         card.box.addLayout(top)
         title_label = label(title, "h2", wrap=True)
-        title_label.setStyleSheet("font-size: 22px; font-weight: 700;")
+        title_label.setStyleSheet("font-size: 19px; font-weight: 700;")
         card.box.addWidget(title_label)
         desc_label = label(desc, "muted", wrap=True)
-        desc_label.setMinimumHeight(48)
+        desc_label.setMinimumHeight(36)
         card.box.addWidget(desc_label)
         card.box.addWidget(label(status, "ok" if ready else "warn", wrap=True))
         card.box.addStretch(1)
         btn = make_button(action_text, "primary" if ready else "secondary")
-        btn.setMinimumHeight(38)
+        btn.setMinimumHeight(36)
         btn.clicked.connect(lambda _=False: action())
         card.box.addWidget(btn)
+        return card
+
+    def _works_entry_card(self) -> Card:
+        """通栏紧凑横向作品入口：标题 / 说明在左，按钮在右，不再单卡留大片空白。"""
+
+        card = Card(margins=(16, 12, 16, 12), spacing=10)
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        col = QVBoxLayout()
+        col.setSpacing(2)
+        title_label = label("我的作品", "h2", wrap=True)
+        title_label.setStyleSheet("font-size: 17px; font-weight: 700;")
+        col.addWidget(title_label)
+        col.addWidget(label("看看你生成过的图片和漫剧，也可以清理删掉不要的。", "muted", wrap=True))
+        row.addLayout(col, 1)
+        btn = make_button("查看我的作品", "secondary")
+        btn.setMinimumHeight(36)
+        btn.clicked.connect(lambda _=False: self.ctx.navigate("works"))
+        row.addWidget(btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        card.box.addLayout(row)
         return card
 
 
 class SimpleDownloadsPage(ScrollPage):
     """Purpose-grouped big cards: 下载并使用 / 打开使用, no technical filters."""
+
+    runtime_progress = Signal(int, int, str)
 
     def __init__(self, container: Any, ctx: Any):
         super().__init__()
@@ -383,14 +487,39 @@ class SimpleDownloadsPage(ScrollPage):
         self._loaded = False
         self._deployments: list[dict[str, Any]] = []
         self._installed: list[dict[str, Any]] = []
+        self._discovered_gguf: list[dict[str, Any]] = []
+        self._managed_ggufs: list[dict[str, Any]] = []
         self._cards: dict[str, dict[str, Any]] = {}
         self._starting: set[str] = set()
+        self._hosting: set[str] = set()
+        self._host_errors: dict[str, str] = {}
+        self._host_dep_keys: dict[str, str] = {}
+        self._host_progress: dict[str, dict[str, Any]] = {}
+        self._host_refs: dict[str, dict[str, Any]] = {}
+        self._hosted_disc_uids: set[str] = set()
+        self._hosted_gguf_paths: set[str] = set()
+        self._payload: dict[str, Any] = {}
         self._notified: set[str] = set()
         self._poll_busy = False
         self._poll = QTimer(self)
         self._poll.setInterval(1600)
         self._poll.timeout.connect(self._poll_deployments)
         self._focus_purpose = ""
+        # Same-page simple GGUF flow: selected file, runtime guide, lifecycle
+        # actions and local test result all stay on this page.
+        self._selected_gguf: dict[str, Any] | None = None
+        self._selected_refs: dict[str, Any] = {}
+        self._runtime_info: dict[str, Any] = {}
+        self._runtime_check: dict[str, Any] | None = None
+        self._runtime_task: dict[str, Any] | None = None
+        self._runtime_refs: dict[str, Any] = {}
+        self._runtime_seq = 0
+        self._managed_refs: dict[str, dict[str, Any]] = {}
+        self._managed_busy: dict[str, str] = {}
+        self._managed_errors: dict[str, str] = {}
+        self._test_states: dict[str, dict[str, Any]] = {}
+        self._test_prompts: dict[str, str] = {}
+        self.runtime_progress.connect(self._on_runtime_progress)
 
     def on_show(self, params: dict[str, Any] | None = None) -> None:
         params = params or {}
@@ -427,6 +556,7 @@ class SimpleDownloadsPage(ScrollPage):
         def _work() -> dict[str, Any]:
             payload: dict[str, Any] = {}
             deps: list[dict[str, Any]] = []
+            runtime_info: dict[str, Any] = {}
             if self.container is not None:
                 payload = self.container.catalog_payload(
                     category=None,
@@ -439,7 +569,11 @@ class SimpleDownloadsPage(ScrollPage):
                     deps = self.container.engine.list_deployments(limit=50)
                 except Exception:  # noqa: BLE001
                     deps = []
-            return {"payload": payload, "deployments": deps}
+                try:
+                    runtime_info = llama_runtime.resolve_runtime_status(self.container)
+                except Exception:  # noqa: BLE001
+                    runtime_info = {}
+            return {"payload": payload, "deployments": deps, "runtime": runtime_info}
 
         def _ok(data: dict[str, Any]) -> None:
             if token != self._token:
@@ -447,7 +581,12 @@ class SimpleDownloadsPage(ScrollPage):
             self._loaded = True
             self._deployments = [d for d in (data.get("deployments") or []) if isinstance(d, dict)]
             self._installed = [m for m in installed if isinstance(m, dict)]
-            self._render(data.get("payload") or {})
+            self._index_hosted()
+            self._discovered_gguf = [m for m in self._installed if gguf_candidate_path(m) is not None]
+            if data.get("runtime"):
+                self._runtime_info = dict(data.get("runtime") or {})
+            self._payload = data.get("payload") or {}
+            self._render(self._payload)
 
         def _err(message: str) -> None:
             if token != self._token:
@@ -458,13 +597,23 @@ class SimpleDownloadsPage(ScrollPage):
 
     def _render(self, payload: dict[str, Any]) -> None:
         self._cards = {}
+        self._selected_refs = {}
+        self._runtime_refs = {}
+        self._host_refs = {}
+        self._managed_refs = {}
         self.clear()
+        self._managed_ggufs = [m for m in self._installed if self._is_managed_gguf_record(m)]
+        managed_gguf_uids = {str(m.get("uid") or "") for m in self._managed_ggufs}
         models = [m for m in (payload.get("models") or []) if isinstance(m, dict)]
         # Keep installed local models visible even if they are no longer in the catalog.
         known_ids = {str(m.get("id") or "") for m in models}
         for installed in self._installed:
             raw_uid = str(installed.get("uid") or "")
             if not raw_uid.startswith("managed:"):
+                continue
+            if raw_uid in managed_gguf_uids:
+                # Existing hosted GGUF records have their own same-page lifecycle
+                # card below (start/stop/test/remove), avoiding a duplicate catalog card.
                 continue
             mid = str(installed.get("model_id") or raw_uid.split(":", 1)[1])
             if not mid or mid in known_ids:
@@ -493,7 +642,18 @@ class SimpleDownloadsPage(ScrollPage):
         intro = Card(flat=True, margins=(16, 12, 16, 12), spacing=4)
         intro.box.addWidget(label("按用途挑一个模型，点「下载并使用」就行。", "h3", wrap=True))
         intro.box.addWidget(label("我们会自动选择适合你电脑的版本，下载完成后可以直接开始使用。", "muted", wrap=True))
+        pick_row = QHBoxLayout()
+        pick_row.setSpacing(8)
+        pick_btn = make_button("选择电脑里的 GGUF 文件", "secondary", size="sm")
+        pick_btn.clicked.connect(self._pick_gguf_file)
+        pick_row.addWidget(pick_btn)
+        pick_row.addStretch(1)
+        intro.box.addLayout(pick_row)
         self.body.addWidget(intro)
+        if self._selected_gguf:
+            self.body.addWidget(self._selected_gguf_card())
+        if self._should_show_runtime_guide():
+            self.body.addWidget(self._runtime_card())
         advice = payload.get("personalized") or {}
         if isinstance(advice, dict) and advice:
             self.body.addWidget(PersonalizedAdviceCard(advice, simple=True))
@@ -520,6 +680,9 @@ class SimpleDownloadsPage(ScrollPage):
             installed_btn.clicked.connect(lambda: self.ctx.navigate("workbench"))
             installed_card.box.addWidget(installed_btn)
             self.body.addWidget(installed_card)
+
+        self._render_managed_gguf()
+        self._render_discovered_gguf()
 
         if not models:
             empty = Card()
@@ -634,6 +797,1020 @@ class SimpleDownloadsPage(ScrollPage):
             return self.container.store.get_model(f"managed:{model_id}") is not None
         except Exception:  # noqa: BLE001
             return False
+
+    # --------------------------------------- same-page GGUF runtime guide (simple)
+    @staticmethod
+    def _is_managed_gguf_record(record: dict[str, Any]) -> bool:
+        if record.get("source") != "managed":
+            return False
+        meta = record.get("metadata")
+        meta = meta if isinstance(meta, dict) else {}
+        runtime = str(record.get("runtime") or "").lower()
+        return bool(
+            meta.get("gguf_path")
+            or meta.get("existing_gguf")
+            or meta.get("existing_model_uid")
+            or runtime in {"llamacpp", "llama.cpp"}
+        )
+
+    def _runtime_info_now(self) -> dict[str, Any]:
+        if not self._runtime_info and self.container is not None:
+            try:
+                self._runtime_info = llama_runtime.resolve_runtime_status(self.container)
+            except Exception:  # noqa: BLE001
+                self._runtime_info = {}
+        return self._runtime_info
+
+    def _should_show_runtime_guide(self) -> bool:
+        if getattr(self.container, "paths", None) is None:
+            return False
+        if self._selected_gguf or self._managed_ggufs or self._discovered_gguf:
+            return True
+        return bool(self._runtime_check or self._runtime_task)
+
+    def _confirm(self, title: str, text: str, ok_text: str, *, danger: bool = False) -> bool:
+        fn = getattr(self.ctx, "confirm", None)
+        if not callable(fn):
+            return False
+        try:
+            return bool(fn(title, text, ok_text, danger=danger))
+        except TypeError:
+            return bool(fn(title, text, ok_text))
+
+    @staticmethod
+    def _host_busy_key(record: dict[str, Any], path: str | None) -> str:
+        return str(record.get("uid") or "") or f"path:{path}"
+
+    def _selected_gguf_card(self) -> Card:
+        selected = self._selected_gguf or {}
+        path = str(selected.get("path") or "")
+        name = str(selected.get("name") or Path(path).name or "本地 GGUF 文件")
+        busy_key = self._host_busy_key({}, path)
+        card = Card(margins=(16, 14, 16, 14), spacing=8)
+        card.setObjectName("selectedGgufCard")
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        top.addWidget(label(name, "h2", wrap=True), 1)
+        hosting = busy_key in self._hosting
+        top.addWidget(badge("正在托管" if hosting else "已选择", "amber" if hosting else "blue"))
+        card.box.addLayout(top)
+        card.box.addWidget(label(f"文件：{path}", "small", wrap=True, selectable=True))
+        info = self._runtime_info_now()
+        if not hosting and not info.get("available"):
+            card.box.addWidget(
+                label(
+                    "下一步：先在下方「运行引擎（llama.cpp）」选择已有文件夹，或按需准备官方 CPU 便携运行时，"
+                    "然后再点「交给平台托管」。",
+                    "muted",
+                    wrap=True,
+                )
+            )
+        err = self._host_errors.get(busy_key)
+        if err:
+            card.box.addWidget(label(f"错误：{hosting_error(err)}", "error", wrap=True))
+            card.box.addWidget(label(f"详细原因：{err}", "small", wrap=True, selectable=True))
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        if hosting:
+            prog = self._host_progress.get(busy_key) or {}
+            msg = str(prog.get("message") or "正在托管并启动模型，请稍候…")
+            status_lbl = label(msg, "small", wrap=True)
+            card.box.addWidget(status_lbl)
+            bar = ProgressBar(0, "blue")
+            bar.setRange(0, 0)
+            card.box.addWidget(bar)
+            self._selected_refs.update({"status_label": status_lbl, "progress_bar": bar})
+            btn = make_button("正在托管…", "primary")
+            btn.setEnabled(False)
+            row.addWidget(btn, 1)
+            pick_again = make_button("重新选择", "secondary")
+            pick_again.setEnabled(False)
+            row.addWidget(pick_again)
+        else:
+            btn = make_button("交给平台托管", "primary")
+            btn.setMinimumHeight(36)
+            btn.clicked.connect(lambda _=False, r={}, p=path: self._host_existing(r, p))
+            row.addWidget(btn, 1)
+            pick_again = make_button("重新选择", "secondary")
+            pick_again.clicked.connect(self._pick_gguf_file)
+            row.addWidget(pick_again)
+        card.box.addLayout(row)
+        return card
+
+    def _runtime_card(self) -> Card:
+        info = self._runtime_info_now()
+        spec = llama_runtime.OFFICIAL_LLAMA_CPU_X64
+        available = bool(info.get("available"))
+        card = Card(margins=(16, 14, 16, 14), spacing=8)
+        card.setObjectName("llamaRuntimeCard")
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        head.addWidget(badge("运行引擎（llama.cpp）", "blue"))
+        head.addWidget(badge("已就绪" if available else "未就绪", "green" if available else "amber"))
+        head.addStretch(1)
+        card.box.addLayout(head)
+        if available:
+            server = str(info.get("server") or "")
+            card.box.addWidget(label(f"已找到可用的 llama.cpp：{server}", "small", wrap=True, selectable=True))
+            card.box.addWidget(
+                label(
+                    "平台会在托管本机 GGUF 时直接复用这个引擎，不需要填写环境变量，也不会修改系统 PATH。",
+                    "muted",
+                    wrap=True,
+                )
+            )
+        else:
+            card.box.addWidget(
+                label(
+                    "还缺少 llama.cpp 运行引擎（llama-server.exe）。请直接选择电脑里已有的 llama.cpp 文件夹，"
+                    "或按需准备官方 CPU 便携运行时；不需要填写环境变量。",
+                    "muted",
+                    wrap=True,
+                )
+            )
+        if self._runtime_check:
+            check = self._runtime_check
+            check_ok = bool(check.get("ok"))
+            prefix = "检查通过" if check_ok else "检查未通过"
+            msg = str(check.get("message") or "")
+            text = msg if msg.startswith("检查通过") or msg.startswith("检查未通过") else f"{prefix}：{msg}"
+            if check_ok and check.get("persisted"):
+                text += " 已保存为当前引擎，下次打开会自动找回。"
+            card.box.addWidget(label(text, "small" if check_ok else "error", wrap=True, selectable=True))
+
+        folder_row = QHBoxLayout()
+        folder_row.setSpacing(8)
+        current_dir = ""
+        if self._runtime_check and self._runtime_check.get("dir"):
+            current_dir = str(self._runtime_check.get("dir") or "")
+        else:
+            current_dir = str(info.get("configured_dir") or info.get("dir") or "")
+        edit = QLineEdit()
+        edit.setObjectName("llamaRuntimeDirEdit")
+        edit.setPlaceholderText("选择或粘贴包含 llama-server.exe 的文件夹路径")
+        edit.setText(current_dir)
+        edit.setClearButtonEnabled(True)
+        card.box.addWidget(edit)
+        check_btn = make_button("检查并使用", "secondary", size="sm")
+        check_btn.setObjectName("llamaRuntimeCheckButton")
+        choose_btn = make_button("选择文件夹…", "secondary", size="sm")
+        choose_btn.setObjectName("llamaRuntimeChooseButton")
+        busy = bool(self._runtime_task and self._runtime_task.get("status") in {"running", "cancelling"})
+        check_btn.setEnabled(not busy)
+        choose_btn.setEnabled(not busy)
+        check_btn.clicked.connect(lambda _=False: self._check_runtime_from_edit())
+        choose_btn.clicked.connect(self._choose_runtime_folder)
+        folder_row.addWidget(check_btn)
+        folder_row.addWidget(choose_btn)
+        folder_row.addStretch(1)
+        card.box.addLayout(folder_row)
+        self._runtime_refs.update({"dir_edit": edit, "folder_row": folder_row})
+
+        official_dir = str(info.get("official_dir") or "")
+        if not official_dir and getattr(self.container, "paths", None) is not None:
+            with contextlib.suppress(Exception):
+                official_dir = str(llama_runtime.installed_runtime_dir(self.container, spec))
+        card.box.addWidget(label("— 或者准备官方 CPU 便携运行时 —", "small", wrap=True))
+        card.box.addWidget(
+            label(
+                f"官方固定版本：{spec.repo} {spec.tag} · Windows x64 CPU 便携包\n"
+                f"文件：{spec.asset}\n"
+                f"大小：{spec.display_size}（{spec.size_bytes:,} 字节）\n"
+                f"来源：{spec.release_url}\n"
+                f"SHA-256：{spec.sha256}\n"
+                f"安装目录：{official_dir}",
+                "small",
+                wrap=True,
+                selectable=True,
+            )
+        )
+        if info.get("official_installed"):
+            card.box.addWidget(label("官方 CPU 便携运行时已准备好并校验一致。", "small", wrap=True))
+        self._runtime_refs["official_dir"] = official_dir
+        runtime_supported = llama_runtime.supported_windows_cpu_x64()
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        if runtime_supported:
+            prep_btn = make_button("准备官方 CPU 便携运行时", "secondary", size="sm")
+            prep_btn.setObjectName("runtimePrepareButton")
+            prep_btn.clicked.connect(self._prepare_official_runtime)
+            prep_btn.setEnabled(not busy)
+            actions.addWidget(prep_btn)
+        else:
+            card.box.addWidget(
+                label(
+                    "当前系统不是 Windows x64，自动准备官方 CPU 运行时不可用；请选择已有 llama.cpp 文件夹，"
+                    "或导入与本页 SHA-256 和大小一致的官方离线包。",
+                    "muted",
+                    wrap=True,
+                )
+            )
+        import_btn = make_button("验证并导入离线包", "secondary", size="sm")
+        import_btn.setObjectName("runtimeImportButton")
+        import_btn.setEnabled(not busy)
+        import_btn.clicked.connect(self._import_offline_runtime)
+        actions.addWidget(import_btn)
+        if info.get("official_installed") and str(info.get("dir") or "") != official_dir:
+            use_btn = make_button("改用已准备的官方运行时", "secondary", size="sm")
+            use_btn.clicked.connect(lambda _=False, d=official_dir: self._apply_runtime_folder(d))
+            use_btn.setEnabled(not busy)
+            actions.addWidget(use_btn)
+        actions.addStretch(1)
+        card.box.addLayout(actions)
+        if self._runtime_task:
+            self._render_runtime_task(card)
+        return card
+
+    def _render_runtime_task(self, card: Card) -> None:
+        task = self._runtime_task or {}
+        status = str(task.get("status") or "")
+        message = str(task.get("message") or "")
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        lbl = label(message, "small" if status not in {"error"} else "error", wrap=True)
+        row.addWidget(lbl, 1)
+        card.box.addLayout(row)
+        bar = None
+        if status in {"running", "cancelling"}:
+            bar = ProgressBar(int(task.get("progress") or 0), "blue")
+            card.box.addWidget(bar)
+            cancel_btn = make_button("取消", "ghost", size="sm")
+            cancel_btn.setObjectName("runtimeCancelButton")
+            cancel_btn.setEnabled(status == "running")
+            cancel_btn.clicked.connect(self._cancel_runtime_task)
+            card.box.addWidget(cancel_btn)
+            self._runtime_refs.update({"task_label": lbl, "task_bar": bar, "cancel_button": cancel_btn})
+        elif status in {"error", "cancelled"}:
+            retry_btn = make_button("重试", "secondary", size="sm")
+            retry_btn.setObjectName("runtimeRetryButton")
+            retry_btn.clicked.connect(self._retry_runtime_task)
+            card.box.addWidget(retry_btn)
+            self._runtime_refs.update({"task_label": lbl, "retry_button": retry_btn})
+        else:
+            self._runtime_refs.update({"task_label": lbl})
+
+    def _emit_runtime_progress(self, seq: int, pct: int, message: str) -> None:
+        with contextlib.suppress(RuntimeError):
+            self.runtime_progress.emit(int(seq), int(pct), str(message))
+
+    def _on_runtime_progress(self, seq: int, pct: int, message: str) -> None:
+        task = self._runtime_task
+        if not task or int(task.get("seq") or -1) != int(seq):
+            return
+        task["progress"] = max(0, min(100, int(pct)))
+        task["message"] = str(message or task.get("message") or "")
+        refs = self._runtime_refs
+        with contextlib.suppress(RuntimeError, TypeError):
+            bar = refs.get("task_bar")
+            if bar is not None:
+                bar.setRange(0, 100)
+                bar.set_value(task["progress"])
+            lbl = refs.get("task_label")
+            if lbl is not None:
+                lbl.setText(task["message"])
+
+    def _start_runtime_task(self, kind: str, worker_factory: Any, *, zip_path: str = "") -> None:
+        if self.container is None:
+            self.ctx.toast("当前数据目录不可用，无法准备运行时。", "error", 3200)
+            return
+        self._runtime_seq += 1
+        seq = self._runtime_seq
+        cancel_event = threading.Event()
+        task: dict[str, Any] = {
+            "seq": seq,
+            "kind": kind,
+            "status": "running",
+            "progress": 0,
+            "message": "正在准备…",
+            "error": "",
+            "cancel_event": cancel_event,
+            "zip_path": zip_path,
+        }
+        self._runtime_task = task
+        self._render(self._payload)
+
+        def progress(pct: int, message: str) -> None:
+            self._emit_runtime_progress(seq, pct, message)
+
+        def work() -> Any:
+            return worker_factory(progress, cancel_event)
+
+        def ok(result: Any) -> None:
+            self._runtime_finished(seq, result)
+
+        def err(message: str) -> None:
+            self._runtime_failed(seq, message)
+
+        run_task(work, on_ok=ok, on_err=err)
+
+    def _runtime_finished(self, seq: int, result: Any) -> None:
+        task = self._runtime_task
+        if not task or int(task.get("seq") or -1) != int(seq):
+            return
+        data = result if isinstance(result, dict) else {}
+        directory = str(data.get("dir") or "")
+        try:
+            persisted = llama_runtime.persist_runtime_dir(self.container, directory)
+        except Exception as exc:  # noqa: BLE001
+            self._runtime_failed(seq, str(exc) or exc.__class__.__name__)
+            return
+        server = str(data.get("server") or "")
+        message = str(data.get("message") or "官方 CPU 便携运行时已准备好")
+        task.update(
+            {
+                "status": "success",
+                "progress": 100,
+                "message": f"{message} 已保存为当前引擎：{persisted}",
+                "result": data,
+            }
+        )
+        self._runtime_check = {
+            "ok": True,
+            "dir": persisted,
+            "server": server,
+            "persisted": True,
+            "message": f"检查通过：{message} 已保存为当前引擎，下次打开会自动找回。",
+        }
+        try:
+            self._runtime_info = llama_runtime.resolve_runtime_status(self.container)
+        except Exception:  # noqa: BLE001
+            self._runtime_info = {}
+        self.ctx.toast("官方 CPU 便携运行时已准备好，并设为当前引擎。", "success", 3200)
+        self._render(self._payload)
+
+    def _runtime_failed(self, seq: int, message: str) -> None:
+        task = self._runtime_task
+        if not task or int(task.get("seq") or -1) != int(seq):
+            return
+        cancel_event = task.get("cancel_event")
+        cancelled = bool(cancel_event is not None and cancel_event.is_set()) or "取消" in str(message)
+        if cancelled:
+            task.update(
+                {
+                    "status": "cancelled",
+                    "message": "已取消。已下载的部分会保留，可点「重试」继续；不会执行任何未校验文件。",
+                    "error": str(message),
+                }
+            )
+            self.ctx.toast("已取消准备运行时，未执行任何未校验文件。", "info", 2600)
+        else:
+            task.update(
+                {
+                    "status": "error",
+                    "message": f"准备失败：{message}",
+                    "error": str(message),
+                }
+            )
+            self.ctx.toast(f"准备运行时失败：{message}", "error", 4200)
+        self._render(self._payload)
+
+    def _cancel_runtime_task(self) -> None:
+        task = self._runtime_task
+        if not task or task.get("status") != "running":
+            return
+        event = task.get("cancel_event")
+        if event is not None:
+            event.set()
+        task["status"] = "cancelling"
+        task["message"] = "正在取消…"
+        self._render(self._payload)
+
+    def _retry_runtime_task(self) -> None:
+        task = self._runtime_task
+        if not task:
+            return
+        if task.get("kind") == "download":
+            self._prepare_official_runtime()
+        elif task.get("kind") == "import":
+            zip_path = str(task.get("zip_path") or "")
+            if zip_path:
+                self._confirm_import_runtime(zip_path)
+            else:
+                self._import_offline_runtime()
+
+    def _choose_runtime_folder(self) -> None:
+        refs = self._runtime_refs.get("dir_edit")
+        start = refs.text().strip() if refs is not None else ""
+        picked = QFileDialog.getExistingDirectory(self, "选择 llama.cpp 文件夹", start)
+        if not picked:
+            return
+        self._apply_runtime_folder(picked)
+
+    def _check_runtime_from_edit(self) -> None:
+        refs = self._runtime_refs.get("dir_edit")
+        text = refs.text() if refs is not None else ""
+        self._apply_runtime_folder(text)
+
+    def _apply_runtime_folder(self, directory: str | None) -> None:
+        validation = llama_runtime.validate_runtime_dir(directory)
+        if not validation.get("ok"):
+            self._runtime_check = validation
+            self._render(self._payload)
+            self.ctx.toast(f"检查未通过：{validation.get('message')}", "error", 3600)
+            return
+        if self.container is None:
+            self._runtime_check = validation
+            self._render(self._payload)
+            self.ctx.toast("当前程序实例不可用，无法保存 llama.cpp 文件夹。", "error", 3200)
+            return
+        try:
+            persisted = llama_runtime.persist_runtime_dir(self.container, str(validation.get("dir") or ""))
+        except Exception as exc:  # noqa: BLE001
+            failed = dict(validation)
+            failed.update({"ok": False, "message": f"文件夹检查通过，但保存失败：{exc}"})
+            self._runtime_check = failed
+            self._render(self._payload)
+            self.ctx.toast(f"保存 llama.cpp 文件夹失败：{exc}", "error", 3600)
+            return
+        self._runtime_check = {
+            **validation,
+            "dir": persisted,
+            "persisted": True,
+            "message": f"检查通过：找到 llama-server.exe（{validation.get('server')}）。",
+        }
+        try:
+            self._runtime_info = llama_runtime.resolve_runtime_status(self.container)
+        except Exception:  # noqa: BLE001
+            self._runtime_info = {}
+        self._render(self._payload)
+        self.ctx.toast("llama.cpp 文件夹检查通过并已保存为当前引擎。", "success", 2800)
+
+    def _prepare_official_runtime(self) -> None:
+        if self.container is None:
+            return
+        spec = llama_runtime.OFFICIAL_LLAMA_CPU_X64
+        if not llama_runtime.supported_windows_cpu_x64():
+            self.ctx.toast(
+                "当前系统不是 Windows x64，不能自动准备官方 CPU 运行时，请选择已有文件夹或导入离线包。",
+                "error",
+                3600,
+            )
+            return
+        info = self._runtime_info_now()
+        target = str(info.get("official_dir") or "")
+        if not target:
+            with contextlib.suppress(Exception):
+                target = str(llama_runtime.installed_runtime_dir(self.container, spec))
+        text = (
+            f"将从官方发布页下载并准备 Windows x64 CPU 便携运行时：\n"
+            f"来源：{spec.release_url}\n"
+            f"文件：{spec.asset}\n"
+            f"大小：{spec.display_size}（{spec.size_bytes:,} 字节）\n"
+            f"SHA-256：{spec.sha256}\n"
+            f"安装目录：{target}\n\n"
+            "只会下载并校验这个固定版本，不会修改系统 PATH、用户已有安装或其他目录，也不会执行未校验文件。"
+            "是否同意现在下载并准备？"
+        )
+        if not self._confirm("准备官方 CPU 便携运行时", text, "同意并开始", danger=False):
+            self.ctx.toast("已取消，不会下载或执行任何文件。", "info", 2600)
+            return
+
+        def factory(progress: Any, cancel_event: threading.Event) -> Any:
+            return llama_runtime.download_official_runtime(
+                self.container,
+                on_progress=progress,
+                cancel_event=cancel_event,
+            )
+
+        self._start_runtime_task("download", factory)
+
+    def _import_offline_runtime(self) -> None:
+        if self.container is None:
+            return
+        picked, _ = QFileDialog.getOpenFileName(self, "选择校验一致的离线运行时包", "", "ZIP 压缩包 (*.zip)")
+        if not picked:
+            return
+        self._confirm_import_runtime(picked)
+
+    def _confirm_import_runtime(self, zip_path: str) -> None:
+        if self.container is None:
+            return
+        spec = llama_runtime.OFFICIAL_LLAMA_CPU_X64
+        info = self._runtime_info_now()
+        target = str(info.get("official_dir") or "")
+        text = (
+            f"将验证并导入离线运行时包：\n"
+            f"文件：{zip_path}\n"
+            f"只接受与官方 {spec.tag} 完全一致的大小（{spec.size_bytes:,} 字节）和摘要：\n"
+            f"SHA-256：{spec.sha256}\n"
+            f"解压目录：{target}\n\n"
+            "原离线包只读，不会被修改或执行；校验不一致会直接拒绝导入，不覆盖未知目录、不修改系统 PATH。"
+            "是否同意现在校验并导入？"
+        )
+        if not self._confirm("验证并导入离线运行时包", text, "同意并导入", danger=False):
+            self.ctx.toast("已取消导入，不会解压或执行任何文件。", "info", 2600)
+            return
+
+        def factory(progress: Any, cancel_event: threading.Event) -> Any:
+            return llama_runtime.import_offline_runtime_zip(
+                self.container,
+                zip_path,
+                on_progress=progress,
+                cancel_event=cancel_event,
+            )
+
+        self._start_runtime_task("import", factory, zip_path=zip_path)
+
+    # ----------------------------------------- managed GGUF lifecycle/test (simple)
+    def _render_managed_gguf(self) -> None:
+        if not self._managed_ggufs:
+            return
+        section = QWidget()
+        sl = QVBoxLayout(section)
+        sl.setContentsMargins(0, 6, 0, 0)
+        sl.setSpacing(8)
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        head.addWidget(badge(f"本机托管模型（{len(self._managed_ggufs)} 个）", "blue"))
+        head.addWidget(
+            label(
+                "这些模型已经由平台在后台启动或停止；原 GGUF 文件保留在原来的位置，可在这里测试、停止或移除登记。",
+                "muted",
+                wrap=True,
+            ),
+            1,
+        )
+        sl.addLayout(head)
+        cards = [self._managed_gguf_card(rec) for rec in self._managed_ggufs]
+        sl.addWidget(ResponsiveGrid(cards, max_cols=2, min_col_width=360, spacing=12, col_options=(2, 1)))
+        self.body.addWidget(section)
+
+    def _managed_gguf_card(self, record: dict[str, Any]) -> Card:
+        uid = str(record.get("uid") or "")
+        raw_meta = record.get("metadata")
+        meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+        name = str(record.get("name") or uid)
+        path = str(meta.get("gguf_path") or record.get("install_path") or "")
+        status = str(record.get("status") or "stopped")
+        busy = self._managed_busy.get(uid)
+        error = self._managed_errors.get(uid)
+        running = status == "running"
+        card = Card(margins=(16, 16, 16, 16), spacing=8)
+        card.setObjectName("managedGgufCard")
+        card.setProperty("model_uid", uid)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        top.addWidget(label(name, "h2", wrap=True), 1)
+        if busy:
+            tone, status_text = "amber", "处理中"
+        elif running:
+            tone, status_text = "green", "运行中"
+        elif status in {"error", "stop_failed"}:
+            tone, status_text = "red", "需要处理"
+        else:
+            tone, status_text = "gray", "已停止"
+        top.addWidget(badge(status_text, tone))
+        card.box.addLayout(top)
+        if path:
+            card.box.addWidget(label(f"文件：{path}", "small", wrap=True, selectable=True))
+        card.box.addWidget(label("原文件保留在当前位置；停止或移除登记都不会删除或改写它。", "muted", wrap=True))
+        if error:
+            card.box.addWidget(label(f"错误：{hosting_error(error)}", "error", wrap=True))
+            card.box.addWidget(label(f"详细原因：{error}", "small", wrap=True, selectable=True))
+
+        if busy:
+            status_lbl = label(busy, "small", wrap=True)
+            card.box.addWidget(status_lbl)
+            bar = ProgressBar(0, "blue")
+            bar.setRange(0, 0)
+            card.box.addWidget(bar)
+            refs: dict[str, Any] = {"status_label": status_lbl, "progress_bar": bar, "record": record}
+            self._managed_refs[uid] = refs
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            for text in ("启动", "停止", "移除登记"):
+                btn = make_button(text, "secondary", size="sm")
+                btn.setEnabled(False)
+                row.addWidget(btn)
+            row.addStretch(1)
+            card.box.addLayout(row)
+            return card
+
+        action_row = QHBoxLayout()
+        action_row.setSpacing(8)
+        if running:
+            stop_btn = make_button("停止", "secondary", size="sm")
+            stop_btn.clicked.connect(lambda _=False, u=uid: self._managed_action(u, "stop"))
+            action_row.addWidget(stop_btn)
+        else:
+            start_btn = make_button("启动", "primary", size="sm")
+            start_btn.clicked.connect(lambda _=False, u=uid: self._managed_action(u, "start"))
+            action_row.addWidget(start_btn)
+        remove_btn = make_button("移除登记", "danger", size="sm")
+        remove_btn.clicked.connect(lambda _=False, r=record: self._remove_managed(r))
+        action_row.addWidget(remove_btn)
+        action_row.addStretch(1)
+        card.box.addLayout(action_row)
+
+        if running:
+            card.box.addWidget(
+                label(
+                    "测试一下：只把下面这个问题发送给刚启动的本机模型，不会改写你的问题，也不会调用外部服务。",
+                    "small",
+                    wrap=True,
+                )
+            )
+            prompt_edit = QLineEdit()
+            prompt_edit.setObjectName("ggufTestPromptEdit")
+            prompt_edit.setPlaceholderText("输入一个简短问题")
+            prompt_edit.setText(self._test_prompts.get(uid, DEFAULT_SIMPLE_TEST_PROMPT))
+            prompt_edit.textChanged.connect(lambda text, u=uid: self._test_prompts.__setitem__(u, text))
+            self._test_prompts.setdefault(uid, prompt_edit.text())
+            test_row = QHBoxLayout()
+            test_row.setSpacing(8)
+            test_row.addWidget(prompt_edit, 1)
+            test_btn = make_button("测试一下", "primary", size="sm")
+            test_btn.setObjectName("ggufTestButton")
+            test_btn.clicked.connect(lambda _=False, u=uid: self._run_local_test(u))
+            test_row.addWidget(test_btn)
+            card.box.addLayout(test_row)
+            refs = {"prompt_edit": prompt_edit, "test_button": test_btn, "record": record}
+            state = self._test_states.get(uid) or {"status": "idle"}
+            state_status = str(state.get("status") or "idle")
+            if state_status == "running":
+                test_btn.setEnabled(False)
+                prompt_edit.setEnabled(False)
+                card.box.addWidget(label("正在本机运行测试问题，请稍候…", "small", wrap=True))
+                test_bar = ProgressBar(0, "blue")
+                test_bar.setRange(0, 0)
+                card.box.addWidget(test_bar)
+                cancel_test_btn = make_button("取消测试", "secondary", size="sm")
+                cancel_test_btn.clicked.connect(lambda _=False, u=uid: self._cancel_local_test(u))
+                card.box.addWidget(cancel_test_btn)
+                refs.update({"test_bar": test_bar, "cancel_test_button": cancel_test_btn})
+            elif state_status == "done":
+                card.box.addWidget(label(f"测试问题：{state.get('prompt') or ''}", "small", wrap=True, selectable=True))
+                reply_lbl = label(f"模型回复：{state.get('reply') or ''}", "body", wrap=True, selectable=True)
+                reply_lbl.setObjectName("ggufTestReplyLabel")
+                card.box.addWidget(reply_lbl)
+                elapsed = float(state.get("elapsed_ms") or 0) / 1000.0
+                if elapsed > 0:
+                    card.box.addWidget(label(f"本机推理完成，用时 {elapsed:.1f} 秒。", "small", wrap=True))
+            elif state_status == "error":
+                card.box.addWidget(label(f"测试失败：{local_test_error(state.get('error'))}", "error", wrap=True))
+                card.box.addWidget(label(f"详细原因：{state.get('error') or ''}", "small", wrap=True, selectable=True))
+            elif state_status == "cancelled":
+                card.box.addWidget(label("已取消本次测试，可重新点「测试一下」。", "small", wrap=True))
+            self._managed_refs[uid] = refs
+        else:
+            card.box.addWidget(
+                label("启动模型后，可在本卡片里点「测试一下」验证本机推理并看到模型回复。", "muted", wrap=True)
+            )
+            self._managed_refs[uid] = {"record": record}
+        return card
+
+    def _remove_managed(self, record: dict[str, Any]) -> None:
+        uid = str(record.get("uid") or "")
+        if not uid or uid in self._managed_busy:
+            return
+        name = str(record.get("name") or uid)
+        text = (
+            f"确定移除「{name}」的平台托管登记吗？\n"
+            "只会停止本平台自己启动的模型进程并移除平台登记；原始 GGUF 文件仍保留在原位置，"
+            "不会被删除，也不会接管或停止任何外部服务。"
+        )
+        if not self._confirm("移除托管登记", text, "移除登记", danger=True):
+            return
+        self._managed_action(uid, "remove")
+
+    def _managed_action(self, uid: str, action: str) -> None:
+        if self.container is None or not uid:
+            self.ctx.toast("暂时无法操作，请重新打开程序后再试。", "error", 3000)
+            return
+        if uid in self._managed_busy:
+            return
+        if action in {"stop", "remove"}:
+            state = self._test_states.get(uid)
+            if state and state.get("status") == "running":
+                event = state.get("cancel_event")
+                if event is not None:
+                    event.set()
+        messages = {
+            "start": ("已启动模型。", "正在启动模型并等待真实加载完成…", "启动没有成功"),
+            "stop": ("已停止模型。", "正在停止本机模型…", "停止没有成功"),
+            "remove": (
+                "已移除托管登记，原始 GGUF 文件仍保留在原位置。",
+                "正在移除托管登记（保留原始 GGUF 文件）…",
+                "移除登记没有成功",
+            ),
+        }
+        ok_msg, busy_msg, err_msg = messages[action]
+        self._managed_busy[uid] = busy_msg
+        self._managed_errors.pop(uid, None)
+        self._render(self._payload)
+
+        def work() -> Any:
+            if action == "start":
+                return self.container.engine.start_model(uid)
+            if action == "stop":
+                return self.container.engine.stop_model(uid)
+            return self.container.engine.uninstall_model(uid)
+
+        def ok(result: Any) -> None:
+            if self._managed_busy.get(uid) != busy_msg:
+                return
+            self._managed_busy.pop(uid, None)
+            data = result if isinstance(result, dict) else {}
+            if action == "stop" and str(data.get("status") or "") == "stop_failed":
+                detail = str(data.get("detail") or "停止模型进程失败，请检查是否有足够权限。")
+                self._managed_errors[uid] = detail
+                self.ctx.toast(f"{err_msg}：{detail}", "error", 3600)
+                self._render(self._payload)
+                return
+            if action == "start" and str(data.get("status") or "running") != "running":
+                self._managed_errors[uid] = str(data.get("detail") or "模型没有进入运行状态，请重试。")
+                self.ctx.toast(f"{err_msg}。", "error", 3200)
+                self._render(self._payload)
+                return
+            if action == "remove":
+                self._test_states.pop(uid, None)
+                self._test_prompts.pop(uid, None)
+                self._managed_errors.pop(uid, None)
+            self.ctx.toast(ok_msg, "success" if action != "stop" else "info", 2800)
+            if hasattr(self.ctx, "data_changed"):
+                self.ctx.data_changed("models", "workbench", "dashboard")
+            self.load(quiet=True)
+            self._poll_deployments()
+
+        def err(message: str) -> None:
+            if self._managed_busy.get(uid) != busy_msg:
+                return
+            self._managed_busy.pop(uid, None)
+            self._managed_errors[uid] = message
+            self.ctx.toast(f"{err_msg}。{hosting_error(message)}", "error", 3600)
+            self._render(self._payload)
+
+        run_task(work, on_ok=ok, on_err=err)
+
+    def _run_chat_test(self, record: dict[str, Any], prompt: str, cancel_event: threading.Event) -> dict[str, Any]:
+        started = time.perf_counter()
+        deltas: list[str] = []
+        final_text = ""
+        cancelled = False
+        payload = {
+            "type": "chat",
+            "messages": [{"role": "user", "content": prompt}],
+            "max_tokens": 32,
+            "temperature": 0.0,
+            "timeout": 60,
+        }
+        for event in self.container.workbench.chat_stream(record, payload, cancel_event=cancel_event):
+            kind = str(event.get("type") or "")
+            if kind == "delta":
+                piece = str(event.get("text") or "")
+                if piece:
+                    deltas.append(piece)
+            elif kind == "done":
+                final_text = str(event.get("text") or "")
+                cancelled = bool(event.get("cancelled"))
+        elapsed_ms = int((time.perf_counter() - started) * 1000)
+        reply = final_text if final_text else "".join(deltas)
+        if not reply.strip() and not cancelled:
+            raise RuntimeError("模型返回了空内容，请先停止再启动模型后重试。")
+        return {"reply": reply, "elapsed_ms": elapsed_ms, "cancelled": cancelled or cancel_event.is_set()}
+
+    def _run_local_test(self, uid: str) -> None:
+        if self.container is None:
+            self.ctx.toast("暂时无法测试，请重新打开程序后再试。", "error", 3000)
+            return
+        record = next((m for m in self._installed if str(m.get("uid") or "") == uid), None)
+        if record is None:
+            self.ctx.toast("找不到这个已托管的模型，请重新加载页面。", "error", 3200)
+            return
+        state = self._test_states.get(uid)
+        if state and state.get("status") == "running":
+            return
+        refs = self._managed_refs.get(uid) or {}
+        edit = refs.get("prompt_edit")
+        if edit is not None:
+            try:
+                prompt = edit.text()
+            except RuntimeError:
+                prompt = self._test_prompts.get(uid, DEFAULT_SIMPLE_TEST_PROMPT)
+        else:
+            prompt = self._test_prompts.get(uid, DEFAULT_SIMPLE_TEST_PROMPT)
+        if not prompt.strip():
+            self.ctx.toast("请先输入一个简短问题，再点「测试一下」。", "error", 2800)
+            return
+        self._test_prompts[uid] = prompt
+        cancel_event = threading.Event()
+        self._test_states[uid] = {
+            "status": "running",
+            "prompt": prompt,
+            "cancel_event": cancel_event,
+            "started_at": time.time(),
+        }
+        self._render(self._payload)
+
+        def work() -> dict[str, Any]:
+            return self._run_chat_test(record, prompt, cancel_event)
+
+        def ok(result: Any) -> None:
+            current = self._test_states.get(uid) or {}
+            if current.get("cancel_event") is not cancel_event:
+                return
+            data = result if isinstance(result, dict) else {}
+            if data.get("cancelled"):
+                self._test_states[uid] = {
+                    "status": "cancelled",
+                    "prompt": prompt,
+                    "error": "用户取消",
+                }
+            else:
+                self._test_states[uid] = {
+                    "status": "done",
+                    "prompt": prompt,
+                    "reply": str(data.get("reply") or ""),
+                    "elapsed_ms": int(data.get("elapsed_ms") or 0),
+                }
+            self._render(self._payload)
+
+        def err(message: str) -> None:
+            current = self._test_states.get(uid) or {}
+            if current.get("cancel_event") is not cancel_event:
+                return
+            if cancel_event.is_set() or "取消" in str(message):
+                self._test_states[uid] = {"status": "cancelled", "prompt": prompt, "error": str(message)}
+            else:
+                self._test_states[uid] = {"status": "error", "prompt": prompt, "error": str(message)}
+            self._render(self._payload)
+
+        run_task(work, on_ok=ok, on_err=err)
+
+    def _cancel_local_test(self, uid: str) -> None:
+        state = self._test_states.get(uid)
+        if not state or state.get("status") != "running":
+            return
+        event = state.get("cancel_event")
+        if event is not None:
+            event.set()
+        self.ctx.toast("正在取消测试…", "info", 2000)
+
+    # ------------------------------------------- existing GGUF hosting (simple)
+    def _index_hosted(self) -> None:
+        """登记已被平台托管的 discovered 记录，避免重复提交触发冲突。"""
+
+        self._hosted_disc_uids = set()
+        self._hosted_gguf_paths = set()
+        for m in self._installed:
+            if not isinstance(m, dict) or m.get("source") != "managed":
+                continue
+            raw_meta = m.get("metadata")
+            meta = raw_meta if isinstance(raw_meta, dict) else {}
+            linked = meta.get("existing_model_uid")
+            if linked:
+                self._hosted_disc_uids.add(str(linked))
+            gguf_path = meta.get("gguf_path")
+            if gguf_path:
+                self._hosted_gguf_paths.add(str(gguf_path).lower())
+
+    def _already_hosted(self, record: dict[str, Any]) -> bool:
+        uid = str(record.get("uid") or "")
+        if uid in self._hosted_disc_uids:
+            return True
+        candidate = gguf_candidate_path(record)
+        return bool(candidate and candidate.lower() in self._hosted_gguf_paths)
+
+    def _render_discovered_gguf(self) -> None:
+        if not self._discovered_gguf:
+            return
+        section = QWidget()
+        sl = QVBoxLayout(section)
+        sl.setContentsMargins(0, 6, 0, 0)
+        sl.setSpacing(8)
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        head.addWidget(badge("本机已有模型文件", "blue"))
+        head.addWidget(
+            label(
+                "已经在你电脑里的 GGUF 权重，可以交给平台托管后直接使用；原文件不会被复制或改写。",
+                "muted",
+                wrap=True,
+            ),
+            1,
+        )
+        sl.addLayout(head)
+        cards = [self._host_card(rec) for rec in self._discovered_gguf]
+        sl.addWidget(ResponsiveGrid(cards, max_cols=2, min_col_width=360, spacing=12, col_options=(2, 1)))
+        self.body.addWidget(section)
+
+    def _host_card(self, record: dict[str, Any]) -> Card:
+        uid = str(record.get("uid") or "")
+        name = str(record.get("name") or uid)
+        path = gguf_candidate_path(record) or ""
+        already = self._already_hosted(record)
+        card = Card(margins=(16, 16, 16, 16), spacing=8)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        top.addWidget(label(name, "h2", wrap=True), 1)
+        top.addWidget(badge("已由平台托管" if already else "扫描接入", "green" if already else "gray"))
+        card.box.addLayout(top)
+        if path:
+            card.box.addWidget(label(f"文件：{path}", "small", wrap=True, selectable=True))
+        if already:
+            card.box.addWidget(label("该模型已由平台托管，可直接去工作台使用。", "small", wrap=True))
+        err = self._host_errors.get(uid)
+        if err:
+            card.box.addWidget(label(f"错误：{hosting_error(err)}", "error", wrap=True))
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        hosting = uid in self._hosting or bool(self._host_progress.get(uid))
+        if hosting and not already:
+            prog = self._host_progress.get(uid) or {}
+            status_lbl = label(str(prog.get("message") or "正在托管并启动模型，请稍候…"), "small", wrap=True)
+            card.box.addWidget(status_lbl)
+            bar = ProgressBar(0, "blue")
+            bar.setRange(0, 0)
+            card.box.addWidget(bar)
+            self._host_refs[uid] = {"status_label": status_lbl, "progress_bar": bar}
+        if already:
+            done_btn = make_button("已由平台托管", "secondary")
+            done_btn.setMinimumHeight(36)
+            done_btn.setEnabled(False)
+            row.addWidget(done_btn, 1)
+        else:
+            btn = make_button("交给平台托管", "primary")
+            btn.setMinimumHeight(36)
+            btn.setEnabled(not hosting)
+            if hosting:
+                btn.setText("正在托管…")
+            btn.clicked.connect(lambda _=False, r=record: self._host_existing(r, None))
+            row.addWidget(btn, 1)
+        card.box.addLayout(row)
+        return card
+
+    def _host_existing(self, record: dict[str, Any], path: str | None) -> None:
+        if self.container is None:
+            self.ctx.toast("暂时无法托管，请重新打开程序后再试。", "error", 3000)
+            return
+        uid = str(record.get("uid") or "")
+        selected_name = str((self._selected_gguf or {}).get("name") or "")
+        label_text = str(record.get("name") or selected_name or uid or "本地 GGUF 文件")
+        confirm_text = (
+            f"确定把「{label_text}」交给平台托管吗？\n"
+            "平台会用本机受信 llama.cpp 启动它，原文件保留在原位置，不会被复制或改写。"
+            "如果页面提示还没有运行引擎，可以先在本页选择已有 llama.cpp 文件夹或准备官方 CPU 便携运行时。"
+        )
+        ok = self._confirm("托管已有模型", confirm_text, "交给平台托管", danger=False)
+        if not ok:
+            return
+
+        busy_key = uid or f"path:{path}"
+        if busy_key in self._hosting:
+            return
+        self._hosting.add(busy_key)
+        self._host_errors.pop(busy_key, None)
+        self._host_progress[busy_key] = {"progress": 0, "message": "正在提交托管任务…"}
+        self._render(self._payload)
+
+        def _work() -> Any:
+            return self.container.engine.submit_existing_gguf(model_uid=uid or None, model_path=path, options={})
+
+        def _ok(res: Any) -> None:
+            data = res if isinstance(res, dict) else {}
+            dep_id = str(data.get("id") or data.get("deployment_id") or "")
+            if dep_id:
+                self._host_dep_keys[dep_id] = busy_key
+                self._host_progress[busy_key] = {
+                    "progress": 0,
+                    "message": "已提交托管任务，正在准备并启动模型…",
+                }
+                self.ctx.toast(f"已提交托管 {label_text}，正在启动…", "success", 2600)
+                self._poll_deployments()
+            else:
+                self._hosting.discard(busy_key)
+                self._host_progress.pop(busy_key, None)
+                self.ctx.toast(f"已托管 {label_text}，正在启动…", "success", 2600)
+                if hasattr(self.ctx, "data_changed"):
+                    self.ctx.data_changed("models", "workbench", "dashboard")
+                self.load(quiet=True)
+            self._render(self._payload)
+
+        def _err(message: str) -> None:
+            self._hosting.discard(busy_key)
+            self._host_progress.pop(busy_key, None)
+            self._host_errors[busy_key] = message
+            self.ctx.toast(f"托管失败。{friendly_error(message)}", "error", 3600)
+            self._render(self._payload)
+
+        run_task(_work, on_ok=_ok, on_err=_err)
+
+    def _pick_gguf_file(self) -> None:
+        picked, _ = QFileDialog.getOpenFileName(self, "选择本地 GGUF 文件", "", "GGUF 模型 (*.gguf)")
+        if not picked:
+            return
+        candidate = Path(picked)
+        if not candidate.is_file():
+            self.ctx.toast("所选文件不存在，请重新选择。", "error", 3000)
+            return
+        if candidate.suffix.lower() != ".gguf":
+            self.ctx.toast("所选文件不是 .gguf 模型文件，请重新选择。", "error", 3000)
+            return
+        resolved = str(candidate.resolve())
+        self._selected_gguf = {"path": resolved, "name": candidate.name}
+        self._host_errors.pop(f"path:{resolved}", None)
+        self._render(self._payload)
+        self.ctx.toast("已选择 GGUF 文件；请在下方确认运行引擎，然后点「交给平台托管」。", "info", 2800)
 
     def _deployment_for(self, model_id: str) -> dict[str, Any] | None:
         for dep in self._deployments:
@@ -894,6 +2071,72 @@ class SimpleDownloadsPage(ScrollPage):
         refs["progress_row"].setVisible(True)
         refs["progress_label"].setText("准备中…")
 
+    def _sync_host_deployments(self) -> bool:
+        """Advance same-page hosting cards from deployment states.
+
+        Returns True when a terminal transition requires reloading the installed
+        records (and therefore the managed GGUF section/counts).
+        """
+
+        changed = False
+        for dep_id, busy_key in list(self._host_dep_keys.items()):
+            dep = next((d for d in self._deployments if self._dep_id(d) == dep_id), None)
+            if dep is None:
+                continue
+            status = str(dep.get("status") or "").lower()
+            if status in {"queued", "pending", "running"}:
+                detail = self._stage_detail(dep) or str(dep.get("detail") or "") or "正在准备并启动模型…"
+                progress = {
+                    "progress": int(dep.get("progress") or 0),
+                    "message": detail,
+                }
+                if self._host_progress.get(busy_key) != progress:
+                    self._host_progress[busy_key] = progress
+                    self._update_host_progress_widgets(busy_key)
+                continue
+            if status in {"succeeded", "success", "completed", "failed", "error", "cancelled", "canceled"}:
+                self._host_dep_keys.pop(dep_id, None)
+                self._host_progress.pop(busy_key, None)
+                self._hosting.discard(busy_key)
+                if status in {"succeeded", "success", "completed"}:
+                    self._host_errors.pop(busy_key, None)
+                    if self._selected_gguf and busy_key == f"path:{self._selected_gguf.get('path')}":
+                        self._selected_gguf = None
+                    if hasattr(self.ctx, "data_changed"):
+                        self.ctx.data_changed("models", "workbench", "dashboard")
+                    self.ctx.toast("模型已由平台托管并启动。", "success", 2800)
+                elif status in {"cancelled", "canceled"}:
+                    self._host_errors[busy_key] = "已取消托管"
+                else:
+                    error = str(dep.get("error") or dep.get("detail") or "")
+                    if not error:
+                        for stage in dep.get("stages") or []:
+                            if isinstance(stage, dict) and stage.get("status") in {"failed", "error"}:
+                                error = str(stage.get("detail") or stage.get("error") or "")
+                                if error:
+                                    break
+                    self._host_errors[busy_key] = error or "托管启动失败，请检查运行引擎或端口后重试。"
+                changed = True
+        return changed
+
+    def _update_host_progress_widgets(self, busy_key: str) -> None:
+        prog = self._host_progress.get(busy_key) or {}
+        refs = self._host_refs.get(busy_key)
+        if not refs:
+            return
+        with contextlib.suppress(RuntimeError, TypeError):
+            status_lbl = refs.get("status_label")
+            if status_lbl is not None:
+                status_lbl.setText(str(prog.get("message") or "正在准备并启动模型…"))
+            bar = refs.get("progress_bar")
+            if bar is not None:
+                value = int(prog.get("progress") or 0)
+                if value > 0:
+                    bar.setRange(0, 100)
+                    bar.set_value(value)
+                else:
+                    bar.setRange(0, 0)
+
     def _poll_deployments(self) -> None:
         if self._poll_busy or self.container is None:
             return
@@ -903,6 +2146,8 @@ class SimpleDownloadsPage(ScrollPage):
             self._poll_busy = False
             self._deployments = [d for d in (deps or []) if isinstance(d, dict)]
             self._refresh_cards()
+            if self._sync_host_deployments():
+                self.load(quiet=True)
 
         def _err(_message: str) -> None:
             self._poll_busy = False

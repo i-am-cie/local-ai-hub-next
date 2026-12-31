@@ -25,12 +25,22 @@ def registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ToolRegistry:
     return reg
 
 
+def test_write_tools_deny_by_default(registry: ToolRegistry) -> None:
+    with pytest.raises(ToolError, match="写操作已被禁用"):
+        registry.execute(
+            "add_model_endpoint",
+            {"name": "默认拒绝端", "base_url": "http://127.0.0.1:8083"},
+        )
+    assert registry.execute("list_model_endpoints", {})["endpoints"] == []
+
+
 def test_list_add_probe_hide_secret(registry: ToolRegistry) -> None:
     assert registry.execute("list_model_endpoints", {})["endpoints"] == []
 
     added = registry.execute(
         "add_model_endpoint",
         {"name": "工具端", "base_url": "http://127.0.0.1:8081/v1", "api_key": "sk-tool-secret-777"},
+        allow_write=True,
     )
     entry = added["endpoint"]
     assert entry["api_key_set"] is True

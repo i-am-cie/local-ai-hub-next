@@ -210,9 +210,7 @@ class DramaPipeline:
         Tasks locked by a live process in this or another process are skipped.
         """
 
-        return self.service.store.reconcile_stale_tasks(
-            RECONCILE_INTERRUPTED_MESSAGE, ownership=self._ownership
-        )
+        return self.service.store.reconcile_stale_tasks(RECONCILE_INTERRUPTED_MESSAGE, ownership=self._ownership)
 
     # ----------------------------------------------------------- entrypoints
     def continue_project(

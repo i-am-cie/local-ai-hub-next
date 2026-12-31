@@ -276,8 +276,8 @@ def test_detect_annotates_roles_and_categories(populated_container):
     assert by_name["RealESRGAN_x4plus"]["category"] == "upscale"
     assert by_name["rife47"]["subtype"] == "interp"
     assert by_name["qwen-image-edit-2511-Q4_K_M"]["category"] == "image"
-    assert by_name["Qwen3-8B-GGUF"]["category"] == "text"
-    assert by_name["Qwen3-8B-GGUF"]["role"] == "本地大语言模型"
+    assert by_name["Qwen3-8B-Q4_K_M"]["category"] == "text"
+    assert by_name["Qwen3-8B-Q4_K_M"]["role"] == "本地大语言模型"
     assert by_name["faster-whisper-medium"]["category"] == "audio"
     assert by_name["faster-whisper-medium"]["role"] == "语音识别（ASR）模型"
 
@@ -399,6 +399,60 @@ def test_missing_blender_tools_fall_back_to_manual_with_hints(populated_containe
     assert all(c["selected"] is None for c in plan["components"] if c["id"] in {"blender", "blender_mcp"})
 
 
+# --------------------------------------------------------------------- reuse
+def test_onboarding_reuses_external_mcp_discovery(app_paths, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("HOME", str(home))
+    for var in ("LAH_BLENDER_MCP_DIR", "BLENDER_MCP_DIR", "LAH_TOOLS_ROOT"):
+        monkeypatch.delenv(var, raising=False)
+
+    container = AppContainer(app_paths, hardware=StubHardwareDetector())
+    container.settings.update({"scan": {"extra_roots": [], "probe_network": False}})
+    # No fixed-drive roots in the test: only the home layout is probed.
+    monkeypatch.setattr(container.external_mcp, "_fixed_drive_roots", lambda: [])
+    try:
+        install = home / "AItools" / "mcp" / "blender-mcp"
+        install.mkdir(parents=True)
+
+        detected = container.onboarding._detect_extra_tools([])
+        entry = next(t for t in detected if t["id"] == "blender_mcp")
+        service_dir = container.external_mcp.blender_mcp_dir()
+        assert service_dir is not None
+        assert entry["status"] == "ready"
+        assert entry["path"] == str(service_dir)
+        assert entry["detail"].startswith("已检测到 blender-mcp")
+
+        # Second detection reuses the same candidate; no duplicate / trust / launch.
+        again = container.onboarding._detect_extra_tools([])
+        again_entry = next(t for t in again if t["id"] == "blender_mcp")
+        assert again_entry["path"] == str(service_dir)
+    finally:
+        container.close()
+
+
+def test_onboarding_blender_mcp_missing_matches_service(app_paths, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("HOME", str(home))
+    for var in ("LAH_BLENDER_MCP_DIR", "BLENDER_MCP_DIR", "LAH_TOOLS_ROOT"):
+        monkeypatch.delenv(var, raising=False)
+
+    container = AppContainer(app_paths, hardware=StubHardwareDetector())
+    container.settings.update({"scan": {"extra_roots": [], "probe_network": False}})
+    monkeypatch.setattr(container.external_mcp, "_fixed_drive_roots", lambda: [])
+    try:
+        assert container.external_mcp.blender_mcp_dir() is None
+        detected = container.onboarding._detect_extra_tools([])
+        entry = next(t for t in detected if t["id"] == "blender_mcp")
+        assert entry["status"] == "missing"
+        assert entry["path"] is None
+    finally:
+        container.close()
+
+
 # --------------------------------------------------------------------- plan
 def test_plan_prefers_local_models_when_available(populated_container):
     ob = populated_container.onboarding
@@ -407,7 +461,7 @@ def test_plan_prefers_local_models_when_available(populated_container):
     text = next(c for c in plan["components"] if c["id"] == "text")
     assert text["status"] == "ready"
     assert text["selected"]["kind"] == "local"
-    assert text["selected"]["name"] == "Qwen3-8B-GGUF"
+    assert text["selected"]["name"] == "Qwen3-8B-Q4_K_M"
     # Catalog options are still offered as alternatives.
     assert any(o["kind"] == "catalog" for o in text["options"])
     assert plan["totals"]["deploy"] == 0
@@ -515,7 +569,13 @@ def test_deploy_handles_conflict_and_errors(empty_container, monkeypatch):
     result2 = ob.deploy("text-coding")
     assert result2["created"] == [] and result2["skipped"] == []
     assert len(result2["errors"]) == 1 and "磁盘写入失败" in result2["errors"][0]["error"]
-    assert ob.deployment_status() == []
+    # 创建失败、无 deployment 记录的组件以 failed 行回传原因与建议，供向导行内展示。
+    failed_rows = [r for r in ob.deployment_status() if r["status"] == "failed"]
+    assert len(failed_rows) == 1
+    failed = failed_rows[0]
+    assert failed["deployment_id"] == ""
+    assert "磁盘写入失败" in failed["error"]
+    assert failed["hint"]
 
 
 def test_summary_payload(populated_container):
@@ -553,7 +613,7 @@ def test_mcp_tools_expose_onboarding(populated_container, monkeypatch):
     report = registry.execute("get_environment_report", {})
     assert report["hardware"]["tier"]
     found = {m["name"]: m for m in report["models"]}
-    assert found["Qwen3-8B-GGUF"]["description"] and found["Qwen3-8B-GGUF"]["role_id"] == "text-llm"
+    assert found["Qwen3-8B-Q4_K_M"]["description"] and found["Qwen3-8B-Q4_K_M"]["role_id"] == "text-llm"
     assert any(t["id"] == "llama_cpp" for t in report["tools"])
 
     listing = registry.execute("list_onboarding_routes", {"route_id": "drama"})

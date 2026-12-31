@@ -207,8 +207,7 @@ def test_backup_export_redacts_proxy_credentials_and_hardens_file(tmp_path: Path
     assert "api-secret-token-5555" not in text
     assert "http://***@127.0.0.1:7890" in text
     assert (
-        _redact_diagnostic_text("proxy=http://alice:topsecret@127.0.0.1:7890", [])
-        == "proxy=http://***@127.0.0.1:7890"
+        _redact_diagnostic_text("proxy=http://alice:topsecret@127.0.0.1:7890", []) == "proxy=http://***@127.0.0.1:7890"
     )
     out = tmp_path / "backup.json"
     backup.export_to_file(out, redact=True)
@@ -282,20 +281,11 @@ def test_tela_provider_fails_closed_and_rejects_placeholder_keyframe(tmp_path: P
         "stages": {"keyframe": {"artifact": {"kind": "svg", "path": "a.svg", "simulated": True}}},
     }
     with pytest.raises(ProviderError, match="占位|失败关闭|不可用|关键帧"):
-        provider.execute(
-            {"project_id": project["id"], "shot": shot, "prompt": "镜头推进", "image": "a.svg"}
-        )
+        provider.execute({"project_id": project["id"], "shot": shot, "prompt": "镜头推进", "image": "a.svg"})
 
 
 def test_legacy_fallback_workflow_is_never_submitted_as_real_product() -> None:
-    src = (
-        Path(__file__).resolve().parents[1]
-        / "src"
-        / "local_ai_hub"
-        / "drama"
-        / "data"
-        / "workflow_packs.json"
-    )
+    src = Path(__file__).resolve().parents[1] / "src" / "local_ai_hub" / "drama" / "data" / "workflow_packs.json"
     packs = json.loads(src.read_text(encoding="utf-8"))["items"]
     for pack in packs:
         if pack.get("id") in {"comfyui-minimax-i2v", "comfyui-seedvr2-upscale"}:

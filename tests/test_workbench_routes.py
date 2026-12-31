@@ -30,7 +30,14 @@ def test_workbench_run_missing_model_uid_returns_400(client):
     assert "model_uid" in resp.json()["detail"]
 
 
+def test_external_mcp_call_requires_write_access(client):
+    resp = client.post("/api/external-mcp/call", json={"arguments": {}})
+    assert resp.status_code == 403
+    assert "mcp_write_access" in resp.json()["detail"]
+
+
 def test_external_mcp_call_without_target_returns_400(client):
+    client.app.state.container.settings.update({"features": {"mcp_write_access": True}})
     resp = client.post("/api/external-mcp/call", json={"arguments": {}})
     assert resp.status_code == 400
     assert "server_id" in resp.json()["detail"]

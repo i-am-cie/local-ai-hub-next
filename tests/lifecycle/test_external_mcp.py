@@ -7,6 +7,7 @@ generated per test for the stdio transport.  No real Blender or network is used.
 
 from __future__ import annotations
 
+import copy
 import json
 import queue
 import subprocess
@@ -16,6 +17,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -23,6 +25,7 @@ from fastapi.testclient import TestClient
 from local_ai_hub.lifecycle.container import AppContainer
 from local_ai_hub.lifecycle.main import create_app
 from local_ai_hub.lifecycle.services import assistant as asst_mod
+from local_ai_hub.lifecycle.services import external_mcp as ext_mod
 from local_ai_hub.lifecycle.services.external_mcp import (
     TOOL_PREFIX,
     ExternalMcpError,
@@ -31,6 +34,7 @@ from local_ai_hub.lifecycle.services.external_mcp import (
     qualified_tool_name,
 )
 from local_ai_hub.lifecycle.services.tools import ToolError
+
 from .conftest import ROOT
 from .test_deploy_engine import FakeOllamaAdapter, StubHardwareDetector
 
@@ -512,11 +516,17 @@ def test_external_mcp_discover_blender_preset(container, monkeypatch, tmp_path):
 
     first = ext.discover()
     assert [a["id"] for a in first["added"]] == ["blender"] and first["updated"] == []
-    assert first["servers"][0]["status"] == "unknown"
+    # disabled + no probe yet => the overview status is "disabled"
+    assert first["servers"][0]["status"] == "disabled"
+    # auto-discovered registrations are untrusted and disabled until the user
+    # explicitly registers / probes / enables them
+    assert first["servers"][0]["enabled"] is False
+    assert first["servers"][0]["auto_discovered"] is True
     # idempotent: a second discover neither duplicates nor rewrites an unchanged preset
     second = ext.discover()
     assert second["added"] == [] and second["updated"] == []
     assert len(ext.overview()["servers"]) == 1
+    assert ext.overview()["servers"][0]["enabled"] is False
     # if the install moves, discover refreshes the auto-discovered entry in place
     moved = tmp_path / "blender-mcp-moved"
     moved.mkdir()
@@ -531,9 +541,169 @@ def test_external_mcp_discover_blender_preset(container, monkeypatch, tmp_path):
     # a user-registered (non auto-discovered) server with the same id is left untouched
     ext.remove_server("blender")
     ext.add_server({"id": "blender", "name": "My own", "transport": "http", "url": "http://127.0.0.1:8765/mcp"})
+    assert ext.overview()["servers"][0]["enabled"] is True
     third = ext.discover()
     assert third["added"] == [] and third["updated"] == []
     assert ext.overview()["servers"][0]["name"] == "My own"
+
+
+# ------------------------------------------------- bounded cross-drive discovery
+class _StubSettings:
+    """Minimal settings stand-in exposing the same ``.get()`` deep-copy contract."""
+
+    def __init__(self, data: dict[str, Any] | None) -> None:
+        self._data = copy.deepcopy(data or {})
+
+    def get(self) -> dict[str, Any]:
+        return copy.deepcopy(self._data)
+
+
+def _standalone_service(
+    tmp_path: Path,
+    monkeypatch,
+    *,
+    settings: dict[str, Any] | None = None,
+    home: Path | None = None,
+    drives: tuple[str, ...] = ("Z:\\",),
+) -> ext_mod.ExternalMcpService:
+    monkeypatch.setattr(ext_mod.os, "listdrives", lambda: list(drives))
+    # Keep the legacy fixture semantics: every listed drive counts as fixed.
+    monkeypatch.setattr(ext_mod, "_drive_type_w", lambda root: ext_mod._DRIVE_FIXED)
+    if home is not None:
+        monkeypatch.setenv("USERPROFILE", str(home))
+        monkeypatch.setenv("HOME", str(home))
+    for var in ("LAH_BLENDER_MCP_DIR", "BLENDER_MCP_DIR", "LAH_TOOLS_ROOT"):
+        monkeypatch.delenv(var, raising=False)
+    return ext_mod.ExternalMcpService(tmp_path, _StubSettings(settings))
+
+
+def _make_install(root: Path) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def test_blender_mcp_dir_setting_beats_env(tmp_path, monkeypatch):
+    setting_dir = _make_install(tmp_path / "setting-bmc")
+    env_dir = _make_install(tmp_path / "env-bmc")
+    svc = _standalone_service(
+        tmp_path / "state",
+        monkeypatch,
+        settings={"external_mcp": {"blender_mcp_dir": str(setting_dir)}},
+        home=tmp_path / "home",
+    )
+    monkeypatch.setenv("BLENDER_MCP_DIR", str(env_dir))
+    assert svc.blender_mcp_dir() == setting_dir
+
+
+def test_blender_mcp_dir_env_over_common_dirs(tmp_path, monkeypatch):
+    env_dir = _make_install(tmp_path / "env-bmc")
+    home = tmp_path / "home"
+    (home / "AItools" / "mcp" / "blender-mcp").mkdir(parents=True)
+    svc = _standalone_service(tmp_path / "state", monkeypatch, home=home)
+    monkeypatch.setenv("LAH_BLENDER_MCP_DIR", str(env_dir))
+    assert svc.blender_mcp_dir() == env_dir
+
+    monkeypatch.delenv("LAH_BLENDER_MCP_DIR", raising=False)
+    monkeypatch.setenv("BLENDER_MCP_DIR", str(env_dir))
+    assert svc.blender_mcp_dir() == env_dir
+
+
+def test_blender_mcp_dir_tools_root_layout(tmp_path, monkeypatch):
+    tools_root = tmp_path / "tools-root"
+    (tools_root / "mcp" / "blender-mcp").mkdir(parents=True)
+    svc = _standalone_service(tmp_path / "state", monkeypatch, home=tmp_path / "home")
+    monkeypatch.setenv("LAH_TOOLS_ROOT", str(tools_root))
+    assert svc.blender_mcp_dir() == tools_root / "mcp" / "blender-mcp"
+
+
+def test_blender_mcp_dir_bounded_common_root(tmp_path, monkeypatch):
+    root = _make_install(tmp_path / "drv" / "AItools" / "mcp" / "blender-mcp")
+    monkeypatch.setattr(ext_mod.ExternalMcpService, "_fixed_drive_roots", lambda self: [tmp_path / "drv"])
+    svc = _standalone_service(tmp_path / "state", monkeypatch, home=tmp_path / "home")
+    assert svc.blender_mcp_dir() == root
+
+
+def test_blender_mcp_dir_home_layout(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    root = _make_install(home / "AItools" / "blender-mcp")
+    svc = _standalone_service(tmp_path / "state", monkeypatch, home=home)
+    assert svc.blender_mcp_dir() == root
+
+
+def test_blender_mcp_dir_missing_or_error_is_tolerated(tmp_path, monkeypatch):
+    svc = _standalone_service(tmp_path / "state", monkeypatch, home=tmp_path / "home")
+    assert svc.blender_mcp_dir() is None
+    monkeypatch.setattr(ext_mod.Path, "is_dir", lambda self: (_ for _ in ()).throw(OSError("denied")))
+    assert svc.blender_mcp_dir() is None
+
+
+def test_blender_mcp_dir_does_not_recurse_or_match_unknown_layout(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    # deep / non-listed layouts must not be picked up: discovery is bounded.
+    (home / "AItools" / "deep" / "blender-mcp").mkdir(parents=True)
+    (home / "AItools" / "tools" / "blender-mcp").mkdir(parents=True)
+    svc = _standalone_service(tmp_path / "state", monkeypatch, home=home)
+    assert svc.blender_mcp_dir() is None
+
+
+def test_blender_mcp_dir_fixed_drive_only_scanned(tmp_path, monkeypatch):
+    root = _make_install(tmp_path / "C" / "AItools" / "mcp" / "blender-mcp")
+    monkeypatch.setattr(ext_mod.ExternalMcpService, "_fixed_drive_roots", lambda self: [tmp_path / "C"])
+    svc = ext_mod.ExternalMcpService(tmp_path / "state", _StubSettings(None))
+    assert svc.blender_mcp_dir() == root
+
+
+@pytest.mark.parametrize(
+    "drive_type",
+    [
+        ext_mod._DRIVE_REMOVABLE,
+        ext_mod._DRIVE_REMOTE,
+        ext_mod._DRIVE_CDROM,
+        ext_mod._DRIVE_RAMDISK,
+    ],
+)
+def test_blender_mcp_dir_non_fixed_drives_excluded(tmp_path, monkeypatch, drive_type):
+    _make_install(tmp_path / f"drv-{drive_type}" / "AItools" / "mcp" / "blender-mcp")
+    svc = _standalone_service(tmp_path / "state", monkeypatch, home=tmp_path / "home")
+    monkeypatch.setattr(ext_mod.os, "listdrives", lambda: ("R:\\",))
+    monkeypatch.setattr(ext_mod, "_drive_type_w", lambda root: drive_type)
+    # An install on the excluded drive must not be picked up.
+    assert svc.blender_mcp_dir() is None
+
+
+def test_blender_mcp_dir_drive_api_failure_excluded_and_safe(tmp_path, monkeypatch):
+    svc = _standalone_service(tmp_path / "state", monkeypatch, home=tmp_path / "home")
+    monkeypatch.setattr(ext_mod.os, "listdrives", lambda: ("R:\\",))
+    # Unknown / ctypes failure reports DRIVE_UNKNOWN, which must exclude the drive.
+    monkeypatch.setattr(ext_mod, "_drive_type_w", lambda root: ext_mod._DRIVE_UNKNOWN)
+    assert svc.blender_mcp_dir() is None
+
+
+def test_fixed_drive_roots_empty_on_non_windows(tmp_path, monkeypatch):
+    monkeypatch.setattr(ext_mod.sys, "platform", "linux")
+    assert ext_mod.ExternalMcpService._fixed_drive_roots() == []
+
+
+def test_discover_registers_disabled_untrusted_and_does_not_probe(tmp_path, monkeypatch):
+    install = _make_install(tmp_path / "blender-mcp")
+    monkeypatch.setattr(ext_mod.os, "listdrives", lambda: ("Z:\\",))
+    monkeypatch.setenv("LAH_BLENDER_MCP_DIR", str(install))
+    monkeypatch.setattr("local_ai_hub.lifecycle.services.external_mcp._tcp_open", lambda host, port, timeout=0.3: False)
+    svc = ext_mod.ExternalMcpService(tmp_path / "state", _StubSettings(None))
+
+    first = svc.discover()
+    assert [a["id"] for a in first["added"]] == ["blender"]
+    entry = svc.overview()["servers"][0]
+    assert entry["enabled"] is False
+    assert entry["auto_discovered"] is True
+    assert entry["last_probe"] is None
+    assert entry["tools"] == []
+
+    # idempotent: a second discover neither duplicates nor rewrites the entry
+    second = svc.discover()
+    assert second["added"] == [] and second["updated"] == []
+    assert len(svc.overview()["servers"]) == 1
+    assert svc.overview()["servers"][0]["last_probe"] is None
 
 
 def test_external_mcp_ports_probe(container, monkeypatch):
@@ -916,6 +1086,10 @@ def test_real_blender_mcp_discover_probe_and_scene_info(app_paths):
         ext = c.external_mcp
         result = ext.discover()
         assert [a["id"] for a in result["added"]] == ["blender"]
+        # discovery leaves the entry disabled (untrusted); explicit enable is the
+        # user action required before its tools are exposed / callable.
+        assert ext.overview()["servers"][0]["enabled"] is False
+        ext.set_enabled("blender", True)
         probe = ext.probe("blender", timeout=15.0)
         assert probe["ok"] is True, probe
         assert probe["tools_count"] >= 10

@@ -17,13 +17,13 @@
     },
     {
       "id": "local-drama-env",
-      "path": "D:/桌面/新建文件夹/ai漫剧/ai漫剧产线_环境清单.md",
+      "path": "ai漫剧产线_环境清单.md",
       "kind": "local_measurement",
       "measured_at": "2026-12-28"
     },
     {
       "id": "local-3d-ab",
-      "path": "D:/桌面/新建文件夹/ai漫剧/3D模型A-B对比报告.html",
+      "path": "3D模型A-B对比报告.html",
       "kind": "local_measurement",
       "measured_at": "2026-12-28"
     },
@@ -9324,7 +9324,7 @@
       "evidence": [
         {
           "source_type": "local_measurement",
-          "source": "D:/桌面/新建文件夹/ai漫剧/ai漫剧产线_环境清单.md",
+          "source": "ai漫剧产线_环境清单.md",
           "measured_at": "2026-12-28",
           "confidence": "high",
           "hardware": {
@@ -11525,7 +11525,7 @@
       "evidence": [
         {
           "source_type": "local_measurement",
-          "source": "D:/桌面/新建文件夹/ai漫剧/ai漫剧产线_环境清单.md",
+          "source": "ai漫剧产线_环境清单.md",
           "measured_at": "2026-12-30",
           "confidence": "medium",
           "hardware": {
@@ -11695,7 +11695,7 @@
       "evidence": [
         {
           "source_type": "local_measurement",
-          "source": "D:/桌面/新建文件夹/ai漫剧/ai漫剧产线_环境清单.md",
+          "source": "ai漫剧产线_环境清单.md",
           "measured_at": "2026-12-30",
           "confidence": "high",
           "hardware": {
@@ -11883,7 +11883,7 @@
       "evidence": [
         {
           "source_type": "local_measurement",
-          "source": "D:/桌面/新建文件夹/ai漫剧/ai漫剧产线_环境清单.md",
+          "source": "ai漫剧产线_环境清单.md",
           "measured_at": "2026-12-28",
           "confidence": "high",
           "hardware": {
@@ -11910,7 +11910,7 @@
         },
         {
           "source_type": "local_measurement",
-          "source": "D:/桌面/新建文件夹/ai漫剧/ai漫剧产线_环境清单.md",
+          "source": "ai漫剧产线_环境清单.md",
           "measured_at": "2026-12-28",
           "confidence": "high",
           "hardware": {
@@ -14061,7 +14061,7 @@
       "evidence": [
         {
           "source_type": "local_measurement",
-          "source": "D:/桌面/新建文件夹/ai漫剧/ai漫剧产线_环境清单.md",
+          "source": "ai漫剧产线_环境清单.md",
           "measured_at": "2026-12-28",
           "confidence": "medium",
           "hardware": {
@@ -14770,7 +14770,7 @@
       "evidence": [
         {
           "source_type": "local_measurement",
-          "source": "D:/桌面/新建文件夹/ai漫剧/ai漫剧产线_环境清单.md",
+          "source": "ai漫剧产线_环境清单.md",
           "measured_at": "2026-12-28",
           "confidence": "medium",
           "hardware": {
@@ -16929,7 +16929,7 @@
       "vendor": "Direct3D 团队 / trellis.cpp 社区",
       "release": "2026",
       "license": "以模型卡/仓库许可为准（未独立核实）",
-      "source_url": "D:/桌面/新建文件夹/ai漫剧/3D模型A-B对比报告.html",
+      "source_url": "3D模型A-B对比报告.html",
       "description": "Direct3D-V3 1.1 图像转 3D（512→1024 精修），本机 174.4s/峰值显存 6.50GiB，输出白模无贴图需重烘焙；社区有 GGUF。",
       "tags": [
         "3d",
@@ -17027,7 +17027,7 @@
       "evidence": [
         {
           "source_type": "local_measurement",
-          "source": "D:/桌面/新建文件夹/ai漫剧/3D模型A-B对比报告.html",
+          "source": "3D模型A-B对比报告.html",
           "measured_at": "2026-12-30",
           "confidence": "medium",
           "hardware": {
@@ -17632,7 +17632,7 @@
       "vendor": "Pixal3D 团队 / Comfy-Org",
       "release": "2026",
       "license": "以模型卡/仓库许可为准（未独立核实）",
-      "source_url": "D:/桌面/新建文件夹/ai漫剧/3D模型A-B对比报告.html",
+      "source_url": "3D模型A-B对比报告.html",
       "description": "本机 3D A/B 报告可选方案：Pixal3D int8 72.9s、峰值显存 7.06GiB、内存余量较小（最低可用 5.37GiB），侧面圆环有伪影；权重已清理。",
       "tags": [
         "3d",
@@ -17725,7 +17725,7 @@
       "evidence": [
         {
           "source_type": "local_measurement",
-          "source": "D:/桌面/新建文件夹/ai漫剧/3D模型A-B对比报告.html",
+          "source": "3D模型A-B对比报告.html",
           "measured_at": "2026-12-30",
           "confidence": "medium",
           "hardware": {
@@ -17772,7 +17772,7 @@
       "vendor": "Comfy-Org / 社区",
       "release": "2026",
       "license": "以模型卡/仓库许可为准（未独立核实）",
-      "source_url": "D:/桌面/新建文件夹/ai漫剧/3D模型A-B对比报告.html",
+      "source_url": "3D模型A-B对比报告.html",
       "description": "本机 3D A/B 报告可选方案：SDForcer int8 76.0s、峰值显存 7.06GiB，但峰值内存 27.12GiB/最低可用 4.61GiB，余量最紧且 Qwen 材质分支未启用；权重已清理。",
       "tags": [
         "3d",
@@ -17864,7 +17864,7 @@
       "evidence": [
         {
           "source_type": "local_measurement",
-          "source": "D:/桌面/新建文件夹/ai漫剧/3D模型A-B对比报告.html",
+          "source": "3D模型A-B对比报告.html",
           "measured_at": "2026-12-30",
           "confidence": "medium",
           "hardware": {
@@ -18584,7 +18584,7 @@
       "evidence": [
         {
           "source_type": "local_measurement",
-          "source": "D:/桌面/新建文件夹/ai漫剧/3D模型A-B对比报告.html",
+          "source": "3D模型A-B对比报告.html",
           "measured_at": "2026-12-28",
           "confidence": "high",
           "hardware": {
@@ -18794,7 +18794,7 @@
       "vendor": "Microsoft Research 社区量化",
       "release": "2026-12",
       "license": "MIT（量化仓库以模型卡为准）",
-      "source_url": "D:/桌面/新建文件夹/ai漫剧/3D模型A-B对比报告.html",
+      "source_url": "3D模型A-B对比报告.html",
       "description": "本机 A/B 报告中的 TRELLIS.2 基线 int8 配方（非 Turbo）：130.1s，较 Turbo 慢约 40%，提手偏细/纹理偏旧；权重已清理。",
       "tags": [
         "3d",
@@ -18889,7 +18889,7 @@
       "evidence": [
         {
           "source_type": "local_measurement",
-          "source": "D:/桌面/新建文件夹/ai漫剧/3D模型A-B对比报告.html",
+          "source": "3D模型A-B对比报告.html",
           "measured_at": "2026-12-30",
           "confidence": "high",
           "hardware": {
@@ -19343,7 +19343,7 @@
       "runtime_note": "已接入目录与部署/检测适配，可进入一键推荐与测试候选池"
     }
   ],
-  "content_sha256": "d456391fcb52041d83c478d8881dde7894293299bc434c461d965f776ffa0a20",
+  "content_sha256": "ae35c204a4da1fded0ea62df2edcf38bb21f419627cf4d3092b9cb86b4201bca",
   "runtime_summary": {
     "supported": 66,
     "research": 62,

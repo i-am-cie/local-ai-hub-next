@@ -21,6 +21,7 @@ import contextlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -700,9 +701,7 @@ class TelaH3Provider:
         probe = h3_tela.probe_tela_recipe(self._comfy_root() or None)
         if not probe.get("available"):
             raise ProviderError(
-                "tela H3 NVFP4 不可用："
-                + "；".join(probe.get("missing") or [])
-                + "。不会回退到 Wan/LTX 或缩放 PNG。"
+                "tela H3 NVFP4 不可用：" + "；".join(probe.get("missing") or []) + "。不会回退到 Wan/LTX 或缩放 PNG。"
             )
         store = self._service.store
         project_id = str(request.get("project_id") or "")
@@ -722,9 +721,9 @@ class TelaH3Provider:
         prompt = str(request.get("prompt") or "").strip()
         if not prompt:
             raise ProviderError("视频提示词为空，tela H3 无法渲染")
-        prompt_path = store.resolve_asset(project_id, f"assets/shots/{shot_id}/tela_prompt.txt")
-        prompt_path.parent.mkdir(parents=True, exist_ok=True)
-        prompt_path.write_text(prompt, encoding="utf-8")
+        prompt_rel = f"assets/shots/{shot_id}/tela_prompt.txt"
+        store.write_asset(project_id, prompt_rel, prompt)
+        prompt_path = store.resolve_asset(project_id, prompt_rel)
         rel = f"assets/shots/{shot_id}/video_h3_nvfp4.mp4"
         output_path = store.resolve_asset(project_id, rel)
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -745,8 +744,8 @@ class TelaH3Provider:
             )
         except h3_tela.TelaUnavailableError as exc:
             raise ProviderError(str(exc)) from exc
-        # Persist through the store (atomic) and report a real video artifact.
-        store.write_asset(project_id, rel, output_path.read_bytes())
+        # run_tela_render validated the temp render and atomically replaced output_path;
+        # do not re-read/re-write the whole video or delete an old asset beforehand.
         artifact = {
             "kind": "video",
             "path": rel,
@@ -998,6 +997,20 @@ class ComfyUIWorkflowProvider:
             return None
 
 
+def _resolve_ffmpeg_exe() -> str | None:
+    """Lazy shared-toolchain ffmpeg lookup (PATH + packaged imageio fallback)."""
+    from local_ai_hub.lifecycle.core.toolchain import find_ffmpeg
+
+    return find_ffmpeg()
+
+
+def _validate_compose_output(video_path: Path) -> dict[str, Any]:
+    """Validate the fresh compose temp output before it may replace an old film."""
+    from .h3_tela import validate_video_playable
+
+    return validate_video_playable(video_path)
+
+
 class FFmpegComposeProvider:
     """Concat finished real shot videos into a final mp4 via ffmpeg."""
 
@@ -1053,25 +1066,54 @@ class FFmpegComposeProvider:
 
     def _concat(self, clips: list[Path], out_path: Path) -> None:
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        if self._runner is not None:
-            self._runner(clips, out_path)
-            return
-        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as fh:
-            list_path = Path(fh.name)
-            for clip in clips:
-                fh.write(f"file '{clip.as_posix()}'\n")
+        tmp_dir = Path(tempfile.mkdtemp(prefix=f".{out_path.stem}.", suffix=".tmp", dir=str(out_path.parent)))
+        tmp_out = tmp_dir / out_path.name
         try:
-            subprocess.run(
-                ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(list_path), "-c", "copy", str(out_path)],
-                stdin=subprocess.DEVNULL,
-                check=True,
-                capture_output=True,
-                timeout=FFMPEG_TIMEOUT,
-                **hidden_subprocess_kwargs(),
-            )
+            if self._runner is not None:
+                self._runner(clips, tmp_out)
+            else:
+                ffmpeg_exe = _resolve_ffmpeg_exe()
+                if not ffmpeg_exe:
+                    raise ProviderError(
+                        "未检测到 FFmpeg（PATH 与内置回退均不可用），无法合成成片；请安装 FFmpeg 后重试"
+                    )
+                list_path = tmp_dir / "concat.txt"
+                with list_path.open("w", encoding="utf-8") as fh:
+                    for clip in clips:
+                        fh.write(f"file '{clip.as_posix()}'\n")
+                concat_cmd = [
+                    ffmpeg_exe,
+                    "-y",
+                    "-f",
+                    "concat",
+                    "-safe",
+                    "0",
+                    "-i",
+                    str(list_path),
+                    "-c",
+                    "copy",
+                    str(tmp_out),
+                ]
+                try:
+                    subprocess.run(
+                        concat_cmd,
+                        stdin=subprocess.DEVNULL,
+                        check=True,
+                        capture_output=True,
+                        timeout=FFMPEG_TIMEOUT,
+                        **hidden_subprocess_kwargs(),
+                    )
+                except subprocess.TimeoutExpired as exc:
+                    raise RuntimeError("ffmpeg 合成超时，原成片保持不变") from exc
+            if not tmp_out.is_file() or tmp_out.stat().st_size <= 0:
+                raise RuntimeError("ffmpeg 未生成合成视频，原成片保持不变")
+            try:
+                _validate_compose_output(tmp_out)
+            except Exception as exc:  # noqa: BLE001 - any validation failure keeps the old film
+                raise RuntimeError(f"合成视频校验失败，原成片保持不变：{exc}") from exc
+            os.replace(tmp_out, out_path)
         finally:
-            with contextlib.suppress(OSError):
-                list_path.unlink()
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
     @staticmethod
     def _preview(note: str) -> dict[str, Any]:

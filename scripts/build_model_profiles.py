@@ -1,7 +1,10 @@
 from __future__ import annotations
-import hashlib, json
-from datetime import datetime, timezone
+
+import hashlib
+import json
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT / "src/local_ai_hub/data/model_catalog.json"
@@ -60,67 +63,212 @@ CATEGORY_TIPS = {
     },
 }
 
-CURATED = {
+CURATED: dict[str, dict[str, Any]] = {
     "minimax-h3-ref2va-local": {
         "family": "minimax-h3",
         "generation_characteristics": {
-            "strengths": ["33B 视频旗舰，参考图一致性、运动和原生音频兼顾", "NVFP4 + turbo LoRA + tela 0.6.1 在 8GB 显存可跑出高保真漫剧镜头"],
-            "suitable_scenarios": ["AI 漫剧主线出片", "角色参考图生视频", "带对白/环境音的视频镜头", "需要一致性的多镜头续写"],
-            "output_profile": {"resolutions": ["960×544", "864×480"], "fps": 24, "duration": "约 4–6 秒/镜（107 帧，17k+5 对齐）", "aspect_ratios": ["16:9"], "multimodal": ["text", "image", "reference", "audio"]},
+            "strengths": [
+                "33B 视频旗舰，参考图一致性、运动和原生音频兼顾",
+                "NVFP4 + turbo LoRA + tela 0.6.1 在 8GB 显存可跑出高保真漫剧镜头",
+            ],
+            "suitable_scenarios": [
+                "AI 漫剧主线出片",
+                "角色参考图生视频",
+                "带对白/环境音的视频镜头",
+                "需要一致性的多镜头续写",
+            ],
+            "output_profile": {
+                "resolutions": ["960×544", "864×480"],
+                "fps": 24,
+                "duration": "约 4–6 秒/镜（107 帧，17k+5 对齐）",
+                "aspect_ratios": ["16:9"],
+                "multimodal": ["text", "image", "reference", "audio"],
+            },
             "text_consistency": "参考图角色/场景一致性较强，复杂文字渲染弱，文字应后期叠加",
             "motion": "Ref2VA 参考驱动运动，支持原生音频；高动态场景建议降低单镜动作幅度",
-            "weaknesses": ["4/6GB 显存低于最低要求不推荐", "16GB 内存每镜约 6GB 写盘（spill），需高速 SSD 与页面文件", "许可证地区限制需自查"],
+            "weaknesses": [
+                "4/6GB 显存低于最低要求不推荐",
+                "16GB 内存每镜约 6GB 写盘（spill），需高速 SSD 与页面文件",
+                "许可证地区限制需自查",
+            ],
             "recommended_tasks": ["漫剧主线视频", "参考图生视频", "首帧转视频", "原生带音频片段"],
-            "prompt_tips": ["960×544 / 107 帧 / 4 步 / CFG 1.0 / er_sde", "turbo LoRA 使用 :1:branch 强度 1.0", "tela 0.6.1 建议 --vram-budget 8gb --spark on；页面文件保持开启", "cfg=1.0 时负向提示词无效，排除项写成正向句"],
+            "prompt_tips": [
+                "960×544 / 107 帧 / 4 步 / CFG 1.0 / er_sde",
+                "turbo LoRA 使用 :1:branch 强度 1.0",
+                "tela 0.6.1 建议 --vram-budget 8gb --spark on；页面文件保持开启",
+                "cfg=1.0 时负向提示词无效，排除项写成正向句",
+            ],
             "highlight": "8GB 显存 + 32GB 内存实测零写盘 67.4–83.8s/镜；16GB 内存每镜约 6GB 写盘",
         },
         "recipes": [
-            {"id": "h3-nvfp4-tela-8gb", "label": "H3 NVFP4 + turbo LoRA :1:branch + tela 0.6.1（主线）", "quant": "NVFP4 11.95GB + LoRA 1.82GB + Qwen3-VL 32B NVFP4 14.61GB + 视频/音频 VAE", "total_gb": 31.6, "runtime": "tela 0.6.1 / ComfyUI", "parameters": {"resolution": "960x544", "frames": 107, "steps": 4, "cfg": 1.0, "sampler": "er_sde", "lora": "ref2v_turbo_4step:1:branch", "tela": "--vram-budget 8gb --spark on"}, "requires_cuda": True, "supports_ram_offload": True, "supports_disk_streaming": True, "requires_pagefile_gb": 6.0},
-            {"id": "h3-int8-old", "label": "H3 旧 INT8 + LoRA（不排前，仅兼容回退）", "quant": "INT8 19.53GB + LoRA", "total_gb": 37.0, "runtime": "tela/ComfyUI", "parameters": {"note": "旧方案实测 108.8–144.6s/镜、每镜写盘 10–17GB"}, "requires_cuda": True, "supports_ram_offload": True, "supports_disk_streaming": True, "requires_pagefile_gb": 17.0, "deprecated": True},
+            {
+                "id": "h3-nvfp4-tela-8gb",
+                "label": "H3 NVFP4 + turbo LoRA :1:branch + tela 0.6.1（主线）",
+                "quant": "NVFP4 11.95GB + LoRA 1.82GB + Qwen3-VL 32B NVFP4 14.61GB + 视频/音频 VAE",
+                "total_gb": 31.6,
+                "runtime": "tela 0.6.1 / ComfyUI",
+                "parameters": {
+                    "resolution": "960x544",
+                    "frames": 107,
+                    "steps": 4,
+                    "cfg": 1.0,
+                    "sampler": "er_sde",
+                    "lora": "ref2v_turbo_4step:1:branch",
+                    "tela": "--vram-budget 8gb --spark on",
+                },
+                "requires_cuda": True,
+                "supports_ram_offload": True,
+                "supports_disk_streaming": True,
+                "requires_pagefile_gb": 6.0,
+            },
+            {
+                "id": "h3-int8-old",
+                "label": "H3 旧 INT8 + LoRA（不排前，仅兼容回退）",
+                "quant": "INT8 19.53GB + LoRA",
+                "total_gb": 37.0,
+                "runtime": "tela/ComfyUI",
+                "parameters": {"note": "旧方案实测 108.8–144.6s/镜、每镜写盘 10–17GB"},
+                "requires_cuda": True,
+                "supports_ram_offload": True,
+                "supports_disk_streaming": True,
+                "requires_pagefile_gb": 17.0,
+                "deprecated": True,
+            },
         ],
-        "resources_override": {"supports_offload": True, "supports_disk_streaming": True, "requires_pagefile_gb": 6.0, "backends": ["cuda", "tela"]},
+        "resources_override": {
+            "supports_offload": True,
+            "supports_disk_streaming": True,
+            "requires_pagefile_gb": 6.0,
+            "backends": ["cuda", "tela"],
+        },
         "evidence": [
-            {"source_type": "local_measurement", "source": "D:/桌面/新建文件夹/ai漫剧/ai漫剧产线_环境清单.md", "measured_at": "2026-12-28", "confidence": "high", "hardware": {"gpu": "RTX 5060 Laptop", "vram_gb": 8, "ram_gb": 32, "backend": "cuda", "os": "Windows"}, "recipe": "h3-nvfp4-tela-8gb", "metrics": {"seconds": [67.4, 83.8], "peak_vram_gb": 7.2, "disk_write_gb": 0.0, "spill_gb": 0.0, "resolution": "960x544", "frames": 107, "steps": 4}, "quality_verdict": "同参数下 NVFP4 最快且保真最好，选为当前主线；旧 INT8 更慢且写盘 10–17GB"},
-            {"source_type": "local_measurement", "source": "D:/桌面/新建文件夹/ai漫剧/ai漫剧产线_环境清单.md", "measured_at": "2026-12-28", "confidence": "high", "hardware": {"gpu": "RTX 5060 Laptop", "vram_gb": 8, "ram_gb": 16, "backend": "cuda", "os": "Windows"}, "recipe": "h3-int8-old", "metrics": {"disk_write_gb_per_clip": 6.0, "note": "16GB 内存低比特仍残余约 6GB/镜 spill，无法归零"}, "quality_verdict": "16GB 内存可运行但每镜约 6GB 写盘，页面文件保持开启"},
+            {
+                "source_type": "local_measurement",
+                "source": "ai漫剧产线_环境清单.md",
+                "measured_at": "2026-12-28",
+                "confidence": "high",
+                "hardware": {"gpu": "RTX 5060 Laptop", "vram_gb": 8, "ram_gb": 32, "backend": "cuda", "os": "Windows"},
+                "recipe": "h3-nvfp4-tela-8gb",
+                "metrics": {
+                    "seconds": [67.4, 83.8],
+                    "peak_vram_gb": 7.2,
+                    "disk_write_gb": 0.0,
+                    "spill_gb": 0.0,
+                    "resolution": "960x544",
+                    "frames": 107,
+                    "steps": 4,
+                },
+                "quality_verdict": "同参数下 NVFP4 最快且保真最好，选为当前主线；旧 INT8 更慢且写盘 10–17GB",
+            },
+            {
+                "source_type": "local_measurement",
+                "source": "ai漫剧产线_环境清单.md",
+                "measured_at": "2026-12-28",
+                "confidence": "high",
+                "hardware": {"gpu": "RTX 5060 Laptop", "vram_gb": 8, "ram_gb": 16, "backend": "cuda", "os": "Windows"},
+                "recipe": "h3-int8-old",
+                "metrics": {"disk_write_gb_per_clip": 6.0, "note": "16GB 内存低比特仍残余约 6GB/镜 spill，无法归零"},
+                "quality_verdict": "16GB 内存可运行但每镜约 6GB 写盘，页面文件保持开启",
+            },
         ],
         "alternatives": ["ltx-video-2b", "wan2.2-ti2v-5b"],
-        "not_recommended_when": ["显存 < 8GB（4/6GB 不推荐 H3，改用轻量视频模型）", "仅 16GB 内存且无页面文件/低速磁盘时需明确写盘风险"],
+        "not_recommended_when": [
+            "显存 < 8GB（4/6GB 不推荐 H3，改用轻量视频模型）",
+            "仅 16GB 内存且无页面文件/低速磁盘时需明确写盘风险",
+        ],
     },
     "qwen-image-2.1-int8-local": {
         "family": "qwen-image",
         "generation_characteristics": {
-            "strengths": ["中文提示词理解与复杂文字渲染显著优于 SDXL", "6.76GB 扩散主体配合顺序加载可在 8GB 显存工作", "支持图生图与一致性 LoRA"],
+            "strengths": [
+                "中文提示词理解与复杂文字渲染显著优于 SDXL",
+                "6.76GB 扩散主体配合顺序加载可在 8GB 显存工作",
+                "支持图生图与一致性 LoRA",
+            ],
             "suitable_scenarios": ["中文漫剧首帧/资产图", "带文字的海报与封面", "角色一致性系列图", "分镜首帧生成"],
-            "output_profile": {"resolutions": ["768–1024（建议首帧 768）", "可扩展 1024+"], "default_steps": 20, "default_cfg": 1.0, "shift": 3.1, "aspect_ratios": ["16:9", "1:1", "3:4", "9:16"], "multimodal": ["text", "image"]},
+            "output_profile": {
+                "resolutions": ["768–1024（建议首帧 768）", "可扩展 1024+"],
+                "default_steps": 20,
+                "default_cfg": 1.0,
+                "shift": 3.1,
+                "aspect_ratios": ["16:9", "1:1", "3:4", "9:16"],
+                "multimodal": ["text", "image"],
+            },
             "text_consistency": "文字渲染与中文语义强；角色一致性可叠加 qwen-image-2.1-consistency LoRA",
-            "weaknesses": ["16.2GB 权重含 9B 文本编码器，低内存/低显存需要阶段卸载", "短显存下多图批处理容易 OOM", "速度慢于 SDXL"],
+            "weaknesses": [
+                "16.2GB 权重含 9B 文本编码器，低内存/低显存需要阶段卸载",
+                "短显存下多图批处理容易 OOM",
+                "速度慢于 SDXL",
+            ],
             "recommended_tasks": ["文生图首帧", "图生图/编辑", "中文字体海报", "角色一致性出图"],
-            "prompt_tips": ["首帧分辨率 768、steps 20；蓝图默认 30 步 cfg 1", "提示词显式锁定景别、机位与角色特征，避免默认正面全身", "可叠加 consistency LoRA 保持多镜一致"],
+            "prompt_tips": [
+                "首帧分辨率 768、steps 20；蓝图默认 30 步 cfg 1",
+                "提示词显式锁定景别、机位与角色特征，避免默认正面全身",
+                "可叠加 consistency LoRA 保持多镜一致",
+            ],
             "highlight": "本机出图/首帧主模型：6.76GB 扩散 + 8.82GB 文本编码器 + 0.63GB VAE，中文与文字渲染优先",
         },
         "weights_components": [
             {"name": "qwen_image_2.1_int8_convrot.safetensors", "role": "diffusion", "size_gb": 6.76},
-            {"name": "qwen3.5_9b_qwen_image_2.1_pe_i2i.int8_convrot.safetensors", "role": "text_encoder", "size_gb": 8.82},
+            {
+                "name": "qwen3.5_9b_qwen_image_2.1_pe_i2i.int8_convrot.safetensors",
+                "role": "text_encoder",
+                "size_gb": 8.82,
+            },
             {"name": "qwen_image_2.1_vae_bf16.safetensors", "role": "vae", "size_gb": 0.63},
             {"name": "qwen-image-2.1-consistency.safetensors", "role": "lora_optional", "size_gb": 0.15},
         ],
-        "resources_override": {"supports_offload": True, "supports_disk_streaming": True, "requires_pagefile_gb": 0.0, "backends": ["cuda", "comfyui"]},
+        "resources_override": {
+            "supports_offload": True,
+            "supports_disk_streaming": True,
+            "requires_pagefile_gb": 0.0,
+            "backends": ["cuda", "comfyui"],
+        },
         "evidence": [
-            {"source_type": "local_measurement", "source": "D:/桌面/新建文件夹/ai漫剧/ai漫剧产线_环境清单.md", "measured_at": "2026-12-28", "confidence": "high", "hardware": {"gpu": "RTX 5060 Laptop", "vram_gb": 8, "ram_gb": 32, "backend": "cuda", "os": "Windows"}, "recipe": "qwen-image-2.1-int8-comfyui", "metrics": {"component_sizes_gb": {"diffusion": 6.76, "text_encoder": 8.82, "vae": 0.63}, "default_resolution": 768, "default_steps": 20}, "quality_verdict": "实际出图/首帧主模型；中文和文字渲染优先，8GB 显存通过顺序加载运行"},
+            {
+                "source_type": "local_measurement",
+                "source": "ai漫剧产线_环境清单.md",
+                "measured_at": "2026-12-28",
+                "confidence": "high",
+                "hardware": {"gpu": "RTX 5060 Laptop", "vram_gb": 8, "ram_gb": 32, "backend": "cuda", "os": "Windows"},
+                "recipe": "qwen-image-2.1-int8-comfyui",
+                "metrics": {
+                    "component_sizes_gb": {"diffusion": 6.76, "text_encoder": 8.82, "vae": 0.63},
+                    "default_resolution": 768,
+                    "default_steps": 20,
+                },
+                "quality_verdict": "实际出图/首帧主模型；中文和文字渲染优先，8GB 显存通过顺序加载运行",
+            },
         ],
         "alternatives": ["sdxl-base-1.0", "qwen-image-edit-2511-local"],
-        "not_recommended_when": ["显存 < 8GB（4/6GB 过滤）", "显存 < 16GB 且内存 < 30GB 时让位 SDXL，Qwen 作为降级备选"],
+        "not_recommended_when": [
+            "显存 < 8GB（4/6GB 过滤）",
+            "显存 < 16GB 且内存 < 30GB 时让位 SDXL，Qwen 作为降级备选",
+        ],
     },
     "trellis-2-int8-local": {
         "family": "trellis-2",
         "generation_characteristics": {
-            "strengths": ["TRELLIS.2 Turbo int8 在 8GB 显存安全预设下 92.6s 完成，峰值显存 7.21GiB，纹理/锁扣/包角/提手结构完整", "MIT 许可，支持可编辑网格与 GLB 导出"],
+            "strengths": [
+                "TRELLIS.2 Turbo int8 在 8GB 显存安全预设下 92.6s 完成，峰值显存 7.21GiB，纹理/锁扣/包角/提手结构完整",
+                "MIT 许可，支持可编辑网格与 GLB 导出",
+            ],
             "suitable_scenarios": ["角色/道具白模", "复杂机械与带纹理道具", "3D 资产预演", "GLB 进 Blender 后处理"],
-            "output_profile": {"resolutions": ["安全预设 1024/512", "禁跑 1536/4096（会写盘）"], "outputs": ["GLB", "可编辑网格", "PBR 贴图"], "sample": "14.08MB，174,587 顶点 / 299,850 三角面"},
+            "output_profile": {
+                "resolutions": ["安全预设 1024/512", "禁跑 1536/4096（会写盘）"],
+                "outputs": ["GLB", "可编辑网格", "PBR 贴图"],
+                "sample": "14.08MB，174,587 顶点 / 299,850 三角面",
+            },
             "geometry_texture": "几何与旧化纹理还原好；相比 Pixal3D/SDForcer 无额外侧面圆环伪影",
-            "weaknesses": ["官方高分辨率 shape 1536/texture 4096 会写盘并超时，禁止默认", "低显存依赖安全预设与串行执行"],
+            "weaknesses": [
+                "官方高分辨率 shape 1536/texture 4096 会写盘并超时，禁止默认",
+                "低显存依赖安全预设与串行执行",
+            ],
             "recommended_tasks": ["图生 3D", "道具/角色白模", "贴图烘焙", "GLB 导出"],
-            "prompt_tips": ["默认使用 Turbo int8 安全预设 1024/512/300k/2048/2048、步数 12/4/4/12", "需要更精细贴图时先安全预设出白模，再按显存评估是否精修"],
+            "prompt_tips": [
+                "默认使用 Turbo int8 安全预设 1024/512/300k/2048/2048、步数 12/4/4/12",
+                "需要更精细贴图时先安全预设出白模，再按显存评估是否精修",
+            ],
             "highlight": "本机 3D 默认：Turbo int8 92.6s / 峰值显存 7.21GiB / 零模型 spill，综合最优",
         },
         "weights_components": [
@@ -129,9 +277,31 @@ CURATED = {
             {"name": "trellis_2_texture_vae_bf16.safetensors", "role": "texture_vae", "size_gb": 0.88},
             {"name": "dino_v3_vit_l.safetensors", "role": "image_encoder", "size_gb": 1.13},
         ],
-        "resources_override": {"supports_offload": True, "supports_disk_streaming": False, "requires_pagefile_gb": 0.0, "backends": ["cuda", "comfyui"]},
+        "resources_override": {
+            "supports_offload": True,
+            "supports_disk_streaming": False,
+            "requires_pagefile_gb": 0.0,
+            "backends": ["cuda", "comfyui"],
+        },
         "evidence": [
-            {"source_type": "local_measurement", "source": "D:/桌面/新建文件夹/ai漫剧/3D模型A-B对比报告.html", "measured_at": "2026-12-28", "confidence": "high", "hardware": {"gpu": "RTX 5060 Laptop", "vram_gb": 8, "ram_gb": 32, "backend": "cuda", "os": "Windows"}, "recipe": "trellis2-turbo-safe-1024", "metrics": {"seconds": 92.6, "peak_vram_gb": 7.21, "peak_ram_gb": 22.45, "min_free_ram_gb": 9.27, "disk_write_gb": 0.001, "vertices": 174587, "triangles": 299850}, "quality_verdict": "综合最优保留默认；比基线 130.1s 快约 40%，无额外侧面圆环伪影"},
+            {
+                "source_type": "local_measurement",
+                "source": "3D模型A-B对比报告.html",
+                "measured_at": "2026-12-28",
+                "confidence": "high",
+                "hardware": {"gpu": "RTX 5060 Laptop", "vram_gb": 8, "ram_gb": 32, "backend": "cuda", "os": "Windows"},
+                "recipe": "trellis2-turbo-safe-1024",
+                "metrics": {
+                    "seconds": 92.6,
+                    "peak_vram_gb": 7.21,
+                    "peak_ram_gb": 22.45,
+                    "min_free_ram_gb": 9.27,
+                    "disk_write_gb": 0.001,
+                    "vertices": 174587,
+                    "triangles": 299850,
+                },
+                "quality_verdict": "综合最优保留默认；比基线 130.1s 快约 40%，无额外侧面圆环伪影",
+            },
         ],
         "alternatives": ["triposr", "hunyuan3d-2.1-local"],
         "not_recommended_when": ["禁止默认跑 1536/4096 高分辨率（会写盘/超时）", "显存 < 6GB 或内存 < 12GB 需降级"],
@@ -141,14 +311,29 @@ CURATED = {
         "generation_characteristics": {
             "strengths": ["生态成熟、低门槛稳定出图", "6.94GB 权重适合 6–12GB 显存与低内存机器"],
             "suitable_scenarios": ["英文提示词插画", "通用角色/场景草图", "低配机器图像兜底"],
-            "output_profile": {"resolutions": ["512–1024"], "aspect_ratios": ["1:1", "16:9", "3:4", "9:16"], "multimodal": ["text", "image"]},
+            "output_profile": {
+                "resolutions": ["512–1024"],
+                "aspect_ratios": ["1:1", "16:9", "3:4", "9:16"],
+                "multimodal": ["text", "image"],
+            },
             "text_consistency": "中文提示词与复杂文字弱于 Qwen-Image 2.1",
             "weaknesses": ["文字渲染与中文语义理解一般", "高分辨率细节弱于新模型"],
             "recommended_tasks": ["通用文生图", "低配兜底", "草图/概念图"],
             "prompt_tips": ["使用英文或结构化提示词", "512–768 起步，配合 refiner/放大"],
             "highlight": "6/8/12GB 低内存窗口的稳妥降级方案",
         },
-        "evidence": [{"source_type": "official", "source": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0", "measured_at": "2023-07-26", "confidence": "high", "hardware": {"gpu": "主流 8GB+ 独显", "vram_gb": 8, "ram_gb": 16, "backend": "cuda", "os": "通用"}, "recipe": "fp16", "metrics": {"size_gb": 6.94}, "quality_verdict": "成熟通用基线；中文和文字渲染不是强项，作为低配降级与备选"}],
+        "evidence": [
+            {
+                "source_type": "official",
+                "source": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0",
+                "measured_at": "2023-07-26",
+                "confidence": "high",
+                "hardware": {"gpu": "主流 8GB+ 独显", "vram_gb": 8, "ram_gb": 16, "backend": "cuda", "os": "通用"},
+                "recipe": "fp16",
+                "metrics": {"size_gb": 6.94},
+                "quality_verdict": "成熟通用基线；中文和文字渲染不是强项，作为低配降级与备选",
+            }
+        ],
         "alternatives": ["qwen-image-2.1-int8-local"],
     },
     "ltx-video-2b": {
@@ -163,7 +348,18 @@ CURATED = {
             "prompt_tips": ["低分辨率快速试镜，确认后再用主线模型精修"],
             "highlight": "轻量草稿备选；H3 可行时不默认退回 LTX",
         },
-        "evidence": [{"source_type": "catalog", "source": "src/local_ai_hub/data/model_catalog.json", "measured_at": "2026-12-28", "confidence": "medium", "hardware": {"gpu": "6GB+ 独显", "vram_gb": 6, "ram_gb": 16, "backend": "cuda/vulkan", "os": "通用"}, "recipe": "fp8", "metrics": {"size_gb": 4.2, "min_vram_gb": 6}, "quality_verdict": "目录质量分 7.4；定位为轻量草稿/低配兜底，非主线旗舰"}],
+        "evidence": [
+            {
+                "source_type": "catalog",
+                "source": "src/local_ai_hub/data/model_catalog.json",
+                "measured_at": "2026-12-28",
+                "confidence": "medium",
+                "hardware": {"gpu": "6GB+ 独显", "vram_gb": 6, "ram_gb": 16, "backend": "cuda/vulkan", "os": "通用"},
+                "recipe": "fp8",
+                "metrics": {"size_gb": 4.2, "min_vram_gb": 6},
+                "quality_verdict": "目录质量分 7.4；定位为轻量草稿/低配兜底，非主线旗舰",
+            }
+        ],
         "alternatives": ["minimax-h3-ref2va-local", "wan2.2-ti2v-5b"],
     },
     "seedvr2-7b-int8-local": {
@@ -177,7 +373,18 @@ CURATED = {
             "prompt_tips": ["只对重点镜使用，普通镜走 RelayVSR 节省时间"],
             "highlight": "重点镜 2x 超分，约 4.39s/帧（环境清单口径）",
         },
-        "evidence": [{"source_type": "local_measurement", "source": "D:/桌面/新建文件夹/ai漫剧/ai漫剧产线_环境清单.md", "measured_at": "2026-12-28", "confidence": "medium", "hardware": {"gpu": "RTX 5060 Laptop", "vram_gb": 8, "ram_gb": 32, "backend": "cuda", "os": "Windows"}, "recipe": "seedvr2_7b_int8_convrot x2 quant=int8 batch=9", "metrics": {"seconds_per_frame": 4.39, "scale": 2, "target": "1080p"}, "quality_verdict": "重点镜走 SeedVR2；普通镜走 RelayVSR 0.195s/帧"}],
+        "evidence": [
+            {
+                "source_type": "local_measurement",
+                "source": "ai漫剧产线_环境清单.md",
+                "measured_at": "2026-12-28",
+                "confidence": "medium",
+                "hardware": {"gpu": "RTX 5060 Laptop", "vram_gb": 8, "ram_gb": 32, "backend": "cuda", "os": "Windows"},
+                "recipe": "seedvr2_7b_int8_convrot x2 quant=int8 batch=9",
+                "metrics": {"seconds_per_frame": 4.39, "scale": 2, "target": "1080p"},
+                "quality_verdict": "重点镜走 SeedVR2；普通镜走 RelayVSR 0.195s/帧",
+            }
+        ],
         "alternatives": ["relayvsr-x2-local", "realesrgan-x4plus-local"],
     },
     "relayvsr-x2-local": {
@@ -191,7 +398,18 @@ CURATED = {
             "prompt_tips": ["普通镜批量用 RelayVSR；重点镜切换 SeedVR2"],
             "highlight": "普通镜 0.195s/帧（环境清单口径）",
         },
-        "evidence": [{"source_type": "local_measurement", "source": "D:/桌面/新建文件夹/ai漫剧/ai漫剧产线_环境清单.md", "measured_at": "2026-12-28", "confidence": "medium", "hardware": {"gpu": "RTX 5060 Laptop", "vram_gb": 8, "ram_gb": 32, "backend": "cuda", "os": "Windows"}, "recipe": "relayvsr_x2_lightx2v_int8_convrot", "metrics": {"seconds_per_frame": 0.195, "scale": 2, "target": "1080p"}, "quality_verdict": "普通镜批量首选"}],
+        "evidence": [
+            {
+                "source_type": "local_measurement",
+                "source": "ai漫剧产线_环境清单.md",
+                "measured_at": "2026-12-28",
+                "confidence": "medium",
+                "hardware": {"gpu": "RTX 5060 Laptop", "vram_gb": 8, "ram_gb": 32, "backend": "cuda", "os": "Windows"},
+                "recipe": "relayvsr_x2_lightx2v_int8_convrot",
+                "metrics": {"seconds_per_frame": 0.195, "scale": 2, "target": "1080p"},
+                "quality_verdict": "普通镜批量首选",
+            }
+        ],
         "alternatives": ["seedvr2-7b-int8-local"],
     },
     "qwen3.5-4b": {
@@ -281,21 +499,31 @@ CURATED = {
 }
 
 BACKENDS = {
-    "text": ["cuda", "rocm", "vulkan", "metal", "cpu"], "image": ["cuda", "rocm", "vulkan", "metal", "cpu"],
-    "video": ["cuda"], "upscale": ["cuda", "rocm", "vulkan", "metal", "cpu"],
-    "audio": ["cuda", "rocm", "metal", "cpu"], "3d": ["cuda"],
+    "text": ["cuda", "rocm", "vulkan", "metal", "cpu"],
+    "image": ["cuda", "rocm", "vulkan", "metal", "cpu"],
+    "video": ["cuda"],
+    "upscale": ["cuda", "rocm", "vulkan", "metal", "cpu"],
+    "audio": ["cuda", "rocm", "metal", "cpu"],
+    "3d": ["cuda"],
 }
 
+
 def make_profile(m: dict, core_ids: set[str], used_core: bool) -> dict:
-    mid = m["id"]; cat = m["category"]; name = m.get("name") or mid
+    mid = m["id"]
+    cat = m["category"]
+    name = m.get("name") or mid
     tips = CATEGORY_TIPS[cat]
-    cur = CURATED.get(mid, {})
+    cur: dict[str, Any] = CURATED.get(mid, {})
     size = round(float(m.get("size_gb") or 0.0), 2)
     quant = str(m.get("quant") or "未注明")
     desc = str(m.get("description") or "").strip() or f"{name}（{cat}）目录条目：{quant}"
     source_url = str(m.get("source_url") or "").strip()
     if not source_url:
-        source_url = "https://github.com/i-m-a-c-i-e/local-ai-hub-next/blob/main/src/local_ai_hub/lifecycle/data/model_catalog.json" if not used_core else "src/local_ai_hub/data/model_catalog.json"
+        source_url = (
+            "https://github.com/i-m-a-c-i-e/local-ai-hub-next/blob/main/src/local_ai_hub/lifecycle/data/model_catalog.json"
+            if not used_core
+            else "src/local_ai_hub/data/model_catalog.json"
+        )
     gc = cur.get("generation_characteristics")
     if gc is None:
         gc = {
@@ -340,13 +568,32 @@ def make_profile(m: dict, core_ids: set[str], used_core: bool) -> dict:
     resources.update(cur.get("resources_override") or {})
     evidence = list(cur.get("evidence") or [])
     if not evidence:
-        evidence = [{
-            "source_type": "catalog", "source": ("src/local_ai_hub/data/model_catalog.json" if used_core else "src/local_ai_hub/lifecycle/data/model_catalog.json"),
-            "measured_at": str(m.get("release") or "未注明"), "confidence": "medium",
-            "hardware": {"gpu": "通用桌面设备", "vram_gb": resources["recommended_vram_gb"], "ram_gb": resources["recommended_ram_gb"], "backend": "cuda/cpu", "os": "通用"},
-            "recipe": quant, "metrics": {"size_gb": size, "quality_score": m.get("quality_score"), "speed_score": m.get("speed_score")},
-            "quality_verdict": "目录评分与官方/社区公开参数整理，未标为本机实测",
-        }]
+        evidence = [
+            {
+                "source_type": "catalog",
+                "source": (
+                    "src/local_ai_hub/data/model_catalog.json"
+                    if used_core
+                    else "src/local_ai_hub/lifecycle/data/model_catalog.json"
+                ),
+                "measured_at": str(m.get("release") or "未注明"),
+                "confidence": "medium",
+                "hardware": {
+                    "gpu": "通用桌面设备",
+                    "vram_gb": resources["recommended_vram_gb"],
+                    "ram_gb": resources["recommended_ram_gb"],
+                    "backend": "cuda/cpu",
+                    "os": "通用",
+                },
+                "recipe": quant,
+                "metrics": {
+                    "size_gb": size,
+                    "quality_score": m.get("quality_score"),
+                    "speed_score": m.get("speed_score"),
+                },
+                "quality_verdict": "目录评分与官方/社区公开参数整理，未标为本机实测",
+            }
+        ]
     profile = {
         "id": mid,
         "name": name,
@@ -368,11 +615,15 @@ def make_profile(m: dict, core_ids: set[str], used_core: bool) -> dict:
         "recipes": list(cur.get("recipes") or []),
         "evidence": evidence,
         "alternatives": [a for a in (cur.get("alternatives") or []) if a != mid],
-        "not_recommended_when": list(cur.get("not_recommended_when") or ([] if cat not in {"video", "3d"} else ["显存低于 min_vram_gb 时不作为正常推荐"])),
+        "not_recommended_when": list(
+            cur.get("not_recommended_when")
+            or ([] if cat not in {"video", "3d"} else ["显存低于 min_vram_gb 时不作为正常推荐"])
+        ),
         "updated_at": UPDATED,
         "data_version": 1,
     }
     return profile
+
 
 def main() -> None:
     core = json.loads(CORE.read_text(encoding="utf-8"))
@@ -382,11 +633,13 @@ def main() -> None:
     profiles = []
     used = set()
     for mid, m in core_models.items():
-        profiles.append(make_profile(m, set(core_models), True)); used.add(mid)
+        profiles.append(make_profile(m, set(core_models), True))
+        used.add(mid)
     for mid, m in life_models.items():
         if mid in used:
             continue
-        profiles.append(make_profile(m, set(core_models), False)); used.add(mid)
+        profiles.append(make_profile(m, set(core_models), False))
+        used.add(mid)
     by_cat: dict[str, list[str]] = {}
     for prof in profiles:
         by_cat.setdefault(prof["category"], []).append(prof["id"])
@@ -402,24 +655,46 @@ def main() -> None:
     payload = {
         "schema_version": 1,
         "version": 1,
-        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "updated_at": UPDATED,
         "source": "Generated from model_catalog.json + lifecycle/data/model_catalog.json + local measured facts (ai漫剧产线_环境清单.md / 3D模型A-B对比报告.html). Curated fields override generic catalog-derived text.",
         "sources": [
             {"id": "local-core-catalog", "path": "src/local_ai_hub/data/model_catalog.json", "kind": "catalog"},
-            {"id": "local-lifecycle-catalog", "path": "src/local_ai_hub/lifecycle/data/model_catalog.json", "kind": "catalog"},
-            {"id": "local-drama-env", "path": "D:/桌面/新建文件夹/ai漫剧/ai漫剧产线_环境清单.md", "kind": "local_measurement", "measured_at": "2026-12-28"},
-            {"id": "local-3d-ab", "path": "D:/桌面/新建文件夹/ai漫剧/3D模型A-B对比报告.html", "kind": "local_measurement", "measured_at": "2026-12-28"},
+            {
+                "id": "local-lifecycle-catalog",
+                "path": "src/local_ai_hub/lifecycle/data/model_catalog.json",
+                "kind": "catalog",
+            },
+            {
+                "id": "local-drama-env",
+                "path": "ai漫剧产线_环境清单.md",
+                "kind": "local_measurement",
+                "measured_at": "2026-12-28",
+            },
+            {
+                "id": "local-3d-ab",
+                "path": "3D模型A-B对比报告.html",
+                "kind": "local_measurement",
+                "measured_at": "2026-12-28",
+            },
         ],
         "profile_count": len(profiles),
-        "categories": {c: sum(1 for p in profiles if p["category"] == c) for c in ["text", "image", "video", "upscale", "audio", "3d"]},
+        "categories": {
+            c: sum(1 for p in profiles if p["category"] == c)
+            for c in ["text", "image", "video", "upscale", "audio", "3d"]
+        },
         "profiles": profiles,
     }
-    canonical = json.dumps({"schema_version": payload["schema_version"], "version": payload["version"], "profiles": profiles}, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    canonical = json.dumps(
+        {"schema_version": payload["schema_version"], "version": payload["version"], "profiles": profiles},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
     payload["content_sha256"] = hashlib.sha256(canonical).hexdigest()
     OUT.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print("wrote", OUT, len(profiles), payload["categories"], payload["content_sha256"])
 
+
 if __name__ == "__main__":
     main()
-
