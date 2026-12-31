@@ -13,8 +13,8 @@ Local AI Hub 是一个面向 Windows 的**本地 AI 工作台与模型管家**�
 
 - **最新版本**：[v0.31.0](https://github.com/i-am-cie/local-ai-hub-next/releases/tag/v0.31.0) · [Releases 发布页](https://github.com/i-am-cie/local-ai-hub-next/releases/latest)
 - **Windows 安装包（GitHub Releases 官方下载）**：[LocalAIHub-Setup-0.31.0.exe](https://github.com/i-am-cie/local-ai-hub-next/releases/download/v0.31.0/LocalAIHub-Setup-0.31.0.exe)
-- **文件大小**：71,527,584 字节（约 68.2 MB）
-- **SHA-256**：`6ddd71dfaade5b92316aca15fbbd1dd1be3db937574a532d2dbdd54d50b61437`
+- **文件大小**：71,526,809 字节（约 68.2 MB）
+- **SHA-256**：`251cac9db1276c34df64925e3fae7c54f066ed36c0ea57ac49b5fb8998d71e18`
   - GitHub 校验文件：[LocalAIHub-Setup-0.31.0.exe.sha256](https://github.com/i-am-cie/local-ai-hub-next/releases/download/v0.31.0/LocalAIHub-Setup-0.31.0.exe.sha256)
   - 发布签名：[LocalAIHub-Setup-0.31.0.exe.sig](https://github.com/i-am-cie/local-ai-hub-next/releases/download/v0.31.0/LocalAIHub-Setup-0.31.0.exe.sig)
 
@@ -24,7 +24,7 @@ Local AI Hub 是一个面向 Windows 的**本地 AI 工作台与模型管家**�
 Get-FileHash .\LocalAIHub-Setup-0.31.0.exe -Algorithm SHA256
 ```
 
-安装包暂未购买商业代码签名证书，Windows 可能弹出 **SmartScreen** 提示；请先核对上面的 SHA-256，再选择「更多信息 → 仍要运行」。
+发布资产使用本项目自己的发布密钥签名（项目签名，Ed25519），安装包不含 Windows Authenticode 代码签名，Windows 可能弹出 **SmartScreen** 提示；请先核对上面的 SHA-256 与发布签名后自行决定是否运行，本说明不提供绕过或关闭 Windows 安全保护的建议。
 
 从旧版本升级：安装器设计为保留原数据目录；本次未实际覆盖安装，升级前建议备份重要漫剧项目、模型和工作区。
 

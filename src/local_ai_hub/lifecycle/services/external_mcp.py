@@ -84,6 +84,31 @@ def _drive_type_w(root: str) -> int:
         return int(ctypes.windll.kernel32.GetDriveTypeW(root))
     except Exception:  # noqa: BLE001 - drive introspection must never break discovery
         return _DRIVE_UNKNOWN
+
+
+def _logical_drive_roots() -> tuple[str, ...]:
+    """Enumerate Windows logical drive roots without ``os.listdrives`` (3.12+).
+
+    Used only on Windows when ``os.listdrives`` is unavailable (e.g. Python
+    3.11). Uses the bounded ``GetLogicalDrives`` bitmask (bit 0 = A:) so every
+    drive letter is returned, falling back to the 26 root drive letters if the
+    Win32 call fails; callers still filter every entry with
+    ``GetDriveTypeW == DRIVE_FIXED`` before touching it.
+    """
+
+    try:
+        import ctypes
+
+        mask = int(ctypes.windll.kernel32.GetLogicalDrives())
+    except Exception:  # noqa: BLE001 - fallback must never break discovery
+        mask = 0
+    if mask > 0:
+        entries = tuple(f"{chr(ord('A') + index)}:\\" for index in range(26) if mask & (1 << index))
+        if entries:
+            return entries
+    return tuple(f"{letter}:\\" for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+
+
 UNSAFE_NAME_CHARS = re.compile(r"[^A-Za-z0-9_-]+")
 _MAX_ARGS = 64
 _MAX_ARG_LEN = 1024
@@ -959,16 +984,23 @@ class ExternalMcpService:
 
         Only genuinely local fixed drives (``GetDriveTypeW == DRIVE_FIXED``) are
         returned. Removable disks, network-mapped drives, CD-ROMs and RAM disks
-        are excluded. On non-Windows platforms the list is empty.
+        are excluded before any path is inspected. On Windows Python < 3.12
+        (without ``os.listdrives``), falls back to a bounded logical-drive
+        enumeration; on non-Windows platforms the list is empty without any
+        enumeration.
         """
 
         roots: list[Path] = []
         if sys.platform != "win32":
             return roots
-        try:
-            raw = os.listdrives()
-        except OSError:
-            raw = []
+        lister = getattr(os, "listdrives", None)
+        if lister is not None:
+            try:
+                raw = lister()
+            except OSError:
+                raw = []
+        else:
+            raw = _logical_drive_roots()
         for entry in raw:
             try:
                 root = Path(str(entry))

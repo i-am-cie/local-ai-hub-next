@@ -566,7 +566,7 @@ def _standalone_service(
     home: Path | None = None,
     drives: tuple[str, ...] = ("Z:\\",),
 ) -> ext_mod.ExternalMcpService:
-    monkeypatch.setattr(ext_mod.os, "listdrives", lambda: list(drives))
+    monkeypatch.setattr(ext_mod.os, "listdrives", lambda: list(drives), raising=False)
     # Keep the legacy fixture semantics: every listed drive counts as fixed.
     monkeypatch.setattr(ext_mod, "_drive_type_w", lambda root: ext_mod._DRIVE_FIXED)
     if home is not None:
@@ -665,7 +665,7 @@ def test_blender_mcp_dir_fixed_drive_only_scanned(tmp_path, monkeypatch):
 def test_blender_mcp_dir_non_fixed_drives_excluded(tmp_path, monkeypatch, drive_type):
     _make_install(tmp_path / f"drv-{drive_type}" / "AItools" / "mcp" / "blender-mcp")
     svc = _standalone_service(tmp_path / "state", monkeypatch, home=tmp_path / "home")
-    monkeypatch.setattr(ext_mod.os, "listdrives", lambda: ("R:\\",))
+    monkeypatch.setattr(ext_mod.os, "listdrives", lambda: ("R:\\",), raising=False)
     monkeypatch.setattr(ext_mod, "_drive_type_w", lambda root: drive_type)
     # An install on the excluded drive must not be picked up.
     assert svc.blender_mcp_dir() is None
@@ -673,7 +673,7 @@ def test_blender_mcp_dir_non_fixed_drives_excluded(tmp_path, monkeypatch, drive_
 
 def test_blender_mcp_dir_drive_api_failure_excluded_and_safe(tmp_path, monkeypatch):
     svc = _standalone_service(tmp_path / "state", monkeypatch, home=tmp_path / "home")
-    monkeypatch.setattr(ext_mod.os, "listdrives", lambda: ("R:\\",))
+    monkeypatch.setattr(ext_mod.os, "listdrives", lambda: ("R:\\",), raising=False)
     # Unknown / ctypes failure reports DRIVE_UNKNOWN, which must exclude the drive.
     monkeypatch.setattr(ext_mod, "_drive_type_w", lambda root: ext_mod._DRIVE_UNKNOWN)
     assert svc.blender_mcp_dir() is None
@@ -684,9 +684,80 @@ def test_fixed_drive_roots_empty_on_non_windows(tmp_path, monkeypatch):
     assert ext_mod.ExternalMcpService._fixed_drive_roots() == []
 
 
+def _mock_windows_logical_drives(monkeypatch, mask: int) -> None:
+    import ctypes
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        ctypes,
+        "windll",
+        SimpleNamespace(kernel32=SimpleNamespace(GetLogicalDrives=lambda: mask)),
+        raising=False,
+    )
+
+
+def test_fixed_drive_roots_fallback_without_listdrives_filters_fixed_only(monkeypatch):
+    monkeypatch.delattr(ext_mod.os, "listdrives", raising=False)
+    monkeypatch.setattr(ext_mod.sys, "platform", "win32")
+    # GetLogicalDrives bitmask: bits 2..5 => C:, D:, E:, F: (real multi-drive).
+    _mock_windows_logical_drives(monkeypatch, sum(1 << index for index in range(2, 6)))
+    assert ext_mod._logical_drive_roots() == ("C:\\", "D:\\", "E:\\", "F:\\")
+    seen: list[str] = []
+
+    def _drive_type(root: str) -> int:
+        seen.append(root)
+        letter = root.upper()[:2]
+        if letter in {"C:", "D:"}:
+            return ext_mod._DRIVE_FIXED
+        if letter == "E:":
+            return ext_mod._DRIVE_REMOTE
+        return ext_mod._DRIVE_REMOVABLE
+
+    monkeypatch.setattr(ext_mod, "_drive_type_w", _drive_type)
+    roots = ext_mod.ExternalMcpService._fixed_drive_roots()
+    assert sorted(str(root).upper()[:2] for root in roots) == ["C:", "D:"]
+    assert sorted(entry.upper()[:2] for entry in seen) == ["C:", "D:", "E:", "F:"]
+
+
+def test_logical_drive_roots_bounded_letters_when_system_api_fails(monkeypatch):
+    import ctypes
+    from types import SimpleNamespace
+
+    def _fail() -> int:
+        raise OSError("GetLogicalDrives failed")
+
+    monkeypatch.setattr(
+        ctypes,
+        "windll",
+        SimpleNamespace(kernel32=SimpleNamespace(GetLogicalDrives=_fail)),
+        raising=False,
+    )
+    roots = ext_mod._logical_drive_roots()
+    assert len(roots) == 26
+    assert roots[0] == "A:\\" and roots[-1] == "Z:\\"
+
+
+def test_logical_drive_roots_matches_os_listdrives_on_windows():
+    if sys.platform != "win32" or not hasattr(ext_mod.os, "listdrives"):
+        pytest.skip("requires Windows os.listdrives (Python 3.12+)")
+    expected = {str(path).upper() for path in ext_mod.os.listdrives()}
+    assert {root.upper() for root in ext_mod._logical_drive_roots()} == expected
+
+
+def test_fixed_drive_roots_non_windows_does_not_enumerate_fallback(monkeypatch):
+    monkeypatch.delattr(ext_mod.os, "listdrives", raising=False)
+    monkeypatch.setattr(ext_mod.sys, "platform", "linux")
+
+    def _must_not_enumerate() -> tuple[str, ...]:
+        raise AssertionError("non-Windows must not enumerate drives")
+
+    monkeypatch.setattr(ext_mod, "_logical_drive_roots", _must_not_enumerate, raising=False)
+    assert ext_mod.ExternalMcpService._fixed_drive_roots() == []
+
+
 def test_discover_registers_disabled_untrusted_and_does_not_probe(tmp_path, monkeypatch):
     install = _make_install(tmp_path / "blender-mcp")
-    monkeypatch.setattr(ext_mod.os, "listdrives", lambda: ("Z:\\",))
+    monkeypatch.setattr(ext_mod.os, "listdrives", lambda: ("Z:\\",), raising=False)
     monkeypatch.setenv("LAH_BLENDER_MCP_DIR", str(install))
     monkeypatch.setattr("local_ai_hub.lifecycle.services.external_mcp._tcp_open", lambda host, port, timeout=0.3: False)
     svc = ext_mod.ExternalMcpService(tmp_path / "state", _StubSettings(None))

@@ -455,6 +455,112 @@ def test_install_tool_rejects_commands_outside_allowlist(agent_env: SimpleNamesp
         svc._execute_action(task, item)
 
 
+def test_retry_waits_for_same_process_worker_cleanup(
+    agent_env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    svc = agent_env.service
+    task = svc.plan("帮我画一张图")
+    started = threading.Event()
+    release = threading.Event()
+    calls: list[str] = []
+
+    def _fake_execute(task_id: str) -> None:
+        calls.append(task_id)
+        current = svc._find(task_id)
+        if len(calls) == 1:
+            # Terminal status is visible before the worker reaches its finally
+            # block and releases the ownership lock.
+            current["status"] = "cancelled"
+            started.set()
+            release.wait(2.0)
+        else:
+            current["status"] = "completed"
+
+    monkeypatch.setattr(svc, "_execute_task", _fake_execute)
+    svc.background = True
+    svc.approve(task["id"], "all")
+    assert started.wait(2.0)
+    first = svc._threads.get(task["id"])
+    assert first is not None and first.is_alive()
+    svc.background = False
+    timer = threading.Timer(0.1, release.set)
+    timer.start()
+    try:
+        retried = svc.retry(task["id"])
+    finally:
+        release.set()
+        timer.cancel()
+    assert retried["status"] == "completed"
+    assert len(calls) == 2
+
+
+def test_wait_task_waits_for_worker_cleanup_and_lock_release(
+    agent_env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    svc = agent_env.service
+    task = svc.plan("帮我画一张图")
+    task_id = task["id"]
+    terminal = threading.Event()
+    release = threading.Event()
+
+    def _fake_execute(tid: str) -> None:
+        current = svc._find(tid)
+        current["status"] = "cancelled"
+        terminal.set()
+        release.wait(2.0)
+
+    monkeypatch.setattr(svc, "_execute_task", _fake_execute)
+    svc.background = True
+    try:
+        svc.approve(task_id, "all")
+        assert terminal.wait(2.0)
+        # First wait obeys a short timeout while cleanup is still blocked;
+        # the worker still owns the same-process lock.
+        started = time.monotonic()
+        short = svc.wait_task(task_id, timeout=0.05)
+        assert time.monotonic() - started < 1.0
+        assert short["status"] == "cancelled"
+        assert task_id in svc._task_locks
+        assert task_id in svc._threads and task_id in svc._task_cleanup
+        # After cleanup is released, wait_task returns only after the lock
+        # and per-task bookkeeping are fully released.
+        release.set()
+        done = svc.wait_task(task_id, timeout=2.0)
+        assert done["status"] == "cancelled"
+        assert task_id not in svc._task_locks
+        assert task_id not in svc._threads
+        assert task_id not in svc._task_cleanup
+        lock = svc._ownership.acquire_deployment(f"agent-{task_id}")
+        assert lock is not None
+        lock.release()
+    finally:
+        release.set()
+
+
+def test_stale_worker_cleanup_preserves_newer_thread(
+    agent_env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    svc = agent_env.service
+    monkeypatch.setattr(svc, "_execute_task", lambda task_id: None)
+
+    class _FakeLock:
+        def __init__(self) -> None:
+            self.released = False
+
+        def release(self) -> None:
+            self.released = True
+
+    old_lock = _FakeLock()
+    new_marker = object()
+    svc._threads["t-stale"] = new_marker  # type: ignore[assignment]
+    svc._task_locks["t-stale"] = old_lock
+    finished = threading.Event()
+    svc._execute_task_safe("t-stale", old_lock, finished)
+    assert old_lock.released and finished.is_set()
+    assert svc._threads.get("t-stale") is new_marker
+    assert "t-stale" not in svc._task_locks
+
+
 def test_pause_resume_and_cancel_and_retry(agent_env: SimpleNamespace) -> None:
     svc = agent_env.service
     agent_env.engine.gate = threading.Event()

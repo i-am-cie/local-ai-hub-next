@@ -359,6 +359,7 @@ class AgentModeService:
         self._lock = threading.RLock()
         self._threads: dict[str, threading.Thread] = {}
         self._task_locks: dict[str, Any] = {}
+        self._task_cleanup: dict[str, tuple[threading.Thread, threading.Event]] = {}
         self.engine_registry = EngineRegistry()
         #: Optional injected trust snapshot client (tests / caller override).
         self.trust_client: TrustSnapshotClient | None = None
@@ -1348,10 +1349,17 @@ class AgentModeService:
     # ------------------------------------------------------------ task control
     def _begin(self, task: dict[str, Any]) -> None:
         task_id = str(task.get("id") or "")
+        held: Any = None
         if self._ownership is not None and task_id:
+            # A cancelled/failed task can become terminal just before its
+            # worker finishes cleanup and releases the ownership lock. Wait
+            # for that same-process cleanup first so an immediate retry never
+            # masquerades as another process holding the lock.
+            self._wait_task_cleanup(task_id, 2.0)
             lock = self._ownership.acquire_deployment(f"agent-{task_id}")
             if lock is None:
                 raise AgentModeError("该任务正在另一个 Local AI Hub 进程中执行，请稍后再试")
+            held = lock
             self._task_locks[task_id] = lock
         task["status"] = "running"
         task["error"] = ""
@@ -1359,33 +1367,81 @@ class AgentModeService:
         self._append_timeline(task, "start", "开始执行已同意的步骤")
         with self._lock:
             self._save()
+        finished = threading.Event()
         if self.background:
             thread = threading.Thread(
-                target=self._execute_task_safe, args=(task["id"],), daemon=True, name=f"agent-{task['id']}"
+                target=self._execute_task_safe,
+                args=(task_id, held, finished),
+                daemon=True,
+                name=f"agent-{task_id}",
             )
-            self._threads[task["id"]] = thread
+            self._threads[task_id] = thread
+            self._task_cleanup[task_id] = (thread, finished)
             thread.start()
         else:
-            self._execute_task_safe(task["id"])
+            self._task_cleanup[task_id] = (threading.current_thread(), finished)
+            self._execute_task_safe(task_id, held, finished)
 
-    def _execute_task_safe(self, task_id: str) -> None:
+    def _wait_task_cleanup(self, task_id: str, timeout: float) -> bool:
+        """Wait for worker lock release and bookkeeping cleanup within timeout.
+
+        Returns True when no cleanup is pending or it completed in time. Never
+        waits on the calling thread itself (avoids self-deadlock).
+        """
+
+        entry = self._task_cleanup.get(task_id)
+        if entry is None:
+            return True
+        owner, finished = entry
+        if owner is threading.current_thread():
+            return finished.is_set()
+        return finished.wait(timeout=max(0.0, timeout))
+
+    def _execute_task_safe(
+        self,
+        task_id: str,
+        held: Any = None,
+        finished: threading.Event | None = None,
+    ) -> None:
+        if held is None:
+            held = self._task_locks.get(task_id)
+        if finished is None:
+            entry = self._task_cleanup.get(task_id)
+            if entry is not None and entry[0] is threading.current_thread():
+                finished = entry[1]
+            else:
+                finished = threading.Event()
         try:
             self._execute_task(task_id)
         except Exception:  # noqa: BLE001 - already recorded by _execute_task
             pass
         finally:
-            self._threads.pop(task_id, None)
-            held = self._task_locks.pop(task_id, None)
-            if held is not None:
-                held.release()
+            try:
+                # Release the ownership lock first, then remove bookkeeping,
+                # and signal completion last. The identity checks ensure a
+                # stale worker never clears a newer retry's thread or lock.
+                if held is not None:
+                    held.release()
+                    if self._task_locks.get(task_id) is held:
+                        self._task_locks.pop(task_id, None)
+                current = threading.current_thread()
+                if self._threads.get(task_id) is current:
+                    self._threads.pop(task_id, None)
+                entry = self._task_cleanup.get(task_id)
+                if entry is not None and entry[1] is finished:
+                    self._task_cleanup.pop(task_id, None)
+            finally:
+                finished.set()
 
     def wait_task(self, task_id: str, timeout: float = 10.0) -> dict[str, Any]:
         """Wait for a background task (mainly tests / callers needing sync)."""
 
-        deadline = time.monotonic() + timeout
+        deadline = time.monotonic() + max(0.0, timeout)
         while time.monotonic() < deadline:
             task = self._find(task_id)
             if task.get("status") not in ACTIVE_STATUSES:
+                remaining = max(0.0, deadline - time.monotonic())
+                self._wait_task_cleanup(task_id, remaining)
                 return self._public(task)
             time.sleep(0.02)
         return self._public(self._find(task_id))
